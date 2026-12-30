@@ -130,7 +130,7 @@ app.post("/", requirePermission("roles.manage"), async (c) => {
  */
 app.patch("/:id", requirePermission("roles.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
 
   const db = getDb(c.env);
   const row = await db
@@ -189,7 +189,7 @@ app.patch("/:id", requirePermission("roles.manage"), async (c) => {
  */
 app.delete("/:id", requirePermission("roles.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (!id) return c.json({ error: "Invalid ID." }, 400);
+  if (!id) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
 
   const db = getDb(c.env);
   const row = await db

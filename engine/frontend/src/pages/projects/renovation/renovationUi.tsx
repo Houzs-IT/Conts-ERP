@@ -6,6 +6,7 @@ import { api } from "../../../api/client";
 import { Button } from "../../../components/Button";
 import { cn } from "../../../lib/utils";
 import { TONE_CLASS, type Tone } from "./renovationModel";
+import { userErrorText } from "../../../lib/error-sentences";
 
 export function Pill({ tone, children, title }: { tone: Tone; children: ReactNode; title?: string }) {
   return (
@@ -61,7 +62,7 @@ export function SkipReasonDialog({
     try {
       await onConfirm(reason.trim());
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(userErrorText(e, "That did not go through. Try again."));
       setBusy(false);
     }
   }
@@ -238,7 +239,7 @@ export function AuthFileLink({ path, fileName }: { path: string; fileName: strin
     const typeHint = /\.pdf$/i.test(fileName) ? "application/pdf" : null;
     api.fetchBlobUrl(path, typeHint)
       .then((u) => { made = u; if (live) setUrl(u); else URL.revokeObjectURL(u); })
-      .catch((e: unknown) => { if (live) setError(e instanceof Error ? e.message : String(e)); });
+      .catch((e: unknown) => { if (live) setError(userErrorText(e, "This file could not be opened. Try again.")); });
     return () => { live = false; if (made) URL.revokeObjectURL(made); };
   }, [path, fileName]);
   if (error) return <p role="alert" className="text-sm text-err">The file could not be loaded: {error}</p>;

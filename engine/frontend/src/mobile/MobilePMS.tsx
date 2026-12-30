@@ -33,6 +33,7 @@ import { DefectActionsCtx, DefectFileActions, type AttachmentAction } from "./Mo
 import { PlanFileChips } from "./MobilePmsPlanFileChips";
 import { floorPlanTileVisible } from "./MobilePmsFloorPlanTiles";
 import { SoloSafeName, useCanSeeSoloOrganizer, isSoloMasked, shownProjectName } from "../pages/projects/SoloSafeName";
+import { userErrorText } from "../lib/error-sentences";
 
 /* ------------------------------------------------------------------ *
  * Mobile Project (PMS) — list + detail.
@@ -589,7 +590,7 @@ function ProjectListView({ onOpen, onBack }: { onOpen: (id: number) => void; onB
       <div ref={scrollRef} className="scroll" style={{ padding: 14, paddingBottom: 120 }}>
 
         {isLoading && <div style={{ textAlign: "center", color: "#9aa093", fontSize: 12, padding: "26px 0" }}>Loading…</div>}
-        {error && <div style={{ textAlign: "center", color: "#b23a3a", fontSize: 12, padding: "26px 0" }}>Couldn't load projects. Pull to retry.</div>}
+        {error && <div style={{ textAlign: "center", color: "#b23a3a", fontSize: 12, padding: "26px 0" }}>Couldn't load projects. Pull to try again.</div>}
         {!isLoading && !error && myPendingOn && rows.length === 0 && (
           <div style={{ textAlign: "center", padding: "26px 0" }}>
             <div style={{ color: "#9aa093", fontSize: 12 }}>Nothing pending on your side.</div>
@@ -878,7 +879,7 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
       }
       return true;
     } catch (e) {
-      await notify({ title: "Save failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Save failed", body: userErrorText(e, "Please try again."), tone: "error" });
       return false;
     } finally {
       setBusy(false);
@@ -1117,7 +1118,7 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
                       await api.post(`/api/projects/${id}/unarchive`);
                       reload();
                     } catch (e) {
-                      await notify({ title: "Restore failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+                      await notify({ title: "Restore failed", body: userErrorText(e, "Please try again."), tone: "error" });
                     } finally { setBusy(false); }
                     return;
                   }
@@ -1127,7 +1128,7 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
                     await api.post(`/api/projects/${id}/archive`);
                     reload();
                   } catch (e) {
-                    await notify({ title: "Archive failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+                    await notify({ title: "Archive failed", body: userErrorText(e, "Please try again."), tone: "error" });
                   } finally { setBusy(false); }
                 }}
               >
@@ -1282,7 +1283,7 @@ function ProjectDetailView({ id, onBack }: { id: number; onBack: () => void }) {
                       >
                         <option value="">— unassigned —</option>
                         {p.pic_id != null && p.pic_name && !picUsers.some((u) => u.id === p.pic_id) && (
-                          <option value={p.pic_id}>{p.pic_name} (out of scope)</option>
+                          <option value={p.pic_id}>{p.pic_name} (not included)</option>
                         )}
                         {picUsers.map((u) => (
                           <option key={u.id} value={u.id}>{u.name || u.email}</option>
@@ -1652,7 +1653,7 @@ function SalesAttending({
       setAdding(false);
       reload();
     } catch (e) {
-      await notify({ title: "Failed to add", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Failed to add", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -1666,7 +1667,7 @@ function SalesAttending({
       await api.del(`/api/projects/${projectId}/sales-attendees/${a.sales_rep_id}`);
       reload();
     } catch (e) {
-      await notify({ title: "Failed to remove", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Failed to remove", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -1772,7 +1773,7 @@ function SalesPanel({
       });
       reload();
     } catch (e) {
-      await notify({ title: "Failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -2221,7 +2222,7 @@ function TaskRow({
       await api.post(`/api/projects/checklist/${it.id}/status`, { status: next });
       reload();
     } catch (e) {
-      await notify({ title: "Failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -2234,7 +2235,7 @@ function TaskRow({
       await api.patch(`/api/projects/checklist/${it.id}`, { pill_value: v });
       reload();
     } catch (e) {
-      await notify({ title: "Failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -2261,7 +2262,7 @@ function TaskRow({
       );
       reload();
     } catch (e) {
-      await notify({ title: "Upload failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Upload failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -2282,7 +2283,7 @@ function TaskRow({
       await api.post(`/api/projects/checklist/${it.id}/review`, body);
       reload();
     } catch (e) {
-      await notify({ title: "Failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -2295,7 +2296,7 @@ function TaskRow({
       await api.del(`/api/projects/checklist/attachments/${attId}`);
       reload();
     } catch (e) {
-      await notify({ title: "Remove failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Remove failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -2646,7 +2647,7 @@ function SetupDismantle({
       await api.post(`/api/projects/${projectId}/phase-photos`, { phase: "schedule", r2_key: up.key, content_type: up.mime_type, caption: caption ?? null });
       reloadPhotos();
     } catch (e) {
-      await notify({ title: "Upload failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Upload failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
       if (schedRef.current) schedRef.current.value = "";
@@ -2659,7 +2660,7 @@ function SetupDismantle({
       await api.del(`/api/projects/phase-photos/${ph.id}`);
       reloadPhotos();
     } catch (e) {
-      await notify({ title: "Remove failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Remove failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally { setBusy(false); }
   };
 
@@ -2691,7 +2692,7 @@ function SetupDismantle({
       await api.post(`/api/projects/${projectId}/phase-photos`, { phase: "service", r2_key: up.key, content_type: up.mime_type });
       reloadPhotos();
     } catch (e) {
-      await notify({ title: "Upload failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Upload failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
       if (serviceRef.current) serviceRef.current.value = "";
@@ -2704,7 +2705,7 @@ function SetupDismantle({
       await api.del(`/api/projects/phase-photos/${ph.id}`);
       reloadPhotos();
     } catch (e) {
-      await notify({ title: "Remove failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Remove failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally { setBusy(false); }
   };
 
@@ -2994,7 +2995,7 @@ function PhaseBlock({
       });
       void reloadPhotos();
     } catch (e) {
-      await notify({ title: "Upload failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Upload failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -3115,7 +3116,7 @@ function PhaseBlock({
                 await api.del(`/api/projects/phase-photos/${photo.id}`);
                 void reloadPhotos();
               } catch (e) {
-                await notify({ title: "Remove failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+                await notify({ title: "Remove failed", body: userErrorText(e, "Please try again."), tone: "error" });
               } finally {
                 setBusy(false);
               }
@@ -3284,7 +3285,7 @@ function ReviewButtons({
       await api.post(`/api/projects/checklist/${item.id}/review`, body);
       reload();
     } catch (e) {
-      await notify({ title: "Failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -3441,7 +3442,7 @@ function SalesDocsCard({
       await autoSubmitReviewable(pending.itemId, pending.title);
       reload();
     } catch (e) {
-      await notify({ title: "Upload failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Upload failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -3456,7 +3457,7 @@ function SalesDocsCard({
       await api.del(`/api/projects/checklist/attachments/${att.id}`);
       reload();
     } catch (e) {
-      await notify({ title: "Remove failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Remove failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -3475,7 +3476,7 @@ function SalesDocsCard({
       await api.patch(`/api/projects/checklist/${t.item.id}`, { notes: val.trim() });
       reload();
     } catch (e) {
-      await notify({ title: "Save failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Save failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -3651,7 +3652,7 @@ function SalesDocsCard({
                           await api.post(`/api/projects/checklist/${t.item!.id}/status`, { status: next });
                           reload();
                         } catch (e) {
-                          await notify({ title: "Failed to update", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+                          await notify({ title: "Failed to update", body: userErrorText(e, "Please try again."), tone: "error" });
                         } finally {
                           setBusy(false);
                         }
@@ -3816,7 +3817,7 @@ function FloorPlans({
       await autoSubmitReviewable(stockOutUploadTaskId, stockOutItem?.title ?? "Stock Out Transfer Record");
       reload();
     } catch (e) {
-      await notify({ title: "Upload failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Upload failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
       if (stockRef.current) stockRef.current.value = "";
@@ -3859,7 +3860,7 @@ function FloorPlans({
       );
       reload();
     } catch (e) {
-      await notify({ title: "Upload failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Upload failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
       if (filledRef.current) filledRef.current.value = "";
@@ -3897,7 +3898,7 @@ function FloorPlans({
       await autoSubmitReviewable(displayPlanTaskId, displayItem?.title ?? "Display Floor Plan");
       reload();
     } catch (e) {
-      await notify({ title: "Upload failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Upload failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
       if (displayRef.current) displayRef.current.value = "";
@@ -4048,7 +4049,7 @@ function FloorPlans({
                         await api.del(`/api/projects/checklist/attachments/${a.id}`);
                         reload();
                       } catch (e) {
-                        await notify({ title: "Remove failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+                        await notify({ title: "Remove failed", body: userErrorText(e, "Please try again."), tone: "error" });
                       } finally { setBusy(false); }
                     }}
                   >
@@ -4153,7 +4154,7 @@ function QuickTotalSalesField({
       await api.patch(`/api/projects/${projectId}/finance`, { total_sales: n });
       reload();
     } catch (e) {
-      await notify({ title: "Failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -4229,7 +4230,7 @@ function QuickRentalField({
       }
       reload();
     } catch (e) {
-      await notify({ title: "Failed", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Failed", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }

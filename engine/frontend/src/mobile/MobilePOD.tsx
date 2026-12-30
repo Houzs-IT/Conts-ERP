@@ -14,6 +14,7 @@ import { canOperateDeliveryOrders, canDriverCompleteDelivery } from "../auth/sal
 import { DocAttachments } from "../components/doc-attachments/DocAttachments";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 /* Proof-of-Delivery (POD) — mobile driver screen for confirming a Delivery
    Order as DELIVERED. Wired to the REAL DO backend
@@ -77,7 +78,7 @@ export function MobilePOD({ docNo, onBack, onDone }: { docNo: string; onBack: ()
   const qc = useQueryClient();
   const confirm = useConfirm();
   const updateStatus = useUpdateMfgDeliveryOrderStatus();
-  /* DO OPERATE gate — mirrors the desktop DeliveryOrderDetailV2 `canWriteDo`
+  /* DO OPERATE gate - mirrors the desktop DeliveryOrderDetail `canWriteDo`
      (canOperateDeliveryOrders) and the SAME gate the delivery-planning board +
      MobileModuleDetail status actions use. Confirming a delivery DEDUCTS STOCK +
      SYNCS THE SO, so a view-only user (the Sales cohort) must not reach it — the
@@ -128,7 +129,7 @@ export function MobilePOD({ docNo, onBack, onDone }: { docNo: string; onBack: ()
 
   const h = podData?.deliveryOrder as DoHeader | undefined;
   /* CANCELLED lines are excluded from the driver checklist AND the "delivered
-     X/N" count — desktop parity: DeliveryOrderDetailV2 filters `!l.cancelled`.
+     X/N" count - desktop parity: DeliveryOrderDetail filters `!l.cancelled`.
      Without this a cancelled line entered the tick-list and inflated N, so a
      fully-delivered DO could never read 100%. Filtering here fixes both the
      render and `deliveredCount`/`items.length` below in one place. */
@@ -247,7 +248,7 @@ export function MobilePOD({ docNo, onBack, onDone }: { docNo: string; onBack: ()
       invalidateSoShared(qc);
       onDone?.();
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+      setActionError(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -336,7 +337,7 @@ export function MobilePOD({ docNo, onBack, onDone }: { docNo: string; onBack: ()
               {items.length ? items.map((it) => {
                 const on = !!ticked[it.id];
                 // Item CODE + variant (description2); description dropped —
-                // mirror DeliveryOrderDetailV2's
+                // mirror DeliveryOrderDetail's
                 // `orderLineIdentity({ code, description, variant: l.description2 })`.
                 const ident = orderLineIdentity({ code: it.item_code, description: it.description, variant: it.description2 });
                 return (

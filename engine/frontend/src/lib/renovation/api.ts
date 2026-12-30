@@ -4,12 +4,15 @@
    terms and letterheads. */
 
 import { useMemo } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useDocByRef, useDocNumberInAddress, type DocRefSpec } from '../docRef';
-import { authedFetch } from '../../vendor/scm/lib/authed-fetch';
+import { authedFetch, humanApiError } from '../../vendor/scm/lib/authed-fetch';
 import type { RenoLineKind } from '../../vendor/shared/renovation-money';
 import type { PrintFormat } from './print-formats';
 import { setDocLetterhead } from './renovation-doc-theme';
+import type { ContractOutcome } from '../../conts/newContract';
+import { statusLabel, statusVocabulary } from '../../vendor/scm/lib/status-pill';
+import { userErrorText } from '../error-sentences';
 
 export type Highlight = 'NONE' | 'GREY' | 'PINK';
 
@@ -113,6 +116,7 @@ export interface DocHeader {
   propertyType?: string;
   layoutLabel?: string;
   bedrooms?: number | null;
+  bedroomsText?: string;
   bathrooms?: number | null;
   builtUpSqft?: number | null;
   landAreaSqft?: number | null;
@@ -126,7 +130,7 @@ export interface DocHeader {
   salesLocation?: string;
 }
 
-export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED';
+export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED';
 
 export interface QuotationHead {
   id: string; quoteNo: string; projectId: number | null; brandId: number | null; status: QuotationStatus; currentRev: number;
@@ -144,6 +148,13 @@ export interface Revision {
   instalments: Instalment[]; totals: DocTotals;
 }
 
+/** Who cancelled a quotation, on which Malaysian day (YYYY-MM-DD) and why, from its audit log. */
+export interface QuotationCancellation {
+  by: string | null;
+  on: string;
+  reason: string | null;
+}
+
 export interface QuotationView {
   quotation: QuotationHead;
   revisions: Array<{ revNo: number; docNo: string; frozenAt: string | null; createdAt: string }>;
@@ -151,6 +162,8 @@ export interface QuotationView {
   editable: boolean;
   /** Migration 0116 is in: the quotation keeps its site address and property. */
   propertyReady?: boolean;
+  /** Set on a cancelled quotation when its audit log says who cancelled it. */
+  cancellation?: QuotationCancellation | null;
 }
 
 export interface BillRow {
@@ -165,6 +178,8 @@ export interface BillingInstalment extends Instalment {
   billedBeforeGoLive?: boolean;
   /** Its share of that invoicing, what was paid on it in AutoCount, and whether that paid it in full (chew, 23 Nov 2026). */
   beforeGoLiveSen?: number; paidBeforeGoLiveSen?: number; paidBeforeGoLive?: boolean;
+  /** The part of amountSen that is approved variation-order money, and the VOs it comes from (owner, 27 Dec 2026). */
+  voShareSen?: number; voNos?: string[];
 }
 
 /** A credit note that lowered the contract. */
@@ -194,6 +209,12 @@ export interface ContractView {
   openPoFlags: number;
   totals: DocTotals & { originalContractSen: number; revisedContractSen: number; voTotalSen: number };
   billing: BillingView;
+}
+
+export async function soPromoLines(order: unknown): Promise<DocHeader['promoLines']> {
+  const { doc_no: docNo, so_kind: soKind } = (order ?? {}) as { doc_no?: unknown; so_kind?: unknown };
+  if (soKind !== 'RENOVATION' || typeof docNo !== 'string') return [];
+  return (await renoGet<ContractView>(`/sales-orders/${encodeURIComponent(docNo)}`)).header.promoLines;
 }
 
 export type VoStatus = 'DRAFT' | 'SENT' | 'APPROVED' | 'CANCELLED';
@@ -274,10 +295,13 @@ export async function loadDocLetterhead(): Promise<void> {
 
 /** The server's machine code and detail on a refusal (authedFetch keeps the raw body on the error). */
 export function refusalOf(err: unknown): { code: string | null; message: string; detail: Record<string, unknown> } {
-  const e = err as { message?: string; body?: string } | null | undefined;
+  const e = err as { message?: string; body?: string; status?: number } | null | undefined;
   let detail: Record<string, unknown> = {};
   try { detail = JSON.parse(e?.body ?? '{}'); } catch { /* not JSON */ }
-  return { code: typeof detail.error === 'string' ? detail.error : null, message: (typeof detail.message === 'string' ? detail.message : e?.message) ?? 'Something went wrong.', detail };
+  /* The body read by the same rules as every screen (humanApiError): the server's own sentence when it is plain words,
+     otherwise the written sentence for its code; never raw internals. */
+  const message = e?.body ? humanApiError(e.status ?? 400, e.body) : (userErrorText(e, 'Something went wrong. Please try again.'));
+  return { code: typeof detail.error === 'string' ? detail.error : null, message, detail };
 }
 
 export const qk = {
@@ -298,7 +322,7 @@ export function useQuotations(f: { projectId?: number | null; status?: string | 
   if (f.projectId) params.set('projectId', String(f.projectId));
   if (f.status) params.set('status', f.status);
   if (f.q) params.set('q', f.q);
-  return useQuery({ queryKey: qk.quotations(f), queryFn: () => renoGet<{ quotations: QuotationListRow[] }>(`/quotations?${params}`), staleTime: 15_000 });
+  return useQuery({ queryKey: qk.quotations(f), queryFn: () => renoGet<{ quotations: QuotationListRow[]; cutAt?: number | null }>(`/quotations?${params}`), staleTime: 15_000 });
 }
 
 const quotationRef = (rev: number | undefined): DocRefSpec<QuotationView> => ({
@@ -313,6 +337,13 @@ const quotationRef = (rev: number | undefined): DocRefSpec<QuotationView> => ({
 export function useQuotation(ref: string | undefined, rev?: number) {
   const spec = useMemo(() => quotationRef(rev), [rev]);
   return useDocByRef(spec, ref ?? null);
+}
+
+/** Reads a saved quotation into the cache its page reads, so the page opens drawn after Save as Draft instead of on
+ *  "Loading quotation…" (walk W1-16). */
+export function prefetchQuotation(client: QueryClient, id: string): Promise<void> {
+  const spec = quotationRef(undefined);
+  return client.prefetchQuery({ queryKey: spec.detailKey(id), queryFn: () => spec.fetchDetail(id), staleTime: 30_000 });
 }
 
 export function useQuotationNumberInAddress(ref: string | undefined, rev: number | undefined, view: QuotationView | undefined): void {
@@ -398,8 +429,9 @@ export function searchProjects(q: string) {
 }
 
 /* Renovation writes also raise documents read under other keys: a progress bill or credit note makes a sales invoice
-   or credit note and a journal, a PO instalment payment makes a payment voucher, a status move changes the SO lists. */
-const RENO_TOUCHED_KEYS = ['reno', 'mfg-sales-order-detail', 'mfg-sales-orders', 'so-money', 'sales-invoices', 'sales-invoice-detail',
+   or credit note and a journal, a PO instalment payment makes a payment voucher, a status move changes the SO lists. A
+   variation order or new terms may invoice what is paid already, so the order's payment cards are read again too. */
+export const RENO_TOUCHED_KEYS = ['reno', 'renovation-so-billing', 'mfg-sales-order-detail', 'mfg-sales-orders', 'so-money', 'sales-invoices', 'sales-invoice-detail',
   'credit-notes', 'journal-entries', 'payment-vouchers', 'purchase-invoices', 'purchase-invoice-detail', 'daily-bank'];
 
 /** A mutation that invalidates every renovation query, and the documents it raises, on success. */
@@ -448,8 +480,13 @@ export function instalmentsFromTermLines(lines: TermTemplate['lines']): Instalme
   }));
 }
 
-export function saveSoInstalments(docNo: string, rows: Instalment[]): Promise<{ soDocNo: string; instalments: Instalment[] }> {
+/** `contract`: an ordinary order on a renovation project is signed as its contract once its terms are in (22 Dec 2026). */
+export function saveSoInstalments(docNo: string, rows: Instalment[]): Promise<{ soDocNo: string; instalments: Instalment[]; contract?: ContractOutcome }> {
   return renoSend(`/sales-orders/${encodeURIComponent(docNo)}/instalments`, 'PUT', { instalments: instalmentsForSave(rows) });
+}
+
+export function saveSignedPaymentTerms(docNo: string, payments: Array<{ seq: number; amountSen: number; description: string }>): Promise<unknown> {
+  return renoSend(`/sales-orders/${encodeURIComponent(docNo)}/payment-terms`, 'PUT', { payments });
 }
 
 /** The status moves the contract page offers. Cancel contract from Confirmed or In progress (chew, 30 Oct 2026); the
@@ -460,7 +497,9 @@ export const CONTRACT_NEXT_STATUS: Record<string, Array<{ to: string; label: str
   RENO_COMPLETED: [{ to: 'CLOSED', label: 'Close contract' }],
 };
 
-export const STATUS_LABEL: Record<string, string> = {
-  DRAFT: 'Draft', SENT: 'Sent', ACCEPTED: 'Accepted', REJECTED: 'Rejected', EXPIRED: 'Expired', APPROVED: 'Approved', CANCELLED: 'Cancelled',
-  RENO_CONFIRMED: 'Confirmed', RENO_IN_PROGRESS: 'In progress', RENO_COMPLETED: 'Completed', CLOSED: 'Closed',
-};
+/* The words come from status-pill.ts, the one status dictionary, so a contract reads "Contract confirmed" here as it does on
+   the sales order list (this map used to say "Confirmed"). */
+export const STATUS_LABEL: Record<string, string> = Object.fromEntries(
+  statusVocabulary('renovation').map((s) => [s, statusLabel('renovation', s)]),
+);
+

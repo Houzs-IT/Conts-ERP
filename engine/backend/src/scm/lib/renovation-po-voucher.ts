@@ -35,8 +35,8 @@ export function voucherBody(p: PoPaymentFacts, roles: RoleCodes): Record<string,
   };
 }
 
-/** The request as one holding the voucher keys, for the steps of this voucher. */
-export function withVoucherKeys(c: any, pvId: string): any {
+/** The request as one for this voucher's steps, from someone holding the voucher keys. With no `keys`: whoever asks. */
+export function withVoucherKeys(c: any, pvId: string, keys: readonly string[] = KEYS): any {
   const hu = c.get('houzsUser');
   const req = new Proxy(c.req, { get(t, k) {
     if (k === 'param') return (n: string) => (n === 'id' ? pvId : t.param(n));
@@ -46,7 +46,7 @@ export function withVoucherKeys(c: any, pvId: string): any {
   } });
   return new Proxy(c, { get(t, k) {
     if (k === 'req') return req;
-    if (k === 'get') return (key: string) => (key === 'houzsUser' ? { ...hu, permissions: [...(hu?.permissions ?? []), ...KEYS], permissions_set: [...(hu?.permissions_set ?? hu?.permissions ?? []), ...KEYS] } : t.get(key));
+    if (k === 'get') return (key: string) => (key === 'houzsUser' ? { ...hu, permissions: [...(hu?.permissions ?? []), ...keys], permissions_set: [...(hu?.permissions_set ?? hu?.permissions ?? []), ...keys] } : t.get(key));
     const v = (t as any)[k];
     return typeof v === 'function' ? v.bind(t) : v;
   } });

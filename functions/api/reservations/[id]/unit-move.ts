@@ -95,7 +95,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const { session, response } = await gate(request, env);
   if (!session) return response!;
   const q: Query = (sql, ...args) => all(env, sql, ...args);
-  if (!(await hasMovesTable(q))) return fail('CONFLICT', 'Moving a reservation to another unit is not set up on this database yet.', 409);
+  if (!(await hasMovesTable(q))) return fail('CONFLICT', 'Moving a reservation to another unit is not set up on this system yet.', 409);
   const b = await request.json<{ movedOn?: unknown; toUnitId?: unknown; note?: unknown }>().catch(() => null);
   const movedOn = typeof b?.movedOn === 'string' ? b.movedOn : '', toUnitId = typeof b?.toUnitId === 'string' ? b.toUnitId : '';
   const note = typeof b?.note === 'string' ? b.note.trim().slice(0, 500) || null : null;

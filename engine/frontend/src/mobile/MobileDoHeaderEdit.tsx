@@ -2,7 +2,7 @@
  * MobileDoHeaderEdit — edit a Delivery Order's HEADER on the phone.
  *
  * Owner 2026-09-12: mobile = FULL desktop parity, same permissions. Until this
- * screen the phone opened a DO read-only; the desktop's DeliveryOrderNewV2
+ * screen the phone opened a DO read-only; the desktop's DeliveryOrderNew
  * (?edit=<id>) let staff change the customer, contact, address, emergency
  * contact, dates, driver / vehicle, note and sales location.
  *
@@ -59,9 +59,11 @@ import { SearchableSelect } from "../vendor/scm/components/SearchableSelect";
 import { AddressPostcodeField } from "../vendor/scm/components/AddressPostcodeField";
 import { PhoneInput } from "../vendor/scm/components/PhoneInput";
 import { DateField } from "../vendor/scm/components/DateField";
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
 import { todayMyt } from "../vendor/scm/lib/dates";
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL, ADDRESS_LINE_1_PLACEHOLDER, ADDRESS_LINE_2_PLACEHOLDER } from "../lib/addressLineCopy";
+import { userErrorText } from "../lib/error-sentences";
 
 type ItemRow = { id?: unknown; line_delivery_date?: unknown; line_delivery_date_overridden?: unknown };
 
@@ -168,7 +170,7 @@ export function MobileDoHeaderEdit({ id, onBack, onSaved }: {
     } catch (err) {
       await notify({
         title: "Couldn't save this delivery order",
-        body: `${err instanceof Error && err.message ? err.message : "Something went wrong."} Your entries are still on this screen.`,
+        body: `${userErrorText(err, "Refresh to check, then try again.")} Your entries are still on this screen.`,
         tone: "error",
       });
     } finally {
@@ -272,10 +274,10 @@ export function MobileDoHeaderEdit({ id, onBack, onSaved }: {
       {text("Vehicle", "vehicle", "vehicle", { placeholder: "Lorry plate no." })}
       {choice("Building type", "buildingType", "buildingType", BUILDING_TYPES.map((b) => [b, b]))}
       {text("Venue", "venue", "venue", { placeholder: "Residence / site" })}
-      {date("Expected delivery", "expectedDate", "expectedDeliveryAt")}
+      {date("Delivery date", "expectedDate", "expectedDeliveryAt")}
       {date("Customer delivery date", "customerDelDate", "customerDeliveryDate")}
-      {field("Note", (
-        <textarea className="cal-sel" aria-label="Note" rows={3} value={form.note} disabled={lockedKey("note")}
+      {field("Remarks", (
+        <GrowingTextarea className="cal-sel" style={{ minHeight: "calc(4.5em + 20px)" }} aria-label="Remarks" value={form.note} disabled={lockedKey("note")}
           onChange={(e) => set({ note: e.target.value })} />
       ))}
     </Shell>

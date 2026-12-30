@@ -15,6 +15,7 @@ import {
   correlatedFetch,
   requestIdFromResponse,
 } from "../lib/requestCorrelation";
+import { userErrorText } from "../lib/error-sentences";
 
 /**
  * Public reset-password screen — lives at /reset/:token. Bypasses the
@@ -104,7 +105,7 @@ export function ResetPassword() {
   // Verify the token up front so bad/expired links fail fast.
   useEffect(() => {
     if (!token) {
-      setState({ kind: "error", message: "Missing token." });
+      setState({ kind: "error", message: "This link is not complete. Open it again from your email." });
       return;
     }
     correlatedFetch(`${baseUrl}/api/auth/reset/${encodeURIComponent(token)}`)
@@ -131,9 +132,7 @@ export function ResetPassword() {
       })
       .catch((error: unknown) => setState({
         kind: "error",
-        message: error instanceof ResetPasswordDisplayError
-          ? error.message
-          : "We couldn't reach the server. Please check your connection and try again.",
+        message: userErrorText(error, "We couldn't reach the server. Please check your connection and try again."),
       }));
   }, [token]);
 
@@ -172,7 +171,7 @@ export function ResetPassword() {
       setSubmitError(
         e?.name === "TypeError"
           ? "We couldn't reach the server. Please check your connection and try again."
-          : e?.message || "We couldn't reset your password. Please try again.",
+          : userErrorText(e, "We couldn't reset your password. Please try again."),
       );
     } finally {
       setSubmitting(false);

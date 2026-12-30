@@ -3,7 +3,7 @@
    Queue rules themselves live on the server (services/renovation/monitor.ts). */
 
 import { api } from "../../../api/client";
-import type { BoardRowV2, PersonRole } from "./simpleApi";
+import type { RenovationBoardRow, PersonRole } from "./simpleApi";
 import type { FlowStepKey } from "../../../vendor/shared/renovation-stages";
 
 export type MonitorRole = "sales" | "design" | "renovation" | "admin" | "boss";
@@ -17,7 +17,7 @@ export type QueueKey =
 
 export type FlagKey = "in_defect" | "task_overdue" | "no_so_after_days" | "handed_over_unpaid" | "works_before_gate";
 
-export interface MonitorRow extends BoardRowV2 {
+export interface MonitorRow extends RenovationBoardRow {
   designer: { personId: number | null; name: string | null };
   renoPic: { personId: number | null; name: string | null };
   createdAt: string | null;

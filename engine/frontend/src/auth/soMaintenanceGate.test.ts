@@ -34,7 +34,7 @@ const KEY = "scm.maintenance.open";
 
 const SITES: { label: string; file: string }[] = [
   { label: "desktop route guard (SoMaintenanceGuard)", file: "App.tsx" },
-  { label: "desktop toolbar button (canMaintain)", file: "pages/scm-v2/MfgSalesOrdersListV2.tsx" },
+  { label: "desktop toolbar button (canMaintain)", file: "pages/scm/MfgSalesOrdersList.tsx" },
   { label: "mobile menu row + overlay mount", file: "mobile/MobileApp.tsx" },
 ];
 
@@ -78,7 +78,7 @@ describe("SO Maintenance — one gate, four surfaces", () => {
     // a test that forbids explaining the bug is a test that deletes the warning.
     const importsIsDirector = (file: string) =>
       /import\s*\{[^}]*\bisDirectorUser\b[^}]*\}\s*from/.test(src(file));
-    expect(importsIsDirector("pages/scm-v2/MfgSalesOrdersListV2.tsx")).toBe(false);
+    expect(importsIsDirector("pages/scm/MfgSalesOrdersList.tsx")).toBe(false);
     expect(importsIsDirector("mobile/MobileApp.tsx")).toBe(false);
   });
 

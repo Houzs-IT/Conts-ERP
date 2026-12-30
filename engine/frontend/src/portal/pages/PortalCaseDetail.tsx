@@ -14,6 +14,7 @@ import { PortalFrame } from "../components/PortalFrame";
 import { useDialog } from "../../hooks/useDialog";
 import { formatDate, formatDateTime } from "../../lib/utils";
 import type { PortalCaseDetail } from "../types";
+import { userErrorText } from "../../lib/error-sentences";
 
 const ALLOWED_EXT = ["jpg", "jpeg", "png", "webp"];
 const MAX_SIZE = 10 * 1024 * 1024;
@@ -79,7 +80,7 @@ export function PortalCaseDetailPage() {
       setData(d);
     } catch (e: any) {
       if (e?.status === 401) setExpired(true);
-      else setErr(e?.message || "Couldn't load case");
+      else setErr(userErrorText(e, "Couldn't load case"));
     } finally {
       setLoading(false);
     }
@@ -95,7 +96,7 @@ export function PortalCaseDetailPage() {
       setComment("");
       await load();
     } catch (e: any) {
-      setErr(e?.message || "Failed to post");
+      setErr(userErrorText(e, "Failed to post"));
     } finally {
       setPosting(false);
     }
@@ -107,7 +108,7 @@ export function PortalCaseDetailPage() {
       await portalApi.post(`/api/portal/case/comments/${actId}/archive`, token);
       await load();
     } catch (e: any) {
-      setErr(e?.message || "Failed to remove");
+      setErr(userErrorText(e, "Failed to remove"));
     }
   }
 
@@ -121,7 +122,7 @@ export function PortalCaseDetailPage() {
       });
       await load();
     } catch (e: any) {
-      setErr(e?.message || "Failed to send approval");
+      setErr(userErrorText(e, "Failed to send approval"));
     } finally {
       setApproving(false);
     }
@@ -133,7 +134,7 @@ export function PortalCaseDetailPage() {
       await portalApi.post(`/api/portal/case/attachments/${attId}/archive`, token);
       await load();
     } catch (e: any) {
-      setErr(e?.message || "Failed to remove");
+      setErr(userErrorText(e, "Failed to remove"));
     }
   }
 
@@ -164,7 +165,7 @@ export function PortalCaseDetailPage() {
       }
       await load();
     } catch (e: any) {
-      setErr(e?.message || "Upload failed");
+      setErr(userErrorText(e, "Upload failed"));
     } finally {
       setUploading(false);
     }
@@ -296,7 +297,7 @@ export function PortalCaseDetailPage() {
             <div className="grid grid-cols-2 gap-x-4 gap-y-2">
               {(
                 [
-                  { label: "ASSR No", value: cs.assr_no },
+                  { label: "Case no.", value: cs.assr_no },
                   { label: "Customer", value: cs.customer_name, plain: true },
                   { label: "SO No", value: cs.doc_no },
                   { label: "Ref No.", value: cs.ref_no },

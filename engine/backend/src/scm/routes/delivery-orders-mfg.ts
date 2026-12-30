@@ -10,6 +10,7 @@
 //
 // Mounted at '/delivery-orders-mfg' in apps/api/src/index.ts.
 
+import { yymmFor } from '../../services/documentRefs';
 import { preferredTripOfStops } from '../lib/trip-stop-pick';
 import { lineDiscountShare } from '../shared/line-discount-share';
 import { Hono } from 'hono';
@@ -79,7 +80,7 @@ import { netDeliveredBySoItem, readLinkedDoLinesBySoDoc, readReturnedBySoItem, r
 import { eager } from '../lib/concurrency';
 import { measureStep, type StepTimer } from '../lib/step-timer';
 import { buildDoListRows } from '../lib/do-list-rows';
-import { attachDoLines } from '../lib/do-list-lines';
+import { readDoLines } from '../lib/do-list-lines';
 import {
   resolveDoLineSources,
   resolveDoLineSourcePosImpl,
@@ -89,7 +90,7 @@ import {
 export { soLineShippedSources, resolveDoSources } from '../lib/source-po-trace';
 import { DO_LIST_TYPES, filterDoList, fromDoList, orderDoList, readDoListParams } from '../lib/do-list-read';
 import { readStatusCounts } from '../lib/status-counts';
-import { resolveSalesScopeIds, salesDocOutOfScope } from '../lib/salesScope';
+import { applyDoScope, doDocOutOfScope, doScopeSelect, resolveSalesScopeIds } from '../lib/salesScope';
 import { enrichLinesWithFabricSupplierCode } from '../lib/fabric-supplier-code';
 import { scopeToCompany, scopeToAllowedCompanies, activeCompanyId, stampCompany, companyDocPrefix, docPrefixForCode, companyCodeMap,
   isCrossCompanySource, crossCompanyConversionBlocked,
@@ -138,6 +139,7 @@ import { readDistinctCustomerNames } from '../lib/customer-names';
 import { DOC_BATCH, MAX_ROUNDS, parseDeliverablePageQuery, readCandidateDocs, takeWholeOrders } from '../lib/deliverable-so-page';
 import { addUp } from '../lib/onsite-twin-rules';
 import { onSiteLinesWithNothingComing, orderedSoItemIds } from '../lib/renovation-onsite-po-cover';
+import { ReadFailedError } from '../lib/read-failure';
 
 export const deliveryOrdersMfg = new Hono<{ Bindings: Env; Variables: Variables }>();
 deliveryOrdersMfg.use('*', supabaseAuth);
@@ -426,8 +428,7 @@ const DO_PRESHIP_STATUSES = new Set<string>(DO_PRESHIP_STATES);
 const DO_STOCK_OUT_STATUSES = new Set<string>(DO_STOCK_OUT_STATES);
 
 const nextNum = async (sb: any, c: any, prefixOverride?: string): Promise<string> => {
-  const d = new Date();
-  const yymm = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const yymm = yymmFor();
   // prefixOverride lets the caller mint under a company OTHER than the active one
   // (Delivery-Planning convert stamps the SOURCE SO's company). Falls back to the
   // active company's prefix for the normal same-company paths.
@@ -847,13 +848,13 @@ async function resolveDoSofaBatchMap(
   const batchBySoItem = new Map<string, string>();
   const soItemIds = [...new Set(items.map((it) => it.so_item_id ?? null).filter((x): x is string => !!x))];
   if (soItemIds.length === 0) return batchBySoItem;
-  try {
-    const { data: bRows, error } = await sb.from('mfg_sales_order_items')
-      .select('id, allocated_batch_no').in('id', soItemIds);
-    if (!error) for (const r of (bRows ?? []) as Array<{ id: string; allocated_batch_no: string | null }>) {
-      if (r.allocated_batch_no) batchBySoItem.set(r.id, r.allocated_batch_no);
-    }
-  } catch { /* column absent pre-0121 — no allocator batches */ }
+  const { data: bRows, error: bErr } = await sb.from('mfg_sales_order_items')
+    .select('id, allocated_batch_no').in('id', soItemIds);
+  /* Read as "no batch", a failure ships the oldest lot instead: another colour, or another order's goods. */
+  if (bErr) throw new ReadFailedError('the batches the sales order lines were allocated', bErr);
+  for (const r of (bRows ?? []) as Array<{ id: string; allocated_batch_no: string | null }>) {
+    if (r.allocated_batch_no) batchBySoItem.set(r.id, r.allocated_batch_no);
+  }
   /* Source 2 (mig 0230) — the STORED per-line commitment. Decided once, at ship
      time, by planShipCommitments and written onto the DO line; every later seam
      (resync delta, restamp, recost) reads that stored answer instead of
@@ -1328,12 +1329,18 @@ export async function deductInventoryForDo(sb: any, deliveryOrderId: string, per
      same batch the receipt-time reconcile keys on. Both sources resolve via
      the SHARED helper (audit C1) so this path can never drift from resync /
      restamp. Forward-compat: absent columns → un-batched, plain FIFO. */
-  const batchBySoItem = await resolveDoSofaBatchMap(
-    sb,
-    items as Array<{ so_item_id?: string | null; item_code: string; item_group?: string | null }>,
-    isDropship,
-    (doHeader as { company_id?: number | null } | null)?.company_id ?? null,
-  );
+  let batchBySoItem: Map<string, string>;
+  try {
+    batchBySoItem = await resolveDoSofaBatchMap(
+      sb,
+      items as Array<{ so_item_id?: string | null; item_code: string; item_group?: string | null }>,
+      isDropship,
+      (doHeader as { company_id?: number | null } | null)?.company_id ?? null,
+    );
+  } catch (e) {
+    if (e instanceof ReadFailedError) return [`OUT ${doNo}: no stock was taken out, because ${e.message}`];
+    throw e;
+  }
 
   /* Collapse identical (warehouse_id, item_code, variant_key, batch_no) lines
      into one OUT row. A DO can legitimately list the same product across two
@@ -1731,12 +1738,39 @@ export async function resyncInventoryForDo(sb: any, deliveryOrderId: string, per
      batch_no) never costed it. Best-effort: absent columns (pre-0121) /
      non-sofa → empty map → plain non-batched resync, identical to the old
      behaviour. */
-  const batchBySoItem = await resolveDoSofaBatchMap(
-    sb,
-    (items ?? []) as Array<{ so_item_id?: string | null; item_code: string; item_group?: string | null }>,
-    isDropship,
+  const recountFailed = async (what: string): Promise<void> => {
+    try {
+      // Same shape as the GRN recount-failure precedent (grns.ts): the edit
+      // stands, the trail records that the ledger did not follow it.
+      await recordEntityAudit(sb, {
+        entityType: 'DELIVERY_ORDER',
+        entityId: deliveryOrderId,
+        entityDocNo: (doHeader as { do_number?: string | null }).do_number ?? null,
+        action: 'RECOUNT_FAILED',
+        companyId: (doHeader as { company_id?: number | null }).company_id ?? null,
+        source: 'resyncInventoryForDo',
+        note:
+          `Line edit committed on a shipped DO but the resync delta movements were NOT written ` +
+          `${what}. The ledger does not reflect this edit ` +
+          `until /inventory/reconcile or a re-save repairs it.`,
+      });
+    } catch { /* audit is best-effort too — the caller's console line still stands */ }
+  };
+  let batchBySoItem: Map<string, string>;
+  try {
+    batchBySoItem = await resolveDoSofaBatchMap(
+      sb,
+      (items ?? []) as Array<{ so_item_id?: string | null; item_code: string; item_group?: string | null }>,
+      isDropship,
       (doHeader as { company_id?: number | null }).company_id ?? null,
-  );
+    );
+  } catch (e) {
+    if (!(e instanceof ReadFailedError)) throw e;
+    /* eslint-disable-next-line no-console */
+    console.error(`[do-resync] nothing written for DO ${deliveryOrderId}: ${e.message}`);
+    await recountFailed(`(${e.message})`);
+    return;
+  }
   const batchAware = batchBySoItem.size > 0;
 
   type Bucket = { warehouse_id: string; item_code: string; variant_key: string; product_name: string | null; qty: number; batch_no: string | null };
@@ -1946,22 +1980,7 @@ export async function resyncInventoryForDo(sb: any, deliveryOrderId: string, per
     if (!wrote.ok) {
       /* eslint-disable-next-line no-console */
       console.error(`[do-resync] movement write FAILED for DO ${deliveryOrderId}: ${wrote.reason ?? 'unknown'}`);
-      try {
-        // Same shape as the GRN recount-failure precedent (grns.ts): the edit
-        // stands, the trail records that the ledger did not follow it.
-        await recordEntityAudit(sb, {
-          entityType: 'DELIVERY_ORDER',
-          entityId: deliveryOrderId,
-          entityDocNo: (doHeader as { do_number?: string | null }).do_number ?? null,
-          action: 'RECOUNT_FAILED',
-          companyId: (doHeader as { company_id?: number | null }).company_id ?? null,
-          source: 'resyncInventoryForDo',
-          note:
-            `Line edit committed on a shipped DO but the resync delta movements were NOT written ` +
-            `(${writes.length} row(s)): ${wrote.reason ?? 'unknown'}. The ledger does not reflect this edit ` +
-            `until /inventory/reconcile or a re-save repairs it.`,
-        });
-      } catch { /* audit is best-effort too — the console line above still stands */ }
+      await recountFailed(`(${writes.length} row(s)): ${wrote.reason ?? 'unknown'}`);
       // Nothing changed in the ledger, so the downstream re-costing steps would
       // only re-read the stale state — skip them.
       return;
@@ -2809,13 +2828,19 @@ deliveryOrdersMfg.get('/', async (c) => {
   let statusCounts: Record<string, number> | undefined;
   let typeCounts: Record<string, number> | undefined;
   let countError: string | null = null; // held, not returned here, so the LIST read's own error still wins the report
+  type ListedDo = { id: string } & Record<string, unknown>;
+  /* Every per-row field the list shows — ONE builder the list and the export
+     share (lib/do-list-rows.ts). The finance gate runs inside it. */
+  const buildRows = (listed: ListedDo[]) => eager(buildDoListRows(sb, c, listed, DO_LIST_ROW_DEPS));
+  let rowsRead: ReturnType<typeof buildRows> | null = null;
+  let linesRead: Promise<() => Awaited<ReturnType<typeof readDoLines>>> | null = null;
 
   if (!paginate) {
     /* --- LEGACY PATH (unchanged) --- */
-    let q = sb.from('delivery_orders').select(HEADER).order('do_date', { ascending: false }).limit(500);
+    let q = sb.from('delivery_orders').select(doScopeSelect(HEADER, scopeIds)).order('do_date', { ascending: false }).limit(500);
     q = scopeToCompany(q, c); // DO is a per-company document — never leak the other company's DOs.
-    if (scopeIds) q = q.in('salesperson_id', scopeIds);
-    const status = c.req.query('status'); if (status) q = q.eq('status', status);
+    q = applyDoScope(q, scopeIds);
+    const status = c.req.query('status'); if (status) q = q.eq('status', status.toUpperCase());
     const res = await q;
     data = res.data;
     error = res.error;
@@ -2829,22 +2854,17 @@ deliveryOrdersMfg.get('/', async (c) => {
        the line export share (lib/do-list-read.ts), so the two cannot match
        different delivery orders. */
     const listParams = await withSoRefDocNos(sb, c, readDoListParams((k) => c.req.query(k)));
-    let q = filterDoList(orderDoList(fromDoList(sb, HEADER, { count: 'exact' }), listParams.sort), listParams, c, scopeIds);
+    let q = filterDoList(orderDoList(fromDoList(sb, HEADER, { count: 'exact' }, scopeIds), listParams.sort), listParams, c, scopeIds);
     q = q.range(page * pageSize, page * pageSize + pageSize - 1);
-    const res = await q;
-    data = res.data;
-    error = res.error;
-    total = res.count ?? (res.data?.length ?? 0);
+    // Sent before the counts: a Worker holds six connections, and the page is what the rest of the list waits for.
+    const pageRead = eager((async () => q)());
 
     /* Status counts mirror the FE filter-pill buckets (open / in_transit /
        delivered / cancelled) over the SAME scope filter but WITHOUT status /
        search / pagination. Scoped to the active company like the list, so the
        tab counts can't leak the other company's DO totals. */
-    const countBase = () => {
-      let cq = scopeToCompany(sb.from('delivery_orders').select('*', { count: 'exact', head: true }), c);
-      if (scopeIds) cq = cq.in('salesperson_id', scopeIds);
-      return cq;
-    };
+    const countBase = () =>
+      applyDoScope(scopeToCompany(sb.from('delivery_orders').select(doScopeSelect('*', scopeIds), { count: 'exact', head: true }), c), scopeIds);
     /* One count per BUCKET, derived from the map — a bucket added there cannot
        be left without a count, the shape that renders a tab beside a silent 0. */
     const bucketNames = Object.keys(DO_STATUS_BUCKETS);
@@ -2852,32 +2872,44 @@ deliveryOrdersMfg.get('/', async (c) => {
        exhaustive partition of scm.do_status (statusBucketsEnumMembership.test.mjs)
        and this is a column. Counted here as an OVERLAY: a held DO is counted
        under its real status too, so these do not sum to `all`. */
-    const [allC, heldC, ...bucketC] = await Promise.all([
+    const countsRead = eager(Promise.all([
       countBase(),
       countBase().eq('on_hold', true), // marker only — see the tab filter above
       ...bucketNames.map((b) => countBase().in('status', DO_STATUS_BUCKETS[b])),
-    ]);
+    ]));
+    /* The type tabs' numbers (owner, 6 Nov 2026). Their own read: a failed one drops the numbers, never the list. */
+    const typeCountsRead = eager(Promise.all(DO_LIST_TYPES.map((t) => countBase().eq('do_list_type', t))));
+
+    const res = (await pageRead)();
+    data = res.data;
+    error = res.error;
+    total = res.count ?? (res.data?.length ?? 0);
+    if (!error) {
+      const listed = (data ?? []) as unknown as ListedDo[];
+      rowsRead = buildRows(listed);
+      /* The page's lines and AutoCount header spellings, for the grid's line
+         columns — the same read the export uses (lib/do-list-lines.ts). */
+      linesRead = eager(readDoLines(sb, c, listed));
+    }
+    const [allC, heldC, ...bucketC] = (await countsRead)();
     // A count that could not be READ is reported, never served as 0; an empty bucket still answers 0 (lib/status-counts.ts).
     const counted = readStatusCounts(Object.fromEntries([
       ['all', allC], ['on_hold', heldC], ...bucketNames.map((b, i) => [b, bucketC[i]]),
     ]));
     if (counted.ok) statusCounts = counted.counts; else countError = counted.reason;
-    /* The type tabs' numbers (owner, 6 Nov 2026). Their own read: a failed one drops the numbers, never the list. */
-    const typeC = await Promise.all(DO_LIST_TYPES.map((t) => countBase().eq('do_list_type', t)));
+    const typeC = (await typeCountsRead)();
     if (typeC.every((r) => !r.error)) typeCounts = Object.fromEntries(DO_LIST_TYPES.map((t, i) => [t, typeC[i].count ?? 0]));
   }
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   if (countError) return c.json({ error: 'status_counts_failed', reason: countError }, 500);
 
-  /* Every per-row field the list shows — ONE builder the list and the export
-     share (lib/do-list-rows.ts). The finance gate runs inside it. */
-  const deliveryOrders = await buildDoListRows(sb, c, (data ?? []) as unknown as Array<{ id: string } & Record<string, unknown>>, DO_LIST_ROW_DEPS);
-  if (paginate) {
-    /* The page's lines and AutoCount header spellings, for the grid's line
-       columns — the same read the export uses (lib/do-list-lines.ts). */
-    const withLines = await attachDoLines(sb, c, deliveryOrders);
+  const deliveryOrders = (await (rowsRead ?? buildRows((data ?? []) as unknown as ListedDo[])))();
+  if (linesRead) {
+    const withLines = (await linesRead)();
     if (withLines.error) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
-    return c.json({ deliveryOrders, total, page, pageSize, statusCounts, typeCounts });
+    for (const r of deliveryOrders) Object.assign(r, withLines.byDo.get(r.id));
+    // ownOnly: the caller sees only their own and their team's orders, so an empty list can say so (walk W1-28).
+    return c.json({ deliveryOrders, total, page, pageSize, statusCounts, typeCounts, ownOnly: scopeIds !== null });
   }
   return c.json({ deliveryOrders });
 });
@@ -2893,11 +2925,9 @@ deliveryOrdersMfg.get('/customer-names', async (c) => {
     return c.json({ error: 'Your account is not linked to a Houzs user, so delivery orders cannot be shown — please contact IT.' }, 403);
   }
   const scopeIds = await resolveSalesScopeIds(sb, c.env, houzsUserId, canViewAll);
-  const { names, error } = await readDistinctCustomerNames((from, to) => {
-    let q = scopeToCompany(sb.from('delivery_orders').select('debtor_name').not('debtor_name', 'is', null), c);
-    if (scopeIds) q = q.in('salesperson_id', scopeIds);
-    return q.order('debtor_name').order('id').range(from, to);
-  });
+  const { names, error } = await readDistinctCustomerNames((from, to) =>
+    applyDoScope(scopeToCompany(sb.from('delivery_orders').select(doScopeSelect('debtor_name', scopeIds)).not('debtor_name', 'is', null), c), scopeIds)
+      .order('debtor_name').order('id').range(from, to));
   if (error) return c.json({ error: 'load_failed', reason: error }, 500);
   return c.json({ names });
 });
@@ -2988,7 +3018,7 @@ deliveryOrdersMfg.get('/deliverable-so-lines', async (c) => {
        purpose — its own comment says "a 2990 SO may be converted while browsing
        as Houzs", because the Delivery Planning board is a shared cross-company
        queue.
-     · The Create-DO FORM (DeliveryOrderNewV2) prefilled itself from
+     · The Create-DO FORM (DeliveryOrderNew) prefilled itself from
        GET /mfg-sales-orders/:docNo, which IS wrapped in scopeToCompany. For a
        2990- mirrored SO (company_id = 2, stamped by so-mirror.ts) read while the
        active company is HOUZS, that answers 404 — so the form rendered EMPTY
@@ -3081,13 +3111,12 @@ deliveryOrdersMfg.get('/:id', async (c) => {
   ]);
   if (h.error) return c.json({ error: 'load_failed', reason: h.error.message }, 500);
   if (!h.data) return c.json({ error: 'not_found' }, 404);
-  /* Own/downline sales scope (lib/salesScope.ts) — mirror the list scope. A
-     scoped seller must not read another salesperson's DO/finance by
-     enumerating ids; out-of-scope → 404. Directors/view-all bypass.
-     HEADER carries salesperson_id already. */
+  /* Sales scope (lib/salesScope.ts) — mirror the list scope: a scoped seller
+     opens the DO of a sales order they may see, and anything else answers as
+     missing. Directors/view-all bypass. HEADER carries so_doc_no already. */
   {
-    const sp = (h.data as { salesperson_id?: number | string | null }).salesperson_id;
-    if (await salesDocOutOfScope(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c), sp)) {
+    const soDocNo = (h.data as { so_doc_no?: string | null }).so_doc_no;
+    if (await doDocOutOfScope(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c), soDocNo)) {
       return c.json({ error: 'not_found' }, 404);
     }
   }
@@ -4483,7 +4512,7 @@ deliveryOrdersMfg.patch('/:id', async (c) => {
      same column can't be set to a stray value from either edit surface. */
   if (updates.delivery_substatus != null && updates.delivery_substatus !== '' &&
       !(HC_SUBSTATUS_VALUES as readonly string[]).includes(String(updates.delivery_substatus))) {
-    return c.json({ error: 'invalid_substatus', reason: `delivery_substatus must be one of: ${HC_SUBSTATUS_VALUES.join(', ')} (or blank).` }, 400);
+    return c.json({ error: 'invalid_substatus', reason: `Choose a delivery status from the list: ${HC_SUBSTATUS_VALUES.join(', ')}, or leave it blank.` }, 400);
   }
   if (updates.delivery_substatus === '') updates.delivery_substatus = null;
 
@@ -4897,7 +4926,7 @@ deliveryOrdersMfg.patch('/:id/items/:itemId', async (c) => {
 
   const { data: prev } = await scopeToCompanyId(sb.from('delivery_order_items')
     .select('qty, unit_price_sen, discount_sen, unit_cost_sen, item_code, item_group, description, uom, variants, notes, so_item_id, line_total_sen, rack_id, line_delivery_date, committed_po_batch_no, committed_variant_key, committed_batch_strict')
-    .eq('id', itemId), co.companyId).maybeSingle();
+    .eq('id', itemId).eq('delivery_order_id', id), co.companyId).maybeSingle();
   if (!prev) return c.json(NOT_THIS_COMPANY, 404);
 
   /* SKU wins on the EDIT half too — docs/bugs/0524. An edit that names a group,
@@ -5073,7 +5102,7 @@ deliveryOrdersMfg.patch('/:id/items/:itemId', async (c) => {
      unit_cost_sen for a non-finance caller (#600), so a client that seeds its
      line draft off the detail payload and echoes it back would round-trip the
      stripped field as a genuine 0 and wipe the line's cost basis — the DR bug
-     #632, on the DO. Latent today (the routed DeliveryOrderDetailV2 sends only
+     #632, on the DO. Latent today (the routed DeliveryOrderDetail sends only
      rackId on this PATCH), but the endpoint accepts any caller's body and the
      un-repointed 2990 POS/admin app is a live consumer of these APIs. Keep the
      stored cost instead; a finance caller is unaffected. DO NOT relax this to a
@@ -5219,7 +5248,7 @@ deliveryOrdersMfg.delete('/:id/items/:itemId', async (c) => {
      left to join back to. */
   const { data: doomedRow } = await scopeToCompanyId(sb.from('delivery_order_items')
     .select('item_code, description, qty, unit_price_sen, discount_sen, line_total_sen')
-    .eq('id', itemId), co.companyId).maybeSingle();
+    .eq('id', itemId).eq('delivery_order_id', id), co.companyId).maybeSingle();
   if (!doomedRow) return c.json(NOT_THIS_COMPANY, 404);
   const doomed = (doomedRow ?? {}) as Record<string, unknown>;
 

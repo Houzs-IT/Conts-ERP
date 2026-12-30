@@ -1,4 +1,5 @@
-import { lazy, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { lazyPage } from '../lib/lazyPage';
 import { useSearchParams } from 'react-router-dom';
 import { useSession } from '../lib/session';
 import { useApi } from '../lib/useApi';
@@ -6,8 +7,8 @@ import { Segmented, mytDay } from '../components/ops/OpsUi';
 import { usePortalText } from '../lib/portalI18n';
 import { useFieldRefresh } from '../lib/fieldLive';
 
-const FieldTodayPage = lazy(() => import('./FieldTodayPage'));
-const FieldRepairsPage = lazy(() => import('./FieldRepairsPage'));
+const FieldTodayPage = lazyPage(() => import('./FieldTodayPage'));
+const FieldRepairsPage = lazyPage(() => import('./FieldRepairsPage'));
 
 /** The field app's home. A technician lands on repairs, a cleaner on today's cleans; the other list shows as a switch
  *  only when it has something for them (the office can give a repair to a cleaner, or a clean to a technician).

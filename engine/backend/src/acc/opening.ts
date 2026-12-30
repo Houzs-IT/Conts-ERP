@@ -12,7 +12,7 @@ import { stampOrderDeposit } from '../scm/lib/si-order-deposit';
 import { postJournal, reverseJournal } from './engine';
 import { loadLedgerSettings } from './ledger-settings';
 import { apControlOf, resolveRoles } from './rules';
-import { paginateAll } from '../scm/lib/paginate-all';
+import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
 import { loadSums } from '../scm/routes/accounting-reports';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as everywhere in acc/ */
@@ -337,10 +337,14 @@ const CONTRACT_SOURCES = ['RCON', 'RVO', 'RCAN'];
 /** A payment taken on an order, and money moved between orders (acc/payments). */
 const ORDER_MONEY_SOURCES = ['SOPAY', 'SOCONV'];
 
-/** What payment vouchers settled on each bill (purchase invoice or AP invoice, by id) after the day: a voucher by its
-    date, a supplier advance applied to a bill by the day it was applied (Kuala Lumpur). Cancelled and draft vouchers
-    have settled nothing. */
-async function paidAfter(sb: Db, companyId: number, day: string): Promise<{ ok: true; bySen: Map<string, number> } | { ok: false; error: string }> {
+/** What was paid on each document (by id): up to the day, and after it. */
+type Paid = { by: Map<string, number>; after: Map<string, number> };
+const addTo = (m: Map<string, number>, id: string, sen: number): void => { m.set(id, (m.get(id) ?? 0) + sen); };
+
+/** What payment vouchers settled on each bill (purchase invoice or AP invoice): a voucher by its date, a supplier
+    advance applied to a bill by the day it was applied (Kuala Lumpur). Cancelled and draft vouchers have settled
+    nothing. */
+async function paidOnBills(sb: Db, companyId: number, day: string): Promise<{ ok: true; paid: Paid } | { ok: false; error: string }> {
   const allocs = await paginateAll((from, to) => sb.from('pv_allocations').select('id, pv_id, pi_id, ap_invoice_id, applied_sen, from_advance, created_at')
     .eq('company_id', companyId).order('id').range(from, to));
   if (allocs.error) return { ok: false, error: (allocs.error as { message?: string }).message ?? String(allocs.error) };
@@ -354,21 +358,41 @@ async function paidAfter(sb: Db, companyId: number, day: string): Promise<{ ok: 
     for (const v of (data ?? []) as Array<{ id: string; voucher_date: string; status: string }>) pvs.set(String(v.id), v);
   }
   const klDay = (ts: string) => new Date(new Date(ts).getTime() + 8 * 3600_000).toISOString().slice(0, 10);
-  const bySen = new Map<string, number>();
+  const paid: Paid = { by: new Map(), after: new Map() };
   for (const a of rows) {
     const v = pvs.get(String(a.pv_id));
     if (!v || ['CANCELLED', 'DRAFT'].includes(String(v.status).toUpperCase())) continue;
     const paidOn = a.from_advance === true && a.created_at ? klDay(a.created_at) : String(v.voucher_date).slice(0, 10);
-    if (paidOn <= day) continue;
-    const bill = String(a.ap_invoice_id ?? a.pi_id);
-    bySen.set(bill, (bySen.get(bill) ?? 0) + Number(a.applied_sen));
+    /* An advance applied by the day is no new money: AutoCount's own is counted already, as a minus bill. */
+    if (paidOn <= day && a.from_advance === true) continue;
+    addTo(paidOn <= day ? paid.by : paid.after, String(a.ap_invoice_id ?? a.pi_id), Number(a.applied_sen));
   }
-  return { ok: true, bySen };
+  return { ok: true, paid };
+}
+
+/** What customers paid on each sales invoice, by the payment's date. Up to the day only a payment the ledger has counts
+    (its entry is named by the payment's id, acc/payments): one waiting for finance is not off the control yet. */
+async function paidOnInvoices(sb: Db, companyId: number, invoiceIds: string[], day: string): Promise<{ ok: true; paid: Paid } | { ok: false; error: string }> {
+  const payments = await chunkIn<{ id: string; sales_invoice_id: string; amount_sen: number; paid_at: string | null }>(invoiceIds, (ids, from, to) => sb.from('sales_invoice_payments')
+    .select('id, sales_invoice_id, amount_sen, paid_at').in('sales_invoice_id', ids).order('id').range(from, to));
+  if (payments.error) return { ok: false, error: payments.error.message };
+  const entries = await chunkIn<{ source_doc_no: string; reversed: boolean | null }>(payments.data.map((p) => String(p.id)), (ids, from, to) => sb.from('journal_entries')
+    .select('source_doc_no, reversed').eq('company_id', companyId).eq('source_type', 'SIPAY').in('source_doc_no', ids).eq('posted', true).order('id').range(from, to));
+  if (entries.error) return { ok: false, error: entries.error.message };
+  const booked = new Set(entries.data.filter((e) => e.reversed !== true).map((e) => String(e.source_doc_no)));
+  const paid: Paid = { by: new Map(), after: new Map() };
+  for (const p of payments.data) {
+    const paidOn = String(p.paid_at ?? '').slice(0, 10);
+    if (paidOn > day) addTo(paid.after, String(p.sales_invoice_id), Number(p.amount_sen));
+    else if (booked.has(String(p.id))) addTo(paid.by, String(p.sales_invoice_id), Number(p.amount_sen));
+  }
+  return { ok: true, paid };
 }
 
 /** The figures on the opening day, side by side with what explains them. The documents side is the ageing as it
-    stands for that day: the opening documents at their imported amount, plus anything raised in the ERP and dated
-    before the books started (not posted, so the opening journal carries it too). */
+    stands for that day: the opening documents at their imported amount, less what the ERP has booked on them by then,
+    plus anything raised in the ERP and dated before the books started (not posted, so the opening journal carries it
+    too). */
 export async function openingCheck(sb: Db, companyId: number): Promise<OpeningCheck | { ok: false; error: string }> {
   /* The controls and the documents are compared on the day the documents stand at (the cut-over when one is set). */
   const day = await documentsDayOf(sb, companyId);
@@ -406,9 +430,15 @@ export async function openingCheck(sb: Db, companyId: number): Promise<OpeningCh
   if (credits.error) return { ok: false, error: `The customer credits could not be read: ${(credits.error as { message?: string }).message ?? ''}` };
   if (advances.error) return { ok: false, error: `The payment vouchers could not be read: ${(advances.error as { message?: string }).message ?? ''}` };
   if (!apis.ok) return { ok: false, error: `The AP invoices could not be read: ${apis.error}` };
-  /* A bill's paid_sen is what is paid today; on the day it owed what had not been paid by then (chew, 23 Nov 2026). */
-  const paidLater = await paidAfter(sb, companyId, day.day);
-  if (!paidLater.ok) return { ok: false, error: `The supplier payments could not be read: ${paidLater.error}` };
+  /* paid_sen is what is paid today; on the day a document owed what had not been paid by then (bills: 23 Nov 2026;
+     invoices, and AutoCount's own documents: 29 Dec 2026). A payment found on the bank later is recorded with its bank
+     date, so it can be dated by the day on an invoice AutoCount still showed as open. */
+  const billsPaid = await paidOnBills(sb, companyId, day.day);
+  if (!billsPaid.ok) return { ok: false, error: `The supplier payments could not be read: ${billsPaid.error}` };
+  const invoicesPaid = await paidOnInvoices(sb, companyId, sis.rows
+    .filter((d) => Number(d.paid_sen ?? 0) !== 0 && (d.opening_balance === true || (d.invoice_date != null && d.invoice_date <= day.day))).map((d) => String(d.id)), day.day);
+  if (!invoicesPaid.ok) return { ok: false, error: `The customer payments could not be read: ${invoicesPaid.error}` };
+  const paidOf = (when: keyof Paid, d: CheckDoc): number => (d.id ? billsPaid.paid[when].get(String(d.id)) ?? invoicesPaid.paid[when].get(String(d.id)) ?? 0 : 0);
   /* The deposit an ERP invoice was settled from is not on the invoice; it is worked out from its order the way the
      invoice list does (scm/lib/si-order-deposit.ts). A failed read leaves it unknown, so the invoice counts in full. */
   await stampOrderDeposit(sb, sis.rows.filter((d) => d.opening_balance !== true && d.so_doc_no), companyId);
@@ -425,10 +455,9 @@ export async function openingCheck(sb: Db, companyId: number): Promise<OpeningCh
   const owed = (d: CheckDoc): { sen: number; erp: boolean } | null => {
     const st = String(d.status ?? '').toUpperCase();
     if (st === 'CANCELLED' || st === 'DRAFT' || d.migrated_no_stock === true) return null;
-    if (d.opening_balance === true) return { sen: Number(d.total_sen ?? 0), erp: false };
+    if (d.opening_balance === true) return { sen: Number(d.total_sen ?? 0) - paidOf('by', d), erp: false };
     if (!d.invoice_date || d.invoice_date > day.day) return null;
-    const later = d.id ? paidLater.bySen.get(String(d.id)) ?? 0 : 0;
-    return { sen: Number(d.total_sen ?? 0) - Number(d.paid_sen ?? 0) + later - Number(d.so_deposit_applied_sen ?? 0), erp: true };
+    return { sen: Number(d.total_sen ?? 0) - Number(d.paid_sen ?? 0) + paidOf('after', d) - Number(d.so_deposit_applied_sen ?? 0), erp: true };
   };
   /* Each contract's net on its customer's control (a change or cancel is numbered <SO>-n), less what the ERP has
      invoiced on that order by the day: what the customer is down for that no invoice shows yet. */

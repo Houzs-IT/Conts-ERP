@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseAutocountGrid, parseJournalGrid, parsePayablesGrid, parseReceivablesGrid, toDay, toSen, toSignedSen } from "./opening";
+import { gridOfText, parseAutocountGrid, parseJournalGrid, parsePayablesGrid, parseReceiptsGrid, parseReceivablesGrid, toDay, toSen, toSignedSen } from "./opening";
 
 // Reading AutoCount's three opening lists (finance phase 1, spec 3.8).
 describe("opening balance sheets", () => {
@@ -49,6 +49,24 @@ describe("opening balance sheets", () => {
   });
 });
 
+describe("the receipts behind what customers had paid before go-live", () => {
+  it("reads each receipt, its method only when the sheet has the column, and marks what is missing", () => {
+    const g = parseReceiptsGrid([
+      ["Order", "Receipt no", "Date", "Amount", "Method"],
+      ["TC-SO-2608-901", "OR-009001", "20/08/2026", "2,000.00", ""],
+      ["TC-SO-2608-901", "OR-009002", "2026-10-05", 1000, "Bank"],
+      ["", "OR-009003", "05/10/2026", "1.00", ""],
+      ["TC-SO-2608-901", "", "05/10/2026", "1.00", ""],
+      ["TC-SO-2608-901", "OR-009004", "10/31/2026", "1.00", ""],
+      ["TC-SO-2608-901", "OR-009005", "05/10/2026", "-5.00", ""],
+    ]);
+    expect(g.rows[0]).toEqual({ line: 2, value: { soDocNo: "TC-SO-2608-901", receiptNo: "OR-009001", receivedOn: "2026-08-20", method: "", amountSen: 200000 }, error: null });
+    expect(g.rows[1].value).toMatchObject({ receivedOn: "2026-10-05", method: "Bank", amountSen: 100000 });
+    expect(g.rows.slice(2).map((r) => r.error)).toEqual(["No order.", "No receipt number.", "The date is not a date.", "The amount must be a plain RM figure, not zero."]);
+    expect(parseReceiptsGrid([["Order", "Receipt no", "Date", "Amount"], ["TC-SO-2608-901", "OR-009001", "20/08/2026", "2,000.00"]]).rows[0]).toMatchObject({ value: { method: "" }, error: null });
+  });
+});
+
 describe("a minus on the ageing lists (money paid ahead)", () => {
   it("reads a minus, brackets and a negative number; still refuses text and zero", () => {
     expect(toSignedSen("-1,234.56")).toBe(-123456);
@@ -80,6 +98,14 @@ describe("AutoCount's ledger after the start", () => {
     expect(s.docs[1]!.lines[0]).toMatchObject({ unitId: "U1", department: "rental" });
     expect([s.debitSen, s.creditSen]).toEqual([1561600, 1561600]);
   });
+  it("reads a line's team when the sheet has the column", () => {
+    const s = parseAutocountGrid([["Doc no", "Date", "Account", "Debit", "Credit", "Department", "Team"],
+      ["I-2601-901", "31/10/2026", "300-C002", 250, 0, "rental", ""],
+      ["I-2601-901", "31/10/2026", "570-0000", 0, 250, "rental", " Cleaning "],
+    ]);
+    expect(s.problems).toEqual([]);
+    expect(s.docs[0]!.lines.map((l) => l.team)).toEqual([undefined, "Cleaning"]);
+  });
   it("names an unbalanced document, a bad department and a document with two dates", () => {
     const s = parseAutocountGrid([H,
       ["X1", "2026-10-01", "", "601-0010", 100, 0, "", "", "", ""], ["X1", "2026-10-01", "", "310-0010", 0, 90, "", "", "", ""],
@@ -89,5 +115,29 @@ describe("AutoCount's ledger after the start", () => {
     expect(s.problems.join(" | ")).toMatch(/office is not rental/);
     expect(s.problems.join(" | ")).toMatch(/X3 has two dates/);
     expect(s.problems.join(" | ")).toMatch(/X1: debit and credit differ by 10.00/);
+  });
+});
+
+describe("rows pasted from Excel", () => {
+  it("reads a tab between cells and a line per row, as Excel copies them", () => {
+    const sheet = parseReceivablesGrid(gridOfText(
+      "Invoice no\tCustomer code\tCustomer\tInvoice date\tDue date\tOutstanding\r\nI-0001\t300-T001\tTEST CUSTOMER\t31/10/2026\t30/11/2026\t1,250.50\r\n"));
+    expect(sheet.error).toBeNull();
+    expect(sheet.rows).toEqual([{ line: 2, error: null, value: {
+      docNo: "I-0001", debtorCode: "300-T001", debtorName: "TEST CUSTOMER", invoiceDate: "2026-10-31", dueDate: "2026-11-30", outstandingSen: 125050,
+    } }]);
+  });
+
+  it("keeps the tabs, line breaks and quotes of a cell Excel put in quotes", () => {
+    expect(gridOfText('a\t"two\nlines"\t"a ""quoted"" word"\tb\n1\t2\t\t4')).toEqual([["a", "two\nlines", 'a "quoted" word', "b"], ["1", "2", "", "4"]]);
+  });
+
+  it("reads the ledger's lines, the blank side of a line as nothing", () => {
+    const sheet = parseAutocountGrid(gridOfText(
+      "Doc no\tDate\tAccount\tDebit\tCredit\tTeam\nI-0001\t31/10/2026\t300-T001\t100.00\t\tCleaning\nI-0001\t31/10/2026\t500-0000\t\t100.00\tCleaning"));
+    expect(sheet.problems).toEqual([]);
+    expect(sheet.docs).toEqual([{ docNo: "I-0001", date: "2026-10-31", kind: undefined, lines: [
+      { accountCode: "300-T001", debitSen: 10000, creditSen: 0, team: "Cleaning" }, { accountCode: "500-0000", debitSen: 0, creditSen: 10000, team: "Cleaning" },
+    ] }]);
   });
 });

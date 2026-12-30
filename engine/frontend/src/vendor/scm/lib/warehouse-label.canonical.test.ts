@@ -133,11 +133,11 @@ describe('a warehouse label is decided in exactly one place', () => {
      It was left out of this sweep because that file is owned by a PR running in
      parallel and a conflict there costs more than the copy does. Converting it
      FAILS this test until the entry is deleted, which is the point. */
-  const PENDING = ['src/pages/scm-v2/SalesOrderDetail.tsx'];
+  const PENDING = ['src/pages/scm/SalesOrderDetail.tsx'];
 
   /* One more site is knowingly unconverted and CANNOT be listed above, because
      its copy is written over FLAT columns (`warehouse_code ?? warehouse_name`)
-     which this object-shaped scan does not see: `pages/scm-v2/Inventory.tsx`,
+     which this object-shaped scan does not see: `pages/scm/Inventory.tsx`,
      three cells. Already code-first, so it renders the right answer. It was
      reverted out of this sweep because Inventory.tsx sits AT its file-size
      ceiling and the adapter the conversion needs grew it — `npm run
@@ -169,14 +169,14 @@ describe('a warehouse label is decided in exactly one place', () => {
   const CALL_SITES = [
     'src/mobile/MobileModuleList.tsx',
     'src/mobile/MobileStockCard.tsx',
-    'src/pages/scm-v2/ConsignmentOrderDetail.tsx',
-    'src/pages/scm-v2/DeliveryOrderNewV2.tsx',
-    'src/pages/scm-v2/Fleet.tsx',
-    'src/pages/scm-v2/GrnFromPo.tsx',
-    'src/pages/scm-v2/LorryDetail.tsx',
-    'src/pages/scm-v2/PurchaseOrdersListV2.tsx',
-    'src/pages/scm-v2/StockTakesListV2.tsx',
-    'src/pages/scm-v2/StockTransfersListV2.tsx',
+    'src/pages/scm/ConsignmentOrderDetail.tsx',
+    'src/pages/scm/DeliveryOrderNew.tsx',
+    'src/pages/scm/Fleet.tsx',
+    'src/pages/scm/GrnFromPo.tsx',
+    'src/pages/scm/LorryDetail.tsx',
+    'src/pages/scm/PurchaseOrdersList.tsx',
+    'src/pages/scm/StockTakesList.tsx',
+    'src/pages/scm/StockTransfersList.tsx',
     'src/vendor/scm/components/ScheduleTripDrawer.tsx',
     'src/vendor/scm/lib/propose-time.ts',
   ];

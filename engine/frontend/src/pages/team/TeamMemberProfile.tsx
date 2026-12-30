@@ -15,10 +15,12 @@ import { Button } from "../../components/Button";
 import { SearchableSelect } from "../../vendor/scm/components/SearchableSelect";
 import { managerOptions } from "./orgChartPickers";
 import { PosPinCard } from "./PosPinCard";
+import { MemberSignInCard } from "./MemberSignInCard";
 import { showsPosPinCard } from "./posPinEligibility";
 import type { TeamMember, Department, Position, Role } from "../../types";
 import { empCode, statusBadgeProps, divisionOf, roleOptions, Eyebrow, SegmentedTabs, FIELD_SELECT_CLS } from "./teamShared";
 import { isExternalPosition, EXTERNAL_POSITION_MESSAGE } from "../../lib/externalPosition";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Member Profile — design handoff screen 02. Right-side drawer opened from a
  * Directory row: identity card fixed left, editable Assignment + read-only
@@ -173,7 +175,7 @@ export function TeamMemberProfile({
       if (showPosPin && !posPinSaved) setPinPrompt(true);
       onChanged();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not save changes");
+      toast.error(userErrorText(e, "Could not save changes"));
     } finally {
       setSaving(false);
     }
@@ -187,7 +189,7 @@ export function TeamMemberProfile({
         toast.success("Account re-enabled");
         onChanged();
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Could not enable the account");
+        toast.error(userErrorText(e, "Could not enable the account"));
       }
       return;
     }
@@ -206,7 +208,7 @@ export function TeamMemberProfile({
       toast.success("Account disabled");
       onChanged();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not disable the account");
+      toast.error(userErrorText(e, "Could not disable the account"));
     }
   }
 
@@ -478,6 +480,8 @@ export function TeamMemberProfile({
               </div>
             </div>
           )}
+
+          {tab === "details" && canManage && member.status === "active" && <MemberSignInCard member={member} onChanged={onChanged} />}
 
           {tab === "details" && showPosPin && (
             <PosPinCard

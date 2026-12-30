@@ -17,11 +17,12 @@ import { usePortalText, usePortalDates, wordFor } from '../lib/portalI18n';
 import { useFieldRefresh, useFreshIds } from '../lib/fieldLive';
 import type { Me } from '../lib/claims';
 import { JobClaimBox } from '../components/ops/JobClaimBox';
-import { todayMyt, buildingName } from '../lib/format';
+import { todayMyt, buildingName, dayInMalaysia } from '../lib/format';
 import { passKeyStatus, fieldPassKeyDay, type PassKeyDay } from '../lib/passKeyStatus';
 import { useSession } from '../lib/session';
 import { ChoiceChips } from '../components/ChoiceChips';
 import { TASK_CATEGORIES, CHECK_TARGETS } from '../lib/maintenanceTaskTypes';
+import { PhoneFilters } from '../components/ops/PhoneFilters';
 
 /* GET /api/field/repairs and /api/field/repairs/:id (functions/api/field/repairs*.ts). No amounts: the server never sends any. */
 interface Repair {
@@ -217,6 +218,7 @@ export default function FieldRepairsPage({ above, linkRepair, onLinked }: { abov
             onChange={e => setUnitSearch(e.target.value)} placeholder={tr.unitSearchPh} maxLength={40} />
         </FormRow>
       )}
+      <PhoneFilters label={t.common.filter} on={[buildingOptions.length > 1 && building, category].filter(Boolean).length}>
       {buildingOptions.length > 1 && (
         <FormRow label={tr.building}>
           <select className={cx(INPUT, 'h-11')} value={building} onChange={e => chooseBuilding(e.target.value)}>
@@ -233,6 +235,7 @@ export default function FieldRepairsPage({ above, linkRepair, onLinked }: { abov
           </select>
         </FormRow>
       )}
+      </PhoneFilters>
       <Button size="touch" variant="secondary" icon={<Icon name="TriangleAlert" size="sm" />} onClick={() => setReporting(true)}>{tr.reportProblem}</Button>
       {error && <StaleBanner message={error} onRetry={reload} />}
       {loading && !data ? <><Skeleton height={120} /><Skeleton height={120} /></>
@@ -469,7 +472,7 @@ function RepairSheet({ id, onClose, onChanged, onPicked, onDropped }: { id: stri
   const otherFiles = jobFiles.filter(f => f.kind !== 'purchase');
   // Inside its own box a file shows its date only; an older kind (a claim, invoice or receipt) keeps its name too.
   const fileRow = (f: FileDoc) => ({ id: f.id, name: f.fileName, href: f.url, size: f.byteSize,
-    label: f.kind === 'purchase' || f.kind === 'pod' ? short(f.uploadedAt.slice(0, 10)) : `${f.kind in tr.fileKind ? wordFor(tr.fileKind, f.kind) : tr.fileKind.other} · ${short(f.uploadedAt.slice(0, 10))}`,
+    label: f.kind === 'purchase' || f.kind === 'pod' ? short(dayInMalaysia(f.uploadedAt)) : `${f.kind in tr.fileKind ? wordFor(tr.fileKind, f.kind) : tr.fileKind.other} · ${short(dayInMalaysia(f.uploadedAt))}`,
     // A claim was also handed in to finance as a receipt: it is cancelled there, not here.
     onRemove: working && f.kind !== 'purchase' ? () => void removeFile(f) : undefined, removeLabel: `${t.jobs.remove} ${f.fileName}` });
 
@@ -568,9 +571,9 @@ function RepairSheet({ id, onClose, onChanged, onPicked, onDropped }: { id: stri
       </div>
     );
   } else if (j && working && j.endedAt) {
-    footer = <p className="m-0 text-copy text-success text-center">{tr.doneAt(hm(j.endedAt), short(j.endedAt.slice(0, 10)))}</p>;
+    footer = <p className="m-0 text-copy text-success text-center">{tr.doneAt(hm(j.endedAt), short(dayInMalaysia(j.endedAt)))}</p>;
   } else if (j && closed) {
-    footer = <p className="m-0 text-copy text-muted-ink text-center">{j.jobType === 'pass_key' ? tr.passKeyMarked : tr.closed(j.resolvedAt ? short(j.resolvedAt.slice(0, 10)) : null)}</p>;
+    footer = <p className="m-0 text-copy text-muted-ink text-center">{j.jobType === 'pass_key' ? tr.passKeyMarked : tr.closed(j.resolvedAt ? short(dayInMalaysia(j.resolvedAt)) : null)}</p>;
   }
 
   return (

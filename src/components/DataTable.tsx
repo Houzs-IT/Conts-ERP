@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import Icon from './Icon';
 import { Button } from './Button';
 import { CloseButton } from './CloseButton';
@@ -15,15 +15,16 @@ import { useToast } from './Toast';
 import { PhoneText } from './PhoneText';
 import { Floating, ToolButton, TableFilterChipsContext, type TableFilterChips, PanelItem, PanelHeading, StatusCell, ChannelCell, PersonCell, channelLabel } from './DataTableParts';
 import { useTableViews, type TableLayout, type SavedView } from './DataTableViews';
+import { phoneCardFacts, hasValue } from '../lib/phoneCard';
 import { accountOrderNewer, columnControls, columnSaver, COLUMN_DRAG_TYPE, dropSide, layoutKeys, moveColumn, readLayout, viewKeepsColumns, type LayoutKeys } from '../lib/columnOrder';
 import { useSession } from '../lib/session';
 import { isFieldRole } from '../lib/fieldRoles';
 import { resolveRelative, isRelative } from '../lib/relativeDates';
-import { rm, date as fmtDate, dateTime as fmtDateTime, count as fmtCount, plural } from '../lib/format';
+import { rm, date as fmtDate, dateTime as fmtDateTime, count as fmtCount, plural, dayInMalaysia } from '../lib/format';
 import { phone as fmtPhone } from '../lib/phone';
 import { useWidthAtLeast } from '../lib/useMedia';
 import { downloadTable, type ExportColumn, type ExportCell, type ExportKind } from '../lib/export';
-import { cx } from '../lib/design-tokens';
+import { cx, TONE } from '../lib/design-tokens';
 import { statusOf, type AnyTone, type StatusEntity } from '../lib/status';
 import { errorMessage } from '../lib/api';
 import { useFillHeight } from '../lib/useFillHeight';
@@ -77,6 +78,7 @@ export interface Column<R> {
   render?: (r: R) => ReactNode;
   /** A muted second line under the cell. */
   sub?: (r: R) => ReactNode;
+  alert?: (row: R) => string | null;
   /** status columns: the stored value's entity in src/lib/status.ts; words and colour come from there. */
   entity?: StatusEntity;
   /** status columns that are not a stored status (a flag, a computed state): label and tone. The label is also what is
@@ -138,6 +140,7 @@ export interface DataTableProps<R> {
   error?: string | null;
   onRetry?: () => void;
   onRowClick?: (r: R) => void;
+  renderBelow?: (row: R) => ReactNode;
   rowTone?: (r: R) => 'gold' | 'warning' | 'critical' | 'muted' | null | undefined;
   /** URL key prefix, for a page with more than one table. */
   urlPrefix?: string;
@@ -198,6 +201,16 @@ export interface DataTableProps<R> {
 
 const MIN_WIDTH: Record<ColumnType, number> = { text: 160, date: 120, datetime: 150, money: 130, number: 96, ref: 130, status: 130, channel: 130, person: 160, phone: 150 };
 const RIGHT: ColumnType[] = ['money', 'number'];
+const HEADER_CHAR_PX = 8.5;
+const HEADER_PADDING_PX = 14;
+const HEADER_EDGE_PADDING_PX = 15;
+const HEADER_SORT_ICON_PX = 20;
+const HEADER_FILTER_BUTTON_PX = 26;
+const longestHeaderLineChars = (label: string): number => {
+  const words = label.split(/\s+/);
+  const splits = words.map((_, wordIndex) => Math.max(words.slice(0, wordIndex).join(' ').length, words.slice(wordIndex).join(' ').length));
+  return words.length > 1 ? Math.min(...splits) : label.length;
+};
 
 const typeOf = <R,>(c: Column<R>): ColumnType => c.type ?? (c.entity ? 'status' : 'text');
 const rawOf = <R,>(c: Column<R>, r: R): Raw => (c.value ? c.value(r) : (r as Record<string, Raw>)[c.key]);
@@ -331,7 +344,7 @@ function mergeColumns<R>(defs: Column<R>[], saved: TableLayout['columns'] | null
 
 export function DataTable<R>(props: DataTableProps<R>) {
   const {
-    id, columns, rows, rowKey, loading, error, onRetry, onRowClick, rowTone, urlPrefix = '', pageSize: clientSize = 50,
+    id, columns, rows, rowKey, loading, error, onRetry, onRowClick, renderBelow, rowTone, urlPrefix = '', pageSize: clientSize = 50,
     server, header, toolbar, actions, above, viewParams = [], filtered, onClearFilters, empty, selectable, bulkActions, selectionKey,
     exportName, onExport, noun = ['row', 'rows'], renderCard, cardsOnly, maxHeight, bare, noToolbar, noViews, noColumns, footer, totalRow, defaultSort, phoneSort = true,
     inlineFiltersTarget,
@@ -340,7 +353,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
   const isTableShown = useWidthAtLeast(rootBox, 768) && !cardsOnly;
   const inlineFiltersHost = isTableShown ? inlineFiltersTarget ?? null : null;
   const toast = useToast();
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const P = urlPrefix;
   const SORT = `${P}sort`, PAGE = `${P}page`, SIZE = `${P}size`;
 
@@ -404,16 +417,15 @@ export function DataTable<R>(props: DataTableProps<R>) {
       } else if (value) next.set(keys[0], value); else next.delete(keys[0]);
       next.delete(PAGE);
       return next;
-    }, { replace: true });
+    }, f.kind === 'text' || f.kind === 'number' ? { replace: true } : undefined);
   }, [filterOf, filterKeys, setParams, PAGE]);
   const allFilterKeys = useMemo(() => columns.flatMap(c => filterKeys(c)), [columns, filterKeys]);
   const activeFilters = columns.filter(c => filterValue(c));
-  const clearColumnFilters = useCallback(() => setParams(() => {
-    const next = new URLSearchParams(window.location.search);
+  const clearColumnFilters = useCallback(() => setParams(next => {
     for (const k of allFilterKeys) next.delete(k);
     next.delete(PAGE);
     return next;
-  }, { replace: true }), [allFilterKeys, setParams, PAGE]);
+  }), [allFilterKeys, setParams, PAGE]);
 
   /* ---- sort ---- */
   const [sortCol, sortDir] = (params.get(SORT) ?? (server ? '' : defaultSort ?? '')).split(':') as [string | undefined, string | undefined];
@@ -428,7 +440,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
       else next.set(SORT, `${k}:asc`);
       next.delete(PAGE);
       return next;
-    }, { replace: true });
+    });
   };
 
   /* ---- client rows: filter, sort, page ---- */
@@ -444,7 +456,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
       else if (f.kind === 'select') { const set = new Set(v.split(',')); out = out.filter(r => c.filterMatch ? c.filterMatch(r, set) : set.has(String(typeOf(c) === 'status' && !c.value ? textOf(c, r) : rawOf(c, r) ?? ''))); }
       else if (f.kind === 'date') {
         const [a, b] = splitRange(v);
-        out = out.filter(r => { const d = String(rawOf(c, r) ?? '').slice(0, 10); return !!d && (!a || d >= a) && (!b || d <= b); });
+        out = out.filter(r => { const d = dayInMalaysia(String(rawOf(c, r) ?? '')); return !!d && (!a || d >= a) && (!b || d <= b); });
       } else if (f.kind === 'number') {
         const [a, b] = splitRange(v);
         const scale = typeOf(c) === 'money' ? 100 : 1;
@@ -470,8 +482,8 @@ export function DataTable<R>(props: DataTableProps<R>) {
   const lastPage = size ? Math.max(1, Math.ceil(total / size)) : 1;
   const page = server ? server.page : Math.min(lastPage, Math.max(1, Number(params.get(PAGE)) || 1));
   const shown = server || !size ? processed : processed.slice((page - 1) * size, page * size);
-  const goPage = (n: number) => setParams(prev => { const next = new URLSearchParams(prev); if (n <= 1) next.delete(PAGE); else next.set(PAGE, String(n)); return next; }, { replace: true });
-  const setSize = (n: number) => setParams(prev => { const next = new URLSearchParams(prev); if (n === defaultSize) next.delete(SIZE); else next.set(SIZE, String(n)); next.delete(PAGE); return next; }, { replace: true });
+  const goPage = (n: number) => setParams(prev => { const next = new URLSearchParams(prev); if (n <= 1) next.delete(PAGE); else next.set(PAGE, String(n)); return next; });
+  const setSize = (n: number) => setParams(prev => { const next = new URLSearchParams(prev); if (n === defaultSize) next.delete(SIZE); else next.set(SIZE, String(n)); next.delete(PAGE); return next; });
 
   /* ---- selection ---- */
   const canPick = useCallback((r: R) => (typeof selectable === 'function' ? selectable(r) : !!selectable), [selectable]);
@@ -542,7 +554,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
     const s = Number(params.get(SIZE));
     return { columns: layoutCols, sort: params.get(SORT) || null, pageSize: !server && s > 0 ? s : server && s > 0 ? s : null, filters };
   };
-  const applyLayout = useCallback((l: TableLayout) => {
+  const applyLayout = useCallback((l: TableLayout, options?: { replace: boolean }) => {
     // A view that keeps no columns of its own (the ready-made company views) leaves the person's order as it is.
     if (viewKeepsColumns(l)) setCols(mergeColumns(columns, l.columns));
     setParams(prev => {
@@ -552,7 +564,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
       if (l.sort) next.set(SORT, l.sort);
       if (l.pageSize && l.pageSize !== defaultSize) next.set(SIZE, String(l.pageSize));
       return next;
-    }, { replace: true });
+    }, options);
   }, [columns, managedKeys, setCols, setParams, SORT, PAGE, SIZE, defaultSize]);
   const [activeView, setActiveView] = useState<string | null>(null);
   // The default view opens by itself, once, when the address carries no filters or sort of its own.
@@ -582,7 +594,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
     const def = views.data.mine.find(v => v.isDefault) ?? views.data.company.find(v => v.isDefault);
     if (!def || urlHasState) return;
     setActiveView(def.id);
-    applyLayout(def.layout);
+    applyLayout(def.layout, { replace: true });
   }, [views.data]); // eslint-disable-line react-hooks/exhaustive-deps
   const active = activeView ? [...(views.data?.mine ?? []), ...(views.data?.company ?? [])].find(v => v.id === activeView) ?? null : null;
 
@@ -617,7 +629,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
   const firstLoad = rows === null;
   const refreshing = !!loading && !firstLoad;
   const anyFilter = !!filtered || activeFilters.length > 0;
-  const clearEverything = () => { onClearFilters?.(); clearColumnFilters(); };
+  const clearEverything = () => { clearColumnFilters(); onClearFilters?.(); };
   const filterChip = (c: Column<R>): ReactElement => (
     <span key={c.key} className="inline-flex items-center gap-1 h-7 pl-[10px] pr-1 rounded-full bg-card border border-solid border-line text-meta max-w-full">
       <span className="text-muted-ink whitespace-nowrap">{c.label}</span>
@@ -627,7 +639,17 @@ export function DataTable<R>(props: DataTableProps<R>) {
     </span>
   );
   const pickCol = !!selectable;
-  const minWidth = visible.reduce((n, c) => n + (c.width ?? MIN_WIDTH[typeOf(c)]), 0) + (pickCol ? 44 : 0);
+  const columnWidthPx = (column: Column<R>, columnIndex: number): number => {
+    const isFirst = columnIndex === 0 && !pickCol;
+    const isLast = columnIndex === visible.length - 1;
+    const headerWidthPx = longestHeaderLineChars(column.label) * HEADER_CHAR_PX + HEADER_PADDING_PX
+      + (isFirst ? HEADER_EDGE_PADDING_PX : 0) + (isLast ? HEADER_EDGE_PADDING_PX : 0)
+      + (sortKeyOf(column) ? HEADER_SORT_ICON_PX : 0)
+      + (!inlineFiltersHost && filterOf(column) ? HEADER_FILTER_BUTTON_PX : 0);
+    return Math.max(column.width ?? MIN_WIDTH[typeOf(column)], column.label ? Math.ceil(headerWidthPx) : 0);
+  };
+  const columnWidthsPx = visible.map(columnWidthPx);
+  const minWidth = columnWidthsPx.reduce((sum, widthPx) => sum + widthPx, 0) + (pickCol ? 44 : 0);
   const filterable = columns.filter(c => filterOf(c));
   const sheetFilters = [...filterable].sort((a, b) => SHEET_ORDER[filterOf(a)!.kind] - SHEET_ORDER[filterOf(b)!.kind]);
   // Phones have no header to click, so the sortable columns are offered in a menu.
@@ -663,7 +685,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
               <label className={cx(!cardsOnly && '@3xl/dt:hidden', 'relative flex items-center flex-[1_1_96px] min-w-0')}>
                 <span className="absolute w-px h-px overflow-hidden [clip:rect(0_0_0_0)]">Sort</span>
                 <select value={sortCol ? `${sortCol}:${sortDir === 'desc' ? 'desc' : 'asc'}` : ''} aria-label="Sort"
-                  onChange={e => setParams(prev => { const next = new URLSearchParams(prev); if (e.target.value) next.set(SORT, e.target.value); else next.delete(SORT); next.delete(PAGE); return next; }, { replace: true })}
+                  onChange={event => setParams(current => { const next = new URLSearchParams(current); if (event.target.value) next.set(SORT, event.target.value); else next.delete(SORT); next.delete(PAGE); return next; })}
                   className="h-9 max-md:h-11 w-full min-w-0 pl-3 pr-7 appearance-none rounded-control border border-solid border-line bg-card text-ink font-sans text-copy cursor-pointer">
                   <option value="">Sort</option>
                   {sortChoices.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -751,7 +773,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
             <table className="w-full border-collapse [table-layout:fixed]" style={{ minWidth }}>
               <colgroup>
                 {pickCol && <col style={{ width: 44 }} />}
-                {visible.map(c => <col key={c.key} style={{ width: `${((c.width ?? MIN_WIDTH[typeOf(c)]) / (minWidth - (pickCol ? 44 : 0))) * 100}%` }} />)}
+                {visible.map((c, i) => <col key={c.key} style={{ width: `${(columnWidthsPx[i] / (minWidth - (pickCol ? 44 : 0))) * 100}%` }} />)}
               </colgroup>
               {/* The header line is an inset shadow on each cell, not a border: under border-collapse a sticky cell's
                   border stays behind while it sticks, and rows scrolling under it showed through (Hookka a55394608). */}
@@ -836,8 +858,10 @@ export function DataTable<R>(props: DataTableProps<R>) {
                 {shown.map(r => {
                   const k = rowKey(r);
                   const on = picked.has(k);
+                  const below = isTableShown ? renderBelow?.(r) : null;
                   return (
-                    <tr key={k} onClick={onRowClick ? () => onRowClick(r) : undefined}
+                    <Fragment key={k}>
+                    <tr onClick={onRowClick ? () => onRowClick(r) : undefined}
                       tabIndex={onRowClick ? 0 : undefined} onKeyDown={onRowClick ? e => { if (e.key === 'Enter' && e.target === e.currentTarget) onRowClick(r); } : undefined}
                       className={cx('[border-bottom:1px_solid_var(--color-line-soft)]', onRowClick && 'cursor-pointer hover:bg-gold-tint focus-visible:bg-gold-tint outline-none', on ? 'bg-primary-soft' : toneClass(r))}>
                       {pickCol && (
@@ -853,11 +877,14 @@ export function DataTable<R>(props: DataTableProps<R>) {
                             <div className={cx('flex flex-col gap-px min-w-0', right && 'items-end', c.align === 'center' && 'items-center')}>
                               {cellFace(c, r)}
                               {c.sub && <span className="text-meta text-muted-ink whitespace-nowrap overflow-hidden text-ellipsis max-w-full">{c.sub(r)}</span>}
+                              {c.alert && <AlertLine text={c.alert(r)} />}
                             </div>
                           </td>
                         );
                       })}
                     </tr>
+                    {below && <tr className={cx('[border-bottom:1px_solid_var(--color-line-soft)]', toneClass(r))}><td colSpan={visible.length + (pickCol ? 1 : 0)} className="px-[22px] pt-1 pb-4">{below}</td></tr>}
+                    </Fragment>
                   );
                 })}
               </tbody>
@@ -899,8 +926,9 @@ export function DataTable<R>(props: DataTableProps<R>) {
             {shown.map(r => {
               const k = rowKey(r);
               const on = picked.has(k);
+              const below = isTableShown ? null : renderBelow?.(r);
               return (
-                <li key={k} className={cx('flex items-start [border-bottom:1px_solid_var(--color-line-soft)]', on ? 'bg-gold-tint' : toneClass(r))}>
+                <li key={k} className={cx('flex flex-wrap items-start [border-bottom:1px_solid_var(--color-line-soft)]', on ? 'bg-gold-tint' : toneClass(r))}>
                   {pickCol && (
                     <label className="pl-4 pt-[15px] flex-none">
                       {canPick(r) ? <input type="checkbox" aria-label="Tick this row" className="w-5 h-5" checked={on} onChange={() => toggleOne(r)} /> : <span className="block w-5" />}
@@ -911,6 +939,7 @@ export function DataTable<R>(props: DataTableProps<R>) {
                     className={cx('flex-1 min-w-0 py-3 px-4 text-left', onRowClick && 'cursor-pointer')}>
                     {renderCard ? renderCard(r) : <DefaultCard columns={visible} r={r} />}
                   </div>
+                  {below && <div className="basis-full min-w-0 px-3 pb-3">{below}</div>}
                 </li>
               );
             })}
@@ -1023,15 +1052,30 @@ export function DataTable<R>(props: DataTableProps<R>) {
   return <div ref={setRootBox} className="@container/dt relative bg-card border border-solid border-line rounded-card [overflow:clip] shrink-0">{withChips}</div>;
 }
 
-/** A phone card from the columns: title and amount on the first line, the rest as one muted line, status last. */
+function AlertLine({ text }: { text: string | null }) {
+  return text ? <span className={cx('max-w-full text-meta whitespace-pre-wrap [overflow-wrap:anywhere]', TONE.critical.text)}>{text}</span> : null;
+}
+
+const BARE_TYPES: ReadonlySet<ColumnType> = new Set(['date', 'datetime', 'money', 'number']);
+
+/** A phone card from the columns: at most four facts (who or what, the amount, the state, the date that matters; other
+ *  columns fill a missing one), and the rest of the row's columns behind "Show all details". Nothing the table shows is
+ *  left out, and an empty value is not written. */
 function DefaultCard<R>({ columns, r }: { columns: Column<R>[]; r: R }) {
-  const role = (c: Column<R>, i: number) => c.phone ?? (i === 0 ? 'title' : typeOf(c) === 'status' ? 'badge' : 'meta');
-  const title = columns.find((c, i) => role(c, i) === 'title');
-  const right = columns.find((c, i) => role(c, i) === 'right') ?? columns.find((c, i) => role(c, i) === 'meta' && typeOf(c) === 'money' && c.phone === undefined);
-  const badge = columns.find((c, i) => role(c, i) === 'badge');
-  const meta = columns.filter((c, i) => role(c, i) === 'meta' && c !== right && !c.noExport).slice(0, 4);
+  const [allOn, setAllOn] = useState(false);
+  const { title, right, badge, meta, rest } = phoneCardFacts(columns.map((c, i) => ({
+    column: c,
+    type: typeOf(c),
+    role: c.phone ?? (i === 0 ? 'title' : typeOf(c) === 'status' ? 'badge' : 'meta'),
+    explicit: c.phone !== undefined,
+    exported: !c.noExport,
+    filled: typeOf(c) === 'status' ? !!statusFor(c, r) : hasValue(rawOf(c, r)) || (!c.value && !!c.render),
+  })));
   const action = columns.find(c => c.phone === 'action');
   const act = action?.render ? action.render(r) : null;
+  const face = (c: Column<R>) => (typeOf(c) === 'person' ? textOf(c, r) : cellFace(c, r));
+  // A tap on the toggle or inside the details is not a tap on the row.
+  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
   return (
     <span className="flex flex-col gap-[3px] min-w-0">
       <span className="flex items-start justify-between gap-2">
@@ -1043,14 +1087,34 @@ function DefaultCard<R>({ columns, r }: { columns: Column<R>[]; r: R }) {
           {meta.map((c, i) => (
             <span key={c.key} className="inline-flex items-center gap-1 min-w-0 max-w-full">
               {i > 0 && <span aria-hidden>·</span>}
-              <span className="sr-only">{c.label}: </span>
-              <span className="min-w-0 overflow-hidden [&_*]:!text-meta">{typeOf(c) === 'person' ? (textOf(c, r) || '—') : cellFace(c, r)}</span>
+              {/* A bare date or figure does not say what it is, so those carry their column's name. */}
+              <span className={BARE_TYPES.has(typeOf(c)) ? 'flex-none' : 'sr-only'}>{c.label}: </span>
+              <span className="min-w-0 overflow-hidden [&_*]:!text-meta">{face(c)}</span>
             </span>
           ))}
         </span>
       )}
       {badge && <span className="pt-[2px]">{cellFace(badge, r)}</span>}
+      {columns.map(column => column.alert && <AlertLine key={column.key} text={column.alert(r)} />)}
       {act != null && act !== false && <span className="pt-2 flex">{act}</span>}
+      {rest.length > 0 && (
+        <span className="flex flex-col items-start" onKeyDown={stop}>
+          <button type="button" aria-expanded={allOn} onClick={e => { stop(e); setAllOn(v => !v); }}
+            className="min-h-11 -mb-2 px-0 bg-transparent border-none cursor-pointer font-sans text-meta font-semibold text-primary">
+            {allOn ? 'Hide details' : 'Show all details'}
+          </button>
+          {allOn && (
+            <span className="self-stretch flex flex-col gap-1 pt-2" onClick={stop}>
+              {rest.map(c => (
+                <span key={c.key} className="flex justify-between gap-3 text-meta">
+                  <span className="text-muted-ink flex-none max-w-[45%]">{c.label}</span>
+                  <span className="min-w-0 text-right [overflow-wrap:anywhere] [&_*]:!text-meta">{face(c)}</span>
+                </span>
+              ))}
+            </span>
+          )}
+        </span>
+      )}
     </span>
   );
 }

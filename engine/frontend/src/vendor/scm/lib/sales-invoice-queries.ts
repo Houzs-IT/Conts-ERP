@@ -22,6 +22,7 @@ import { idempotentInit } from '../../../lib/idempotency';
 import { serviceNotify } from './dialog-service';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
+import { userErrorText } from '../../../lib/error-sentences';
 
 // Re-export the DO-side prefill hook the New-SI page pulls from this module in
 // the source (it lives in the vendored DO slice — single source of truth).
@@ -125,7 +126,7 @@ export const useUpdateSalesInvoiceStatus = () => {
       qc.invalidateQueries({ queryKey: ['ar-aging'] });
     },
     onError: (err) => {
-      serviceNotify({ title: 'Status update failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      serviceNotify({ title: 'Status update failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
   });
 };
@@ -283,6 +284,22 @@ export const useUpdateSalesInvoiceItem = () => {
       qc.invalidateQueries({ queryKey: ['sales-invoices'] });
     },
     onError: writeFailed,
+  });
+};
+
+/** Saves the remarks of several lines, one after another; the invoice is read again once, also after a failure. */
+export const useSaveSalesInvoiceRemarks = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, remarks }: { id: string; remarks: ReadonlyArray<{ itemId: string; notes: string }> }) => {
+      for (const r of remarks) {
+        await authedFetch<{ ok: boolean }>(`/sales-invoices/${id}/items/${r.itemId}`, { method: 'PATCH', body: JSON.stringify({ notes: r.notes || null }) });
+      }
+    },
+    onSettled: (_data, _error, vars) => {
+      void qc.invalidateQueries({ queryKey: ['sales-invoice-detail', vars.id] });
+      void qc.invalidateQueries({ queryKey: ['sales-invoices'] });
+    },
   });
 };
 

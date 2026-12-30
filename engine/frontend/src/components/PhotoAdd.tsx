@@ -5,7 +5,9 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactElement } from "react";
 import { Camera, Images, RotateCw, Video, X } from "lucide-react";
 import { HEIC_ACCEPT } from "../lib/heicToJpeg";
+import { useUnsavedWork } from "../lib/unsavedWork";
 import { cn } from "../lib/utils";
+import { userErrorText } from "../lib/error-sentences";
 
 export type PhotoState = "uploading" | "done" | "failed";
 export interface PhotoJob<T> { id: number; file: File; name: string; state: PhotoState; result?: T; error?: string }
@@ -24,6 +26,7 @@ export interface PhotoQueue<T> {
 /** Uploads run one at a time: a phone on site has one slow connection. */
 export function usePhotoQueue<T>(upload: (file: File) => Promise<T>, onSettled?: () => void): PhotoQueue<T> {
   const [jobs, setJobs] = useState<Array<PhotoJob<T>>>([]);
+  useUnsavedWork(jobs.length > 0);
   const next = useRef(1);
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   const uploadRef = useRef(upload);
@@ -37,7 +40,7 @@ export function usePhotoQueue<T>(upload: (file: File) => Promise<T>, onSettled?:
         const result = await uploadRef.current(file);
         patch(id, { state: "done", result, error: undefined });
       } catch (e) {
-        patch(id, { state: "failed", error: e instanceof Error ? e.message : "The photo did not upload." });
+        patch(id, { state: "failed", error: userErrorText(e, "The photo did not upload.") });
       }
       settledRef.current?.();
     });

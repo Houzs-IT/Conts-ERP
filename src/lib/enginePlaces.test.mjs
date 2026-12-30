@@ -9,7 +9,7 @@ globalThis.sessionStorage = {
   removeItem: k => store.delete(k),
 };
 
-const { lastEnginePath, rememberEnginePath, isResume, RESUME, ENGINE_PLACES_KEY, keepEngineSignIn, keptEngineSignIn, forgetEngineSignIn, engineSignInOwner } = await import('./enginePlaces.ts');
+const { lastEnginePath, rememberEnginePath, forgetEnginePath, isResume, RESUME, ENGINE_PLACES_KEY, keepEngineSignIn, keptEngineSignIn, forgetEngineSignIn, engineSignInOwner, clearEngineFrame } = await import('./enginePlaces.ts');
 
 test('each menu keeps its own last record', () => {
   store.clear();
@@ -60,3 +60,32 @@ test('a forgotten or broken engine sign-in is not used', () => {
   store.set('conts.engineSignIn.v1', JSON.stringify({ owner, signedInAt: Date.now(), session: { site: 'x' } }));
   assert.equal(keptEngineSignIn(owner, DAY_MS), null);
 });
+
+// Experience walk W8-42: /sales/orders kept reopening a sales order that did not exist.
+test('a record the frame could not find is forgotten; a menu left elsewhere keeps its place', () => {
+  store.clear();
+  rememberEnginePath('/sales/orders', '/scm/sales-orders/999999');
+  rememberEnginePath('/purchasing/orders', '/scm/purchase-orders/abc');
+  forgetEnginePath('/sales/orders', '/scm/sales-orders/999999');
+  assert.equal(lastEnginePath('/sales/orders'), null);
+  assert.equal(lastEnginePath('/purchasing/orders'), '/scm/purchase-orders/abc');
+  rememberEnginePath('/sales/orders', '/scm/sales-orders/123');
+  forgetEnginePath('/sales/orders', '/scm/sales-orders/999999');
+  assert.equal(lastEnginePath('/sales/orders'), '/scm/sales-orders/123');
+});
+
+test('sign-out tells the supply chain frame, at its own address, and waits for its answer', async () => {
+  const heard = new Set();
+  globalThis.window = { addEventListener: (_t, f) => heard.add(f), removeEventListener: (_t, f) => heard.delete(f) };
+  const sent = [];
+  const target = { postMessage: (data, origin) => {
+    sent.push([data.type, origin]);
+    queueMicrotask(() => heard.forEach(f => f({ source: target, origin, data: { type: 'conts:cleared' } })));
+  } };
+  await clearEngineFrame({ contentWindow: target, src: 'https://engine.example/#x' }, 5000);
+  assert.deepEqual(sent, [['conts:sign-out', 'https://engine.example']]);
+  assert.equal(heard.size, 0);
+  await clearEngineFrame(null);
+  delete globalThis.window;
+});
+

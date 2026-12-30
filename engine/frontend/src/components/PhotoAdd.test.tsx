@@ -1,6 +1,7 @@
 /* Add photo: two inputs, every upload on its own, a failed one tried again. */
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { hasUnsavedWork } from "../lib/unsavedWork";
 import { PhotoAddButtons, PhotoUploads, usePhotoQueue } from "./PhotoAdd";
 
 const file = (name: string) => new File(["x"], name, { type: "image/jpeg" });
@@ -28,6 +29,16 @@ describe("PhotoAdd", () => {
     fireEvent.change(screen.getByLabelText("Take photo"), { target: { files: [file("c.jpg")] } });
     await waitFor(() => expect(document.querySelector("output")!.textContent).toBe("a.jpg,b.jpg,c.jpg"));
     expect(screen.getByText("Take another")).toBeTruthy();
+  });
+  it("counts photos taken as unsaved work until the screen holding them closes", () => {
+    cleanup();
+    const here = { pathname: "/scm/draft-delivery", search: "" };
+    const { unmount } = render(<Harness upload={async (f) => f.name} />);
+    expect(hasUnsavedWork(here)).toBe(false);
+    fireEvent.change(screen.getByLabelText("Choose from album"), { target: { files: [file("a.jpg")] } });
+    expect(hasUnsavedWork(here)).toBe(true);
+    unmount();
+    expect(hasUnsavedWork(here)).toBe(false);
   });
   it("a failed upload stands alone and can be tried again", async () => {
     const upload = vi.fn(async (f: File) => f.name).mockRejectedValueOnce(new Error("no signal"));

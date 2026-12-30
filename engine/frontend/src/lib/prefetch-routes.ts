@@ -55,81 +55,81 @@ const ROUTE_CHUNKS: Record<string, () => Promise<unknown>> = {
   "/scm/finance/menu": () => import("../conts/FinanceTodo"),
   "/scm/finance/rules": () => import("../conts/FinanceTodoRules"),
   // Sales Order flow.
-  "/scm/sales-orders": () => import("../pages/scm-v2/MfgSalesOrdersListV2"),
-  "/scm/amendments": () => import("../pages/scm-v2/Amendments"),
-  "/scm/delivery-orders": () => import("../pages/scm-v2/MfgDeliveryOrdersListV2"),
-  "/scm/sales-invoices": () => import("../pages/scm-v2/SalesInvoicesListV2"),
-  "/scm/delivery-returns": () => import("../pages/scm-v2/DeliveryReturnsListV2"),
+  "/scm/sales-orders": () => import("../pages/scm/MfgSalesOrdersList"),
+  "/scm/amendments": () => import("../pages/scm/Amendments"),
+  "/scm/delivery-orders": () => import("../pages/scm/MfgDeliveryOrdersList"),
+  "/scm/sales-invoices": () => import("../pages/scm/SalesInvoicesList"),
+  "/scm/delivery-returns": () => import("../pages/scm/DeliveryReturnsList"),
   // Consignment.
-  "/scm/consignment-orders": () => import("../pages/scm-v2/ConsignmentOrders"),
-  "/scm/consignment-notes": () => import("../pages/scm-v2/ConsignmentNotes"),
-  "/scm/consignment-returns": () => import("../pages/scm-v2/ConsignmentReturns"),
-  "/scm/purchase-consignment-orders": () => import("../pages/scm-v2/PurchaseConsignmentOrders"),
-  "/scm/purchase-consignment-receives": () => import("../pages/scm-v2/PurchaseConsignmentReceives"),
-  "/scm/purchase-consignment-returns": () => import("../pages/scm-v2/PurchaseConsignmentReturns"),
+  "/scm/consignment-orders": () => import("../pages/scm/ConsignmentOrders"),
+  "/scm/consignment-notes": () => import("../pages/scm/ConsignmentNotes"),
+  "/scm/consignment-returns": () => import("../pages/scm/ConsignmentReturns"),
+  "/scm/purchase-consignment-orders": () => import("../pages/scm/PurchaseConsignmentOrders"),
+  "/scm/purchase-consignment-receives": () => import("../pages/scm/PurchaseConsignmentReceives"),
+  "/scm/purchase-consignment-returns": () => import("../pages/scm/PurchaseConsignmentReturns"),
   // Procurement.
-  "/scm/products": () => import("../pages/scm-v2/Products"),
-  "/scm/suppliers": () => import("../pages/scm-v2/SuppliersV2Route"),
-  "/scm/mrp": () => import("../pages/scm-v2/Mrp"),
-  "/scm/hinlim-stock": () => import("../pages/scm-v2/HinlimStock"),
-  "/scm/production-orders": () => import("../pages/scm-v2/ProductionOrdersListV2"),
-  "/scm/purchase-orders": () => import("../pages/scm-v2/PurchaseOrdersListV2"),
-  "/scm/grns": () => import("../pages/scm-v2/GoodsReceivedListV2"),
-  "/scm/purchase-invoices": () => import("../pages/scm-v2/PurchaseInvoicesListV2"),
-  "/scm/purchase-returns": () => import("../pages/scm-v2/PurchaseReturnsListV2"),
+  "/scm/products": () => import("../pages/scm/Products"),
+  "/scm/suppliers": () => import("../pages/scm/SuppliersRoute"),
+  "/scm/mrp": () => import("../pages/scm/Mrp"),
+  "/scm/hinlim-stock": () => import("../pages/scm/HinlimStock"),
+  "/scm/production-orders": () => import("../pages/scm/ProductionOrdersList"),
+  "/scm/purchase-orders": () => import("../pages/scm/PurchaseOrdersList"),
+  "/scm/grns": () => import("../pages/scm/GoodsReceivedList"),
+  "/scm/purchase-invoices": () => import("../pages/scm/PurchaseInvoicesList"),
+  "/scm/purchase-returns": () => import("../pages/scm/PurchaseReturnsList"),
   // Transportation.
-  "/scm/delivery-planning": () => import("../pages/scm-v2/DeliveryPlanning"),
-  "/scm/dp-orders": () => import("../pages/scm-v2/DpOrders"),
-  "/scm/fleet": () => import("../pages/scm-v2/Fleet"),
-  "/scm/lorry-capacity": () => import("../pages/scm-v2/LorryCapacity"),
+  "/scm/delivery-planning": () => import("../pages/scm/DeliveryPlanning"),
+  "/scm/dp-orders": () => import("../pages/scm/DpOrders"),
+  "/scm/fleet": () => import("../pages/scm/Fleet"),
+  "/scm/lorry-capacity": () => import("../pages/scm/LorryCapacity"),
   // "/scm/drivers" retired 2026-07-17 (merged into /scm/fleet). Left OUT on
   // purpose: a prefetch entry here would re-import the unmounted page's chunk.
-  "/scm/delivery-planning-regions": () => import("../pages/scm-v2/DeliveryPlanningRegions"),
+  "/scm/delivery-planning-regions": () => import("../pages/scm/DeliveryPlanningRegions"),
   // Warehouse.
-  "/scm/warehouses": () => import("../pages/scm-v2/Warehouses"),
-  "/scm/inventory": () => import("../pages/scm-v2/Inventory"),
-  "/scm/stock-adjustments": () => import("../pages/scm-v2/StockAdjustments"),
-  "/scm/stock-transfers": () => import("../pages/scm-v2/StockTransfersListV2"),
-  "/scm/stock-takes": () => import("../pages/scm-v2/StockTakesListV2"),
+  "/scm/warehouses": () => import("../pages/scm/Warehouses"),
+  "/scm/inventory": () => import("../pages/scm/Inventory"),
+  "/scm/stock-adjustments": () => import("../pages/scm/StockAdjustments"),
+  "/scm/stock-transfers": () => import("../pages/scm/StockTransfersList"),
+  "/scm/stock-takes": () => import("../pages/scm/StockTakesList"),
   // Finance.
-  "/scm/accounting": () => import("../pages/scm-v2/Accounting"),
-  "/scm/payment-vouchers": () => import("../pages/scm-v2/PaymentVouchers"),
-  "/scm/outstanding": () => import("../pages/scm-v2/Outstanding"),
-  "/scm/unbilled-deliveries": () => import("../pages/scm-v2/UnbilledDeliveriesV2"),
-  "/scm/currencies": () => import("../pages/scm-v2/Currencies"),
+  "/scm/accounting": () => import("../pages/scm/Accounting"),
+  "/scm/payment-vouchers": () => import("../pages/scm/PaymentVouchers"),
+  "/scm/outstanding": () => import("../pages/scm/Outstanding"),
+  "/scm/unbilled-deliveries": () => import("../pages/scm/UnbilledDeliveries"),
+  "/scm/currencies": () => import("../pages/scm/Currencies"),
   // ── Keys below are NOT pathnames, so a hover can never match them; they
   //    exist only for the idle list to name a chunk the sidebar can't reach. ──
   // Every /scm/* page except the hubs renders inside <Scm2990Shell>, so a first
   // click into ANY of them needs the shell chunk on top of the page chunk. One
   // download, ~100 routes cheaper — which is why it leads the idle list.
-  "scm-2990-shell": () => import("../pages/scm-v2/Scm2990Shell"),
+  "scm-2990-shell": () => import("../pages/scm/Scm2990Shell"),
   // The SO list's own destination: every row opens this. Keyed by App.tsx's
   // route pattern since the real pathname carries a doc number.
-  "/scm/sales-orders/:docNo": () => import("../pages/scm-v2/SalesOrderDetail"),
+  "/scm/sales-orders/:docNo": () => import("../pages/scm/SalesOrderDetail"),
   // ── Document CREATE forms. Every SCM list's most likely next click is its own
   //    "New" button, but each create form is its OWN lazy chunk that was NOT in
   //    this map — so that click cold-loaded the chunk and flashed <PageSkeleton>
   //    (owner: "why does it flash when I click some modules", on
   //    /scm/stock-transfers/new). Keyed by the real `<listpath>/new` pathname so
   //    prefetchDocCreate() / a hover resolve them like any other route. ──
-  "/scm/purchase-orders/new": () => import("../pages/scm-v2/PurchaseOrderNew"),
-  "/scm/grns/new": () => import("../pages/scm-v2/GrnNew"),
-  "/scm/purchase-invoices/new": () => import("../pages/scm-v2/PurchaseInvoiceNew"),
-  "/scm/payment-vouchers/new": () => import("../pages/scm-v2/PaymentVoucherNew"),
-  "/scm/stock-adjustments/new": () => import("../pages/scm-v2/StockAdjustmentNew"),
-  "/scm/stock-transfers/new": () => import("../pages/scm-v2/StockTransferNew"),
-  "/scm/stock-takes/new": () => import("../pages/scm-v2/StockTakeNew"),
-  "/scm/purchase-returns/new": () => import("../pages/scm-v2/PurchaseReturnNew"),
-  "/scm/sales-orders/new": () => import("../pages/scm-v2/SalesOrderNew"),
-  "/scm/delivery-orders/new": () => import("../pages/scm-v2/DeliveryOrderNewV2"),
-  "/scm/sales-invoices/new": () => import("../pages/scm-v2/SalesInvoiceNew"),
-  "/scm/delivery-returns/new": () => import("../pages/scm-v2/DeliveryReturnNew"),
-  "/scm/consignment-orders/new": () => import("../pages/scm-v2/ConsignmentOrderNew"),
-  "/scm/consignment-notes/new": () => import("../pages/scm-v2/ConsignmentNoteNew"),
-  "/scm/consignment-returns/new": () => import("../pages/scm-v2/ConsignmentReturnNew"),
-  "/scm/purchase-consignment-orders/new": () => import("../pages/scm-v2/PurchaseConsignmentOrderNew"),
-  "/scm/purchase-consignment-receives/new": () => import("../pages/scm-v2/PurchaseConsignmentReceiveNew"),
-  "/scm/purchase-consignment-returns/new": () => import("../pages/scm-v2/PurchaseConsignmentReturnNew"),
+  "/scm/purchase-orders/new": () => import("../pages/scm/PurchaseOrderNew"),
+  "/scm/grns/new": () => import("../pages/scm/GrnNew"),
+  "/scm/purchase-invoices/new": () => import("../pages/scm/PurchaseInvoiceNew"),
+  "/scm/payment-vouchers/new": () => import("../pages/scm/PaymentVoucherNew"),
+  "/scm/stock-adjustments/new": () => import("../pages/scm/StockAdjustmentNew"),
+  "/scm/stock-transfers/new": () => import("../pages/scm/StockTransferNew"),
+  "/scm/stock-takes/new": () => import("../pages/scm/StockTakeNew"),
+  "/scm/purchase-returns/new": () => import("../pages/scm/PurchaseReturnNew"),
+  "/scm/sales-orders/new": () => import("../pages/scm/SalesOrderNew"),
+  "/scm/delivery-orders/new": () => import("../pages/scm/DeliveryOrderNew"),
+  "/scm/sales-invoices/new": () => import("../pages/scm/SalesInvoiceNew"),
+  "/scm/delivery-returns/new": () => import("../pages/scm/DeliveryReturnNew"),
+  "/scm/consignment-orders/new": () => import("../pages/scm/ConsignmentOrderNew"),
+  "/scm/consignment-notes/new": () => import("../pages/scm/ConsignmentNoteNew"),
+  "/scm/consignment-returns/new": () => import("../pages/scm/ConsignmentReturnNew"),
+  "/scm/purchase-consignment-orders/new": () => import("../pages/scm/PurchaseConsignmentOrderNew"),
+  "/scm/purchase-consignment-receives/new": () => import("../pages/scm/PurchaseConsignmentReceiveNew"),
+  "/scm/purchase-consignment-returns/new": () => import("../pages/scm/PurchaseConsignmentReturnNew"),
 };
 
 /**
@@ -315,6 +315,14 @@ export function prefetchRoute(href: string): void {
     hoverTimer = null;
     enqueue(routeKey(href), false);
   }, HOVER_INTENT_MS);
+}
+
+/** Skips the queue and the idle wait: this page is being opened, not guessed. A path with no entry above loads as before.
+ *  A stylesheet that fails here is not retried by the page's lazy(): only the new-version pill shows. */
+export function loadOpeningPage(href: string): void {
+  const page = routeKey(href);
+  if (page.startsWith("/scm/")) ROUTE_CHUNKS["scm-2990-shell"]().catch(() => {});
+  if (page in ROUTE_CHUNKS) ROUTE_CHUNKS[page]().catch(() => {});
 }
 
 /** Queue the idle warm list. Called once from the app shell (Layout). */

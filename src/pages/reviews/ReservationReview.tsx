@@ -20,7 +20,7 @@ export default function ReservationReview({ review, threadId, checkOut, state, c
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <div className="text-caption font-semibold uppercase tracking-[0.06em] text-muted-ink">Review</div>
+        <h3 className="m-0 text-caption font-semibold uppercase tracking-[0.06em] text-muted-ink">Review</h3>
         {threadId && <Link to={`/communication/inbox?thread=${encodeURIComponent(threadId)}`} className="text-meta text-ink underline">Open messages</Link>}
       </div>
       {review ? (

@@ -1,4 +1,4 @@
-// Pages middleware — attaches a REPORT-ONLY Content-Security-Policy to HTML
+// Pages middleware — attaches an enforced Content-Security-Policy (CSP_ENFORCED below) and a REPORT-ONLY one to HTML
 // document responses across the whole SPA (every route, including deep links),
 // without touching the merge-fragile public/_headers file.
 //
@@ -24,28 +24,54 @@
 interface PagesContext {
   request: Request;
   next: () => Promise<Response>;
+  /** DEMO_COPY is set on the store review copy's screens site only. */
+  env?: { DEMO_COPY?: string };
 }
 
-// Starting policy: tight where it matters (script-src 'self' — no inline/eval),
+// The no-login pages (src/routing/appSurface.ts). The review copy opens none of them: it says what it is instead.
+const DEMO_NO_LOGIN = /^\/(d|c|b|cpo|portal|track|survey|reset|invite)(\/|$)/;
+export const DEMO_MARK = '<meta name="conts-demo-copy" content="1">';
+export const DEMO_NOTICE = "This is a demo copy with invented data. Links for customers, drivers and suppliers do not open here.";
+
+const demoPage = () =>
+  new Response(
+    `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Demo copy</title></head><body style="font-family:system-ui,sans-serif;max-width:28rem;margin:4rem auto;padding:0 1rem"><h1>Demo copy</h1><p>${DEMO_NOTICE}</p></body></html>`,
+    { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "Content-Security-Policy": CSP_ENFORCED } },
+  );
+
+// Starting policy: tight where it matters (script-src 'self' — no eval, one hashed inline script),
 // realistic where the app needs it (style-src 'unsafe-inline' for React/CSS-in-JS
 // runtime styles; img data:/blob: for previews/canvas). connect-src lists the
 // same-origin API plus the legacy workers.dev host still referenced in the bundle.
 // Tighten these as the report-only run reveals what is actually loaded.
+// The hash of the one inline script in index.html (the dark-skin hand-over), so the report-only script-src does not
+// report it; functions/cspPolicy.test.ts pins it to that file.
+export const INDEX_INLINE_SCRIPT_SHA256 = "sha256-Pw0eGkPZ00LTn2clGDSf32+4ULhz264kCWf0xdhzHOg=";
+// Who may show this app inside a frame: itself, and the main site, which shows it under Supply chain, on each address
+// the main site answers on (theconts.com, dreamcrafter.my, its Pages project and previews).
+export const FRAME_ANCESTORS =
+  "frame-ancestors 'self' https://theconts.com https://*.theconts.com https://dreamcrafter.my https://*.dreamcrafter.my https://theconts-os.pages.dev https://*.theconts-os.pages.dev";
+
 const CSP_REPORT_ONLY = [
   "default-src 'self'",
-  "script-src 'self'",
+  `script-src 'self' 'wasm-unsafe-eval' '${INDEX_INLINE_SCRIPT_SHA256}'`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "font-src 'self'",
   "connect-src 'self' https://conts-scm-engine.invalid",
-  // Conts: Property OS shows this app in a frame under its Supply chain menu.
-  "frame-ancestors https://erp.theconts.com https://*.theconts-os.pages.dev https://theconts-os.pages.dev",
+  FRAME_ANCESTORS,
   "base-uri 'self'",
   "object-src 'none'",
   "form-action 'self'",
 ].join("; ");
 
-export const onRequest = async ({ next }: PagesContext): Promise<Response> => {
+// ENFORCED: the part of the policy no page of this app can trip. script-src stays report-only above, because the built
+// app's iPhone photo converter (heic2any) starts a blob: worker and compiles code, which an enforced one would block.
+export const CSP_ENFORCED = ["object-src 'none'", "base-uri 'self'", FRAME_ANCESTORS].join("; ");
+
+export const onRequest = async ({ request, next, env }: PagesContext): Promise<Response> => {
+  const demo = !!env?.DEMO_COPY;
+  if (demo && DEMO_NO_LOGIN.test(new URL(request.url).pathname)) return demoPage();
   const response = await next();
   const contentType = response.headers.get("Content-Type") || "";
   // Only decorate HTML documents — the CSP that matters governs the page, and
@@ -53,7 +79,13 @@ export const onRequest = async ({ next }: PagesContext): Promise<Response> => {
   if (!contentType.includes("text/html")) return response;
   const headers = new Headers(response.headers);
   headers.set("Content-Security-Policy-Report-Only", CSP_REPORT_ONLY);
-  return new Response(response.body, {
+  headers.set("Content-Security-Policy", CSP_ENFORCED);
+  let body: BodyInit | null = response.body;
+  if (demo && body) {
+    body = (await response.text()).replace("<head>", `<head>${DEMO_MARK}`);
+    headers.delete("content-length");
+  }
+  return new Response(body, {
     status: response.status,
     statusText: response.statusText,
     headers,

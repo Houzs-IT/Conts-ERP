@@ -5,7 +5,7 @@
 // backend/src/scm/routes/ap-invoices.ts.
 // ----------------------------------------------------------------------------
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { idempotentInit } from '../../../lib/idempotency';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
@@ -32,19 +32,28 @@ export type ApListRow = {
   paidSen: number;
   outstandingSen: number;
   status: string;
+  /** Conts: false when the bill is posted as a document but no journal carries it, so the Supplier ledger and the
+      Creditor ageing do not count it; null where the question does not apply (a draft, a cancelled bill). */
+  inLedger?: boolean | null;
+  notInLedgerReason?: 'no_journal' | 'migrated' | null;
   /** Conts (chew, 15 Nov 2026): a quotation booked before its formal invoice (SOP 3.8). */
   provisional?: boolean;
   /** Conts (finance, 10 Dec 2026): the projects and units its lines are on, by name (none on a purchase invoice). */
   projects?: string[];
   units?: string[];
+  /** Conts: set on what owners are owed for a month, which is paid on the Unit report only. */
+  ownerMonth?: string | null;
 };
 
 export type ApInvoiceHeader = {
   id: string; invoice_number: string; supplier_id: string; supplier_invoice_ref: string | null;
   invoice_date: string; due_date: string | null; currency: string; total_sen: number; paid_sen: number;
   status: string; notes: string | null; posted_at: string | null; posted_by: string | null;
+  created_at?: string | null; cancelled_at?: string | null; cancelled_by?: string | null;
   /** Conts (chew, 15 Nov 2026): the payment request it was made from, and a quotation not yet replaced by its formal invoice. */
   payment_request_id?: string | null; provisional?: boolean;
+  /** Conts: the month whose Make final this bill to owners is kept in line with; changed and paid on the Unit report. */
+  owner_month?: string | null;
 };
 export type ApInvoiceLine = {
   id: string; line_no: number; description: string | null; debit_account_code: string; amount_sen: number;
@@ -157,13 +166,19 @@ const invalidate = (qc: ReturnType<typeof useQueryClient>) => {
 
 export type ApInvoiceLineInput = { description?: string; debitAccountCode: string; amountSen: number; unitId?: string | null; sourceRequestLineId?: string | null };
 
+/** One bill of a split request: its own number, dates, lines, and which of the request's papers it takes. */
+export type SplitBillBody = { supplierInvoiceRef?: string; invoiceDate: string; dueDate?: string | null; notes?: string; lines: ApInvoiceLineInput[]; fileIds: string[] };
+
 export const useCreateApInvoice = () => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ idempotencyKey, ...body }: { supplierId: string; supplierInvoiceRef?: string; invoiceDate: string; dueDate?: string | null; notes?: string; provisional?: boolean; lines: ApInvoiceLineInput[];
       /** Conts: the payment request this bill is made from (it takes the bill on save). */
-      paymentRequestId?: string; idempotencyKey?: string }) =>
-      authedFetch<{ ok: boolean; invoice: ApInvoiceHeader }>(`/ap-invoices`, idempotentInit(idempotencyKey, { method: 'POST', body: JSON.stringify(body) })),
+      paymentRequestId?: string; idempotencyKey?: string }
+      /* The request booked as two bills (finance, 24 Dec 2026), or the second of them made again after one was cancelled. */
+      | { supplierId: string; paymentRequestId: string; splitBills: SplitBillBody[]; idempotencyKey?: string }
+      | (SplitBillBody & { supplierId: string; paymentRequestId: string; secondBill: true; idempotencyKey?: string })) =>
+      authedFetch<{ ok: boolean; invoice: ApInvoiceHeader; invoices?: ApInvoiceHeader[] }>(`/ap-invoices`, idempotentInit(idempotencyKey, { method: 'POST', body: JSON.stringify(body) })),
     onSuccess: () => { invalidate(qc); void qc.invalidateQueries({ queryKey: ['payment-requests'] }); },
   });
 };
@@ -173,9 +188,15 @@ export const useCreateApInvoice = () => {
 export const useUpdateApInvoice = () => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body }: { id: string; body: Partial<{ supplierId: string; supplierInvoiceRef: string | null; invoiceDate: string; dueDate: string | null; notes: string | null; provisional: boolean; lines: ApInvoiceLineInput[] }> }) =>
-      authedFetch<{ ok: boolean; invoice: ApInvoiceHeader; reposted?: boolean; jeNo?: string }>(`/ap-invoices/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
-    onSuccess: () => invalidate(qc),
+    /* `replaced` (Conts): its quotation was replaced by the formal invoice, whose papers then take the quotation's place;
+       the bill is saved by then, so trouble there only leaves its papers as they were. */
+    mutationFn: async ({ id, body, replaced }: { id: string; replaced?: boolean; body: Partial<{ supplierId: string; supplierInvoiceRef: string | null; invoiceDate: string; dueDate: string | null; notes: string | null; provisional: boolean; lines: ApInvoiceLineInput[] }> }) => {
+      const saved = await authedFetch<{ ok: boolean; invoice: ApInvoiceHeader; reposted?: boolean; jeNo?: string }>(`/ap-invoices/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
+      if (replaced) await authedFetch(`/ap-invoices/${id}/formal-invoice-papers`, { method: 'POST', body: '{}' }).catch(() => undefined);
+      return saved;
+    },
+    /* Conts: a quotation replaced here takes its request off the Formal invoices tab, and its papers change. */
+    onSuccess: () => { invalidate(qc); for (const k of ['ap-invoice-files', 'formal-invoices', 'payment-requests']) void qc.invalidateQueries({ queryKey: [k] }); },
   });
 };
 
@@ -200,12 +221,15 @@ export const useCancelApInvoice = () => {
    row shape (scm.acc_ap_invoice_files), same R2 bucket, same reader; only the
    path differs. The AP Payment's print bundle appends these after the
    voucher's own files. Server: backend/src/scm/routes/ap-invoice-files.ts. */
-export const useApInvoiceFiles = (invoiceId: string | null) => useQuery({
+const apInvoiceFilesQuery = (invoiceId: string | null) => ({
   queryKey: ['ap-invoice-files', invoiceId],
   queryFn: () => authedFetch<{ files: PvFile[] }>(`/ap-invoices/${invoiceId}/files`),
   enabled: !!invoiceId,
   retry: retryUnlessClientError,
 });
+export const useApInvoiceFiles = (invoiceId: string | null) => useQuery(apInvoiceFilesQuery(invoiceId));
+/** The files of several AP invoices at once, in the order asked: a voucher shows those of every bill it pays. */
+export const useFilesOfApInvoices = (invoiceIds: string[]) => useQueries({ queries: invoiceIds.map(apInvoiceFilesQuery) });
 
 export const useUploadApInvoiceFile = () => {
   const qc = useQueryClient();

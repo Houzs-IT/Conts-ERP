@@ -4,6 +4,7 @@
 // sent for that attempt.
 
 import { absorbSessionPass } from "./authToken";
+import { requestStarted } from "../conts/pageTiming";
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$/;
 
@@ -80,13 +81,57 @@ export function correlateError(error: unknown, requestId: unknown): Error {
   return correlated;
 }
 
+const RELEASE_WAITS_MS = [400, 1500];
+
+const canSendAgain = (input: RequestInfo | URL, init: RequestInit): boolean =>
+  !(input instanceof Request) && !(init.body instanceof ReadableStream);
+
+async function neverReachedOurServer(response: Response): Promise<boolean> {
+  if (response.status !== 404 || !/text\/html/i.test(response.headers.get("content-type") ?? "")) return false;
+  return /Deployment Not Found/i.test(await response.clone().text().catch(() => ""));
+}
+
+/** For about a minute after a release Cloudflare answers some requests "Deployment Not Found" (Hookka 292aa8cd4). No program saw them, so a save is safe to send again too. */
+export async function fetchPastRelease(ask: () => Promise<Response>, mayRepeat = true): Promise<Response> {
+  for (const wait of mayRepeat ? RELEASE_WAITS_MS : []) {
+    const response = await ask();
+    if (!(await neverReachedOurServer(response))) return response;
+    await new Promise((go) => setTimeout(go, wait));
+  }
+  return ask();
+}
+
+const NOBODY_WAITS_FOR = /\/api\/(client-errors|presence\/heartbeat)$/;
+const ASKED_BY_THE_NEXT_PAGE_MS = 1_000;
+const AFTER_A_SAVE_MS = 10_000;
+const onTheWay = new Set<{ since: number; isSave: boolean }>();
+let lastSaveEndedAt = -Infinity;
+
+/** True while a save is on its way or just answered, or an answer is still awaited that the page just left asked for. */
+export function stillTalkingToServer(now: number): boolean {
+  if (now - lastSaveEndedAt < AFTER_A_SAVE_MS) return true;
+  return [...onTheWay].some(({ since, isSave }) => isSave || now - since > ASKED_BY_THE_NEXT_PAGE_MS);
+}
+
+function sendOff(input: RequestInfo | URL, init: RequestInit): () => void {
+  const method = init.method ?? (input instanceof Request ? input.method : "GET");
+  const request = { since: performance.now(), isSave: !/^(GET|HEAD)$/i.test(method) };
+  onTheWay.add(request);
+  return () => {
+    onTheWay.delete(request);
+    if (request.isSave) lastSaveEndedAt = performance.now();
+  };
+}
+
 /** Fetch one physical attempt. Call it again for a retry to mint a fresh id. */
 export async function correlatedFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
   const clientRequestId = createRequestId();
   const headers = new Headers(init.headers);
   headers.set("X-Request-Id", clientRequestId);
+  const answered = requestStarted();
+  const arrived = NOBODY_WAITS_FOR.test(String(input instanceof Request ? input.url : input)) ? undefined : sendOff(input, init);
   try {
-    const response = await fetch(input, { ...init, headers });
+    const response = await fetchPastRelease(() => fetch(input, { ...init, headers }), canSendAgain(input, init));
     responseClientIds.set(response, clientRequestId);
     /* Every authenticated call in the app funnels through here, which is why the
        renewal is absorbed at this level rather than per call site — one missed
@@ -95,6 +140,9 @@ export async function correlatedFetch(input: RequestInfo | URL, init: RequestIni
     return response;
   } catch (error) {
     throw correlateError(error, clientRequestId);
+  } finally {
+    answered();
+    arrived?.();
   }
 }
 

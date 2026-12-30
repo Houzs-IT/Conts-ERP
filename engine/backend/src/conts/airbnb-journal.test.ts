@@ -17,7 +17,8 @@ const world = () => publicTablesOnly(fakeSb({
   accounts: [acct('310-0010', 'ASSET'), acct('550-0010', 'INCOME'), acct('660-0020', 'EXPENSE'), acct('810-0030', 'INCOME')],
   journal_entries: [], journal_entry_lines: [], acc_account_roles: [],
   acc_company_settings: [{ company_id: CO, ledger_start_date: null, fiscal_year_end_month: 8 }],
-}), ['conts_staff']);
+  conts_units: [{ id: 'unit-test-one' }, { id: 'unit-test-two' }],
+}), ['conts_staff', 'conts_units']);
 const appFor = (sb: ReturnType<typeof world>, staff: Staff) => {
   const a = new Hono<{ Variables: Record<string, unknown> }>();
   a.use('*', async (c, next) => { c.set('supabase', sb); c.set('companyId', CO); c.set('staff', staff); await next(); });
@@ -67,5 +68,28 @@ describe('an Airbnb payout journal entry', () => {
     const res = await post(appFor(sb, FIN), { ...ENTRY, lines: [...lines.slice(0, 2), { ...lines[2], accountCode: '899-9999' }] });
     expect(res.status).toBe(409);
     expect(sb.tables.journal_entries).toHaveLength(0);
+  });
+
+  // Finance, 21 Dec 2026: the entry is made "with units", each booking's line naming the unit it was spent in.
+  test('a booking line keeps the unit it names; the bank line names none; a unit not held or not an id is refused', async () => {
+    const UNIT_A = 'unit-test-one', UNIT_B = 'unit-test-two';
+    const withUnits = {
+      docNo: 'ABNB-2026-11-09-00aa11bb22cc', entryDate: '2026-11-09', narration: 'Airbnb payout 2026-11-09',
+      lines: [
+        { accountCode: '310-0010', debitSen: 30000, creditSen: 0, notes: 'Airbnb payout 2026-11-09' },
+        { accountCode: '550-0010', debitSen: 0, creditSen: 10000, notes: 'Reservation: one', unitId: UNIT_A },
+        { accountCode: '550-0010', debitSen: 0, creditSen: 20000, notes: 'Reservation: two', unitId: UNIT_B },
+      ],
+    };
+    const sb = world();
+    expect((await post(appFor(sb, FIN), withUnits)).status).toBe(201);
+    expect(sb.tables.journal_entry_lines.map((l: any) => [l.account_code, l.unit_id ?? null]))
+      .toEqual([['310-0010', null], ['550-0010', UNIT_A], ['550-0010', UNIT_B]]);
+
+    for (const unitId of ['unit test/one', 'unit-test-none']) {
+      const bad = { ...withUnits, docNo: 'ABNB-2026-11-09-00aa11bb22cd', lines: [withUnits.lines[0], { ...withUnits.lines[1], unitId }, withUnits.lines[2]] };
+      expect((await post(appFor(sb, FIN), bad)).status).toBe(400);
+    }
+    expect(sb.tables.journal_entries).toHaveLength(1);
   });
 });

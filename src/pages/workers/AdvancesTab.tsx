@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../../lib/useStepParams';
 import { Button } from '../../components/Button';
 import Icon from '../../components/Icon';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -37,13 +37,13 @@ const LOCKED = 'Settled: the month\'s payroll is approved. Reopen it first.';
 interface PayoutRow { employeeId: string; empNo: string; name: string; dept: string; items: AdvanceView[]; totalSen: number }
 
 export default function AdvancesTab() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const asked = params.get('month');
   const { data, loading, error, reload } = useApi<PayrollPayload>(`/payroll${asked && /^\d{4}-\d{2}$/.test(asked) ? `?period=${asked}` : ''}`);
   const { user } = useSession();
   const full = mayRun(user, 'hr');
   const period = data?.period ?? todayMyt().slice(0, 7);
-  const setMonth = (m: string) => setParams(p => { const n = new URLSearchParams(p); n.set('month', m); return n; }, { replace: true });
+  const setMonth = (nextMonth: string) => setParams(current => { const next = new URLSearchParams(current); next.set('month', nextMonth); return next; });
   const list = data?.advances ?? [];
   const lineById = useMemo(() => new Map((data?.lines ?? []).filter(l => l.employee.id).map(l => [l.employee.id, l])), [data]);
 

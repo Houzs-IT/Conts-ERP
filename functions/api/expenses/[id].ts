@@ -1,11 +1,13 @@
-import { type Env, one, run, json, fail, audit } from '../../_lib/db';
+import { type Env, one, run, json, fail, audit, transaction } from '../../_lib/db';
 import { rmText } from '../../_lib/format';
 import { requireSession } from '../../_lib/auth';
 import { isIsoDate } from '../../_lib/validate';
 import { EXPENSE_CATEGORIES, CHARGE_TO, EXPENSE_FROM, LOCKED_SQL, expenseOut, isPeriodLocked, isExpenseLocked, isUtility, utilityDeduction, expenseCategoryLabel, expenseDayLabel } from '../../_lib/expenses';
 import { approvalSettings, approvalsEnabled, stage } from '../../_lib/approvals';
 import { receiptRequired, RECEIPT_REQUIRED } from '../../../src/lib/receipts';
-import { costNotice, editNotices, keptCostProblem } from '../../_lib/lockGuards';
+import { OWN_STAY_PAYER } from '../../../src/lib/cleanPayer';
+import { OWN_STAY_COST_SQL } from '../../_lib/ownStay';
+import { costNotice, editNotices, keptCostProblem, ownerLinesOf } from '../../_lib/lockGuards';
 import { costStageOf } from '../../_lib/stageLocks';
 import { requestState, RETURNED } from '../../_lib/utilityRequests';
 
@@ -23,9 +25,10 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
  *  Refused once the statement that deducts the expense is final, and for anything but a utility bill also if the new
  *  date would land in a final statement; a utility bill moved into a final month goes on the next open statement.
  *  Attaching a receipt alone is allowed on a final month: it changes no figure, and an older bill without one is
- *  flagged "No receipt" until someone adds it. Turning a bill into one the owner pays needs its receipt. A cost on a
- *  month whose deductions are locked (owner statement close) can be changed: that month keeps it as locked and the
- *  difference goes to the next open month as an owner adjustment; `notice` says so. */
+ *  flagged "No receipt" until someone adds it. Turning a bill into one the owner pays needs its receipt; the cost of the
+ *  clean after the owner's own stay never becomes one (src/lib/cleanPayer.ts payerFor). A cost on a month whose deductions
+ *  are locked (owner statement close) can be changed: that month keeps it as locked and the difference goes to the next
+ *  open month as an owner adjustment; `notice` says so. */
 export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
@@ -43,8 +46,10 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   if (b.paidAt !== undefined && b.paidAt !== null && b.paidAt !== '' && !isIsoDate(String(b.paidAt))) fields.paidAt = 'Pick the day the bill was paid, or leave it empty.';
   if (Object.keys(fields).length) return fail('VALIDATION', 'Check the highlighted fields.', 422, fields);
 
-  const cur = await one<any>(env, 'SELECT id, unit_id, category, amount, incurred_on, deduct_month, rolled, description, reference, charge_to, receipt_document_id FROM expenses WHERE id = ?', id);
+  const cur = await one<any>(env, `SELECT e.id, e.unit_id, e.category, e.amount, e.incurred_on, e.deduct_month, e.rolled, e.description, e.reference, e.charge_to, e.receipt_document_id,
+      ${OWN_STAY_COST_SQL('e')} AS own_stay FROM expenses e WHERE e.id = ?`, id);
   if (!cur) return fail('NOT_FOUND', 'That expense no longer exists.', 404);
+  if (b.chargeTo === 'owner' && cur.charge_to !== 'owner' && cur.own_stay) return fail('VALIDATION', OWN_STAY_PAYER, 422, { chargeTo: OWN_STAY_PAYER });
   if (b.receiptDocumentId !== undefined && !(await one(env, "SELECT 1 AS x FROM documents WHERE id = ? AND kind = 'receipt' AND (unit_id IS NULL OR unit_id = ?)", b.receiptDocumentId, cur.unit_id))) {
     return fail('VALIDATION', 'That receipt was not found. Upload it again.', 422, { receipt: 'Upload the receipt again.' });
   }
@@ -132,8 +137,15 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env, params
   if (locked) return fail('PERIOD_LOCKED', locked, 409);
   if (await one(env, 'SELECT 1 AS x FROM expenses WHERE parent_expense_id = ? LIMIT 1', id)) return fail('HAS_LINE_ITEMS', 'This bill has line items under it. Remove those first.', 409);
 
-  await run(env, 'DELETE FROM expenses WHERE id = ?', id);
+  // Its owner lines go with it: left behind, a bill the owner paid, taken out and entered again, was given back twice.
+  const lines = await ownerLinesOf(env, id);
+  if (lines.closed) return fail('PERIOD_LOCKED', "The owner's line for this bill is on a closed owner statement, so the bill stays.", 409);
+
+  await transaction(env, async tx => {
+    if (lines.n) await run(tx, 'DELETE FROM owner_adjustments WHERE expense_id = ?', id);
+    await run(tx, 'DELETE FROM expenses WHERE id = ?', id);
+  });
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.delete', entityTable: 'expenses', entityId: id,
-    before: { unitId: cur.unit_id, category: cur.category, amount: cur.amount, incurredOn: cur.incurred_on, description: cur.description, chargeTo: cur.charge_to }, after: null });
+    before: { unitId: cur.unit_id, category: cur.category, amount: cur.amount, incurredOn: cur.incurred_on, description: cur.description, chargeTo: cur.charge_to, ownerLines: lines.n || undefined }, after: null });
   return json({ ok: true });
 };

@@ -36,8 +36,8 @@ vi.mock("../../vendor/scm/lib/authed-fetch", async (importOriginal) => {
     },
   };
 });
-vi.mock("../scm-v2/soPdfDownload", () => ({ downloadSoPdfs: async (orders: unknown) => { h.pdf.push(orders); } }));
-vi.mock("../scm-v2/ProductionOrderChips", () => ({ ProductionOrderChips: () => null }));
+vi.mock("../scm/soPdfDownload", () => ({ downloadSoPdfs: async (orders: unknown) => { h.pdf.push(orders); } }));
+vi.mock("../scm/ProductionOrderChips", () => ({ ProductionOrderChips: () => null }));
 vi.mock("../../auth/AuthContext", () => ({ useAuth: () => ({ can: () => true, pageAccess: (page: string) => (page === "scm.procurement" ? h.procurement : "full") }) }));
 /* The SO line's pickers have their own test (renovationVariantPicker.test.tsx); here a pick is one button. */
 vi.mock("../../vendor/scm/components/renovationVariantPicker", async (importOriginal) => {
@@ -183,7 +183,7 @@ describe("PO tab", () => {
     h.furniture = true;
     h.coverage = [{ id: "sofa", stock_state: "stock", coverage_po: null, coverage_eta: null, ready_source_pos: [], stock_status_effective: "READY" }];
     renderTab();
-    expect(await screen.findByText("READY")).toBeTruthy();
+    expect(await screen.findByText("Ready")).toBeTruthy();
     h.coverage = [];
     h.furniture = false;
   });

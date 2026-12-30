@@ -54,13 +54,19 @@ export function defaultSubDepartment(list: readonly SubDepartment[], department:
   return s;
 }
 
-/** The ledger's Cleaning sub-department: a rental team named for cleaning. The Cleaning P&L reads its costs, and cleaning
-    billed to an outside client books its income to it (scm/lib/post-si-revenue). */
-export const cleaningTeam = (list: readonly SubDepartment[]): SubDepartment | null =>
-  list.filter((s) => s.department === 'rental' && !s.fixedKey && /\bclean/i.test(s.name)).sort((a, b) => Number(b.active) - Number(a.active) || a.sort - b.sort)[0] ?? null;
+/** A Rental team by its name: an active one before a retired one, then the list's order. The Profit and loss page's
+    Cleaning and Maintenance views find theirs the same way (engine/frontend/src/conts/profitAndLossData.ts teamOf). */
+const rentalTeam = (list: readonly SubDepartment[], name: RegExp): SubDepartment | null =>
+  list.filter((s) => s.department === 'rental' && !s.fixedKey && name.test(s.name)).sort((a, b) => Number(b.active) - Number(a.active) || a.sort - b.sort)[0] ?? null;
+/** The ledger's Cleaning sub-department: cleaning billed to an outside client books its income to it (scm/lib/post-si-revenue). */
+export const cleaningTeam = (list: readonly SubDepartment[]): SubDepartment | null => rentalTeam(list, /\bclean/i);
+/** The ledger's Maintenance sub-department. */
+export const maintenanceTeam = (list: readonly SubDepartment[]): SubDepartment | null => rentalTeam(list, /\bmainten/i);
 
 /** The product group of cleaning billed to an outside client (conts/cleaning-billing). */
 export const CLEANING_GROUP = 'CLEANING';
+/** The one customer every outside cleaning client is, AutoCount's 300-C002 CLEANING CUSTOMER (conts/cleaning-billing). */
+export const CLEANING_DEBTOR = '300-C002';
 
 /** The department a product group's sales belong to: the invoice's income, its customer line and the payments on it.
     Cleaning is Rental's (owner, 19 Dec 2026), as AutoCount's cleaning invoices are; every other group names none and

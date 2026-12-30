@@ -34,6 +34,7 @@
 // scm.trip_stops already exist (migration 0053). Mounted at '/trips'.
 // ----------------------------------------------------------------------------
 
+import { yymmFor } from '../../services/documentRefs';
 import { Hono } from 'hono';
 import { syncTripCrewToDos } from '../lib/trip-crew-sync';
 import { z } from 'zod';
@@ -99,8 +100,7 @@ function dual<T = unknown>(row: Record<string, unknown>, snake: string): T {
 /* Next TRIP-YYMM-NNN. Mirrors the sibling scm minters — max(suffix)+1 via
    mintMonthlyDocNo (self-healing; never count+1). */
 async function nextTripNo(sb: any): Promise<string> {
-  const d = new Date();
-  const yymm = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const yymm = yymmFor();
   // TRIP stays CROSS-COMPANY (no companyDocPrefix) — one shared sequence, per
   // lib/companyScope.ts. mintMonthlyDocNo reads the row's single selected value,
   // so it keeps working whichever of trip_no/tripNo the driver hands back.
@@ -637,11 +637,11 @@ trips.get('/:id', async (c) => {
    ─────────────────────────────────────────────────────────────────────────*/
 const tripCreateSchema = z.object({
   tripDate: z.string().min(8),                          // YYYY-MM-DD
-  lorryId: z.string().uuid().nullable().optional(),
-  driverId: z.string().uuid().nullable().optional(),
-  helper1Id: z.string().uuid().nullable().optional(),
-  helper2Id: z.string().uuid().nullable().optional(),
-  warehouseId: z.string().uuid().nullable().optional(),
+  lorryId: z.guid().nullable().optional(),
+  driverId: z.guid().nullable().optional(),
+  helper1Id: z.guid().nullable().optional(),
+  helper2Id: z.guid().nullable().optional(),
+  warehouseId: z.guid().nullable().optional(),
   tripType: z.enum(['DELIVERY', 'SETUP', 'DISMANTLE', 'SG', 'MIXED']).default('DELIVERY'),
   notes: z.string().nullable().optional(),
 });
@@ -700,11 +700,11 @@ trips.post('/', async (c) => {
    ─────────────────────────────────────────────────────────────────────────*/
 const tripPatchSchema = z.object({
   tripDate: z.string().min(8).optional(),
-  lorryId: z.string().uuid().nullable().optional(),
-  driverId: z.string().uuid().nullable().optional(),
-  helper1Id: z.string().uuid().nullable().optional(),
-  helper2Id: z.string().uuid().nullable().optional(),
-  warehouseId: z.string().uuid().nullable().optional(),
+  lorryId: z.guid().nullable().optional(),
+  driverId: z.guid().nullable().optional(),
+  helper1Id: z.guid().nullable().optional(),
+  helper2Id: z.guid().nullable().optional(),
+  warehouseId: z.guid().nullable().optional(),
   tripType: z.enum(['DELIVERY', 'SETUP', 'DISMANTLE', 'SG', 'MIXED']).optional(),
   isOutsourced: z.boolean().optional(),
   clockInAt: z.string().nullable().optional(),
@@ -842,8 +842,8 @@ trips.patch('/:id/status', patchTripStatusHandler);
 const stopCreateSchema = z.object({
   stopNo: z.number().int().positive().optional(),
   stopType: z.enum(['DELIVERY', 'PICKUP', 'SERVICE', 'SETUP', 'DISMANTLE']).default('DELIVERY'),
-  doId: z.string().uuid().nullable().optional(),
-  soId: z.string().uuid().nullable().optional(),
+  doId: z.guid().nullable().optional(),
+  soId: z.guid().nullable().optional(),
   soDocNo: z.string().nullable().optional(),       // resolve a stop to an SO by its doc_no
   customerName: z.string().nullable().optional(),
   address: z.string().nullable().optional(),
@@ -869,7 +869,7 @@ trips.post('/:id/stops', async (c) => {
   let revenue = p.revenueSen ?? null;
   let customerName = p.customerName ?? null;
   let address = p.address ?? null;
-  let soId = p.soId ?? null;
+  const soId = p.soId ?? null;
 
   if (p.doId) {
     const { data: doRow } = await sb.from('delivery_orders')
@@ -881,12 +881,11 @@ trips.post('/:id/stops', async (c) => {
       if (address == null) address = [dual<string>(r, 'address1'), dual<string>(r, 'address2')].filter(Boolean).join(', ') || null;
     }
   } else if (p.soDocNo) {
-    // SO lookup by doc_no → its uuid id + snapshots + grand total.
+    // SO lookup by doc_no → snapshots + grand total. An order has no uuid of its own: doc_no is its key.
     const { data: soRow } = await sb.from('mfg_sales_orders')
-      .select('id, local_total_sen, debtor_name, address1, address2').eq('doc_no', p.soDocNo).maybeSingle();
+      .select('local_total_sen, debtor_name, address1, address2').eq('doc_no', p.soDocNo).maybeSingle();
     if (soRow) {
       const r = soRow as Record<string, unknown>;
-      if (soId == null) soId = dual<string>(r, 'id') ?? null;
       if (revenue == null) revenue = Number(dual(r, 'local_total_sen') ?? 0);
       if (customerName == null) customerName = (dual<string>(r, 'debtor_name') ?? null);
       if (address == null) address = [dual<string>(r, 'address1'), dual<string>(r, 'address2')].filter(Boolean).join(', ') || null;
@@ -1092,7 +1091,7 @@ trips.post('/:id/optimize-route', optimizeTripRouteHandler);
    ─────────────────────────────────────────────────────────────────────────*/
 const proposeScheduleSchema = z.object({
   soDocNos: z.array(z.string().min(1)).min(1).max(40),
-  depotWarehouseId: z.string().uuid().nullable().optional(),
+  depotWarehouseId: z.guid().nullable().optional(),
   departTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'departTime must be HH:MM').optional(),
 });
 

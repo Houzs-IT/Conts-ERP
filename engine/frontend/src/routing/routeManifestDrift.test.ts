@@ -104,6 +104,8 @@ describe("executable route contract", () => {
     // 212 since 2026-12-11 (Conts): +1 /scm/staff-emails (Staff emails, finance's setup).
     // 213 since 2026-12-14 (Conts): +1 /ai-actions (approve the AI Connector's high-risk changes).
     // 215 since 2026-12-18 (Conts): +1 /scm/pnl (Profit and loss by department).
+    // 214 since 2026-12-23 (Conts): /scm/cleaning-pnl opens Profit and loss · Cleaning, so it is a redirect now.
+    // 215 since 2026-12-28 (Conts): +1 /scm/receipts-and-payments (Receipts and payments by department).
     expect(STAFF_ROUTE_PATTERNS).toHaveLength(215);
     expect(new Set(STAFF_ROUTE_PATTERNS).size).toBe(STAFF_ROUTE_PATTERNS.length);
     expect([...STAFF_ROUTE_PATTERNS].sort()).toEqual([...appPages].sort());
@@ -164,7 +166,8 @@ describe("executable route contract", () => {
     // 228 since 2026-12-11: +1 /scm/staff-emails.
     // 229 since 2026-12-14: +1 /ai-actions.
     // 231 since 2026-12-18: +1 /scm/pnl.
-    expect(ROUTE_CONTRACT).toHaveLength(231);
+    // 232 since 2026-12-28: +1 /scm/receipts-and-payments.
+    expect(ROUTE_CONTRACT).toHaveLength(232);
   });
 
   it("keeps every desktop nav destination on a live staff route", () => {
@@ -180,7 +183,7 @@ describe("executable route contract", () => {
     expect(mainSource).not.toContain("const path = window.location.pathname");
   });
 
-  it("recognises static and dynamic desktop-only paths, but not typos", () => {
+  it("recognises static and dynamic computer-only paths, but not typos", () => {
     expect(isKnownStaffLocation("/scm/hr/settings")).toBe(true);
     expect(isKnownStaffLocation("/SCM/HR/SETTINGS/")).toBe(true);
     expect(isKnownStaffLocation("/scm/purchase-orders/PO-2607-001?from=mail")).toBe(true);
@@ -210,10 +213,11 @@ describe("mobile route drift gate", () => {
     // from a Profile row (gated via the Team hub tab).
     // 7 since 2026-09-17: /titles, the phone Titles editor (position_policy),
     // the last desktop-only Roles & Permissions surface to reach the phone.
-    expect(PROFILE_ORG_ITEMS).toHaveLength(7);
-    expect(allMobile).toHaveLength(47);
-    expect(new Set(allMobile.map((item) => item.to)).size).toBe(47);
-    expect(new Set(allMobile.map((item) => item.to.split("?")[0])).size).toBe(46);
+    // 8 since 2026-12-25 (Conts): /ai-actions, where an AI app sends a person to approve a change, opens on a phone too.
+    expect(PROFILE_ORG_ITEMS).toHaveLength(8);
+    expect(allMobile).toHaveLength(48);
+    expect(new Set(allMobile.map((item) => item.to)).size).toBe(48);
+    expect(new Set(allMobile.map((item) => item.to.split("?")[0])).size).toBe(47);
   });
 
   it("maps every declared mobile row to a real screen, never a placeholder stub", () => {
@@ -238,14 +242,14 @@ describe("mobile route drift gate", () => {
       if (nativeAliases.includes(alias)) {
         expect(canonical.t, `${alias.to} is a real mobile destination`).toBe("menu");
       } else {
-        expect(canonical.t, `${alias.to} is intentionally desktop-only`).toBe("desktop-only");
+        expect(canonical.t, `${alias.to} is shown as the computer page`).toBe("staff-page");
       }
     }
   });
 
   it("distinguishes a known desktop page from a nonexistent URL", () => {
     expect(resolveMobileRoute("/scm/hr/settings", allMobile, allMobile))
-      .toEqual({ t: "desktop-only", path: "/scm/hr/settings" });
+      .toEqual({ t: "staff-page", to: "/scm/hr/settings" });
     expect(resolveMobileRoute("/typo-that-exists-nowhere", allMobile, allMobile))
       .toEqual({ t: "not-found", path: "/typo-that-exists-nowhere" });
   });

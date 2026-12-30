@@ -11,7 +11,7 @@ import { Button as TabButton } from "../components/Button";
 import { Badge } from "../components/Badge";
 import { PageHeader } from "../components/Layout";
 import { DateField } from "../vendor/scm/components/DateField";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { useAuth } from "../auth/AuthContext";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { Link, useSearchParams } from "react-router-dom";
@@ -32,6 +32,9 @@ import { SubDepartments } from "./SubDepartments";
 import { RenovationOpening } from "./RenovationOpening";
 import { AutocountContract } from "./AutocountContract";
 import { OpeningDeposits } from "./OpeningDeposits";
+import { BANK_AND_VOUCHER_NUMBERING } from "./setupPages";
+import { fmtDate } from "../vendor/shared/format";
+import { userErrorText } from "../lib/error-sentences";
 
 const isClearingCode = (code: string): boolean => /^32[67]-/.test(code);
 const rm = (sen: number): string => (sen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -135,7 +138,7 @@ function GoLiveChecklist({ ledgerStartDate, onOpen }: { ledgerStartDate: string 
   rows.push({
     key: "start", label: "Books start date",
     state: ledgerStartDate ? "done" : "todo",
-    detail: ledgerStartDate ? `The books start on ${ledgerStartDate}.` : "Not set: every document posts as it does today.",
+    detail: ledgerStartDate ? `The books start on ${fmtDate(ledgerStartDate)}.` : "Not set: every document posts as it does today.",
     action: open("golive", "Books start date", "Books"),
   });
   if (s) {
@@ -166,7 +169,7 @@ function GoLiveChecklist({ ledgerStartDate, onOpen }: { ledgerStartDate: string 
       key: "opening", label: "Opening balances",
       state: !c ? "wait" : !c.openingJeNo ? "todo" : c.balanced ? "done" : "warn",
       detail: !c ? (opening.isError ? "The opening check could not be loaded." : "Checking…")
-        : !c.openingJeNo ? `Not imported yet: AutoCount's trial balance on ${c.openingDay}, then the open invoices and bills.`
+        : !c.openingJeNo ? `Not imported yet: AutoCount's trial balance on ${fmtDate(c.openingDay)}, then the open invoices and bills.`
           : c.balanced ? `Imported as ${c.openingJeNo}, and the figures agree.` : `Imported as ${c.openingJeNo}, but the figures do not agree yet.`,
       action: open("golive", "Opening balances", "Opening balances"),
     });
@@ -244,7 +247,7 @@ function Books({ canSave }: { canSave: boolean }) {
       await save.mutateAsync(patch);
       setNote("Saved.");
     } catch (err) {
-      setNote(err instanceof Error ? err.message : "The settings could not be saved.");
+      setNote(userErrorText(err, "The settings could not be saved."));
     }
   };
 
@@ -317,13 +320,13 @@ function PostingRules({ canSave }: { canSave: boolean }) {
       const e = err as Error & { status?: number; body?: string };
       let inUse: { error?: string; accountCode?: string; balanceSen?: number; message?: string } | null = null;
       try { inUse = e.status === 409 && e.body ? JSON.parse(e.body) : null; } catch { inUse = null; }
-      if (inUse?.error !== "role_in_use") { setNote(e instanceof Error ? e.message : "The rule could not be saved."); return; }
+      if (inUse?.error !== "role_in_use") { setNote(userErrorText(e, "The rule could not be saved.")); return; }
       if (!(await askConfirm({
         title: `${inUse.accountCode} already has postings`,
         body: `${inUse.message ?? ""} Its balance is RM ${rm(inUse.balanceSen ?? 0)} and stays on ${inUse.accountCode}. Move it with a journal entry first, then change the rule.`,
         confirmLabel: "Change it anyway",
       }))) return;
-      try { await setRole.mutateAsync({ role, accountCode, confirm: true }); } catch (again) { setNote(again instanceof Error ? again.message : "The rule could not be saved."); }
+      try { await setRole.mutateAsync({ role, accountCode, confirm: true }); } catch (again) { setNote(userErrorText(again, "The rule could not be saved.")); }
     }
   };
 
@@ -384,7 +387,7 @@ function PostingRules({ canSave }: { canSave: boolean }) {
       )}
       {s.banksWithoutLetter.length > 0 && (
         <div className="text-[13px]">
-          <b>Banks without a voucher letter</b> — set it on <Link className="underline" to="/scm/settlement-setup">Voucher numbering</Link>: {s.banksWithoutLetter.join(", ")}
+          <b>Banks without a voucher letter</b> — set it on <Link className="underline" to={BANK_AND_VOUCHER_NUMBERING.to}>{BANK_AND_VOUCHER_NUMBERING.name}</Link>: {s.banksWithoutLetter.join(", ")}
         </div>
       )}
     </SetupCard>

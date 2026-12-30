@@ -48,6 +48,8 @@ export type MrpLine = {
      NULL on stock / shortage lines. */
   poSupplierId: string | null;
   poSupplierName: string | null;
+  /* Works or a bought service whose own purchase order is received in full: the work is done (walk W3-16). */
+  done?: boolean;
 };
 
 export type MrpSku = {
@@ -152,13 +154,13 @@ export type MrpResponse = {
 
 /** Stock Status Report / MRP — recomputed server-side on every call. */
 /* `category: null` is the Others tab asking for EVERYTHING and sorting the rows
-   out itself (pages/scm-v2/mrp-views.ts). It is a distinct state from a missing
+   out itself (pages/scm/mrp-views.ts). It is a distinct state from a missing
    parameter and from 'all', and it is typed rather than encoded as a magic
    string so a caller cannot pass it by accident: this page's whole bug class is
    one filter meaning two things. It joins the QUERY KEY too — 'all' and a
    category must never share a cache entry. */
-export function useMrp(params: { category: string | null; warehouseId: string; includeUndated?: boolean }) {
-  const { category, warehouseId, includeUndated } = params;
+export function useMrp(params: { category: string | null; warehouseId: string; includeUndated?: boolean; enabled?: boolean }) {
+  const { category, warehouseId, includeUndated, enabled = true } = params;
   /* Undated demand is HIDDEN unless the caller asks for it (owner 2026-08-18;
      same default as the server's parseIncludeUndated). Kept in one place so the
      cache key and the query string can never disagree about what was asked for
@@ -183,6 +185,7 @@ export function useMrp(params: { category: string | null; warehouseId: string; i
       return authedFetch<MrpResponse>(`/mrp${qs ? `?${qs}` : ''}`);
     },
     staleTime: 30_000,
+    enabled,
   });
 }
 

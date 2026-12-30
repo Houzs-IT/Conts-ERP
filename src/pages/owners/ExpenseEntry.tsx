@@ -14,6 +14,7 @@ import { PAYERS } from '../../lib/revenueModel';
 import { Field } from '../../components/Field';
 import { receiptRequired } from '../../lib/receipts';
 import { requestsNote, sendUtilityRequests, type ToPay } from '../../lib/utilityRequests';
+import { paidAlready } from '../../lib/utilityReplace';
 
 /** A month's utility bills by account number across an owner's units, entered from one screen (the owner page). One
  *  bill at a time is "Add a bill" (Costs.tsx BillModal), which records the same expense row. Money flows one way: an
@@ -30,7 +31,8 @@ function Sheet({ title, sub, onClose, footer, children, wide }: { title: string;
 interface UtilityRow {
   accountId: string; unitId: string; unitLabel: string; kind: string; kindLabel: string; accountNo: string; provider: string | null;
   expenseId: string | null; amount: number | null; chargeTo: string | null; receiptDocumentId: string | null; recordedElsewhere: boolean;
-  /** The statement that deducts the bill entered here: a later month when it came after its own month was final. */
+  /** The statement that deducts the bill entered here: a later month when its own was final, or is before the unit's
+   *  contract. */
   deductMonth?: string | null; rolled?: boolean;
   /** "Owner paid this bill" on the bill entered, and the payment request it went out on (then it is not replaced here,
    *  unless the request came back: withdrawn, or rejected with its reason; chew, 13 Nov 2026). */
@@ -51,14 +53,15 @@ export function UtilitiesModal({ ownerId, unitId, month: initial, onClose, onSav
   const toast = useToast();
   const [month, setMonth] = useState(initial);
   const scope = ownerId ? `&ownerId=${encodeURIComponent(ownerId)}` : unitId ? `&unitId=${encodeURIComponent(unitId)}` : '';
-  const { data, loading, error, reload } = useApi<{ data: UtilityRow[]; unitsWithoutAccount?: BareUnit[]; rollsTo?: Record<string, string>; rollsWhy?: Record<string, 'final' | 'locked'> }>(`/expenses/utilities?month=${month}${scope}`);
-  // Units whose statement for this month is already final: their bills are deducted on the next open statement.
+  const { data, loading, error, reload } = useApi<{ data: UtilityRow[]; unitsWithoutAccount?: BareUnit[]; rollsTo?: Record<string, string>; rollsWhy?: Record<string, 'contract' | 'final' | 'locked'> }>(`/expenses/utilities?month=${month}${scope}`);
+  // Units whose bills for this month are deducted on a later statement.
   const rollsTo = data?.rollsTo ?? {};
   const rollMonths = [...new Set(Object.values(rollsTo))].sort();
-  // Why each unit's bills go to a later statement: its month is final, or its deductions are locked (owner statement close).
-  const lockedN = Object.keys(rollsTo).filter(u => data?.rollsWhy?.[u] === 'locked').length, finalN = Object.keys(rollsTo).length - lockedN;
+  // Why: the month is before the unit's contract, it is final, or its deductions are locked (owner statement close).
+  const why = (reason: string) => Object.keys(rollsTo).filter(u => data?.rollsWhy?.[u] === reason).length;
+  const beforeN = why('contract'), lockedN = why('locked'), finalN = Object.keys(rollsTo).length - beforeN - lockedN;
   const units = (n: number) => (n === 1 ? 'one unit' : `${n} units`);
-  const rollReason = [lockedN ? `${monthLabel(month)} deductions are locked for ${units(lockedN)}` : '', finalN ? `${monthLabel(month)} is final for ${units(finalN)}` : ''].filter(Boolean).join(', and ');
+  const rollReason = [beforeN ? `${monthLabel(month)} is before the contract of ${units(beforeN)}` : '', lockedN ? `${monthLabel(month)} deductions are locked for ${units(lockedN)}` : '', finalN ? `${monthLabel(month)} is final for ${units(finalN)}` : ''].filter(Boolean).join(', and ');
   const [amounts, setAmounts] = useState<Record<string, number | null>>({});
   const [payers, setPayers] = useState<Record<string, string>>({});
   const [receipts, setReceipts] = useState<Record<string, File | null>>({});
@@ -83,6 +86,8 @@ export function UtilitiesModal({ ownerId, unitId, month: initial, onClose, onSav
   // A bill already sent for payment stays as it is (SOP 3.10): shown, not entered again. One whose request came back is
   // fixed here and keeps the request, which goes to finance again with Send again on Utility bills (chew, 13 Nov 2026).
   const cameBack = (r: UtilityRow) => r.paymentRequestStatus === 'WITHDRAWN' || r.paymentRequestStatus === 'REJECTED';
+  // Finance rejected it as paid already: Utility bills does not list it to be sent again (owner, 30 Dec 2026).
+  const paid = (r: UtilityRow) => paidAlready({ status: r.paymentRequestStatus ?? '', reason: r.paymentRequestReason });
   // A scanned bill split at the contract stays as it is even then: a new entry would drop its owner line (review).
   const fixed = (r: UtilityRow) => r.recordedElsewhere || (!!r.paymentRequestNo && (!cameBack(r) || !!r.splitScan));
   const value = (r: UtilityRow): number | null => r.accountId in amounts ? amounts[r.accountId] : (r.amount != null && !r.recordedElsewhere ? r.amount : null);
@@ -126,7 +131,7 @@ export function UtilitiesModal({ ownerId, unitId, month: initial, onClose, onSav
       const sentNote = requestsNote(requests);
       const skipped = r.locked.length + r.recordedElsewhere.length + (r.requested?.length ?? 0) + (r.scanned?.length ?? 0) + requests.failed.length;
       const late = r.rolled ?? [];
-      const lateNote = late.length ? `${late.length} ${late.length === 1 ? 'goes' : 'go'} on the ${[...new Set(late.map(x => monthLabel(x.deductMonth)))].join(' or ')} statement as ${late.length === 1 ? 'a late bill' : 'late bills'}. ` : '';
+      const lateNote = late.length ? `${late.length} ${late.length === 1 ? 'goes' : 'go'} on the ${[...new Set(late.map(x => monthLabel(x.deductMonth)))].join(' or ')} statement. ` : '';
       toast({ tone: skipped ? 'warning' : 'success', title: `${r.saved} ${r.saved === 1 ? 'bill' : 'bills'} recorded for ${monthLabel(month)}.`,
         body: `${lateNote}${r.locked.length ? `${r.locked.length} skipped: already on a final statement. ` : ''}${r.recordedElsewhere.length ? `${r.recordedElsewhere.length} already recorded another way. ` : ''}${r.requested?.length ? `${r.requested.length} skipped: already sent for payment. ` : ''}${r.scanned?.length ? `${r.scanned.length} not changed: scanned and split at the contract. ` : ''}${sentNote}`.trim() || 'Owner-paid bills go on the owner statement with their receipts.' });
       onSaved(); onClose();
@@ -178,8 +183,8 @@ export function UtilitiesModal({ ownerId, unitId, month: initial, onClose, onSav
                       {cameBack(r) && (
                         <span className="text-meta text-warning">
                           {r.paymentRequestReason ? `Finance: ${r.paymentRequestReason}. ` : ''}
-                          {r.splitScan
-                            ? 'Scanned and split at the contract, so it is not changed here; ask IT to correct it.'
+                          {paid(r) ? 'It is paid already, so there is nothing to send again.' : r.splitScan
+                            ? 'Scanned and split at the contract, so it is not changed here: scan the bill again on Scan bills, and it takes this one\'s place.'
                             : 'Fix the bill and save, then use Send again on Utility bills (By payment request).'}
                         </span>
                       )}

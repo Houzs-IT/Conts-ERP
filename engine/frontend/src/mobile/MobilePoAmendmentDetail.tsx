@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { FullPageButton } from "./FullPageButton";
 import { fmtMoneySen } from "@2990s/shared";
 import { formatDate } from "../lib/utils";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
@@ -29,15 +30,16 @@ import {
 } from "../vendor/scm/lib/amendment-routing";
 import { humanApiError } from "../vendor/scm/lib/authed-fetch";
 import { generateAmendmentPdf } from "../vendor/scm/lib/amendment-pdf";
-import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPreviewModal";
+import { PrintPreviewModal, usePrintPreview } from "../components/scm/PrintPreviewModal";
 import type { PdfAction } from "../vendor/scm/lib/pdf-common";
 import { amendmentPrintedStatus, poAmendmentToPdfInput } from "../vendor/scm/lib/amendment-pdf-map";
 import { amendmentVariantSummaries } from "../vendor/scm/lib/so-amendment-line-diff";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 /* ------------------------------------------------------------------ *
  * Mobile PO amendment job card — the phone twin of desktop
- * pages/scm-v2/PoAmendmentDetailV2.tsx. View the before -> after diff and, for
+ * pages/scm/PoAmendmentDetail.tsx. View the before -> after diff and, for
  * an approver on the go, run the single-approver gate (approve / reject /
  * withdraw). Print reuses the shared amendment PDF (poAmendmentToPdfInput).
  * ------------------------------------------------------------------ */
@@ -68,7 +70,7 @@ const HEADER_LABEL: Record<string, string> = {
 const plainError = (e: unknown): string => {
   const err = e as { status?: number; body?: string; message?: string };
   if (typeof err?.status === "number" && typeof err?.body === "string") return humanApiError(err.status, err.body);
-  return err?.message ?? "Something went wrong. Please try again.";
+  return userErrorText(err, "Something went wrong. Please try again.");
 };
 
 /* Per-row department routing chips (mobile idiom). Advisory accountability — it
@@ -247,7 +249,7 @@ export function MobilePoAmendmentDetail({
       supplierName: null,
     });
     return Promise.resolve(generateAmendmentPdf(input, { action })).catch((e: unknown) =>
-      notify({ title: "PDF generation failed", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" }));
+      notify({ title: "PDF generation failed", body: userErrorText(e, "Try again."), tone: "error" }));
   };
   const print = usePrintPreview(deliverPrintPdf);
 
@@ -314,7 +316,7 @@ export function MobilePoAmendmentDetail({
           <button className="back" onClick={onBack}>
             <span className="chev">‹</span> PO Amendments
           </button>
-          <span className="eyebrow">PO Amendment</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span className="eyebrow">PO Amendment</span><FullPageButton /></span>
         </div>
         <div className="hdr-row" style={{ marginTop: 2 }}>
           <div className="scr-title">{amendmentNo ?? "Amendment"}</div>

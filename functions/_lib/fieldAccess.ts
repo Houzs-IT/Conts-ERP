@@ -1,7 +1,10 @@
+import { startTempPassword } from './tempPassword';
+import { clearTries } from './tries';
 import { type Env, one, run, json, fail, audit, nowIso, transaction } from './db';
-import { type Session, hashPassword, revokeSessions } from './auth';
+import { type Session, cancelResetLinks, hashPassword, revokeSessions } from './auth';
 import { can, roleForKind } from './access';
 import { NO_EMAIL_DOMAIN, PIN_ROLES, RENOVATION_WORKER_POSITION, employeeIdFor, hasEmployeeIds, hasRealEmail, tempPin } from './fieldPin';
+import { clearPinRequest } from './pinRequests';
 
 
 /** The rosters on HR > Employees: cleaners sign in as housekeepers, technicians as technicians, Renovation staff as
@@ -34,7 +37,7 @@ async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id:
   // Creating a login is a management decision; Full on Operations (the Operations Manager position) may make field
   // ones too, and only from here.
   if (!can(session, 'operations', 'full')) return fail('FORBIDDEN', 'Only management and operations managers can give app access.', 403);
-  if (!(await hasEmployeeIds(env))) return fail('NOT_MIGRATED', 'Employee ID sign-in needs a database update (migration 0145) that has not been applied yet.', 503);
+  if (!(await hasEmployeeIds(env))) return fail('NOT_MIGRATED', 'Employee ID sign-in needs a system update from IT.', 503);
 
   const w = await one<{ id: string; full_name: string; employment_type: string; phone: string | null; user_id: string | null; is_active: number }>(env,
     `SELECT id, full_name, employment_type, phone, user_id, is_active FROM ${list} WHERE id = ?`, id);
@@ -48,17 +51,28 @@ async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id:
   const nextId = async (): Promise<string> => employeeIdFor(Number((await one<{ n: string }>(env, "SELECT nextval('employee_id_seq')::text AS n"))?.n));
   let userId = w.user_id;
   let employeeId: string;
+  let restoredFrom: string | null = null;
   if (userId) {
-    const u = await one<{ role: string; employee_id: string | null }>(env, 'SELECT role, employee_id FROM users WHERE id = ?', userId);
+    const u = await one<{ role: string; employee_id: string | null; email: string | null }>(env, 'SELECT role, employee_id, email FROM users WHERE id = ?', userId);
     if (!u) return fail('NOT_FOUND', `The login linked to this ${noun} no longer exists.`, 404);
     // A list entry may link an office login (an operations person who also fixes things); phone sign-in is never
     // put on one, so this button cannot reach an office account's password. A field login switched off with its
     // entry (followWorker) is reopened here: the entry is in-house and on, checked above.
-    if (!PIN_ROLES.includes(u.role)) return fail('FORBIDDEN', 'The linked login is an office account. It signs in with email; management manages it under Users and roles.', 403);
+    // An office role on a login with no real email can sign in nowhere: the office door needs an email, the phone door
+    // a field role. That is this entry's own phone login that a department save or move turned into an office one
+    // (EMP-026, Dec 2026), so a new PIN gives it back its field role.
+    if (!PIN_ROLES.includes(u.role)) {
+      if (hasRealEmail(u.email)) return fail('FORBIDDEN', 'The linked login is an office account. It signs in with email; management manages it under Users and roles.', 403);
+      restoredFrom = u.role;
+    }
     employeeId = u.employee_id ?? await nextId();
-    await run(env, 'UPDATE users SET employee_id = ?, password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, is_active = 1, updated_at = ? WHERE id = ?',
-      employeeId, hash, now, userId);
+    await run(env, `UPDATE users SET ${restoredFrom ? 'role = ?, ' : ''}employee_id = ?, password_hash = ?, must_change_password = 1, failed_attempts = 0, locked_until = NULL, is_active = 1, updated_at = ? WHERE id = ?`,
+      ...(restoredFrom ? [role] : []), employeeId, hash, now, userId);
+    await startTempPassword(env, userId);
+    await cancelResetLinks(env, userId);
     await revokeSessions(env, userId);
+    await clearPinRequest(env, userId);
+    await clearTries(env, userId);
   } else {
     userId = crypto.randomUUID();
     employeeId = await nextId();
@@ -66,6 +80,7 @@ async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id:
       INSERT INTO users (id, email, full_name, phone, password_hash, role, employee_id, must_change_password, locale, is_active, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, 1, 'en-MY', 1, ?, ?)`,
       userId, `${userId}${NO_EMAIL_DOMAIN}`, w.full_name, w.phone, hash, role, employeeId, now, now);
+    await startTempPassword(env, userId);
     await run(env, `UPDATE ${list} SET user_id = ?, updated_at = ? WHERE id = ?`, userId, now, id);
   }
 
@@ -97,7 +112,7 @@ async function grantFieldLogin(env: Env, session: Session, list: WorkerList, id:
 
   await audit(env, {
     actorId: session.userId, actorLabel: session.fullName, action: w.user_id ? `${action}_new_pin` : `${action}_app_access`,
-    entityTable: list, entityId: id, after: { userId, employeeId },
+    entityTable: list, entityId: id, after: { userId, employeeId, ...(restoredFrom ? { role, roleWas: restoredFrom } : {}) },
   });
   return { userId, employeeId, pin };
 }
@@ -107,7 +122,8 @@ const ROSTER_OF_KIND: Record<FieldKind, 'cleaners' | 'technicians'> = { cleaning
 export interface NewFieldPerson { kind: FieldKind; fullName: string; phone: string | null; positionId: string; positionName: string; managerId: string | null }
 
 class FieldGrantRefused extends Error {
-  constructor(readonly refusal: Response) { super('field login refused'); }
+  readonly refusal: Response;
+  constructor(refusal: Response) { super('field login refused'); this.refusal = refusal; }
 }
 
 export async function addFieldPerson(env: Env, session: Session, person: NewFieldPerson): Promise<Response> {

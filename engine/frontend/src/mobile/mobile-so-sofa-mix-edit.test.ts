@@ -32,7 +32,7 @@ vi.mock('../conts/flowFlags', () => ({ CONTS_SOFA_MIX_RULE_ON: true, CONTS_ADDRE
 const read = (rel: string): string => readFileSync(resolve(process.cwd(), rel), 'utf8');
 
 const mobileSource = read('src/mobile/MobileNewSO.tsx');
-const desktopDetailSource = read('src/pages/scm-v2/SalesOrderDetail.tsx');
+const desktopDetailSource = read('src/pages/scm/SalesOrderDetail.tsx');
 
 /** Body of `async function save(` up to the next top-level declaration. */
 const saveBody = (): string => {

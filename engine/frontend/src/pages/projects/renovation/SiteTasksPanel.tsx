@@ -10,21 +10,22 @@ import { Button } from "../../../components/Button";
 import { useQuery } from "../../../hooks/useQuery";
 import { STAGE_LABEL } from "../../../vendor/shared/renovation-stages";
 import { renovationApi } from "./renovationApi";
-import { simpleApi, type TaskViewV2 } from "./simpleApi";
+import { simpleApi, type RenovationTaskView } from "./simpleApi";
 import { TASK_STATUS_LABEL, errorText, shortDate, taskTone } from "./renovationModel";
 import { Dialog, Field, Pill, inputClass } from "./renovationUi";
 import { PeoplePicker } from "./PersonSelect";
+import { humaniseStatusKey } from "../../../vendor/scm/lib/status-pill";
 
 type Act = (fn: () => Promise<unknown>, ok?: string) => Promise<void>;
 
-export function fulfilmentText(t: Pick<TaskViewV2, "fulfilment_kind" | "supplier_name" | "po_number" | "assignees">): string {
+export function fulfilmentText(t: Pick<RenovationTaskView, "fulfilment_kind" | "supplier_name" | "po_number" | "assignees">): string {
   const crew = (t.assignees ?? []).map((a) => a.name).join(", ");
   if (t.fulfilment_kind === "internal") return crew ? `In-house: ${crew}` : "In-house crew (not assigned)";
   return [t.supplier_name ?? "No subcontractor yet", t.po_number, crew ? `crew: ${crew}` : null].filter(Boolean).join(" · ");
 }
 
 export function SiteTasksPanel({ projectId, tasks, canWrite, linesAvailable, onAct, onSkip }: {
-  projectId: number; tasks: TaskViewV2[]; canWrite: boolean; linesAvailable: boolean; onAct: Act; onSkip: (t: TaskViewV2) => void;
+  projectId: number; tasks: RenovationTaskView[]; canWrite: boolean; linesAvailable: boolean; onAct: Act; onSkip: (t: RenovationTaskView) => void;
 }) {
   const [adding, setAdding] = useState(false);
   const [showSkipped, setShowSkipped] = useState(false);
@@ -52,7 +53,7 @@ export function SiteTasksPanel({ projectId, tasks, canWrite, linesAvailable, onA
       {tasks.length > 0 && visible.length === 0 && <p className="mt-3 text-sm text-ink-secondary">No open site tasks.</p>}
       {stages.map((st) => (
         <div key={st} className="mt-3">
-          <div className="text-xs font-medium uppercase tracking-wide text-ink-secondary">{(STAGE_LABEL as Partial<Record<string, string>>)[st] ?? st}</div>
+          <div className="text-xs font-medium uppercase tracking-wide text-ink-secondary">{(STAGE_LABEL as Partial<Record<string, string>>)[st] ?? humaniseStatusKey(st)}</div>
           <ul className="mt-1 space-y-2">
             {visible.filter((t) => t.stage_key === st).map((t) => <SiteTaskRow key={t.id} t={t} canWrite={canWrite} onAct={onAct} onSkip={() => onSkip(t)} />)}
           </ul>
@@ -73,7 +74,7 @@ export function SiteTasksPanel({ projectId, tasks, canWrite, linesAvailable, onA
   );
 }
 
-function SiteTaskRow({ t, canWrite, onAct, onSkip }: { t: TaskViewV2; canWrite: boolean; onAct: Act; onSkip: () => void }) {
+function SiteTaskRow({ t, canWrite, onAct, onSkip }: { t: RenovationTaskView; canWrite: boolean; onAct: Act; onSkip: () => void }) {
   const [s, setS] = useState(t.planned_start ?? "");
   const [e, setE] = useState(t.planned_end ?? "");
   const [crewOpen, setCrewOpen] = useState(false);
@@ -125,7 +126,7 @@ function SiteTaskRow({ t, canWrite, onAct, onSkip }: { t: TaskViewV2; canWrite: 
   );
 }
 
-function CrewEditor({ t, onAct, onDone }: { t: TaskViewV2; onAct: Act; onDone: () => void }) {
+function CrewEditor({ t, onAct, onDone }: { t: RenovationTaskView; onAct: Act; onDone: () => void }) {
   const [ids, setIds] = useState<number[]>((t.assignees ?? []).map((a) => a.id));
   return (
     <div className="mt-2 rounded-md bg-surface-dim p-2">

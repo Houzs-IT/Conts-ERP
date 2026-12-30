@@ -13,17 +13,19 @@
 // from under the operator — a deploy mid-data-entry can't wipe their work; they
 // click when ready. It does NOT touch the service worker.
 //
-// No new backend route: reads the static index.html the SPA already serves.
+// No new backend route: reads the static version.json each build writes.
 // ---------------------------------------------------------------------------
 
 import { useEffect, useRef, useState } from "react";
-import { BUILD_ID_META, readBuildId } from "../lib/buildId";
+import { readBuildId } from "../lib/buildId";
 
 // HOW A NEW BUILD IS DETECTED. Every build stamps a unique id
 // (Date.now().toString(36)) into <meta name="houzs-build-id"> in index.html
 // (vite.config.ts) — the SAME id lib/buildId.ts reads for the SW / localStorage
-// namespace. We compare the id THIS tab booted with against the id in a
-// freshly-fetched index.html; a difference means a newer build is live.
+// namespace, and writes it alone to version.json. We compare the id THIS tab
+// booted with against that file; a difference means a newer build is live.
+// It read index.html itself until 28 Dec 2026, when the import map took that
+// page from 2 KB to 23 KB: about 11 MB a day for one tab left open.
 //
 // This used to compare the FILENAME of the first <script type=module> instead,
 // on the assumption (stated in this comment) that the entry chunk's hash changes
@@ -35,14 +37,16 @@ import { BUILD_ID_META, readBuildId } from "../lib/buildId";
 // 2026-07-31 outage) alike. buildId.ts records the twin lesson: it moved OFF a
 // hashed chunk for exactly this reason; this hook was the one reader left behind.
 
-/** The build id stamped into a served index.html's <meta name="houzs-build-id">,
-    or null when the html carries no stamp (never treat a stampless page as a new
-    build). Exported for the unit test — a silent regression here is the whole
-    failure mode, so it is pinned directly. */
-export function latestBuildIdFrom(html: string): string | null {
-  const tag = html.match(new RegExp(`<meta[^>]*\\bname=["']${BUILD_ID_META}["'][^>]*>`, "i"))?.[0];
-  const content = tag?.match(/\bcontent=["']([^"']*)["']/i)?.[1]?.trim();
-  return content ? content : null;
+/** The build id in version.json, or null when the answer is anything else: a site
+    without the file answers with the app's own page, which must never read as a
+    new build. Exported for the unit test. */
+export function latestBuildIdFrom(body: string): string | null {
+  try {
+    const version = (JSON.parse(body) as { version?: unknown } | null)?.version;
+    return typeof version === "string" && version.trim() ? version.trim() : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The build id this tab booted with, or null on the dev server, where the meta
@@ -64,7 +68,7 @@ export interface VersionCheckOptions {
   intervalMs?: number;
 }
 
-/** Poll the deployed index.html for a changed entry chunk. Returns
+/** Poll the deployed version.json for a new build id. Returns
     `updateReady` once a newer build is live; the caller decides when to reload
     (we never reload from under the operator). Pauses while the tab is hidden.
 
@@ -75,7 +79,7 @@ export interface VersionCheckOptions {
     were poor, and the audit caught five 404-then-reload "flashes" in a single
     session. Sixty seconds plus a check on every navigation narrows that window
     to about one click, and each check is one small same-origin GET of
-    index.html. Cost, since nobody measured it before: an operator making N
+    version.json. Cost, since nobody measured it before: an operator making N
     navigations in a minute now issues N+1 of those GETs instead of 0.2. */
 export function useVersionCheck(
   { routeKey, intervalMs = 60_000 }: VersionCheckOptions,
@@ -95,7 +99,7 @@ export function useVersionCheck(
     const check = async () => {
       if (stopped || document.hidden || updateReady) return;
       try {
-        const res = await fetch(`/index.html?_=${Date.now()}`, { cache: "no-store" });
+        const res = await fetch(`/version.json?_=${Date.now()}`, { cache: "no-store" });
         if (!res.ok) return; // transient / offline — try again next tick
         const latest = latestBuildIdFrom(await res.text());
         if (latest && latest !== boot) {
@@ -132,7 +136,7 @@ export function useVersionCheck(
   // Read the ordering honestly, because an earlier version of this comment did
   // not: React.lazy starts the dynamic import during the RENDER phase, and this
   // effect runs after the commit. So the import for the route being entered is
-  // already in flight before checkNow() is even dispatched, and the index.html
+  // already in flight before checkNow() is even dispatched, and the version.json
   // round trip lands later still. This check can never save the navigation that
   // triggered it — it saves the NEXT one.
   //

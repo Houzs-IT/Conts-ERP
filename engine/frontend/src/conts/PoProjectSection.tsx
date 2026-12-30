@@ -6,11 +6,12 @@ import { Link } from "react-router-dom";
 import { fmtMoneySen } from "@2990s/shared";
 import { Section } from "../components/DetailLayout";
 import { Button } from "../components/Button";
-import { RenovationDocBlock } from "../pages/scm-v2/RenovationDocInfo";
+import { RenovationDocBlock } from "../pages/scm/RenovationDocInfo";
 import { inputCls } from "../pages/renovation/shared";
 import type { RenoDocInfo } from "../vendor/scm/lib/renovation-doc-print";
 import { ProjectPicker } from "./Pickers";
 import { fromOrder, poProjectName, projectShares, usePoProject, useSavePoProject, withPoProject } from "./poProject";
+import { userErrorText } from "../lib/error-sentences";
 
 const ACTION = "h-7 px-2.5 text-[12px] max-sm:h-9";
 
@@ -91,7 +92,7 @@ export function PoProjectSection({ poId, reno, nameOfLine, currency, mayChange, 
             </Choice>
           ))}
           {save.error
-            ? <p role="alert" className="mt-1.5 text-[12px] text-err">{save.error.message}</p>
+            ? <p role="alert" className="mt-1.5 text-[12px] text-err">{userErrorText(save.error, "The project was not saved. Refresh to check, then try again.")}</p>
             : <p className="mt-1.5 text-[12px] text-ink-muted">{save.isPending ? "Saving…" : saved}</p>}
         </div>
       ) : (

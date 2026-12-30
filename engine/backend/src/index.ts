@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { clientIpFromProxy } from "./middleware/clientIpProof";
 import type { MiddlewareHandler } from "hono";
 import { cors } from "hono/cors";
 import { contextStorage } from "hono/context-storage";
@@ -6,15 +7,14 @@ import { etag } from "hono/etag";
 import { secureHeaders } from "hono/secure-headers";
 import type { Env } from "./types";
 import { GIT_SHA, resolveBuildSha } from "./build-info";
-import { restKeyClaims, restUrlRef } from "./db/rest-key-claims";
 import { auth, requirePermission, requireAnyPermission, requireScmAccess } from "./middleware/auth";
-import { TRANSIENT_CONN_RE } from "./db/d1-compat";
+import { TRANSIENT_CONN_RE } from "./db/retryingSql";
 // Ported 2990's SCM modules (furniture supply chain). Talk to the `scm` Postgres
 // schema via supabase-js; namespaced under /api/scm/*, owner-only during the port.
 import scmApp from "./scm";
 import { publicScmImages } from "./scm/routes/public-images";
 import { idempotency } from "./middleware/idempotency";
-import { requestLog } from "./middleware/requestLog";
+import { gatePassed, requestLog } from "./middleware/requestLog";
 // Error tracking (Sentry-protocol, no SDK). Completely inert until the owner
 // sets the SENTRY_DSN Worker secret — see services/errorTracking.ts.
 import { captureError } from "./services/errorTracking";
@@ -37,6 +37,7 @@ import { mcpPathFence } from "./conts/mcp/fence"; // Conts
 import renovationGlobalSearch from "./routes/renovationGlobalSearch";
 import contsMailWaiting from "./conts/mail-waiting-route";
 import contsMailCron from "./conts/mail-cron";
+import { irCrmKeyRoutes } from "./conts/ir-crm/routes"; // Conts
 import { myClaimsRouter } from "./conts/my-claims-routes";
 import { claimsClient, staffFromAssertion, staffFromSession } from "./conts/staff-identity";
 import totpRoutes from "./routes/totp";
@@ -139,6 +140,7 @@ import assistant from "./routes/assistant";
 import { caseTrack } from "./middleware/caseTrack";
 import { supplierTrack } from "./middleware/supplierTrack";
 import { dbInject, withPgDb } from "./middleware/db";
+import { healthDb } from "./services/healthDb";
 import { companyContext } from "./middleware/companyContext";
 import { publicDoScan } from "./routes/publicDoScan";
 import { publicContractorCalendar } from "./routes/publicContractorCalendar";
@@ -213,42 +215,36 @@ export const betaCacheHeaders: MiddlewareHandler<{ Bindings: Env }> = async (c, 
 
 // Outermost: one structured access-log line + X-Request-Id per request.
 app.use("*", requestLog);
+// The person's address through the app's own proxy, when it proves it; rate limits and history rows read it.
+app.use("*", clientIpFromProxy);
 // Lets code that only holds a db client run work after the response (stock-allocation-job.ts deferAllocationRecompute).
 app.use("*", contextStorage());
 
-// Allow-listed CORS origins (audit M3). The SPA calls the API SAME-ORIGIN, so it
-// needs no CORS at all; the only legitimate CROSS-origin BROWSER callers are the
-// company domains and the Pages hosts (prod / staging / preview) plus localhost
-// for dev. Everything else is refused instead of the previous wildcard `*`, so a
-// random attacker page can no longer read responses from the public/unauth
-// endpoints. Non-browser callers (native apps, pg_net, server-to-server) send no
-// Origin header and are unaffected.
-//
-// VERIFY BEFORE MERGE: confirm the POS surface's BROWSER origin is covered below
-// (expected to be erp.houzscentury.com or a *.houzs-erp*.pages.dev host). A
-// native/mobile POS sends no Origin and needs nothing here.
-function corsOriginAllowed(origin: string | undefined | null): string | undefined {
+// Cross-origin BROWSER callers allowed (audit M3): Conts' own addresses only. The app calls the API same-origin through
+// its Pages proxy and Property OS calls it server to server, so neither needs this. localhost is allowed only when
+// CORS_ALLOW_LOCALHOST is "true" (scripts/dev.mjs sets it). Non-browser callers send no Origin and are unaffected.
+export function corsOriginAllowed(
+  origin: string | undefined | null,
+  env?: { CORS_ALLOW_LOCALHOST?: string },
+): string | undefined {
   if (!origin) return undefined; // same-origin / non-browser: no ACAO needed
-  let host: string;
+  let url: URL;
   try {
-    host = new URL(origin).hostname.toLowerCase();
+    url = new URL(origin);
   } catch {
     return undefined;
   }
+  const host = url.hostname.toLowerCase();
+  if (host === "localhost" || host === "127.0.0.1") {
+    return env?.CORS_ALLOW_LOCALHOST === "true" ? origin : undefined;
+  }
+  if (url.protocol !== "https:") return undefined;
   const ok =
-    host === "houzscentury.com" ||
-    host.endsWith(".houzscentury.com") ||
-    host === "2990shome.com" ||
-    host.endsWith(".2990shome.com") ||
-    /^([a-z0-9-]+\.)?houzs-erp(-staging)?\.pages\.dev$/.test(host) ||
-    // 2990 POS is a BROWSER SPA on Cloudflare Pages at 2990s-pos.pages.dev
-    // calling this backend cross-origin (post-cutover it targets the Houzs
-    // Worker). The M3 allowlist that replaced `cors *` omitted it, which
-    // CORS-blocked every POS request (pin-login, catalog, cart) — the POS could
-    // not open. The `<hash>.` prefix covers Pages preview deploys.
-    /^([a-z0-9-]+\.)?2990s-pos\.pages\.dev$/.test(host) ||
-    host === "localhost" ||
-    host === "127.0.0.1";
+    host === "theconts.com" ||
+    host.endsWith(".theconts.com") ||
+    host === "dreamcrafter.my" ||
+    host.endsWith(".dreamcrafter.my") ||
+    /^([a-z0-9-]+\.)?(theconts-os|theconts-scm|theconts-scm-live)\.pages\.dev$/.test(host);
   return ok ? origin : undefined;
 }
 // X-Company-Code rides on the branding-logo response so the client can refuse
@@ -261,7 +257,7 @@ function corsOriginAllowed(origin: string | undefined | null): string | undefine
    browser hides is a renewal that silently never happens. It carries no secret:
    the pass is signed, token-bound and revocable, and the client already holds it.
    docs/bugs/0593-*. */
-app.use("*", cors({ origin: corsOriginAllowed, exposeHeaders: ["X-Request-Id", "X-Company-Code", "X-Session-Pass"] }));
+app.use("*", cors({ origin: (origin, c) => corsOriginAllowed(origin, c.env), exposeHeaders: ["X-Request-Id", "X-Company-Code", "X-Session-Pass"] }));
 
 // Baseline security headers on every Worker response. Deliberately conservative:
 // the cross-origin isolation family (CORP/COOP/COEP) is DISABLED because the API
@@ -303,22 +299,10 @@ app.get("/", (c) => c.json({ ok: true, service: "autocount-sync-api" }));
 // (see build-info.ts for the 2026-09-01 null-stamp incident). The env var is
 // kept as a fallback for any Worker still on the old mechanism; "dev" is the
 // un-stamped local placeholder and reports as no stamp (null).
-// `rest_role` / `rest_ref` say what the configured PostgREST key IS — the role
-// claim and project ref read off the key itself (db/rest-key-claims.ts). On
-// staging the service-role secret held an anon-role key for three weeks and
-// every table read worked while every VIEW read said "permission denied";
-// nothing on any surface named the role (docs/bugs/0824). A rehearsal now
-// refuses a key whose role is not service_role. Neither field is the key.
-app.get("/health", (c) => {
-  const claims = restKeyClaims(c.env.SUPABASE_SERVICE_ROLE_KEY);
-  return c.json({
-    ok: true,
-    sha: resolveBuildSha(GIT_SHA, c.env.GIT_SHA),
-    rest_role: claims.role,
-    rest_ref: restUrlRef(c.env.SUPABASE_URL),
-    rest_key_ref: claims.ref,
-  });
-});
+// This answers anyone, so it says only that the Worker is up and which commit it runs. What the database key is moved
+// to GET /api/admin/health/rest-key (signed in, `*` only).
+app.get("/health", (c) => c.json({ ok: true, sha: resolveBuildSha(GIT_SHA, c.env.GIT_SHA) }));
+app.get("/health/db", healthDb);
 
 // /api/auth/* is unauthenticated (login, bootstrap, accept-invite, status,
 // me, logout). It must be mounted BEFORE the auth middleware below.
@@ -447,6 +431,8 @@ app.route("/api/conts-search", renovationGlobalSearch);
 // Conts only: Mail Center's waiting count for Property OS's AI Connector daily brief. Read-only: never makes an
 // engine account, session or mailbox (conts/mail-waiting-route.ts).
 app.route("/api/conts-mail-waiting", contsMailWaiting);
+// Conts: the IR CRM reads the SKU master and sends quotations over, server to server with its own key (conts/ir-crm).
+app.route("/api/conts-ir-crm", irCrmKeyRoutes);
 // Conts: the Dream Crafter AI Connector (src/conts/mcp/routes.ts). Above the staff sign-in gate: it checks its own
 // token, and every tool call re-enters this app as a GET that the gate checks as the person.
 app.route("/api/mcp", contsMcp);
@@ -465,6 +451,7 @@ app.use("/api/*", auth);
 // the companies master isn't resolvable yet — so single-company Houzs keeps
 // serving unchanged and the pre-auth public routes above are untouched.
 app.use("/api/*", companyContext);
+app.use("/api/*", gatePassed);
 
 // Principal + company scoped request idempotency (no-op unless the client sends
 // an `Idempotency-Key` header). Mounted after auth AND companyContext so a key
@@ -607,13 +594,17 @@ app.route("/api/scm", scmApp);
 // or "CONNECTION_CLOSED" leaks seen during the cutover). Full error still goes
 // to wrangler tail for us. HTTPException (thrown with an intended status) passes
 // through untouched.
-function humanizeError(err: Error): { status: 500 | 503; message: string } {
+export function humanizeError(err: Error, method: string): { status: 500 | 503; message: string } {
   const m = String(err?.message ?? err);
   // Transient connection failures (cold-start hang, pooler connection cap,
   // dropped/reaped socket, cross-context I/O) -> 503 "try again". Shares ONE
-  // matcher with the retry layer (d1-compat TRANSIENT_CONN_RE) so the two can
+  // matcher with the retry layer (retryingSql TRANSIENT_CONN_RE) so the two can
   // never drift apart, and the frontend retries idempotent GETs on 503 — so
   // these self-heal instead of surfacing as a dead-end "Something went wrong".
+  // Both clients send a save again by themselves on "briefly unavailable", and
+  // this one may already have gone through, so only a read answers with it.
+  if (TRANSIENT_CONN_RE.test(m) && method !== "GET" && method !== "HEAD")
+    return { status: 503, message: "The database is not answering, so this may not have gone through. Check before you try it again." };
   if (TRANSIENT_CONN_RE.test(m))
     return { status: 503, message: "The database is briefly unavailable. Please try again in a moment." };
   if (/operator does not exist|column .* does not exist|relation .* does not exist|syntax error|invalid input syntax|violates .* constraint|duplicate key/i.test(m))
@@ -629,7 +620,7 @@ app.onError((err, c) => {
     typeof anyErr.getResponse === "function"
       ? anyErr.getResponse()
       : (() => {
-          const { status, message } = humanizeError(err);
+          const { status, message } = humanizeError(err, c.req.method);
           return c.json({ error: message }, status);
         })();
   // The cors() middleware sets Access-Control-Allow-Origin in its post-next()
@@ -639,7 +630,7 @@ app.onError((err, c) => {
   // every error is readable by the SPA — but only for an allow-listed origin,
   // matching the restricted cors() above (audit M3), never a blanket "*".
   const res = new Response(base.body, base);
-  const allowedOrigin = corsOriginAllowed(c.req.header("Origin"));
+  const allowedOrigin = corsOriginAllowed(c.req.header("Origin"), c.env);
   if (allowedOrigin) res.headers.set("Access-Control-Allow-Origin", allowedOrigin);
   res.headers.set("Access-Control-Expose-Headers", "X-Request-Id, X-Session-Pass");
 

@@ -22,6 +22,7 @@ import type {
 } from '@2990s/shared/mfg-pricing';
 import { MFG_PRODUCT_CATEGORIES, mfgCategoryLabel, type MfgProductCategory } from '../../shared/product-categories';
 import { fmtSen } from '../../shared/format';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* HOUZS VENDOR — Products wave. The Maintenance editor reads/writes priced
    pool options ({ value, priceSen, costSen?, sellingPriceSen?, active? }). The
@@ -166,6 +167,8 @@ export type MfgProductRow = {
   photoCount?: number;
   mainSupplierId?: string | null;
   mainSupplierName?: string | null;
+  /** The company the SKU belongs to; null or absent: both companies. */
+  companySide?: 'conts' | 'dream_crafter' | null;
   mainCostSen?: number | null;
   supplierCount?: number;
   /** withMain only: every bound supplier's own SKU code for this item. */
@@ -210,7 +213,7 @@ export type MfgProductRow = {
      (teal ok / amber suppliers-differ / red gap / service). Present ONLY when the
      list was fetched with anchorState (the SKU Master screen); undefined for the
      SO/PO catalogue pickers that don't ask. */
-  costAnchorState?: 'ok' | 'conflict' | 'empty' | 'service';
+  costAnchorState?: ProductCostAnchorState;
 };
 
 /** Sofa-only seat-height price row off the SKU's seat_height_prices JSONB.
@@ -285,22 +288,105 @@ export const SKU_PICKER_LIMIT = 50;
    code order, plus whether there are more, instead of the whole catalogue loading into every picker. The same
    fields as matchesProductQuery (code, name, description, barcode). Disabled until there is something to ask:
    a search of 2+ characters, or a category. */
-export function useMfgProductSearch(opts: { search: string; category?: string; enabled?: boolean; limit?: number }) {
+export function useMfgProductSearch(opts: {
+  search: string; category?: string; enabled?: boolean; limit?: number; withMain?: boolean;
+  /** Ask with nothing typed too (the first SKUs in code order) and from the first character, for a window that opens on a list. */
+  browse?: boolean;
+  /** Also find a SKU by any supplier's own code for it. */
+  bySupplierSku?: boolean;
+  /** The answer says how many SKUs match in all. */
+  withTotal?: boolean;
+}) {
   const search = opts.search.trim();
   const category = opts.category ?? '';
   const limit = opts.limit ?? SKU_PICKER_LIMIT;
-  const ready = search.length >= 2 || category !== '';
+  const minChars = opts.browse === true ? 1 : 2;
+  const ready = opts.browse === true || search.length >= minChars || category !== '';
+  const withMain = opts.withMain === true;
+  const bySupplierSku = opts.bySupplierSku === true;
+  const withTotal = opts.withTotal === true;
   return useQuery({
-    queryKey: ['mfg-products', activeCompanyKey(), 'picker', category || 'all', search, limit],
+    queryKey: ['mfg-products', activeCompanyKey(), 'picker', category || 'all', search.length >= minChars ? search : '', limit, withMain ? 'main' : '', bySupplierSku ? 'supplier-sku' : '', withTotal ? 'total' : ''],
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams({ limit: String(limit) });
-      if (search.length >= 2) params.set('search', search);
+      if (search.length >= minChars) params.set('search', search);
       if (category) params.set('category', category);
-      return authedFetch<{ products: MfgProductRow[]; more?: boolean }>(`/mfg-products?${params.toString()}`, { signal });
+      /* The main supplier rides along for the SO picker's details (staff, 24 Dec 2026); its cost only reaches cost viewers. */
+      if (withMain) params.set('withMain', '1');
+      if (bySupplierSku) params.set('bySupplierSku', '1');
+      if (withTotal) params.set('withTotal', '1');
+      return authedFetch<{ products: MfgProductRow[]; more?: boolean; total?: number }>(`/mfg-products?${params.toString()}`, { signal });
     },
     enabled: (opts.enabled ?? true) && ready,
     staleTime: 5 * 60_000,
     placeholderData: keepPreviousData,
+    retry: retryUnlessClientError,
+    retryDelay: 800,
+  });
+}
+
+/* A document's own SKUs (27 Dec 2026): a screen that only needs the name, category or unit of the codes already on its
+   lines asks for those codes, not for the whole master (18,000 SKUs read 1,000 at a time). `anyStatus` is for a saved
+   document, whose line may hold a SKU made inactive since; without it only ACTIVE SKUs answer, the same ones the
+   whole list held. A person on one company is not answered the other company's SKUs, as in the list. */
+const SKU_LOOKUP_BATCH = 50; // the route takes 100; 50 keeps a batch of long codes well inside the address length
+export async function fetchMfgProductsByCodes(codes: readonly string[], opts?: { anyStatus?: boolean; signal?: AbortSignal }): Promise<MfgProductRow[]> {
+  const wanted = [...new Set(codes.map((code) => code.trim()).filter(Boolean))];
+  const batches: string[][] = [];
+  for (let i = 0; i < wanted.length; i += SKU_LOOKUP_BATCH) batches.push(wanted.slice(i, i + SKU_LOOKUP_BATCH));
+  const answers = await Promise.all(batches.map((batch) => {
+    const params = new URLSearchParams();
+    for (const code of batch) params.append('code', code);
+    if (opts?.anyStatus) params.set('status', 'all');
+    return authedFetch<{ products: MfgProductRow[] }>(`/mfg-products?${params.toString()}`, { signal: opts?.signal });
+  }));
+  return answers.flatMap((answer) => answer.products);
+}
+
+const NO_SKUS: ReadonlyMap<string, MfgProductRow> = new Map();
+export function useMfgProductsByCodes(codes: readonly string[], opts?: { anyStatus?: boolean; enabled?: boolean }) {
+  const wanted = [...new Set(codes.map((code) => code.trim()).filter(Boolean))].sort();
+  const anyStatus = opts?.anyStatus === true;
+  const query = useQuery({
+    queryKey: ['mfg-products', activeCompanyKey(), 'by-code', anyStatus ? 'any' : 'active', wanted],
+    queryFn: async ({ signal }): Promise<ReadonlyMap<string, MfgProductRow>> =>
+      new Map((await fetchMfgProductsByCodes(wanted, { anyStatus, signal })).map((p) => [p.code, p])),
+    enabled: (opts?.enabled ?? true) && wanted.length > 0,
+    staleTime: 5 * 60_000,
+    // A line added or a code retyped keeps the SKUs already known on screen while the new set is read.
+    placeholderData: keepPreviousData,
+    retry: retryUnlessClientError,
+    retryDelay: 800,
+  });
+  return { ...query, byCode: wanted.length > 0 ? query.data ?? NO_SKUS : NO_SKUS };
+}
+
+/* The ACTIVE SKUs one supplier is bound to: which of the supplier's items a purchase screen still offers, with each
+   one's category and unit. */
+const supplierSkusQuery = (supplierId: string | null) => ({
+  queryKey: ['mfg-products', activeCompanyKey(), 'supplier', supplierId] as const,
+  queryFn: async ({ signal }: { signal?: AbortSignal }): Promise<MfgProductRow[]> =>
+    (await authedFetch<{ products: MfgProductRow[] }>(`/mfg-products?supplierId=${encodeURIComponent(supplierId ?? '')}`, { signal })).products,
+  staleTime: 5 * 60_000,
+  retry: retryUnlessClientError,
+  retryDelay: 800,
+});
+export function useSupplierSkus(supplierId: string | null) {
+  return useQuery({ ...supplierSkusQuery(supplierId), enabled: Boolean(supplierId) });
+}
+/** Loads a supplier's SKUs into the cache useSupplierSkus reads, for a handler that must decide before switching. */
+export function useFetchSupplierSkus(): (supplierId: string) => Promise<MfgProductRow[]> {
+  const qc = useQueryClient();
+  return (supplierId) => qc.fetchQuery(supplierSkusQuery(supplierId));
+}
+
+/** How many ACTIVE SKUs this person is offered, for a line that says the size of the list. */
+export function useMfgProductCount(opts?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: ['mfg-products', activeCompanyKey(), 'count'],
+    queryFn: async ({ signal }) => (await authedFetch<{ total?: number }>('/mfg-products?limit=1&withTotal=1', { signal })).total ?? null,
+    enabled: opts?.enabled ?? true,
+    staleTime: 5 * 60_000,
     retry: retryUnlessClientError,
     retryDelay: 800,
   });
@@ -311,9 +397,15 @@ export function useMfgProductSearch(opts: { search: string; category?: string; e
    cache key and never stale, so the SO/PO pickers' lean list is untouched. */
 export const SKU_MASTER_PAGE_SIZE = 100;
 export type RenovationSkuPage = { products: MfgProductRow[]; total: number };
-export function useRenovationSkus(opts: { group?: string | null; sub?: string | null; search?: string; page?: number }) {
+export type SkuBranding = 'conts' | 'dream_crafter';
+/** The SKU Master's branding filter: one brand, the unbranded ones ('none'), or every SKU (null). */
+export type SkuBrandingFilter = SkuBranding | 'none' | null;
+export const skuBrandingLabel = (side: SkuBranding | null | undefined): string =>
+  side === 'conts' ? 'The Conts' : side === 'dream_crafter' ? 'Dream Crafter' : 'All (open to everyone)';
+
+export function useRenovationSkus(opts: { group?: string | null; sub?: string | null; search?: string; page?: number; branding?: SkuBrandingFilter }) {
   return useQuery({
-    queryKey: ['mfg-products', activeCompanyKey(), 'renovation', opts.group ?? 'all', opts.sub ?? 'all', opts.search ?? '', opts.page ?? 'all'],
+    queryKey: ['mfg-products', activeCompanyKey(), 'renovation', opts.group ?? 'all', opts.sub ?? 'all', opts.search ?? '', opts.page ?? 'all', opts.branding ?? 'any'],
     queryFn: async ({ signal }): Promise<RenovationSkuPage> => {
       const params = new URLSearchParams({ status: 'all', withPhotos: '1', withMain: '1' });
       if (opts.page != null) {
@@ -324,6 +416,7 @@ export function useRenovationSkus(opts: { group?: string | null; sub?: string | 
       if (opts.group) params.set('group', opts.group);
       if (opts.sub) params.set('sub', opts.sub);
       if (opts.search) params.set('search', opts.search);
+      if (opts.branding) params.set('branding', opts.branding);
       const res = await authedFetch<{ products: MfgProductRow[]; total?: number }>(`/mfg-products?${params.toString()}`, { signal });
       return { products: res.products, total: res.total ?? res.products.length };
     },
@@ -342,6 +435,8 @@ export type MfgProductCatalogPatch = {
   status?: 'ACTIVE' | 'INACTIVE';
   name?: string;
   description?: string;
+  /** The company the SKU belongs to: 'conts', 'dream_crafter', or null for both (staff list 24 Dec 2026). */
+  companySide?: 'conts' | 'dream_crafter' | null;
 };
 export function useUpdateMfgProductCatalog() {
   const qc = useQueryClient();
@@ -456,14 +551,17 @@ type ModelByCodeResult = {
   allowedOptions: ModelAllowedOptions | null;
   category: MfgCategory | null;
   photoThumbUrl: string | null;
+  /** The SKU's unit as it is now (a line keeps the unit it was picked with). */
+  uom: string | null;
 };
 
-type RawByCode = { allowedOptions?: ModelAllowedOptions | null; category?: string | null; photoThumbUrl?: string | null };
+type RawByCode = { allowedOptions?: ModelAllowedOptions | null; category?: string | null; photoThumbUrl?: string | null; uom?: string | null };
 
 const normaliseByCode = (res: RawByCode): ModelByCodeResult => ({
   allowedOptions: res.allowedOptions ?? null,
   category: res.category ? (res.category.toUpperCase() as MfgCategory) : null,
   photoThumbUrl: res.photoThumbUrl ?? null,
+  uom: res.uom ?? null,
 });
 
 /* ── by-code request coalescer ───────────────────────────────────────────────
@@ -551,7 +649,7 @@ const modelByCodeQueryOptions = (itemCode: string | undefined) => ({
   queryKey: ['model-allowed-options-by-code', itemCode] as const,
   staleTime: 60_000,
   queryFn: async (): Promise<ModelByCodeResult> => {
-    if (!itemCode) return { allowedOptions: null, category: null, photoThumbUrl: null };
+    if (!itemCode) return { allowedOptions: null, category: null, photoThumbUrl: null, uom: null };
     return loadModelByCode(itemCode);
   },
 });
@@ -572,6 +670,13 @@ export const useSkuCategoryByCode = (itemCode: string | undefined) =>
   useQuery({
     ...modelByCodeQueryOptions(itemCode),
     select: (r: ModelByCodeResult) => r.category,
+  });
+
+/** The SKU's unit as it is now, from the same by-code query. */
+export const useSkuUomByCode = (itemCode: string | undefined) =>
+  useQuery({
+    ...modelByCodeQueryOptions(itemCode),
+    select: (byCode: ModelByCodeResult) => byCode.uom,
   });
 
 export const useSkuPhotoThumbByCode = (itemCode: string | undefined) =>
@@ -633,17 +738,22 @@ export function useUpdateMfgProductPrices() {
         accessor: (d, f) => d?.product?.[f],
       });
 
-      if (!result.ok) {
-        throw new Error(friendlySaveMessage(result, {
-          noun: 'change',
-          fieldNames: { base_price_sen: 'Base price', price1_sen: 'Price 1', cost_price_sen: 'Cost price', name: 'Description', code: 'Product code' },
-          fmt: (v) => (v == null ? '(blank)' : fmtSen(Number(v))),
-        }));
+      const message = (r: Exclude<typeof result, { ok: true }>) => friendlySaveMessage(r, {
+        noun: 'change',
+        fieldNames: { base_price_sen: 'Base price', price1_sen: 'Price 1', cost_price_sen: 'Cost price', name: 'Description', code: 'Product code' },
+        fmt: (v) => (v == null ? '(blank)' : fmtSen(Number(v))),
+      });
+      /* The PATCH succeeded; only the confirming read did not finish. Saying
+         "Save failed" here made staff re-key a price that had saved. */
+      if (!result.ok && result.reason === 'unverified') {
+        void serviceNotify({ title: 'Saved', body: message(result), tone: 'info' });
+        return { ok: true as const, changed: 1 };
       }
+      if (!result.ok) throw new Error(message(result));
       return { ok: true as const, changed: 1 };
     },
     onError: (err) => {
-      serviceNotify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      serviceNotify({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['mfg-products'] });
@@ -740,7 +850,8 @@ export type ProductSupplierRow = {
    which supplier the Product Maintenance cost is anchored to and in what state,
    so the drawer / SKU-master column can show it and flag a missing-price gap.
    costSen is null when the caller cannot view SKU cost (finance-gated server-side). */
-export type ProductCostAnchorState = 'ok' | 'conflict' | 'empty' | 'service';
+/** 'customer': customer-supplied (main supplier CUSTOMER), cost 0 by design, so never a gap. */
+export type ProductCostAnchorState = 'ok' | 'conflict' | 'empty' | 'service' | 'customer';
 export type ProductCostAnchor = {
   state: ProductCostAnchorState;
   /** For state 'empty': 'no_supplier_binding' | 'no_supplier_with_cost'. null otherwise. */
@@ -816,6 +927,8 @@ export function useMfgProductSupplierPriceHistory(id: string | null) {
 
 /** Body shape for POST /mfg-products. id + status default server-side. */
 export type NewMfgProductInput = {
+  /** Branding: null or absent = open to everyone. */
+  companySide?: 'conts' | 'dream_crafter' | null;
   code: string;
   name: string;
   category: MfgCategory;
@@ -836,6 +949,26 @@ export type NewMfgProductInput = {
   subCategory?: string;
   uom?: string;
 };
+
+/** Groups and sub-categories with at least one SKU the caller is offered; limited=false means show them all. */
+export function useVisibleSkuCategories() {
+  return useQuery({
+    queryKey: ['mfg-products', activeCompanyKey(), 'visible-categories'],
+    queryFn: ({ signal }) => authedFetch<{ limited: boolean; groups: string[]; subs: string[] }>(`/mfg-products/visible-categories`, { signal }),
+    staleTime: 60_000,
+    retry: retryUnlessClientError,
+  });
+}
+
+/** Sets the branding of many SKUs at once. */
+export function useSetSkuBranding() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: { ids: string[]; companySide: SkuBranding | null }) =>
+      authedFetch<{ ok: boolean; changed: number }>(`/mfg-products/branding`, { method: 'POST', body: JSON.stringify(body) }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['mfg-products'] }); },
+  });
+}
 
 export function useCreateMfgProduct() {
   const qc = useQueryClient();

@@ -12,6 +12,7 @@
 //
 // Mounted at '/delivery-returns' in apps/api/src/index.ts.
 
+import { yymmFor } from '../../services/documentRefs';
 import { DR_SEARCH_COLS, pageRange, parseReturnListPage, returnSearchOr } from '../lib/return-list-page';
 import { readStatusCounts } from '../lib/status-counts';
 import { readStatusMoney } from '../lib/status-money';
@@ -48,6 +49,8 @@ import { sourceUnitCostByItemId } from '../lib/source-cost';
 import { resolveSalesScopeIds, salesDocOutOfScope, resolveCallerStaffId } from '../lib/salesScope';
 import { enrichLinesWithFabricSupplierCode } from '../lib/fabric-supplier-code';
 import { drCancelCapRefusal } from '../lib/dr-cancel-cap';
+import { reverseWouldGoNegative } from '../lib/stock-reverse-guard';
+import { ReadFailedError } from '../lib/read-failure';
 import {
   DR_FINANCE_KEYS,
   DR_HEADER_COLS,
@@ -87,8 +90,7 @@ const ITEM =
   'unit_cost_sen, line_cost_sen, line_margin_sen, refund_sen, variants, notes, created_at';
 
 const nextNum = async (sb: any, c: any): Promise<string> => {
-  const d = new Date();
-  const yymm = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const yymm = yymmFor();
   const p = companyDocPrefix(c);
   return mintMonthlyDocNo(sb, 'delivery_returns', 'return_number', `${p}DR-${yymm}`);
 };
@@ -260,8 +262,8 @@ async function warehouseCodeMap(
    Returned sofa modules must re-enter the SAME dye-lot batch they shipped from,
    so the batch view + batch-scoped consume stay consistent. Trace
    do_item_id → delivery_order_items.so_item_id → mfg_sales_order_items.
-   allocated_batch_no. Best-effort: absent column (pre-0121) / non-sofa → no
-   entry → plain non-batched IN, identical to the old behaviour. */
+   allocated_batch_no. Non-sofa → no entry → plain non-batched IN. A failed read
+   THROWS ReadFailedError: the caller then books nothing and says so. */
 async function resolveDrLineBatches(
   sb: any,
   items: Array<{ id: string; do_item_id?: string | null }>,
@@ -269,21 +271,22 @@ async function resolveDrLineBatches(
   const out = new Map<string, string>();
   const doItemIds = [...new Set(items.map((it) => it.do_item_id ?? null).filter((x): x is string => !!x))];
   if (doItemIds.length === 0) return out;
-  const { data: doLines } = await sb.from('delivery_order_items')
+  const { data: doLines, error: doErr } = await sb.from('delivery_order_items')
     .select('id, so_item_id').in('id', doItemIds);
+  if (doErr) throw new ReadFailedError('the delivery lines being returned', doErr);
   const doRows = (doLines ?? []) as Array<{ id: string; so_item_id: string | null }>;
   const soByDoLine = new Map<string, string>();
   const soItemIds = new Set<string>();
   for (const r of doRows) { if (r.so_item_id) { soByDoLine.set(r.id, r.so_item_id); soItemIds.add(r.so_item_id); } }
   if (soItemIds.size === 0) return out;
   const batchBySo = new Map<string, string>();
-  try {
-    const { data: soRows, error } = await sb.from('mfg_sales_order_items')
-      .select('id, allocated_batch_no').in('id', [...soItemIds]);
-    if (!error) for (const r of (soRows ?? []) as Array<{ id: string; allocated_batch_no: string | null }>) {
-      if (r.allocated_batch_no) batchBySo.set(r.id, r.allocated_batch_no);
-    }
-  } catch { /* column absent pre-0121 — no batches */ }
+  const { data: soRows, error } = await sb.from('mfg_sales_order_items')
+    .select('id, allocated_batch_no').in('id', [...soItemIds]);
+  /* Read as "no batch", a failure puts the goods back outside the batch they left. */
+  if (error) throw new ReadFailedError('the batches the goods left from', error);
+  for (const r of (soRows ?? []) as Array<{ id: string; allocated_batch_no: string | null }>) {
+    if (r.allocated_batch_no) batchBySo.set(r.id, r.allocated_batch_no);
+  }
   for (const it of items) {
     const so = it.do_item_id ? soByDoLine.get(it.do_item_id) : undefined;
     const batch = so ? batchBySo.get(so) : undefined;
@@ -308,7 +311,7 @@ async function noStockDrLines(sb: any, items: ReadonlyArray<{ id: string; do_ite
   }).map((it) => it.id));
 }
 
-async function increaseInventoryForReturn(sb: any, deliveryReturnId: string, performedBy: string): Promise<string[]> {
+export async function increaseInventoryForReturn(sb: any, deliveryReturnId: string, performedBy: string): Promise<string[]> {
   // Idempotency guard #1 — has this DR already written IN movements?
   const { count: existing } = await sb
     .from('inventory_movements')
@@ -337,7 +340,13 @@ async function increaseInventoryForReturn(sb: any, deliveryReturnId: string, per
     (drHeader as { company_id?: number | null } | null)?.company_id ?? undefined,
   );
   // Sofa batch per DR line — returned modules re-enter the batch they shipped from.
-  const lineBatch = await resolveDrLineBatches(sb, items as Array<{ id: string; do_item_id?: string | null }>);
+  let lineBatch: Map<string, string>;
+  try {
+    lineBatch = await resolveDrLineBatches(sb, items as Array<{ id: string; do_item_id?: string | null }>);
+  } catch (e) {
+    if (e instanceof ReadFailedError) return [`IN ${drNo}: no stock was put back, because ${e.message}`];
+    throw e;
+  }
   const noStockLines = await noStockDrLines(sb, items as Array<{ id: string; do_item_id?: string | null }>, (drHeader as { delivery_order_id?: string | null } | null)?.delivery_order_id ?? null);
 
   /* Collapse identical (warehouse_id, item_code, variant_key, batch_no) lines
@@ -1887,7 +1896,7 @@ export const patchDeliveryReturnStatusHandler = async (c: any) => {
   if (toStatus === 'DRAFT') return c.json({ error: 'dr_no_return_to_draft', reason: 'A Delivery Return cannot go back to Draft.' }, 409);
 
   // Read the current status so the CANCELLED reversal is idempotent.
-  const { data: cur } = await scopeToCompanyId(sb.from('delivery_returns').select('status').eq('id', id), co.companyId).maybeSingle();
+  const { data: cur } = await scopeToCompanyId(sb.from('delivery_returns').select('status, return_number').eq('id', id), co.companyId).maybeSingle();
   if (!cur) return c.json(NOT_THIS_COMPANY, 404);
   const prevStatus = (cur as { status: string }).status;
   // Already cancelled → echo back without re-reversing (would double-deduct).
@@ -1911,6 +1920,9 @@ export const patchDeliveryReturnStatusHandler = async (c: any) => {
     const cap = await drCancelCapRefusal(sb, id);
     if (cap === 'unreadable') return c.json({ error: 'cancel_check_failed', message: 'Could not check the Sales Order lines this return belongs to. Try again.' }, 503);
     if (cap) return c.json(cap, 409);
+    /* The returned goods may have been sold or moved since; taking them out again drives the stock below zero. */
+    const moved = await reverseWouldGoNegative(sb, { sourceDocTypes: ['DR', 'ADJUSTMENT'], docId: id, docNo: (cur as { return_number?: string | null }).return_number ?? 'this return', companyId: co.companyId });
+    if (moved) return c.json(moved.body, moved.status);
   }
 
   const now = new Date().toISOString();

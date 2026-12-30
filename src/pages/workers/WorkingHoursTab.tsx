@@ -1,5 +1,6 @@
-import { useMemo, useState, lazy, Suspense } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useMemo, useState, Suspense } from 'react';
+import { lazyPage } from '../../lib/lazyPage';
+import { useStepParams } from '../../lib/useStepParams';
 import { Button } from '../../components/Button';
 import Icon from '../../components/Icon';
 import { StatusBadge } from '../../components/StatusBadge';
@@ -23,7 +24,7 @@ import { TableSkeleton } from '../../components/DataState';
 import { ListToolbar, ToolbarDateButton, rangeDate, type ToolbarFilter, type ToolbarChip, type DatePreset } from '../../components/ListToolbar';
 // Loaded when shown: imported directly by both Pricing and HR it became a chunk every page's preload list names
 // (scripts/checks/entry-bundle.mjs).
-const HolidayList = lazy(() => import('../../components/HolidayList').then(m => ({ default: m.HolidayList })));
+const HolidayList = lazyPage(() => import('../../components/HolidayList').then(m => ({ default: m.HolidayList })));
 
 /* ------------------------------------------------------------------ *
  * HR > Employees > Working Hours: Hookka's Working Hours tab. The hours
@@ -73,7 +74,7 @@ function rowsFrom(data: HoursPayload): Row[] {
 }
 
 export default function WorkingHoursTab() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const today = todayMyt();
   const from = params.get('from') ?? `${today.slice(0, 7)}-01`;
   const to = params.get('to') ?? today;
@@ -91,7 +92,7 @@ export default function WorkingHoursTab() {
   // Filled once per date range (and again after a save), not on every answer, so a late answer never wipes typing.
   const reseed = useSeedOnce(data, `${from}|${to}`, d => { setRows(rowsFrom(d)); setRemoved([]); });
   // Both ends or neither: an open end goes back to the default, this month to today.
-  const setRange = (f: string, t: string) => setParams(p => { const n = new URLSearchParams(p); if (f && t) { n.set('from', f); n.set('to', t); } else { n.delete('from'); n.delete('to'); } return n; }, { replace: true });
+  const setRange = (from: string, to: string) => setParams(current => { const next = new URLSearchParams(current); if (from && to) { next.set('from', from); next.set('to', to); } else { next.delete('from'); next.delete('to'); } return next; });
   const ranges: DatePreset[] = [
     { key: 'today', label: 'Today', from: today, to: today },
     { key: 'yesterday', label: 'Yesterday', from: shiftDay(today, -1), to: shiftDay(today, -1) },

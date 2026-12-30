@@ -1,31 +1,39 @@
+import { tellConnect } from '../../_lib/connectNotify';
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
-import { requireSession, securitySettings, twoStepRequired, verifyPassword, hashPassword, revokeSessions, signSession, cookie, sessionLimits, sessionTable, endSession } from '../../_lib/auth';
+import { requireSession, securitySettings, twoStepRequired, verifyPassword, hashPassword, keepOnlyThisSession, cancelResetLinks, sessionTable, endSession } from '../../_lib/auth';
 import { notify } from '../../_lib/notify';
 import { placeOf } from '../../_lib/userSide';
 import { secretProblem, signsInWithPin } from '../../_lib/fieldPin';
+import { endEngineAccess } from '../../_lib/engineAccessEnd';
 import {
   backupCodesLeft, decryptSecret, encryptSecret, issueBackupCodes, matchTotp, newSecret, otpauthUri,
   twoFactorAvailable, twoFactorTables,
 } from '../../_lib/twoFactor';
+import { accountRemovalStatus, fileAccountRemoval } from '../../_lib/accountRemoval';
+import { SIGN_IN_KEPT } from '../../_lib/review';
 
 /**
  * My account: the signed-in person's own sign-in security.
  *   GET  /api/account                      two-step state, the last 10 sign-ins, the browsers signed in now (0106)
- *   POST /api/account/password             { current, password } change their own password
+ *   POST /api/account/password             { current, password } change their own password; every other session and
+ *                                          connected AI app ends, this browser carries on
  *   POST /api/account/2fa/setup            start setting up: a new secret, returned once with its otpauth:// address
  *   POST /api/account/2fa/confirm          { code } finish: turns it on and returns 10 backup codes, once
  *   POST /api/account/2fa/disable          { password } turn it off (refused when their role requires it)
  *   POST /api/account/2fa/backup-codes     { password } replace the backup codes, returned once
- *   POST /api/account/sign-out-others      end every other session; this one carries on
+ *   POST /api/account/sign-out-others      end every other session and connected AI app; this one carries on
  *   POST /api/account/sessions/:id/end     end one of their other signed-in browsers (migration 0106)
+ *   GET  /api/account/removal-request      when the person's open account removal request was sent, if any
+ *   POST /api/account/removal-request      ask IT to remove the account (functions/_lib/accountRemoval.ts)
  */
 
 const UNAVAILABLE = 'Two-step sign-in cannot be set up yet: the server key for it (TOTP_ENC_KEY) has not been added. Ask management. Signing in with your password still works.';
-const NOT_MIGRATED = 'Two-step sign-in needs a database update (migration 0098) that has not been applied yet. Ask management.';
+const NOT_MIGRATED = 'Two-step sign-in needs a system update from IT. Ask management.';
 
 export const onRequestGet: PagesFunction<Env> = async ({ request, env, params }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
+  if (segments(params).join('/') === 'removal-request') return accountRemovalStatus(env, session);
   if (segments(params).length) return fail('NOT_FOUND', 'Not found.', 404);
 
   const tables = await twoFactorTables(env);
@@ -46,8 +54,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
       enabled: !!user?.totp_enabled_at,
       enabledAt: user?.totp_enabled_at ?? null,
       backupCodesLeft: user?.totp_enabled_at ? await backupCodesLeft(env, session.userId) : 0,
-      available: twoFactorAvailable(env) && tables,
-      unavailableReason: !tables ? NOT_MIGRATED : !twoFactorAvailable(env) ? UNAVAILABLE : null,
+      available: !env.REVIEW && twoFactorAvailable(env) && tables,
+      unavailableReason: env.REVIEW ? SIGN_IN_KEPT : !tables ? NOT_MIGRATED : !twoFactorAvailable(env) ? UNAVAILABLE : null,
       requiredForRole: twoStepRequired(settings, { ...session, extraDepartmentIds: (await placeOf(env, session.userId)).extraDepartmentIds }),
     },
     recentSignIns: recent.map(r => ({ at: r.at, ip: r.ip, userAgent: r.user_agent, result: r.result, method: r.method })),
@@ -55,7 +63,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   }, 200, { 'cache-control': 'no-store' });
 };
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   const path = segments(params).join('/');
@@ -75,35 +83,42 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
       return fail('VALIDATION', 'The new password is the same as your current one. Choose a different password.', 422, { password: 'Same as your current password' });
     }
     await run(env, 'UPDATE users SET password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?', await hashPassword(password), nowIso(), session.userId);
+    tellConnect({ env, request, waitUntil }, session);
+    // Whoever else was signed in with the old password is out, as after a reset (functions/api/auth/reset-password.ts).
+    await cancelResetLinks(env, session.userId);
+    const kept = await keepOnlyThisSession(env, request, session);
+    await endEngineAccess(env, session.userId);
     await audit(env, { ...me, action: 'account.password_changed' });
     // A third-party send never fails the change itself.
     try {
       await notify(env, {
         template: 'account.password_changed', recipient: session.email, channel: 'email', subject: 'Your password was changed',
         body: 'Your Conts ERP password was changed just now. If this was not you, contact your administrator immediately.',
-        entityTable: 'users', entityId: session.userId, urgent: true,
+        entityTable: 'users', entityId: session.userId, urgent: true, idempotencyKey: crypto.randomUUID(),
       });
     } catch (e) {
       await audit(env, { ...me, action: 'notify.failed', after: { template: 'account.password_changed', error: String(e).slice(0, 200) } }).catch(() => {});
     }
-    return json({ ok: true });
+    return json({ ok: true }, 200, kept ? { 'set-cookie': kept } : undefined);
   }
 
+  if (path === 'removal-request') return fileAccountRemoval(env, session, request);
+
   if (path === 'sign-out-others') {
-    if (!(await revokeSessions(env, session.userId, session.sid))) return fail('NOT_MIGRATED', 'Signing out other devices needs a database update (migration 0055) that has not been applied yet.', 503);
+    const kept = await keepOnlyThisSession(env, request, session);
+    if (!kept) return fail('NOT_MIGRATED', 'Signing out other devices needs a system update from IT.', 503);
+    await endEngineAccess(env, session.userId);
     await audit(env, { ...me, action: 'account.sign_out_others' });
-    // This browser gets a session signed after the stamp, so it is the one that carries on.
-    await new Promise(r => setTimeout(r, 2));
-    const { ttlHours, absoluteDays } = sessionLimits(await securitySettings(env), session.role);
-    const token = await signSession(env.SESSION_SECRET, { userId: session.userId, email: session.email, role: session.role, fullName: session.fullName, sid: session.sid }, ttlHours, absoluteDays);
-    return json({ ok: true }, 200, { 'set-cookie': cookie(request, token, ttlHours * 3600) });
+    return json({ ok: true }, 200, { 'set-cookie': kept });
   }
 
   const ending = /^sessions\/([0-9a-f-]{36})\/end$/.exec(path);
   if (ending) {
-    if (ending[1] === session.sid) return fail('VALIDATION', 'That is this browser. Use Log out instead.', 422);
-    if (!(await sessionTable(env))) return fail('NOT_MIGRATED', 'Signing out one device needs a database update (migration 0106) that has not been applied yet.', 503);
+    if (ending[1] === session.sid) return fail('VALIDATION', 'That is this browser. Use Sign out instead.', 422);
+    if (!(await sessionTable(env))) return fail('NOT_MIGRATED', 'Signing out one device needs a system update from IT.', 503);
     await endSession(env, ending[1], session.userId);
+    // Supply chain cannot tell devices apart, so its sessions all end; this browser signs on again by itself.
+    await endEngineAccess(env, session.userId);
     await audit(env, { ...me, action: 'account.session_ended', after: { session: ending[1] } });
     return json({ ok: true });
   }

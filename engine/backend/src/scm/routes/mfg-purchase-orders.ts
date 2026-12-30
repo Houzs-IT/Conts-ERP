@@ -16,6 +16,7 @@
 //   PATCH /mfg-purchase-orders/:id/reopen     — flip CANCELLED → SUBMITTED
 // ----------------------------------------------------------------------------
 
+import { yymmFor } from '../../services/documentRefs';
 import { measureLabel, measuredSen } from '../lib/so-line-measure';
 import { parseMeasureMilli } from '../shared/renovation-money';
 import { readStatusMoney } from '../lib/status-money';
@@ -51,6 +52,10 @@ import { readMfgProductBindings } from '../lib/supplier-bindings';
 import { loadOutstandingSoLines, OUTSTANDING_SO_SELECT } from '../lib/outstanding-so-lines';
 import { parseOutstandingSoPageQuery, readPickerLines, readPickerLinesCached, buildPickerPage, buildPickerGroups, encodeCursor } from '../lib/outstanding-so-page';
 import { poHasDownstream } from '../lib/downstream-lock';
+import { readFailure } from '../lib/read-failure';
+import { readPoLinkedGrns } from '../lib/po-grn-links';
+import { PO_VERSION_CONFLICT, poVersionStale } from '../lib/po-version';
+import { findPoReopenConflict, poReopenConflictBody } from '../lib/po-reopen-conflict';
 import { cascadePoSupplierDate, recordedSupplierDate, supplierDatePatchGate, SUPPLIER_DATE_SLOT_COL, type SupplierDateSlot } from '../lib/po-supplier-date-cascade';
 import { description2InputsChanged } from '../lib/po-line-description2';
 import { dateOrNull, coerceEmptyDates } from '../lib/date-coerce';
@@ -72,7 +77,7 @@ import {
   LEAD_OVERRIDE_SELECT,
 } from '../lib/lead-time';
 import { takesOnSiteDefault, groupKeyFor, loadPoGroupFacts } from '../lib/po-grouping';
-import { findOverConvertOffender, soLineHeadroom, type OverConvertOffender, loadBoundOrderedQty, boundAwarePicked, isBoundForCompany } from '../lib/po-over-convert';
+import { findOverConvertOffender, soLineHeadroom, type OverConvertOffender, loadBoundOrderedQty, boundAwarePicked, isBoundForCompany, overConvertMessage } from '../lib/po-over-convert';
 import {
   planAllocationCreate,
   planAllocationQtyUpdate,
@@ -107,7 +112,7 @@ import { recordEntityAudit, diffFields, compactChanges, fieldChange, statusChang
 import { PO_LINE_AUDIT_FIELDS, PO_LINE_AUDIT_SELECT } from '../lib/entity-audit-fields';
 import { computeMrp, mrpLineCoverage } from './mrp';
 import { lineStockOf } from './renovation-doc-trail';
-import { eager } from '../lib/concurrency';
+import { eager, mapBounded } from '../lib/concurrency';
 import { createStepTimer, type StepTimer } from '../lib/step-timer';
 import { provenanceNote } from '../shared/transfer-vocabulary';
 import type { Env, Variables } from '../env';
@@ -175,7 +180,7 @@ async function loadSupplierSofaCombos(
      DELETE — the hard delete, whose subject no longer exists afterwards.
    No REVERSE: a PO posts nothing to the ledger, so there is nothing to contra. */
 const PO_AUDIT_FIELDS: Array<[string, string]> = [
-  ['poDate', 'po_date'], ['expectedAt', 'expected_at'], ['currency', 'currency'],
+  ['poDate', 'po_date'], ['expectedAt', 'expected_at'], ['expectedAsap', 'expected_asap'], ['currency', 'currency'],
   ['notes', 'notes'], ['supplierId', 'supplier_id'], ['purchaseLocationId', 'purchase_location_id'],
   ['supplierDeliveryDate2', 'supplier_delivery_date_2'], ['supplierDeliveryDate3', 'supplier_delivery_date_3'],
   ['supplierDeliveryDate4', 'supplier_delivery_date_4'],
@@ -423,6 +428,14 @@ mfgPurchaseOrders.get('/', async (c) => {
   let statusCounts: { all: number; draft: number; outstanding: number; open: number; partial: number; received: number; cancelled: number } | undefined;
   let statusMoneySen: Record<string, number> | undefined;
   let countError: string | null = null; // held, not returned here, so the LIST read's own error still wins the report
+  type ListedPo = { id: string } & Record<string, unknown>;
+  // includeLineLinked=true: the list shows every GRN that received a PO's lines,
+  // not just the one whose header names it (a supplier multi-receive spans POs).
+  // Bounded read set (page <= 100, legacy path .limit(500)), so the extra per-line
+  // reads stay within budget; the export omits them (see stampPoListGrns).
+  const readReceipts = (rows: ListedPo[]) => eager(stampPoListGrns(supabase, rows, true));
+  let receiptsRead: ReturnType<typeof readReceipts> | null = null;
+  let linesRead: ReturnType<typeof eager<Awaited<ReturnType<typeof attachPoLines<ListedPo>>>>> | null = null;
 
   if (!paginate) {
     /* --- LEGACY PATH (unchanged) --- */
@@ -454,6 +467,10 @@ mfgPurchaseOrders.get('/', async (c) => {
       VALID_STATUSES,
     ).range(page * pageSize, page * pageSize + pageSize - 1);
 
+    /* A query is sent when it is awaited, and a Worker holds six connections: asked after the counts below, the page
+       waited for them. */
+    const pageRead = eager((async () => q)());
+
     /* Status counts mirror the FE filter-pill buckets (draft / outstanding /
        open / partial / received / cancelled) over the SAME company + supplier
        filters but WITHOUT status / search / pagination. `outstanding` overlaps
@@ -482,10 +499,16 @@ mfgPurchaseOrders.get('/', async (c) => {
       countBase().in('status', PO_STATUS_BUCKETS.cancelled),
       countBase().or(HELD_OR_TERM),
     ]));
-    const res = await q;
+    const res = (await pageRead)();
     data = res.data;
     error = res.error;
     total = res.count ?? (res.data?.length ?? 0);
+    if (!error) {
+      // The page's receipts and lines need only its orders, so neither waits for the counts.
+      const rows = (data ?? []) as ListedPo[];
+      receiptsRead = readReceipts(rows);
+      linesRead = eager(attachPoLines(supabase, c, rows));
+    }
     const [allC, draftC, outstandingC, openC, partialC, receivedC, cancelledC, onHoldC] = (await countsProm)();
     // A count that could not be READ is reported, never served as 0; an empty bucket still answers 0 (lib/status-counts.ts).
     const counted = readStatusCounts({ all: allC, draft: draftC, outstanding: outstandingC, open: openC, partial: partialC, received: receivedC, cancelled: cancelledC, on_hold: onHoldC });
@@ -501,20 +524,16 @@ mfgPurchaseOrders.get('/', async (c) => {
      OMITTED here — not blanked (C16). The client heals them a beat after render
      via GET /mfg-purchase-orders/list-mrp-enrichment
      (routes/mfg-purchase-orders-list-enrichment.ts + lib/listMrpEnrichment.ts). */
-  // includeLineLinked=true: the list shows every GRN that received a PO's lines,
-  // not just the one whose header names it (a supplier multi-receive spans POs).
-  // Bounded read set (page <= 100, legacy path .limit(500)), so the extra per-line
-  // reads stay within budget; the export omits them (see stampPoListGrns).
-  const stamped = await stampPoListGrns(supabase, (data ?? []) as Array<{ id: string } & Record<string, unknown>>, true);
+  const stamped = (await (receiptsRead ?? readReceipts((data ?? []) as ListedPo[])))();
   if (stamped.error) return c.json({ error: 'grn_read_failed', reason: stamped.error }, 500);
-  if (paginate) {
+  if (linesRead) {
     /* The page's lines, for the grid's line columns (Item Code, Qty, Delivery
        Date, ...) — the same read the export uses (lib/po-line-export.ts), so the
        screen and the file agree cell for cell. The legacy unpaged path does not
        carry them: its callers never render a line column. */
-    const withLines = await attachPoLines(supabase, c, stamped.rows);
+    const withLines = (await linesRead)();
     if (withLines.error) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
-    return c.json({ purchaseOrders: withLines.rows, total, page, pageSize, statusCounts, statusMoneySen });
+    return c.json({ purchaseOrders: stamped.rows.map((row, i) => ({ ...row, lines: withLines.rows[i].lines })), total, page, pageSize, statusCounts, statusMoneySen });
   }
   const purchaseOrders = stamped.rows;
   return c.json({ purchaseOrders });
@@ -571,10 +590,14 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
     };
   };
 
+  // A line of a held, cancelled or draft order is never offered, so nothing more is read for it.
+  const openLines = ((items ?? []) as unknown as Row[]).filter((r) => !isDocumentHeld(r.so)
+    && r.so.status !== 'CANCELLED' && r.so.status !== 'DRAFT' && r.so.status !== 'ON_HOLD');
+
   /* Client, 19 Nov 2026: the picker names each line's project (scm.mfg_sales_orders.project_id -> public.projects),
      not only its customer, so the buyer knows which project a PO is for. The name is a label: a failed read leaves
      the column blank rather than failing the whole picker. Read alongside the main-supplier bindings, not after. */
-  const projectIds = [...new Set(((items ?? []) as unknown as Row[]).map((r) => r.so.project_id).filter((id): id is number => id != null))];
+  const projectIds = [...new Set(openLines.map((r) => r.so.project_id).filter((id): id is number => id != null))];
   const projectById = new Map<number, { code: string | null; name: string | null }>();
   const companyId = activeCompanyId(c);
   const projectsRead = projectIds.length === 0 ? Promise.resolve(null) : chunkIn<{ id: number; code: string | null; name: string | null }, number>(
@@ -589,7 +612,7 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
      grid can show it (and the user sees which lines are even convertible — an
      unbound SKU can't be PO'd). One batched query over the distinct codes;
      prefer is_main_supplier, else first binding. */
-  const skuCodes = [...new Set(((items ?? []) as unknown as Row[]).map((r) => r.item_code).filter(Boolean))] as string[];
+  const skuCodes = [...new Set(openLines.map((r) => r.item_code).filter(Boolean))] as string[];
   const mainSupplierByCode = new Map<string, { code: string; name: string }>();
   /* CHUNKED + PAGED — lib/supplier-bindings.ts. Un-chunked over every code in the
      picker, a binding past the 1,000-row cap showed "— none —" for a bound SKU. */
@@ -641,7 +664,10 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
   /* A line the plan does not list is judged by what is really on a PO. po_qty_picked is not kept by every way a PO is
      raised (MRP Proceed PO on a renovation order leaves it at 0), so on its own it kept ordered, received and delivered
      lines on the picker (owner, 7 Nov 2026). */
-  const unplanned = ((items ?? []) as unknown as Row[]).filter((r) => !(pooledOk && shortageBySoItem.has(r.id))).map((r) => r.id);
+  const offered = openLines
+    .filter((r) => poPickerOffers({ itemCode: r.item_code, itemGroup: r.item_group, mainSupplierCode: mainSupplierByCode.get(r.item_code)?.code ?? null }));
+  // po_qty_picked alone already covers the rest: what is on a PO can only lower what is left.
+  const unplanned = offered.filter((r) => !(pooledOk && shortageBySoItem.has(r.id)) && r.qty - r.po_qty_picked > 0).map((r) => r.id);
   const onPo = new Map<string, number>();
   const onPro = new Map<string, number>();
   if (unplanned.length > 0) {
@@ -666,11 +692,8 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
   stepTimer?.lap('unplanned-cover');
   const unplannedLeft = (r: Row): number => r.qty - Math.max(r.po_qty_picked, onPo.get(r.id) ?? 0, onPro.get(r.id) ?? 0);
 
-  const outstanding = ((items ?? []) as unknown as Row[])
-    .filter((r) => !isDocumentHeld(r.so)
-      && r.so.status !== 'CANCELLED' && r.so.status !== 'DRAFT' && r.so.status !== 'ON_HOLD')
+  const outstanding = offered
     .filter((r) => (pooledOk && shortageBySoItem.has(r.id) ? (shortageBySoItem.get(r.id) ?? 0) > 0 : unplannedLeft(r) > 0))
-    .filter((r) => poPickerOffers({ itemCode: r.item_code, itemGroup: r.item_group, mainSupplierCode: mainSupplierByCode.get(r.item_code)?.code ?? null }))
     .map((r) => {
       /* A line the plan does not list, such as one with no delivery date, is still open work. */
       const remaining = pooledOk && shortageBySoItem.has(r.id) ? (shortageBySoItem.get(r.id) ?? 0) : unplannedLeft(r);
@@ -934,19 +957,16 @@ mfgPurchaseOrders.get('/:id', async (c) => {
   const id = resolved.id;
 
   /* Perf (go-live) — the downstream-lock GRN count is independent of the
-     header + items load, so fold it into the same parallel batch instead of a
-     third sequential round-trip. */
-  const [headerRes, itemsRes, childCountRes] = await Promise.all([
+     header + items load, so it starts beside them. It is three reads in a row,
+     so nothing below waits for it. By header OR line; a failed read locks. */
+  const childLockRead = eager(poHasDownstream(supabase, id));
+  const [headerRes, itemsRes] = await Promise.all([
     scopeToCompany(supabase
       .from('purchase_orders')
       .select(`${HEADER_COLS}, supplier:suppliers(id, code, name, contact_person, phone, email, address)`)
       .eq('id', id), c)
       .maybeSingle(),
     inPoLineOrder(supabase.from('purchase_order_items').select(ITEM_COLS).eq('purchase_order_id', id)),
-    supabase.from('grns')
-      .select('id', { head: true, count: 'exact' })
-      .eq('purchase_order_id', id)
-      .neq('status', 'CANCELLED'),
   ]);
 
   if (headerRes.error) return c.json({ error: 'load_failed', reason: headerRes.error.message }, 500);
@@ -954,10 +974,9 @@ mfgPurchaseOrders.get('/:id', async (c) => {
 
   /* Tier 2 downstream-lock — stamp has_children on the detail header so the
      PO Detail page can lock once any non-cancelled GRN exists. */
-  const childCount = childCountRes.count;
   const purchaseOrder = {
     ...(headerRes.data as Record<string, unknown>),
-    has_children: (childCount ?? 0) > 0,
+    has_children: true, // set from childLockRead below
     // Stamped below once the source SO is resolved (SO-amendment workflow).
     has_open_amendment: false,
     open_amendment: null as { id: string; status: string; amendment_no: string } | null,
@@ -1003,6 +1022,41 @@ mfgPurchaseOrders.get('/:id', async (c) => {
   const soHeaderByDoc = new Map<string, SoWarehouseSource>();
   const soProjectByDoc = new Map<string, string>();
   let whMasters: SoWarehouseMasters = { warehouses: [], stateMappings: [] };
+  /* SO-amendment workflow (2026-07-03) — stamp the open amendment for THIS PO so
+     the PO Detail page can show the green "Revision ready" banner + gate actions.
+     Resolve this PO → its source SO doc_no (via the lines' so_item_id →
+     mfg_sales_order_items.doc_no, already gathered into soDocByItem above), then
+     find the so_amendments row for that SO with status NOT IN ('SENT','REJECTED').
+     Mirrors the SO detail's open_amendment stamp (mfg-sales-orders.ts). A PO can
+     only be raised from ONE SO in this flow, so the distinct doc_no set is size 1;
+     if a stray multi-SO PO ever appears we key off the first resolved doc_no.
+     scopeToCompany: the so_amendments table carries company_id (mig 0080); no-op
+     pre-activation. Best-effort: any failure leaves open_amendment null, never
+     blocks the detail. */
+  const stampOpenAmendment = async (soDocNos: string[]): Promise<void> => {
+    try {
+      const { data: amRows } = await scopeToCompany(supabase
+        .from('so_amendments')
+        .select('id, status, amendment_no')
+        .in('so_doc_no', soDocNos), c)
+        .not('status', 'in', '("SENT","REJECTED")')
+        /* A VO recorded before this order was raised is already in it: nothing is waiting. */
+        .gte('created_at', (purchaseOrder as { created_at?: string }).created_at ?? '1970-01-01')
+        .order('created_at', { ascending: false })
+        .limit(1);
+      const am = ((amRows ?? []) as Array<Record<string, unknown>>)[0];
+      if (am) {
+        purchaseOrder.open_amendment = {
+          // Postgres.js/PostgREST may surface columns camelCased; dual-read to be safe.
+          id: String((am.id ?? (am as Record<string, unknown>).id) ?? ''),
+          status: String(am.status ?? ''),
+          amendment_no: String((am.amendment_no ?? (am as Record<string, unknown>).amendmentNo) ?? ''),
+        };
+        purchaseOrder.has_open_amendment = true;
+      }
+    } catch { /* leave open_amendment null */ }
+  };
+
   /* Perf (go-live) — the per-line receipts fetch and the SO-drift snapshot
      fetch both depend only on `itemRows` and are independent of each other, so
      run them concurrently instead of back-to-back. The SO-drift leg keeps its
@@ -1011,6 +1065,11 @@ mfgPurchaseOrders.get('/:id', async (c) => {
   const soItemIds = [...new Set(
     itemRows.map((it) => it.so_item_id as string | null | undefined).filter(Boolean),
   )] as string[];
+  /* The amendment needs only the order numbers, so it is read beside the rest of what they lead to. */
+  let amendmentRead: Promise<void> = Promise.resolve();
+  /* Each line's supplier fabric code, so the on-screen line reads "BF-01 (PC151-01)" (owner 2026-07-24). Stamped on
+     copies: the drift check below compares the variants as stored. */
+  const linesWithFabricCode = itemRows.map((it) => ({ ...it }));
   const [receiptsMap, allocationsMap] = await Promise.all([
     poLineReceipts(supabase, itemRows.map((it) => it.id)),
     /* mig 0235 — per-line allocations (consolidated-PO splits), each slice
@@ -1030,6 +1089,7 @@ mfgPurchaseOrders.get('/:id', async (c) => {
           }
           const driftDocNos = [...new Set([...soDocByItem.values()].filter(Boolean))];
           if (driftDocNos.length > 0) {
+            amendmentRead = stampOpenAmendment(driftDocNos);
             const [hdrRes, masters] = await Promise.all([
               supabase.from('mfg_sales_orders').select('doc_no, sales_location, customer_state, project_id').in('doc_no', driftDocNos),
               loadSoWarehouseMasters(supabase, (q) => scopeToCompany(q, c)),
@@ -1056,45 +1116,12 @@ mfgPurchaseOrders.get('/:id', async (c) => {
         }
       } catch { /* leave so_doc_no / drift null */ }
     })(),
+    enrichLinesWithFabricSupplierCode(supabase, c, linesWithFabricCode),
   ]);
+  await amendmentRead;
+  purchaseOrder.has_children = (await childLockRead)() !== null;
 
-  /* SO-amendment workflow (2026-07-03) — stamp the open amendment for THIS PO so
-     the PO Detail page can show the green "Revision ready" banner + gate actions.
-     Resolve this PO → its source SO doc_no (via the lines' so_item_id →
-     mfg_sales_order_items.doc_no, already gathered into soDocByItem above), then
-     find the so_amendments row for that SO with status NOT IN ('SENT','REJECTED').
-     Mirrors the SO detail's open_amendment stamp (mfg-sales-orders.ts). A PO can
-     only be raised from ONE SO in this flow, so the distinct doc_no set is size 1;
-     if a stray multi-SO PO ever appears we key off the first resolved doc_no.
-     scopeToCompany: the so_amendments table carries company_id (mig 0080); no-op
-     pre-activation. Best-effort: any failure leaves open_amendment null, never
-     blocks the detail. */
-  try {
-    const soDocNos = [...new Set([...soDocByItem.values()].filter(Boolean))];
-    if (soDocNos.length > 0) {
-      const { data: amRows } = await scopeToCompany(supabase
-        .from('so_amendments')
-        .select('id, status, amendment_no')
-        .in('so_doc_no', soDocNos), c)
-        .not('status', 'in', '("SENT","REJECTED")')
-        /* A VO recorded before this order was raised is already in it: nothing is waiting. */
-        .gte('created_at', (purchaseOrder as { created_at?: string }).created_at ?? '1970-01-01')
-        .order('created_at', { ascending: false })
-        .limit(1);
-      const am = ((amRows ?? []) as Array<Record<string, unknown>>)[0];
-      if (am) {
-        purchaseOrder.open_amendment = {
-          // Postgres.js/PostgREST may surface columns camelCased; dual-read to be safe.
-          id: String((am.id ?? (am as Record<string, unknown>).id) ?? ''),
-          status: String(am.status ?? ''),
-          amendment_no: String((am.amendment_no ?? (am as Record<string, unknown>).amendmentNo) ?? ''),
-        };
-        purchaseOrder.has_open_amendment = true;
-      }
-    }
-  } catch { /* leave open_amendment null */ }
-
-  const items = itemRows.map((it) => {
+  const items = itemRows.map((it, i) => {
     const soId = it.so_item_id as string | null;
     const so = soId ? soLineById.get(soId) ?? null : null;
     /* SO→PO drift (spec / item swap / warehouse), extracted to lib/so-po-drift.
@@ -1104,7 +1131,7 @@ mfgPurchaseOrders.get('/:id', async (c) => {
     const soHdr = soId ? soHeaderByDoc.get(soDocByItem.get(soId) ?? '') ?? null : null;
     const so_drift = so ? computeSoDrift(it as DriftLine, so as DriftLine, soHdr, whMasters) : null;
     return {
-      ...it,
+      ...linesWithFabricCode[i],
       receipts: receiptsMap.get(it.id) ?? [],
       allocations: allocationsMap.get(it.id) ?? [],
       so_doc_no: soId ? soDocByItem.get(soId) ?? null : null,
@@ -1113,11 +1140,6 @@ mfgPurchaseOrders.get('/:id', async (c) => {
     };
   });
 
-  // Stamp each line's supplier fabric code so the on-screen line reads
-  // "BF-01 (PC151-01)" (owner 2026-07-24). Runs AFTER so_drift is computed from
-  // the raw variants above, so the drift compare stays apples-to-apples. ONE
-  // batched query; fail-soft.
-  await enrichLinesWithFabricSupplierCode(supabase, c, items);
   return c.json({ purchaseOrder, items });
 });
 
@@ -1137,10 +1159,7 @@ mfgPurchaseOrders.get('/:id/linked', async (c) => {
   if (!owner.data) return c.json({ error: 'not_found' }, 404);
 
   const [grnRes, piRes, prRes] = await Promise.all([
-    sb.from('grns')
-      .select('id, grn_number, status, received_at')
-      .eq('purchase_order_id', id)
-      .order('received_at', { ascending: false }),
+    readPoLinkedGrns(sb, id),
     sb.from('purchase_invoices')
       .select('id, invoice_number, status, invoice_date')
       .eq('purchase_order_id', id)
@@ -1151,12 +1170,12 @@ mfgPurchaseOrders.get('/:id/linked', async (c) => {
       .order('return_date', { ascending: false }),
   ]);
 
-  if (grnRes.error) return c.json({ error: 'load_failed', reason: grnRes.error.message }, 500);
+  if (!grnRes.ok) return c.json({ error: 'load_failed', reason: grnRes.reason }, 500);
   if (piRes.error)  return c.json({ error: 'load_failed', reason: piRes.error.message  }, 500);
   if (prRes.error)  return c.json({ error: 'load_failed', reason: prRes.error.message  }, 500);
 
   return c.json({
-    grns:     grnRes.data ?? [],
+    grns:     grnRes.grns,
     invoices: piRes.data  ?? [],
     returns:  prRes.data  ?? [],
   });
@@ -1197,7 +1216,9 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
   // a blank defaults to today (like po_date) instead of a 400; it still fans out
   // to per-line delivery_date / GRN. Purchase Location stays required (it fans to
   // per-line warehouse = stock location, an integrity field).
-  const expectedAt = dateOrNull(body.expectedAt) ?? todayMyt();
+  // CONTS-0138: ASAP means no date yet, so it is never stamped with today.
+  const expectedAsap = body.expectedAsap === true;
+  const expectedAt = expectedAsap ? null : (dateOrNull(body.expectedAt) ?? todayMyt());
   const purchaseLocationId = body.purchaseLocationId as string | undefined;
   if (!purchaseLocationId) return refuseWithoutWriting(c, { error: 'purchase_location_id_required' }, 400);
 
@@ -1296,16 +1317,13 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
       if (!confirmOverConvert) {
         const offender = findOverConvertOffender(items, soRows);
         if (offender) {
-          return refuseWithoutWriting(c, { error: 'qty_exceeds_remaining', ...offender }, 409);
+          return refuseWithoutWriting(c, { error: 'qty_exceeds_remaining', ...offender, message: overConvertMessage(offender) }, 409);
         }
       }
     }
   }
 
-  const yymm = (() => {
-    const d = new Date();
-    return `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
-  })();
+  const yymm = yymmFor();
 
   // Conts C6: every product line's code must be in Products.
   const unknownCodes = await unknownProductCodeRefusal(supabase, items.map((it) => ({ code: it.itemCode, kind: it.materialKind })), activeCompanyId(c));
@@ -1416,6 +1434,7 @@ export const createMfgPurchaseOrderHandler = async (c: any) => {
     submitted_at: asDraft ? null : new Date().toISOString(),
     currency,
     expected_at: expectedAt,
+    expected_asap: expectedAsap,
     /* Migration 0180 — supplier-revised header delivery dates (default NULL). */
     supplier_delivery_date_2: headerD2,
     supplier_delivery_date_3: headerD3,
@@ -1839,7 +1858,7 @@ export async function convertSosToPosCore(c: PoConvertContext): Promise<PoConver
       // pooled picker decides). A company-1 BOUND line is capped on every path against
       // every live PO on it, MRP-origin included (owner 2026-09-14; lib/bound-line-ordered.ts).
       if ((!fromMrp || isBoundForCompany(activeCompanyId(c) ?? null, row, unitBound)) && p.qty > remaining)
-        return c.json({ error: 'qty_exceeds_remaining', soItemId: p.soItemId, requested: p.qty, remaining }, 409);
+        return c.json({ error: 'qty_exceeds_remaining', soItemId: p.soItemId, requested: p.qty, remaining, message: overConvertMessage({ requested: p.qty, remaining }) }, 409);
       pickedItems.push({ row, qty: p.qty, pickSupplierId: p.supplierId ?? null });
     }
   } else {
@@ -2416,8 +2435,7 @@ export async function convertSosToPosCore(c: PoConvertContext): Promise<PoConver
   }
 
   // Generate PO numbers + create one PO per supplier.
-  const d = new Date();
-  const yymm = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const yymm = yymmFor();
   // Seed from max(suffix), NOT count — count+1 is non-self-healing (a mid-month
   // delete re-mints a surviving number → UNIQUE collision). Derive the next
   // suffix via mintMonthlyDocNo, then counter starts one below it.
@@ -2671,13 +2689,22 @@ mfgPurchaseOrders.patch('/:id', async (c) => {
      purchase_location_id, migration 0180 = the supplier-revised dates), kept in
      one place so a field added to the PATCH cannot silently escape the log. */
   const { data: beforeRow } = await scopeToCompanyId(sb.from('purchase_orders')
-    .select(PO_AUDIT_SELECT).eq('id', id), co.companyId).maybeSingle();
+    .select(`${PO_AUDIT_SELECT}, updated_at`).eq('id', id), co.companyId).maybeSingle();
   if (!beforeRow) return c.json(NOT_THIS_COMPANY, 404);
   const before = (beforeRow ?? {}) as unknown as Record<string, unknown>;
+  if (poVersionStale(body.expectedUpdatedAt, before.updated_at)) return c.json(PO_VERSION_CONFLICT, 409);
 
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
   for (const [from, to] of PO_AUDIT_FIELDS) {
     if (body[from] !== undefined) updates[to] = body[from];
+  }
+  /* CONTS-0138 — ASAP and a date exclude each other: ASAP clears the date, a
+     date (even a blank one, which clears it) turns ASAP off. */
+  if (body.expectedAsap === true) {
+    updates.expected_asap = true;
+    updates.expected_at = null;
+  } else if (body.expectedAt !== undefined) {
+    updates.expected_asap = false;
   }
 
   /* Tier-2 lock — FIELD-LEVEL (owner 2026-08-20, §8 GAP-1; po-identity-lock.ts):
@@ -2695,6 +2722,9 @@ mfgPurchaseOrders.patch('/:id', async (c) => {
   const { data, error } = await sdGate.onlyIfEmpty(scopeToCompanyId(sb.from('purchase_orders').update(coerceEmptyDates(updates)).eq('id', id), co.companyId)).select('*').maybeSingle();
   if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
   if (!data) return sdGate.fill.length ? c.json(sdGate.raced, 409) : c.json(NOT_THIS_COMPANY, 404);
+
+  /* A Save that changes only lines claims the version first (po-version.ts): nothing on the header to record or send. */
+  if (Object.keys(updates).length === 1) return c.json({ purchaseOrder: data });
 
   {
     const auditPatch: Record<string, unknown> = {};
@@ -2761,9 +2791,25 @@ mfgPurchaseOrders.patch('/:id', async (c) => {
    operator the rest of the batch. Every updated PO still writes its own audit
    row, exactly as the single PATCH does. */
 
-/* Cap the batch. The handler walks POs sequentially (each needs its own lock
-   check + audit row), so an unbounded list is a request that never returns. */
+/* Cap one request. The screen sends a long pick in groups of 25 (owner, 26 Dec 2026: a batch of 50 seemed to hang),
+   so a request this size only comes from another caller; an unbounded list is a request that never returns. */
 const BULK_SUPPLIER_DATE_MAX = 100;
+/* Orders done at once inside one request. Each order is its own lock check, writes and audit row, and none reads
+   another's, so a few run side by side: one by one, 50 orders were some 250 database round trips in a row. Bounded like
+   every other fan-out here (scm/lib/concurrency.ts) so a batch never drains the connection pool. */
+export const BULK_SUPPLIER_DATE_CONCURRENCY = 6;
+
+/** One order's answer in a bulk date request: `reason` null when it was updated. */
+export type BulkDateOutcome = { id: string; poNumber: string | null; reason: string | null };
+export function splitBulkDateOutcomes(outcomes: readonly BulkDateOutcome[]): {
+  updated: Array<{ id: string; poNumber: string | null }>;
+  skipped: Array<{ id: string; poNumber: string | null; reason: string }>;
+} {
+  return {
+    updated: outcomes.filter((o) => o.reason === null).map(({ id, poNumber }) => ({ id, poNumber })),
+    skipped: outcomes.flatMap((o) => (o.reason === null ? [] : [{ id: o.id, poNumber: o.poNumber, reason: o.reason }])),
+  };
+}
 
 /* Request validation, split out so it can be tested without a Hono context or
    a database. Rejects with the exact {status, payload} the handler returns. */
@@ -2796,7 +2842,7 @@ export function parseBulkSupplierDateBody(
     ? [...new Set(body.poIds.filter((v): v is string => typeof v === 'string' && v.trim() !== '').map((v) => v.trim()))]
     : [];
   if (poIds.length === 0) {
-    return { ok: false, status: 400, payload: { error: 'no_purchase_orders', reason: 'Pick at least one purchase order.' } };
+    return { ok: false, status: 400, payload: { error: 'no_purchase_orders', reason: 'Pick at least one order.' } };
   }
   if (poIds.length > BULK_SUPPLIER_DATE_MAX) {
     return {
@@ -2804,7 +2850,7 @@ export function parseBulkSupplierDateBody(
       status: 400,
       payload: {
         error: 'too_many_purchase_orders',
-        reason: `Up to ${BULK_SUPPLIER_DATE_MAX} purchase orders per batch — you sent ${poIds.length}.`,
+        reason: `Up to ${BULK_SUPPLIER_DATE_MAX} orders per request — you sent ${poIds.length}.`,
       },
     };
   }
@@ -2834,41 +2880,46 @@ mfgPurchaseOrders.post('/bulk-supplier-date', async (c) => {
   if (!parsed.ok) return c.json(parsed.payload, parsed.status);
   const { slot, date, poIds, applyToLines } = parsed.req;
 
-  const updated: Array<{ id: string; poNumber: string | null }> = [];
-  const skipped: Array<{ id: string; poNumber: string | null; reason: string }> = [];
+  /* Each order on its own: one that is locked, already dated or fails to save is named in `skipped` with its reason,
+     and the rest still go through. Results come back in the order picked. */
+  const outcomes = await mapBounded(poIds, BULK_SUPPLIER_DATE_CONCURRENCY, async (id): Promise<BulkDateOutcome> => {
+    let poNumber: string | null = null;
+    try {
+      const { data: beforeRow } = await scopeToCompanyId(
+        sb.from('purchase_orders').select(PO_AUDIT_SELECT).eq('id', id), co.companyId,
+      ).maybeSingle();
+      if (!beforeRow) return { id, poNumber: null, reason: 'Not found in this company.' };
+      const before = beforeRow as unknown as Record<string, unknown>;
+      poNumber = (before.po_number as string | null) ?? null;
 
-  for (const id of poIds) {
-    const { data: beforeRow } = await scopeToCompanyId(
-      sb.from('purchase_orders').select(PO_AUDIT_SELECT).eq('id', id), co.companyId,
-    ).maybeSingle();
-    if (!beforeRow) { skipped.push({ id, poNumber: null, reason: 'Not found in this company.' }); continue; }
-    const before = beforeRow as unknown as Record<string, unknown>;
-    const poNumber = (before.po_number as string | null) ?? null;
+      const childLock = await poHasDownstream(sb, id);
+      if (childLock) return { id, poNumber, reason: childLock.message };
+      const recorded = recordedSupplierDate(before, slot);
+      if (recorded) return { id, poNumber, reason: `Supplier Date ${slot} already recorded (${recorded}).` };
 
-    const childLock = await poHasDownstream(sb, id);
-    if (childLock) { skipped.push({ id, poNumber, reason: childLock.message }); continue; }
-    const recorded = recordedSupplierDate(before, slot);
-    if (recorded) { skipped.push({ id, poNumber, reason: `Supplier Date ${slot} already recorded (${recorded}).` }); continue; }
+      /* Header + every line + the audit row, in lib/po-supplier-date-cascade.ts —
+         the one writer the PO line import's estimate dates share. */
+      const written = await cascadePoSupplierDate(sb, {
+        companyId: co.companyId, poId: id, before, slot, date, applyToLines, actor: c.get('houzsUser') ?? null, note: null, requireEmpty: true,
+      });
+      if (!written.ok) return { id, poNumber, reason: written.reason };
+      /* ERP -> AutoCount edit, ONE PER PO THAT ACTUALLY MOVED — inside the loop
+         and after the early returns, so a PO that was skipped (not found, downstream-
+         locked, or a failed write) queues nothing. A bulk route that queued one
+         edit for the whole batch would be wrong in both directions: it would send
+         POs that did not change and would name only one of the ones that did.
 
-    /* Header + every line + the audit row, in lib/po-supplier-date-cascade.ts —
-       the one writer the PO line import's estimate dates share. */
-    const written = await cascadePoSupplierDate(sb, {
-      companyId: co.companyId, poId: id, before, slot, date, applyToLines, actor: c.get('houzsUser') ?? null, note: null, requireEmpty: true,
-    });
-    if (!written.ok) { skipped.push({ id, poNumber, reason: written.reason }); continue; }
-    /* ERP -> AutoCount edit, ONE PER PO THAT ACTUALLY MOVED — inside the loop
-       and after `continue`s, so a PO that was skipped (not found, downstream-
-       locked, or a failed write) queues nothing. A bulk route that queued one
-       edit for the whole batch would be wrong in both directions: it would send
-       POs that did not change and would name only one of the ones that did.
-
-       This matters because `applyToLines` cascades the date down to every line
-       (purchase_order_items.delivery_date), and DeliveryDate is a real AutoCount
-       detail field — so the account book's own promised dates were left behind
-       by every bulk date change the ERP has ever made. */
-    await queueAcPoEdit(c, id);
-    updated.push({ id, poNumber });
-  }
+         This matters because `applyToLines` cascades the date down to every line
+         (purchase_order_items.delivery_date), and DeliveryDate is a real AutoCount
+         detail field — so the account book's own promised dates were left behind
+         by every bulk date change the ERP has ever made. */
+      await queueAcPoEdit(c, id);
+      return { id, poNumber, reason: null };
+    } catch (e) {
+      return { id, poNumber, reason: `Not saved: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  });
+  const { updated, skipped } = splitBulkDateOutcomes(outcomes);
 
   return c.json({ slot, date, applyToLines, updated, skipped });
 });
@@ -2905,7 +2956,7 @@ async function recomputePoTotals(sb: any, poId: string) {
 }
 
 /* Keep header expected_at in sync with the lines: earliest non-null line
-   delivery_date, else null. Mirrors the PO-create rule so a per-line Delivery
+   delivery_date, else the date the order already has. Mirrors the PO-create rule so a per-line Delivery
    Date edit shows on the PO list + PDF (both read the header expected_at).
    Best-effort: never fail the line write on this. (Commander 2026-06-18 #2/#3) */
 export async function recomputePoExpectedAt(sb: any, poId: string) {
@@ -2918,8 +2969,9 @@ export async function recomputePoExpectedAt(sb: any, poId: string) {
       .filter((d): d is string => Boolean(d))
       .sort();
     await sb.from('purchase_orders')
-      .update({ expected_at: dates[0] ?? null, updated_at: new Date().toISOString() })
-      .eq('id', poId);
+      .update({ ...(dates[0] ? { expected_at: dates[0] } : {}), updated_at: new Date().toISOString() })
+      .eq('id', poId)
+      .eq('expected_asap', false); // CONTS-0138: an ASAP PO keeps no date, whatever its lines carry
   } catch (e) {
     console.error('[recomputePoExpectedAt] best-effort failed', { poId, error: e });
   }
@@ -3161,7 +3213,7 @@ export const addPoLineHandler = async (c: any) => {
      its own headroom is the raw remainder (ownCurrentQty = 0). */
   if (it.confirmOverConvert !== true) {
     const over = await soLineOverConvertRefusal(sb, soItemId, qty, 0);
-    if (over) return c.json({ error: 'qty_exceeds_remaining', ...over }, 409);
+    if (over) return c.json({ error: 'qty_exceeds_remaining', ...over, message: overConvertMessage(over) }, 409);
   }
 
   const row: Record<string, unknown> = {
@@ -3383,7 +3435,7 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
       ? Number(prev.qty ?? 0)
       : 0;
     const over = await soLineOverConvertRefusal(sb, nextSoItemId, qty, ownCurrentQty);
-    if (over) return c.json({ error: 'qty_exceeds_remaining', ...over }, 409);
+    if (over) return c.json({ error: 'qty_exceeds_remaining', ...over, message: overConvertMessage(over) }, 409);
   }
 
   const save = (db: typeof sb) => scopeToCompanyId(db.from('purchase_order_items').update(coerceEmptyDates(updates)).eq('id', itemId), co.companyId);
@@ -4614,6 +4666,11 @@ export const reopenPurchaseOrderHandler = async (c: any) => {
 
      submitted_at is stamped here for the same reason: reopen left it NULL, so a
      live PO carried no submission timestamp. */
+  let conflict;
+  try { conflict = await findPoReopenConflict(supabase, co.companyId, id); }
+  catch (e) { return c.json(readFailure('po_reopen_check', e), 500); }
+  if (conflict) return c.json(poReopenConflictBody(conflict), 409);
+
   const gap = await poWarehouseGap(supabase, id);
   if (gap.missing) return c.json(PO_WAREHOUSE_REQUIRED(gap.codes), 409);
 

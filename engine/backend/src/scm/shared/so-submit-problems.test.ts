@@ -9,7 +9,6 @@ import { SOFA_MIX_REASON } from '../lib/main-mix';
 /** A fully-complete confirmed create — every gate passes. Tests override slices. */
 const OK: SoSubmitFacts = {
   customerName: 'Ada Lovelace',
-  phone: '0123456789',
   hasNamedLine: true,
   asDraft: false,
   hasVenue: true,
@@ -34,23 +33,16 @@ describe('collectSoSubmitProblems', () => {
     expect(collectSoSubmitProblems(OK)).toEqual([]);
   });
 
-  it('an edit of an order saved without a phone is not blocked for it', () => {
-    expect(codes({ ...OK, phone: '', phoneOptional: true })).toEqual([]);
-    expect(messages({ ...OK, phone: '' })).toContain('Phone number is required.');
-  });
-
   it('names every missing always-required identity field at once', () => {
     const ps = collectSoSubmitProblems({
       ...OK,
       customerName: '   ',
-      phone: '',
       hasNamedLine: false,
       hasVenue: false,
       hasSalesperson: false,
     });
     expect(ps.map((p) => p.message)).toEqual([
       'Customer name is required.',
-      'Phone number is required.',
       'At least one line item with a product is required.',
       'Venue is required.',
       'Salesperson is required.',
@@ -181,20 +173,18 @@ describe('collectSoSubmitProblems', () => {
   it('collects blockers from every tier in ONE list (the whole point)', () => {
     const ps = collectSoSubmitProblems({
       ...OK,
-      phone: '',
       hasVenue: false,
       salesLocation: '',
       customerState: '',
       sofaMixConflict: true,
       paymentGaps: [{ row: 1, method: 'Merchant', missing: 'Bank' }],
     });
-    // phone + venue + stock-location + sofa + payment = 5, all at once.
-    expect(ps).toHaveLength(5);
+    // venue + stock-location + sofa + payment = 4, all at once.
+    expect(ps).toHaveLength(4);
     expect(messages({
-      ...OK, phone: '', hasVenue: false, salesLocation: '', customerState: '',
+      ...OK, hasVenue: false, salesLocation: '', customerState: '',
       sofaMixConflict: true, paymentGaps: [{ row: 1, method: 'Merchant', missing: 'Bank' }],
     })).toEqual([
-      'Phone number is required.',
       'Venue is required.',
       'Pick the delivery State — it decides which warehouse this order ships from, and an order with no warehouse cannot be created.',
       SOFA_MIX_REASON,
@@ -231,10 +221,11 @@ describe('renovation mode (Conts, mig 0112)', () => {
 
   it('its own required fields arrive through extra, after the shared ones', () => {
     const extra = [{ code: 'required_field', message: 'Property type is required.', field: 'Property type' }];
-    expect(messages({ ...OK, renovation: true, phone: '', extra })).toEqual(['Phone number is required.', 'Property type is required.']);
+    expect(messages({ ...OK, renovation: true, extra })).toEqual(['Property type is required.']);
   });
 
   it('a renovation draft is as free as any draft', () => {
     expect(collectSoSubmitProblems({ ...OK, renovation: true, asDraft: true, hasSalesperson: false, hasVenue: false })).toEqual([]);
   });
+
 });

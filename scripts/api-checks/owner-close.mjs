@@ -268,12 +268,14 @@ await db(`UPDATE units SET contract_id = $1 WHERE id = $2`, LTC, lt.id);
 // The contract keeps 10% for the operator, so the owner is paid 90% of the RM 3,000 rent.
 check('a long-term let pays its owner the rent', (await rentOf(OCT, lt.id)) === 270000, String(await rentOf(OCT, lt.id)));
 r = await lock(lt.id);
-await db(`UPDATE owner_contracts SET ends_on = '2026-10-15' WHERE id = $1`, LTC);
+await db(`UPDATE owner_contracts SET ends_on = '2026-10-15', not_renewed = 1 WHERE id = $1`, LTC);
 check('its locked rent stays when the tenancy dates change', (await rentOf(OCT, lt.id)) === 270000, String(await rentOf(OCT, lt.id)));
 await generate(NOV, lt.owner_id);
 const ltLate = await lateOf(lt.id);
-// Live October: 15 of 31 days, RM 1,451.61; the owner keeps 90% of the rent, so the owner's difference is -RM 1,393.55.
-check('the rent difference reaches November', ltLate.length === 1 && Math.abs(Number(ltLate[0].amount) + 139355) <= 2, JSON.stringify(ltLate));
+// Live October: the contract now ends on 15 Oct and is not renewed, so its cut-short last month has no rent (a month is
+// paid in full or not at all, chew agreed on 21 Dec 2026); the owner was paid 90% of the RM 3,000 rent, so the owner's
+// difference is -RM 2,700.00.
+check('the rent difference reaches November', ltLate.length === 1 && Number(ltLate[0].amount) === -270000, JSON.stringify(ltLate));
 await db(`UPDATE units SET contract_id = $1 WHERE id = $2`, ltBefore ?? null, lt.id);
 
 // The powers: closed for every department by migration 0302.

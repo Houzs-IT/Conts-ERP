@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { color, radius, text, shadow } from '../theme';
 import { api } from '../lib/api';
 import { relative, dateTime } from '../lib/format';
-import { useNavCounts } from '../lib/navBadges';
+import { refreshNavCounts, useNavCounts, type NavCounts } from '../lib/navBadges';
 import { useSession } from '../lib/session';
 import { announceFieldChanged } from '../lib/fieldLive';
 import { useToast } from './Toast';
@@ -12,8 +12,9 @@ import Icon from './Icon';
 import { StaleBanner } from './DataState';
 
 /* ------------------------------------------------------------------ *
- * The bell in the top bar. The badge is the signed-in person's unread notices
- * (GET /api/notifications/count, polled every minute and when the tab comes back);
+ * The bell in the top bar. The badge is the signed-in person's unread notices:
+ * on the desk from the shared menu counts (lib/navBadges.ts), in the field app and owner
+ * portal (which may not read those) from GET /api/notifications/count, polled;
  * the dropdown lists the latest ones above the live alerts the menu also counts.
  * Opening a notice marks it read and goes to its record. The full list is /notifications.
  * ------------------------------------------------------------------ */
@@ -73,6 +74,17 @@ export function useUnreadNotices(opts: { pollMs?: number; onArrive?: () => void 
   return { unread, setUnread, refresh };
 }
 
+function useSharedNotices(counts: NavCounts | null) {
+  const [unread, setUnread] = useState(0);
+  useEffect(() => { setUnread(counts?.notifications?.unread ?? 0); }, [counts]);
+  const refresh = useCallback(() => { void refreshNavCounts(); }, []);
+  useEffect(() => {
+    window.addEventListener(NOTICES_CHANGED, refresh);
+    return () => window.removeEventListener(NOTICES_CHANGED, refresh);
+  }, [refresh]);
+  return { unread, setUnread, refresh };
+}
+
 export function NoticeRow({ n, onOpen, wide = false }: { n: Notice; onOpen: (n: Notice) => void; wide?: boolean }) {
   const unread = !n.readAt;
   return (
@@ -101,7 +113,8 @@ export default function NotificationBell({ path, navigate, size, glass }: { path
    *  cannot trap or clip it. */
   glass?: CSSProperties }) {
   const counts = useNavCounts(path);
-  return <Bell navigate={navigate} size={size} alerts={counts?.alerts ?? []} glass={glass} />;
+  const notices = useSharedNotices(counts);
+  return <Bell notices={notices} navigate={navigate} size={size} alerts={counts?.alerts ?? []} glass={glass} />;
 }
 
 /** The field app's bell (dark header): the person's own notices only; their app has one screen, so no "See all". */
@@ -113,16 +126,6 @@ export function FieldNotificationBell() {
   const target = (n: Notice) => !field || !n.entityId ? null
     : n.entityTable === 'tasks' ? `/?task=${encodeURIComponent(n.entityId)}`
     : n.entityTable === 'maintenance_issues' ? `/?repair=${encodeURIComponent(n.entityId)}` : null;
-  return <Bell navigate={navigate} target={target} size={44} alerts={[]} dark live />;
-}
-
-function Bell({ navigate, target, size, alerts, dark = false, glass, live = false }: { navigate: (p: string) => void; target?: (n: Notice) => string | null; size: number; alerts: Alert[]; dark?: boolean; glass?: CSSProperties; live?: boolean }) {
-  const floating = !!glass;
-  const [open, setOpen] = useState(false);
-  // Floating panel: where it hangs, taken from the bell when it is clicked (fixed, so no bar can clip or tint it).
-  const [anchor, setAnchor] = useState<{ top: number; right: number } | null>(null);
-  // How far the panel slides right of the bell so it stays on screen: in the field header the bell is not the last icon.
-  const [shift, setShift] = useState(0);
   const toast = useToast();
   // Field app: a new notice says the job lists changed, so they reload now; the notice shows as a toast and the phone buzzes.
   const arrived = () => {
@@ -132,7 +135,18 @@ function Bell({ navigate, target, size, alerts, dark = false, glass, live = fals
       .then(r => { const n = r.data[0]; if (n) toast({ tone: 'info', title: n.title, body: n.body ?? undefined }); })
       .catch(() => {});
   };
-  const { unread, setUnread, refresh } = useUnreadNotices(live ? { pollMs: LIVE_POLL_MS, onArrive: arrived } : {});
+  const notices = useUnreadNotices({ pollMs: LIVE_POLL_MS, onArrive: arrived });
+  return <Bell notices={notices} navigate={navigate} target={target} size={44} alerts={[]} dark />;
+}
+
+function Bell({ notices, navigate, target, size, alerts, dark = false, glass }: { notices: ReturnType<typeof useUnreadNotices>; navigate: (p: string) => void; target?: (n: Notice) => string | null; size: number; alerts: Alert[]; dark?: boolean; glass?: CSSProperties }) {
+  const floating = !!glass;
+  const [open, setOpen] = useState(false);
+  // Floating panel: where it hangs, taken from the bell when it is clicked (fixed, so no bar can clip or tint it).
+  const [anchor, setAnchor] = useState<{ top: number; right: number } | null>(null);
+  // How far the panel slides right of the bell so it stays on screen: in the field header the bell is not the last icon.
+  const [shift, setShift] = useState(0);
+  const { unread, setUnread, refresh } = notices;
   const [list, setList] = useState<Notice[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -154,7 +168,7 @@ function Bell({ navigate, target, size, alerts, dark = false, glass, live = fals
     if (!n.readAt) {
       setList(l => l?.map(x => x.id === n.id ? { ...x, readAt: new Date().toISOString() } : x) ?? null);
       setUnread(u => Math.max(0, u - 1));
-      api.patch<{ unread: number }>('/notifications', { ids: [n.id] }).then(r => setUnread(r.unread)).catch(refresh);
+      api.patch<{ unread: number }>('/notifications', { ids: [n.id] }).then(r => { setUnread(r.unread); refresh(); }).catch(refresh);
     }
     const to = target ? target(n) : dark ? null : n.link;
     if (to) go(to);

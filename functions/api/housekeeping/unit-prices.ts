@@ -1,4 +1,4 @@
-import { maySetServicePrices } from '../../_lib/cleaningPowers';
+import { isPayHidden, maySeeCleanerPay, maySetServicePrices } from '../../_lib/cleaningPowers';
 import { type Env, all, one, run, json, fail, audit, nowIso, mytToday, transaction } from '../../_lib/db';
 import { requireSession, isFieldRole, hasColumn } from '../../_lib/auth';
 import { hasCleanPrices, priceBook, layoutKey, PRICE_KINDS } from '../../_lib/cleaningPrices';
@@ -11,11 +11,12 @@ import { planReprice, repriceSummary, type RepricePreview } from '../../../src/l
 
 /** A unit's own prices that are not history: each item's row in force today (unless it means the list price) and every
  *  row still to come. The unit's Scheduled changes panel. */
-async function unitChanges(env: Env, unitId: string) {
+async function unitChanges(env: Env, unitId: string, showPay: boolean) {
   const rows = await all<any>(env, `SELECT o.item_id, s.name, s.domain, s.clean_kind, o.effective_from, o.owner_price, o.internal_cost
     FROM unit_service_prices o JOIN service_items s ON s.id = o.item_id WHERE o.unit_id = ? ORDER BY o.effective_from DESC`, unitId);
   const today = mytToday(), seen = new Set<string>();
-  return rows.filter(r => {
+  // A clean item's internal cost is cleaner pay: blanked first, so a row that only changes pay reads as nothing.
+  return rows.map(r => (!showPay && r.domain === 'cleaning' ? { ...r, internal_cost: null } : r)).filter(r => {
     if (r.effective_from > today) return true;
     if (seen.has(r.item_id)) return false;
     seen.add(r.item_id);
@@ -57,6 +58,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     SELECT DISTINCT ON (unit_id, category) unit_id, category, amount FROM unit_expenses
     WHERE category IN ('cleaning', 'cleaning_deep') AND amount > 0 ${only ? 'AND unit_id = ?' : ''}
     ORDER BY unit_id, category, sort_order`, ...(only ? [only] : []));
+  const showPay = maySeeCleanerPay(session);
   const oldAt = new Map(oldRows.map(r => [`${r.unit_id}:${r.category === 'cleaning_deep' ? 'deep_clean' : 'turnover'}`, Number(r.amount)]));
   const price = await priceBook(env, units.map(u => u.id));
   const sizes = await bedSizes(env);
@@ -65,8 +67,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     WHERE s.by_bed = 1 AND s.active = 1 AND s.clean_kind IS NOT NULL AND (p.layout LIKE ? OR p.layout = ?) AND p.effective_from <= ? LIMIT 1`,
     bedPricing === 'count' ? 'beds:%' : 'bed:%', NO_BEDS, mytToday()));
   return json({
-    ready: true, mayEdit: maySetServicePrices(session), dated, byBed, bedPricing, guestPrices: guestReady,
-    ...(only && maySetServicePrices(session) && dated ? { changes: await unitChanges(env, only) } : {}),
+    ready: true, mayEdit: maySetServicePrices(session), showPay, dated, byBed, bedPricing, guestPrices: guestReady,
+    ...(only && maySetServicePrices(session) && dated ? { changes: await unitChanges(env, only, showPay) } : {}),
     rows: units.map(u => {
       const key = layoutKey(u.layout_type, u.bedrooms), unitBeds = parseBeds(u.beds);
       return {
@@ -74,8 +76,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         // Priced by number of beds, the count is the one the price is read from: floor mattresses and sofa beds left out.
         beds: bedsLabel(unitBeds, sizes) || null, bedCount: bedPricing === 'count' ? countedBeds(unitBeds) : unitBeds.reduce((total, bed) => total + bed.quantity, 0),
         prices: Object.fromEntries(PRICE_KINDS.map(k => {
-          const p = price(u.id, k, key), o = ownAt.get(`${u.id}:${k}`);
-          return [k, { internalCost: p.internal, externalCharge: p.external, guestCharge: p.guest ?? null, oldCharge: oldAt.get(`${u.id}:${k}`) ?? null, source: p.source,
+          const p = price(u.id, k, key), row = ownAt.get(`${u.id}:${k}`);
+          const o = row && !showPay ? { ...row, internal_cost: null } : row;
+          return [k, { internalCost: showPay ? p.internal : null, externalCharge: p.external, guestCharge: p.guest ?? null, oldCharge: oldAt.get(`${u.id}:${k}`) ?? null, source: p.source,
             // All empty is a dated row that went back to the list price: no override.
             override: o && (o.internal_cost != null || o.external_charge != null || o.guest_charge != null)
               ? { internalCost: o.internal_cost ?? null, externalCharge: o.external_charge ?? null, guestCharge: o.guest_charge ?? null } : null }];
@@ -98,7 +101,7 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!maySetServicePrices(session)) return fail('FORBIDDEN', 'Setting prices is not in your access.', 403);
-  if (!(await hasCleanPrices(env))) return fail('NOT_CONFIGURED', 'Cleaning prices need a database update (migration 0126) that is not applied yet.', 501);
+  if (!(await hasCleanPrices(env))) return fail('NOT_CONFIGURED', 'Cleaning prices need a system update from IT.', 501);
   const b = await request.json<any>().catch(() => null);
   const byItem = typeof b?.itemId === 'string' && !!b.itemId;
   if (!byItem && !(PRICE_KINDS as readonly string[]).includes(b?.kind)) return fail('VALIDATION', 'Pick the clean type.', 422, { kind: 'Pick the clean type.' });
@@ -112,9 +115,11 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
     return fail('VALIDATION', why, 422, { effectiveFrom: why });
   }
   const begun = isDayStr(from) && from <= today;
+  // Without the Cleaner pay grant the pay sent is ignored and the stored one stays (a maintenance item's cost is not pay).
+  const keepPay = !byItem && !maySeeCleanerPay(session);
   const dryRun = b.dryRun === true;
   const dated = await hasDatedUnitPrices(env);
-  if ((from != null || byItem) && !dated) return fail('NOT_CONFIGURED', 'Dated unit prices need a database update (migration 0186) that is not applied yet.', 501);
+  if ((from != null || byItem) && !dated) return fail('NOT_CONFIGURED', 'Dated unit prices need a system update from IT.', 501);
   // Nothing already charged changes from a day still to come (or with no day): the preview is empty.
   if (dryRun && !begun) return json({ dryRun: true, effectiveFrom: isDayStr(from) ? from : null, ...planReprice([], new Set(), new Set()), replaces: [] });
   if (await hasServicePrices(env)) {
@@ -126,38 +131,41 @@ export const onRequestPut: PagesFunction<Env> = async ({ request, env }) => {
       ${dated ? 'AND effective_from <= ? ORDER BY effective_from DESC LIMIT 1' : ''}`, b.unitId, item.id, ...(dated ? [from ?? today] : []));
     // A caller that does not send the guest's fee (0257) keeps the unit's own one.
     const guest: number | null = !guestReady ? null : b.guestCharge !== undefined ? b.guestCharge ?? null : was?.guest_price ?? null;
-    const empty = b.internalCost == null && b.externalCharge == null && guest == null;
+    const internalCost: number | null = keepPay ? was?.internal_cost ?? null : b.internalCost ?? null;
+    const empty = internalCost == null && b.externalCharge == null && guest == null;
     if (begun) {
-      const figures = { externalCharge: b.externalCharge ?? null, internalCost: b.internalCost ?? null, guest };
+      const figures = { externalCharge: b.externalCharge ?? null, internalCost, guest };
       const before = was ? { internalCost: was.internal_cost, externalCharge: was.owner_price, guestCharge: was.guest_price ?? undefined } : {};
-      return priceFromBegunDay(env, session, { unitId: b.unitId, kind: b.kind, itemId: item.id, from: from as string, today, guestReady, figures, before, dryRun });
+      return priceFromBegunDay(env, session, { unitId: b.unitId, kind: b.kind, itemId: item.id, from: from as string, today, guestReady, figures, before, keepPay, dryRun });
     }
     // All empty from a date is a row of its own: the list price from then on. Without a date it is simply no row.
-    if (empty && from == null) await run(env, `DELETE FROM unit_service_prices WHERE unit_id = ? AND item_id = ? ${dated ? 'AND effective_from <= ?' : ''}`, b.unitId, item.id, ...(dated ? [today] : []));
+    if (keepPay && dated && from == null) await chargeKeepingPay(env, session.userId, { unitId: b.unitId, itemId: item.id, today, guestReady, owner: b.externalCharge ?? null, guest });
+    else if (empty && from == null) await run(env, `DELETE FROM unit_service_prices WHERE unit_id = ? AND item_id = ? ${dated ? 'AND effective_from <= ?' : ''}`, b.unitId, item.id, ...(dated ? [today] : []));
     else {
       await run(env, `INSERT INTO unit_service_prices (unit_id, item_id, ${dated ? 'effective_from, ' : ''}owner_price, internal_cost, ${guestReady ? 'guest_price, ' : ''}updated_at, updated_by)
         VALUES (?, ?, ${dated ? '?, ' : ''}?, ?, ${guestReady ? '?, ' : ''}?, ?)
         ON CONFLICT (unit_id, item_id${dated ? ', effective_from' : ''}) DO UPDATE SET owner_price = excluded.owner_price, internal_cost = excluded.internal_cost,
           ${guestReady ? 'guest_price = excluded.guest_price, ' : ''}updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-        b.unitId, item.id, ...(dated ? [from ?? FROM_THE_START] : []), b.externalCharge ?? null, b.internalCost ?? null, ...(guestReady ? [guest] : []), nowIso(), session.userId);
+        b.unitId, item.id, ...(dated ? [from ?? FROM_THE_START] : []), b.externalCharge ?? null, internalCost, ...(guestReady ? [guest] : []), nowIso(), session.userId);
       if (dated && from == null) await run(env, 'DELETE FROM unit_service_prices WHERE unit_id = ? AND item_id = ? AND effective_from <= ? AND effective_from <> ?', b.unitId, item.id, today, FROM_THE_START);
     }
     await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'cleaning.unit_price', entityTable: 'units', entityId: b.unitId,
       before: was ? { kind: b.kind, itemId: item.id, internalCost: was.internal_cost, externalCharge: was.owner_price, guestCharge: was.guest_price ?? undefined } : { kind: b.kind, itemId: item.id },
-      after: { kind: b.kind, itemId: item.id, internalCost: b.internalCost ?? null, externalCharge: b.externalCharge ?? null, guestCharge: guestReady ? guest : undefined, effectiveFrom: from ?? undefined } });
+      after: { kind: b.kind, itemId: item.id, internalCost, externalCharge: b.externalCharge ?? null, guestCharge: guestReady ? guest : undefined, effectiveFrom: from ?? undefined } });
     return json({ ok: true });
   }
   const before = await one<any>(env, 'SELECT internal_cost, external_charge FROM unit_cleaning_prices WHERE unit_id = ? AND kind = ?', b.unitId, b.kind);
-  if (b.internalCost == null && b.externalCharge == null) {
+  const internalCost: number | null = keepPay ? before?.internal_cost ?? null : b.internalCost ?? null;
+  if (internalCost == null && b.externalCharge == null) {
     await run(env, 'DELETE FROM unit_cleaning_prices WHERE unit_id = ? AND kind = ?', b.unitId, b.kind);
   } else {
     await run(env, `INSERT INTO unit_cleaning_prices (unit_id, kind, internal_cost, external_charge, updated_at, updated_by) VALUES (?, ?, ?, ?, ?, ?)
       ON CONFLICT (unit_id, kind) DO UPDATE SET internal_cost = excluded.internal_cost, external_charge = excluded.external_charge, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
-      b.unitId, b.kind, b.internalCost ?? null, b.externalCharge ?? null, nowIso(), session.userId);
+      b.unitId, b.kind, internalCost, b.externalCharge ?? null, nowIso(), session.userId);
   }
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'cleaning.unit_price', entityTable: 'units', entityId: b.unitId,
     before: before ? { kind: b.kind, internalCost: before.internal_cost, externalCharge: before.external_charge } : { kind: b.kind },
-    after: { kind: b.kind, internalCost: b.internalCost ?? null, externalCharge: b.externalCharge ?? null } });
+    after: { kind: b.kind, internalCost, externalCharge: b.externalCharge ?? null } });
   return json({ ok: true });
 };
 
@@ -167,27 +175,52 @@ export const onRequestDelete: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!maySetServicePrices(session)) return fail('FORBIDDEN', 'Setting prices is not in your access.', 403);
-  if (!(await hasDatedUnitPrices(env))) return fail('NOT_CONFIGURED', 'Dated unit prices need a database update (migration 0186) that is not applied yet.', 501);
+  if (!(await hasDatedUnitPrices(env))) return fail('NOT_CONFIGURED', 'Dated unit prices need a system update from IT.', 501);
   const q = new URL(request.url).searchParams;
   const unitId = q.get('unitId') ?? '', itemId = q.get('itemId') ?? '', from = q.get('effectiveFrom') ?? '';
   if (!isDayStr(from) || from <= mytToday()) return fail('VALIDATION', 'That price is already in force, so it cannot be cancelled.', 422);
   const was = await one<any>(env, 'SELECT internal_cost, owner_price FROM unit_service_prices WHERE unit_id = ? AND item_id = ? AND effective_from = ?', unitId, itemId, from);
   if (!was) return fail('NOT_FOUND', 'That scheduled price is already gone.', 404);
+  // Cancelling removes the row's pay too: one that changes the pay is for someone with the Cleaner pay grant.
+  if (!maySeeCleanerPay(session)) {
+    const item = await one<{ domain: string }>(env, 'SELECT domain FROM service_items WHERE id = ?', itemId);
+    const earlier = await one<{ internal_cost: number | null }>(env, 'SELECT internal_cost FROM unit_service_prices WHERE unit_id = ? AND item_id = ? AND effective_from < ? ORDER BY effective_from DESC LIMIT 1', unitId, itemId, from);
+    if (isPayHidden(session, item?.domain ?? 'cleaning') && (was.internal_cost ?? null) !== (earlier?.internal_cost ?? null)) {
+      return fail('FORBIDDEN', 'This scheduled change also sets cleaner pay. Ask someone with Cleaner pay access to cancel it.', 403);
+    }
+  }
   await run(env, 'DELETE FROM unit_service_prices WHERE unit_id = ? AND item_id = ? AND effective_from = ?', unitId, itemId, from);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'cleaning.unit_price_cancel', entityTable: 'units', entityId: unitId,
     before: { itemId, effectiveFrom: from, internalCost: was.internal_cost, externalCharge: was.owner_price } });
   return json({ ok: true });
 };
 
+/** The charges for every job up to today (PUT with no day) by someone who may not set cleaner pay: each dated row takes
+ *  them and keeps its own pay, so none is removed. A first row carries no pay: the list's applies, as before it. */
+async function chargeKeepingPay(env: Env, userId: string, c: { unitId: string; itemId: string; today: string; guestReady: boolean; owner: number | null; guest: number | null }) {
+  const charges = [c.owner, ...(c.guestReady ? [c.guest] : [])];
+  await transaction(env, async tx => {
+    await run(tx, `UPDATE unit_service_prices SET owner_price = ?, ${c.guestReady ? 'guest_price = ?, ' : ''}updated_at = ?, updated_by = ? WHERE unit_id = ? AND item_id = ? AND effective_from <= ?`,
+      ...charges, nowIso(), userId, c.unitId, c.itemId, c.today);
+    if (charges.every(v => v == null)) return;
+    await run(tx, `INSERT INTO unit_service_prices (unit_id, item_id, effective_from, owner_price, ${c.guestReady ? 'guest_price, ' : ''}updated_at, updated_by)
+      VALUES (?, ?, ?, ?, ${c.guestReady ? '?, ' : ''}?, ?) ON CONFLICT (unit_id, item_id, effective_from) DO NOTHING`, c.unitId, c.itemId, FROM_THE_START, ...charges, nowIso(), userId);
+  });
+}
+
 /** Thrown to undo the work of priceFromBegunDay's transaction: a preview, or a change a locked month refuses. */
-class Undo extends Error { constructor(readonly preview: RepricePreview) { super('undo'); } }
+class Undo extends Error {
+  readonly preview: RepricePreview;
+  constructor(preview: RepricePreview) { super('undo'); this.preview = preview; }
+}
 
 /** A clean type's own figures from a day that has begun (PUT above): written as a row dated that day, the unit's own rows
  *  dated after it up to today removed (the figures run from that day; rows still to come stay), then the cleans already
  *  charged from that day repriced (functions/_lib/cleanReprice.ts). All in one transaction, worked out on the prices as
- *  they are once written: a preview, or a month whose Cleaning is locked, undoes it. */
+ *  they are once written: a preview, or a month whose Cleaning is locked, undoes it. With `keepPay` the later rows are
+ *  not removed: they take the new charges and keep their own cleaner pay. */
 async function priceFromBegunDay(env: Env, session: { userId: string; fullName: string }, c: {
-  unitId: string; kind: string; itemId: string; from: string; today: string; guestReady: boolean; dryRun: boolean;
+  unitId: string; kind: string; itemId: string; from: string; today: string; guestReady: boolean; keepPay: boolean; dryRun: boolean;
   figures: { externalCharge: number | null; internalCost: number | null; guest: number | null };
   before: Record<string, unknown>;
 }): Promise<Response> {
@@ -201,8 +234,11 @@ async function priceFromBegunDay(env: Env, session: { userId: string; fullName: 
         ON CONFLICT (unit_id, item_id, effective_from) DO UPDATE SET owner_price = excluded.owner_price, internal_cost = excluded.internal_cost,
           ${c.guestReady ? 'guest_price = excluded.guest_price, ' : ''}updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
         c.unitId, c.itemId, c.from, c.figures.externalCharge, c.figures.internalCost, ...(c.guestReady ? [c.figures.guest] : []), nowIso(), session.userId);
-      const replaced = await all<{ effective_from: string }>(tx, `DELETE FROM unit_service_prices WHERE unit_id = ? AND item_id = ? AND effective_from > ? AND effective_from <= ?
-        RETURNING effective_from`, c.unitId, c.itemId, c.from, c.today);
+      const later = 'WHERE unit_id = ? AND item_id = ? AND effective_from > ? AND effective_from <= ?';
+      const replaced = c.keepPay
+        ? await all<{ effective_from: string }>(tx, `UPDATE unit_service_prices SET owner_price = ?, ${c.guestReady ? 'guest_price = ?, ' : ''}updated_at = ?, updated_by = ? ${later}
+          RETURNING effective_from`, c.figures.externalCharge, ...(c.guestReady ? [c.figures.guest] : []), nowIso(), session.userId, c.unitId, c.itemId, c.from, c.today)
+        : await all<{ effective_from: string }>(tx, `DELETE FROM unit_service_prices ${later} RETURNING effective_from`, c.unitId, c.itemId, c.from, c.today);
       const plan = await repricePlan(tx, c.unitId, kinds, c.from);
       const out: RepricePreview = { effectiveFrom: c.from, ...plan, replaces: replaced.map(r => String(r.effective_from).slice(0, 10)).sort() };
       if (c.dryRun || plan.locked.length) throw new Undo(out);

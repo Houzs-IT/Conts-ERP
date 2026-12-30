@@ -26,6 +26,7 @@ import { OwnerPaidTick, UtilitiesModal, type UnitChoice } from './ExpenseEntry';
 import { AdjustmentActions, ADJUSTMENT_KIND, ADJUSTMENT_STATE } from './Adjustments';
 import { ReceiptCell } from '../../components/ReceiptCell';
 import { receiptRequired, missingReceipt } from '../../lib/receipts';
+import { isCarryRef } from '../../lib/carryOver';
 import { Link } from 'react-router-dom';
 import { requestsNote, sendUtilityRequests, type ToPay } from '../../lib/utilityRequests';
 import type { UnitPriceData } from '../units/UnitCleaning';
@@ -47,14 +48,14 @@ interface UnitCosts extends Breakdown { unitId: string; unitLabel: string; reven
 export interface CostItem {
   id: string; unitId: string; unitLabel: string; kind: string; kindLabel: string; group: Group; category: string; description: string;
   amount: number; chargeTo: string; incurredOn: string; reference: string | null; receiptDocumentId: string | null; locked: boolean;
-  source: string; taskId: string | null; maintenanceId: string | null;
+  source: string; taskId: string | null; maintenanceId: string | null; ownStay?: boolean;
 }
 export interface AdjustmentItem {
   id: string; unitId: string; unitLabel: string; placedOnFirstUnit: boolean; kind: string; amount: number; description: string; isMaintenanceFee: boolean;
   occurredOn: string; reference: string | null; state: string; source: string; inMonth: boolean;
   statement: { id: string; period: string; state: string } | null;
 }
-interface UnchargedClean { taskId: string; unitId: string; unitLabel: string; kind: string; title: string; doneOn: string; sameDayCost: boolean }
+interface UnchargedClean { taskId: string; unitId: string; unitLabel: string; kind: string; title: string; doneOn: string; sameDayCost: boolean; ownStay?: boolean }
 interface Payload { month: string; canChangeAdjustments: boolean; units: UnitCosts[]; total: Breakdown; items: CostItem[]; adjustments: AdjustmentItem[]; unchargedCleans: UnchargedClean[] }
 
 /** The kinds of cost "Add a bill" records. Value = expenses.category, except building_fee: the condo's maintenance
@@ -180,7 +181,7 @@ export function BillModal({ units, defaultUnitId, ownerId, canAdjust, month, onC
     <Modal title="Add a bill" width={520} onClose={onClose}
       sub={fee
             ? 'The condo\'s maintenance fee, paid for the owner. The owner statement deducts it after the operator\'s share.'
-            : 'A bill or cost on the unit. The bill date decides its month; a bill for a month whose deductions are locked, or a utility bill for a month whose statement is already final, goes on the next open statement.'}
+            : 'A bill or cost on the unit. The bill date decides its month; a bill for a month whose deductions are locked, or a utility bill for a month whose statement is already final, goes on the next open statement. A utility bill for a month before the unit\'s contract goes on the statement of the month the contract starts.'}
       footer={<>
           <Button size="sm" variant="secondary" onClick={onClose}>Cancel</Button>
           <Button size="sm" variant="primary" loading={busy} disabled={!ok} disabledReason={needsReceipt && !receipt && amount && validDay ? 'Attach the receipt: the owner pays this bill' : paidAlready && !paidOnOk && amount && validDay ? 'Pick the day it was paid: today or before' : 'Pick the bill and enter the amount and bill date'} onClick={() => void save()}>Add bill</Button>
@@ -352,7 +353,7 @@ const effectText = (l: CostLine) => (l.effect === 'others' ? `${l.payer}, not de
 export function costLines(items: CostItem[], adjustments: AdjustmentItem[]): CostLine[] {
   const lines: CostLine[] = items.map(i => ({
     id: i.id, unitLabel: i.unitLabel, date: i.incurredOn, description: i.description || i.kindLabel, kindLabel: i.kindLabel, how: HOW[i.source] ?? 'Manual',
-    amount: i.amount, effect: i.chargeTo === 'owner' ? 'before' : 'others', payer: PAYER_LABEL[i.chargeTo] ?? i.chargeTo, receiptDocumentId: i.receiptDocumentId,
+    amount: i.amount, effect: i.chargeTo === 'owner' ? 'before' : 'others', payer: i.ownStay && i.chargeTo === 'the_conts' ? "Owner's own stay" : PAYER_LABEL[i.chargeTo] ?? i.chargeTo, receiptDocumentId: i.receiptDocumentId,
     expenseId: i.id, unitId: i.unitId, missingReceipt: missingReceipt(i),
   }));
   for (const a of adjustments) {
@@ -360,7 +361,7 @@ export function costLines(items: CostItem[], adjustments: AdjustmentItem[]): Cos
     lines.push({
       id: a.id, unitLabel: a.unitLabel, date: a.occurredOn, description: a.description,
       kindLabel: a.isMaintenanceFee ? 'Maintenance fee (condo)' : ADJUSTMENT_KIND[a.kind] ?? a.kind,
-      how: a.source === 'owner_workbook' ? 'Imported' : a.source === 'airbnb_recon' ? 'Airbnb reconciliation' : a.isMaintenanceFee ? 'Bill' : 'Manual',
+      how: a.source === 'owner_workbook' ? 'Imported' : a.source === 'airbnb_recon' ? 'Airbnb reconciliation' : a.isMaintenanceFee ? 'Bill' : isCarryRef(a.reference) ? 'Earlier month' : 'Manual',
       amount: Math.abs(a.amount), effect: a.amount < 0 ? 'after' : 'credit', payer: 'Owner', receiptDocumentId: null,
       expenseId: null, unitId: a.unitId, missingReceipt: false,
     });
@@ -489,7 +490,7 @@ export function UnitCostsCard({ unitId, ownerId, unitLabel, canEdit, cleaningPri
               {canEdit && (
                 <ConfirmButton variant="secondary" size="sm" onConfirm={chargeCleans} disabled={charging}
                   confirm={{ title: `Charge ${plural(uncharged.length, 'cleaning job')} to ${unitLabel}?`, danger: false, confirmLabel: 'Charge cleaning jobs',
-                    body: `Each is charged at the unit's cleaning price${cleaningPrice ? ` (${rm(cleaningPrice)} for a standard clean)` : ''}, owner pays, dated the day it was finished. A day that already has a cleaning cost is skipped.` }}>
+                    body: `Each is charged at the unit's cleaning price${cleaningPrice ? ` (${rm(cleaningPrice)} for a standard clean)` : ''}, owner pays, dated the day it was finished. A day that already has a cleaning cost is skipped.${uncharged.some(c => c.ownStay) ? " After the owner's own stay it is only recorded on the unit, off the owner statement." : ''}` }}>
                   Charge {plural(uncharged.length, 'cleaning job')}
                 </ConfirmButton>
               )}

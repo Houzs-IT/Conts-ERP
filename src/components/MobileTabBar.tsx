@@ -54,7 +54,9 @@ export default function MobileTabBar({ path, navigate, dreamCrafter = false }: {
         position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 40,
         height: `calc(${TAB_BAR_HEIGHT}px + env(safe-area-inset-bottom))`,
         paddingBottom: 'env(safe-area-inset-bottom)', boxShadow: '0 -6px 20px rgba(0,0,0,0.06)',
-        display: 'grid', gridTemplateColumns: `repeat(${tabs.length + 1}, minmax(0, 1fr))`, alignItems: 'stretch',
+        // `auto`, not equal shares: a fifth of 320px cuts "Reservations". Each tab gets its label's width plus an equal
+        // part of what is left, and shortens a label only when the whole bar has no room.
+        display: 'grid', gridTemplateColumns: `repeat(${tabs.length + 1}, auto)`, alignItems: 'stretch',
         ...(dreamCrafter
           ? { ...glassLook.card, borderRadius: 0, border: 'none', borderTop: `1px solid ${glassLook.rule}`, ...glassColourVars(glassLook) }
           : { background: color.card, borderTop: `1px solid ${color.border}` }),
@@ -151,8 +153,7 @@ function MoreSheet({ path, navigate, onClose }: { path: string; navigate: (p: st
             }
           } else if (it.children?.length) {
             flush();
-            // A heading is not a screen of its own: the entry under it is.
-            const rows = it.children.filter(c => !c.heading && (hit(it.label) || hit(c.label)))
+            const rows = it.children.filter(c => hit(it.label) || hit(c.label))
               .map(c => ({ key: c.key, label: c.label, icon: c.icon ?? it.icon, path: c.path, count: n(c.badge) }));
             if (rows.length) out.push({ key: it.key, label: it.label.toUpperCase(), rows });
           } else if (it.path && hit(it.label)) {

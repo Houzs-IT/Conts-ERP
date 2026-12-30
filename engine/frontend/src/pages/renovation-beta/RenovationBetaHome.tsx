@@ -16,8 +16,8 @@ import { HOME_SORTS, keepOrder, onBrandList, matchesSearch, orderOf, sortFromPar
 import { boardApi, boardKey, readLastProject, rememberLastProject } from "./renovationBetaBoardApi";
 import { CARD, ErrorBanner, INK_SOFT, MUTED, useIsPhone } from "./BetaCalParts";
 import { BetaSkin, useBetaPreload } from "./BetaWsUi";
-import { simpleApi, type BoardRowV2 } from "../projects/renovation/simpleApi";
-import { mytDay, slaDayText } from "./renovationBetaModel";
+import { simpleApi, type RenovationBoardRow } from "../projects/renovation/simpleApi";
+import { flowStepWord, mytDay, slaDayText } from "./renovationBetaModel";
 import { motion } from "motion/react";
 import { fmtDate } from "@2990s/shared";
 import { BetaLoading } from "./BetaLoading";
@@ -25,8 +25,9 @@ import { BetaMotion, SPRING } from "./betaMotion";
 import { DataTable } from "../../components/DataTable";
 import { Pagination } from "../../components/Pagination";
 import type { Column } from "../../components/dataTableTypes";
-import { fetchProjectSos, soColumns, type ProjectSo } from "./renovationBetaSoColumns";
-import { readBoardCache, writeBoardCache } from "./boardCache";
+import { soColumns, type ProjectSo } from "./renovationBetaSoColumns";
+import { readBoardCache } from "./boardCache";
+import { listBoardQuery, listOrdersQuery, listStepsQuery, orderColumnsWereShown, rememberOrderColumns } from "./projectListQueries";
 import { VariantsSkuList } from "./renovationBetaVariantsList";
 
 /** Each filter keeps its own columns (owner 2026-11-19). "All projects" stays on the original key so nobody's
@@ -53,15 +54,16 @@ function DuePill({ left, small = false }: { left: number; small?: boolean }): Re
   );
 }
 
-/* Payment colours (chew, 19 Nov 2026: each its own colour): green = fully paid, amber = a bill waits for money,
-   blue = some instalments paid ("2 of 4 paid"), grey = none paid yet. [text, background, dot] */
+/* Payment colours (chew, 19 Nov 2026: each its own colour): green = fully paid, amber = a bill waits for money or a
+   payment waits for finance to confirm it, blue = some instalments paid ("2 of 4 paid"), grey = none paid yet.
+   [text, background, dot] */
 /* The theme's blue family is near-grey; partly paid needs a blue that reads at a glance, mixed from the board's own
    blue band so it holds on a light and a dark page. */
 const PART_BLUE = BANDS[2][0];
 export const PART_PAID = [`color-mix(in srgb, ${PART_BLUE} 75%, ${BETA.ink})`, `color-mix(in srgb, ${PART_BLUE} 14%, transparent)`, PART_BLUE] as const;
 export function payTone(text: string): readonly [string, string, string] {
   if (/Fully paid/.test(text)) return [TONES.accent.ink, TONES.accent.soft, TONES.accent.dot];
-  if (/Pending/.test(text)) return [TONES.amber.ink, TONES.amber.soft, TONES.amber.dot];
+  if (/Pending|awaiting finance/.test(text)) return [TONES.amber.ink, TONES.amber.soft, TONES.amber.dot];
   if (/^[1-9]\d* of \d+ paid/.test(text)) return PART_PAID;
   return [TONES.grey.ink, TONES.grey.soft, TONES.grey.dot];
 }
@@ -113,13 +115,13 @@ type Sla = { step: string; text: string; over: boolean } | null;
 
 /** The project's step and its day against the step SLA: "Renovation · Day 1 of 45", red once past the SLA. The same
     words the workspace stepper shows (slaDayText). */
-function slaOf(r: BoardRowV2 | undefined, today: string): Sla {
+function slaOf(r: RenovationBoardRow | undefined, today: string): Sla {
   if (!r) return null;
   const over = r.sla?.overdueBy != null && r.sla.overdueBy > 0;
-  return { step: r.step.label, text: slaDayText(r.sla, today) ?? "", over };
+  return { step: flowStepWord(r.step.key, r.step.label) ?? r.step.label, text: slaDayText(r.sla, today) ?? "", over };
 }
 
-type TableRow = { r: HomeRow; sla: Sla; so: ProjectSo | undefined; board: BoardRowV2 | undefined };
+type TableRow = { r: HomeRow; sla: Sla; so: ProjectSo | undefined; board: RenovationBoardRow | undefined };
 
 /** "2 of 12 lines" and the SKUs still waiting for a variant; every SKU is in the hover text. */
 export function MissingVariants({ v }: { v: HomeRow["p"]["variants"] }): ReactElement {
@@ -154,17 +156,17 @@ function homeColumns(showPay: boolean, variantsView: boolean): Column<TableRow>[
     { key: "created", label: "Created", group: "Project", width: "120px", getValue: (x) => x.r.p.createdAt, render: (x) => (x.r.p.createdAt ? fmtDate(x.r.p.createdAt) : DASH),
       filterType: "date", dateValue: (x) => x.r.p.createdAt },
     { key: "brand", label: "Brand", group: "Project", width: "170px", getValue: (x) => x.r.p.brand, render: (x) => x.r.p.brand ?? <span style={{ color: MUTED }}>Not set</span> },
-    { key: "condition", label: "ID condition", group: "Project", width: "150px", getValue: (x) => x.r.word, render: (x) => <StatusCell r={x.r} /> },
+    { key: "condition", label: "Design status", group: "Project", width: "150px", getValue: (x) => x.r.word, render: (x) => <StatusCell r={x.r} /> },
     { key: "due", label: "Due", group: "Project", width: "120px", getValue: (x) => x.r.left, render: (x) => <DueCell r={x.r} /> },
     ...(showPay ? [{ key: "payment", label: "Payment", group: "Project", width: "220px", getValue: (x: TableRow) => x.r.p.payment,
       render: (x: TableRow) => (x.r.p.payment != null ? <PayCell text={x.r.p.payment} outstandingSen={x.r.p.outstandingSen} /> : DASH) }] : []),
     { key: "stage", label: "Step", group: "Project", width: "130px", getValue: (x) => x.sla?.step, render: (x) => x.sla?.step ?? DASH },
-    { key: "pic", label: "PIC", group: "Project", width: "140px", getValue: (x) => x.board?.renoPic.name ?? "Unassigned", render: (x) => x.board?.renoPic.name ?? <span style={{ color: MUTED }}>Unassigned</span> },
+    { key: "pic", label: "PIC", group: "Project", width: "140px", getValue: (x) => (x.board ? x.board.renoPic.name ?? "Unassigned" : null), render: (x) => (x.board ? x.board.renoPic.name ?? <span style={{ color: MUTED }}>Unassigned</span> : DASH) },
     { key: "sales", label: "Salesperson", group: "Project", width: "140px", getValue: (x) => x.r.p.salesName, render: (x) => x.r.p.salesName ?? DASH },
     { key: "handover", label: "Handover", group: "Project", width: "120px", getValue: (x) => x.r.p.handover, render: (x) => (x.r.p.handover ? fmtDate(x.r.p.handover) : DASH) },
     { key: "vo", label: "VO", group: "Project", width: "110px", getValue: (x) => voCell(x.board?.vo), render: (x) => voCell(x.board?.vo) ?? DASH },
-    { key: "code", label: "Project code", group: "Project", width: "130px", defaultHidden: true, getValue: (x) => x.r.p.code, render: (x) => x.r.p.code ?? DASH },
-    { key: "client", label: "Client", group: "Project", width: "170px", defaultHidden: true, getValue: (x) => x.r.p.customer, render: (x) => x.r.p.customer ?? DASH },
+    { key: "code", label: "Project ID", group: "Project", width: "130px", defaultHidden: true, getValue: (x) => x.r.p.code, render: (x) => x.r.p.code ?? DASH },
+    { key: "client", label: "Customer", group: "Project", width: "170px", defaultHidden: true, getValue: (x) => x.r.p.customer, render: (x) => x.r.p.customer ?? DASH },
     { key: "lead", label: "Design lead", group: "Project", width: "140px", defaultHidden: true, getValue: (x) => x.r.p.lead?.name, render: (x) => x.r.p.lead?.name ?? DASH },
   ];
   return [...own, ...soColumns<TableRow>((x) => x.so, (x) => x.r.p)];
@@ -186,18 +188,18 @@ function HomeScreen(): ReactElement {
   /* The last list shows at once and the server's answer replaces it (initialDataUpdatedAt 0 = always refetch). */
   const [cachedBoard] = useState(() => readBoardCache<Awaited<ReturnType<typeof boardApi.board>>>("board"));
   const [cachedSteps] = useState(() => readBoardCache<Awaited<ReturnType<typeof simpleApi.boardRows>>>("step-sla"));
-  const q = useQuery(boardKey(), async () => { const r = await boardApi.board(); writeBoardCache("board", r); return r; }, [],
+  const q = useQuery(listBoardQuery.key, listBoardQuery.read, [],
     cachedBoard ? { initialData: () => cachedBoard.data, initialDataUpdatedAt: () => 0 } : {});
-  // Step and SLA come from the current project board, so both screens agree while they run side by side.
-  const steps = useQuery(["renovation-beta", "step-sla"], async () => { const r = await simpleApi.boardRows(); writeBoardCache("step-sla", r); return r; }, [],
+  const steps = useQuery(listStepsQuery.key, listStepsQuery.read, [],
     cachedSteps ? { initialData: () => cachedSteps.data, initialDataUpdatedAt: () => 0 } : {});
   const slaById = useMemo(() => new Map((steps.data?.data ?? []).map((r) => [r.id, r])), [steps.data]);
   const phone = useIsPhone();
-  /* Every order in the company, for columns that start hidden: read only once one of them is showing. */
-  const [soColumnsShown, setSoColumnsShown] = useState(false);
+  /* Every order in the company, for columns that start hidden: read only once one of them is showing.
+     A list that last showed one asks at once, beside the board, not after the table is drawn. */
+  const [soColumnsShown, setSoColumnsShown] = useState(orderColumnsWereShown);
   // The phone page, tied to the view it was picked in: a new filter, sort or search starts again at page 1.
   const [phonePage, setPhonePage] = useState({ view: "", n: 1 });
-  const sos = useQuery(["renovation-beta", "project-sos"], () => fetchProjectSos(), [], { enabled: !phone && soColumnsShown });
+  const sos = useQuery(listOrdersQuery.key, listOrdersQuery.read, [], { enabled: !phone && soColumnsShown });
   const soByDoc = useMemo(() => new Map((sos.data ?? []).map((s) => [s.doc_no, s])), [sos.data]);
   const today = mytDay(new Date().toISOString());
   // The stage pressed in the stage row (owner, 19 Nov 2026), and within Design the step pressed in its second layer.
@@ -238,13 +240,13 @@ function HomeScreen(): ReactElement {
   const rows = list.map((p) => homeRow(m, p));
   const phoneNo = Math.min(phonePage.view === viewKey ? phonePage.n : 1, Math.max(1, Math.ceil(rows.length / PAGE)));
   const searched = m.projects.filter((p) => matchesSearch(p, query));
-  const stageCount = (key: string): number => searched.filter((p) => stageOf(p.id) === key).length;
+  // Null until the stages are read: a read that fails must not show as "0 projects" on every stage (21 Dec 2026).
+  const stageCount = (key: string): number | null => (steps.data ? searched.filter((p) => stageOf(p.id) === key).length : null);
   const stepCounts = filterCounts(m, searched.filter((p) => stageOf(p.id) === "design"));
   const inRenovation = searched.filter((p) => stageOf(p.id) === "renovation");
   const catCount = (code: string): number => inRenovation.filter((p) => openCats(p.id).includes(code)).length;
   const stageLabels = new Map((steps.data?.data ?? []).map((r) => [r.step.key, r.step.label] as const));
-  // The first stage reads "Sales order" as on the project page's stage row, whatever the old step label says.
-  const stages = STAGE_ORDER.filter((k) => stageLabels.has(k) || DEFAULT_STAGE_LABEL[k]).map((k) => ({ key: k, label: k === "signed" ? "Sales order" : stageLabels.get(k) ?? DEFAULT_STAGE_LABEL[k]!, count: stageCount(k) }));
+  const stages = STAGE_ORDER.filter((k) => stageLabels.has(k) || DEFAULT_STAGE_LABEL[k]).map((k) => ({ key: k, label: flowStepWord(k, stageLabels.get(k) ?? DEFAULT_STAGE_LABEL[k]) ?? k, count: stageCount(k) }));
   const tableKey = stage == null ? "projects-home" : cat != null ? `projects-home-cat-${cat}` : filter !== "all" && filter !== "done" ? `projects-home-${filter.replace(":", "-")}` : `projects-home-stage-${stage}`;
   const showPay = m.projects.some((p) => p.payment != null);
 
@@ -263,7 +265,7 @@ function HomeScreen(): ReactElement {
     <BetaMotion>
     <div style={{ display: "flex", flexDirection: "column", gap: 16, color: BETA.ink }}>
       <section style={{ position: "relative" }}>
-        <h1 style={{ margin: 0, fontSize: 28, fontWeight: 600, letterSpacing: "-.02em" }}>All projects</h1>
+        <h1 style={{ margin: 0, fontSize: 28, fontWeight: 600, letterSpacing: "-.02em" }}>Projects</h1>
         {can("projects.write") && (
           <button type="button" onClick={() => setCreating(true)}
             style={{ position: "absolute", top: 0, right: 0, minHeight: 40, padding: "0 16px", border: 0, borderRadius: 999, background: BETA.ink, color: BETA.selInkText, fontWeight: 600, fontSize: 14, cursor: "pointer" }}>
@@ -319,9 +321,13 @@ function HomeScreen(): ReactElement {
         {query.trim() && <span role="status" style={{ fontSize: 13, fontWeight: 600, color: INK_SOFT }}>{list.length} of {inFilter.length}</span>}
       </div>
 
+      {steps.error && (
+        <ErrorBanner onRetry={steps.reload}
+          text={`${steps.data ? "The stages could not be refreshed, so they may be out of date" : "The stages could not be read, so the projects are not counted by stage"}: ${steps.error}`} />
+      )}
       <BetaStageFilter stages={stages} selected={stage} onSelect={(k) => { setStage(k); setFilter("all"); setCat(null); }}
         layer={stage === "design" ? {
-          label: "Design", rule: "The steps are set in Project Maintenance > Design work.",
+          label: "Design", rule: "The steps are set in Project settings > Design work.",
           steps: designSteps(m).map(([code, label]) => ({ key: code, label, count: stepCounts.steps[code] ?? 0 })),
           selected: filter.startsWith("step:") ? filter.slice(5) : null,
           onSelect: (k) => setFilter(k ? `step:${k}` : "all"),
@@ -347,7 +353,11 @@ function HomeScreen(): ReactElement {
             key={`${tableKey}|${sort}`}
             tableId={tableKey}
             layoutSeedId="projects-home"
-            onDisplayKeys={(keys) => setSoColumnsShown(keys.some((k) => k.startsWith("so_")))}
+            onDisplayKeys={(keys) => {
+              const shown = keys.some((k) => k.startsWith("so_"));
+              setSoColumnsShown(shown);
+              rememberOrderColumns(shown);
+            }}
             documentLabel="Projects"
             rows={tableRows}
             columns={homeColumns(showPay, false)}

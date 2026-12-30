@@ -57,6 +57,7 @@ export const AI_FEATURE_LABELS: Record<string, string> = {
   bill_extract: "Scan bills (payment vouchers, AP invoices)",
   claim_receipt: "Receipt read (My claims)",
   request_bill: "Bill read (payment requests)",
+  formal_invoice: "Formal invoice read (Payment requests)",
   utility_bill_read: "Utility bills",
 };
 

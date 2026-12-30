@@ -19,10 +19,17 @@ Conventions used in every row:
 | --- | --- | --- | --- |
 | Sign in | `POST /api/auth/login` | `sessions`, `users.last_login_at`, `users.failed_attempts` | Sets the session cookie, returns `user.role` and a resolved `home`. The client redirects; it never asks which portal |
 | Show / Hide password | — | — | Toggles the input between `password` and `text` |
-| Keep me signed in | — | — | Requests the 30-day absolute session instead of the 8-hour one |
+| Keep me signed in (Office and Worker tabs) | — | — | Ticked: the session ends 30 days from the sign-in at the latest. Not ticked, and after a reset link: 12 hours at most, and it goes when the browser closes |
 | Forgot password? | route | — | `/forgot-password` |
 | Send reset link | `POST /api/auth/forgot-password` | `password_reset_tokens` | Always the same success block. Never reveals whether the account exists |
 | Save and sign in | `POST /api/auth/reset-password` | `users.password_hash`, `password_reset_tokens.used_at` | Signs in and routes to the role home |
+| Forgot your PIN? (Worker tab) | - | - | Opens the PIN help sheet with the typed employee ID |
+| Get a new PIN / Send it again | `POST /api/auth/forgot-pin` | `password_reset_tokens` or `pin_requests` | Emails a link when HR has an email, else puts the request in front of the office |
+| Ask the office for a new PIN | `POST /api/auth/forgot-pin` (`toOffice`) | `pin_requests` | For someone who cannot open their email |
+| Get a new link | route | - | Expired PIN link: opens `/portal` with the PIN help sheet |
+| Reset PIN (HR > Employees, table or waiting card) | `POST {roster}/:id/access` | `users`, `pin_requests` | Confirms first, then shows the new PIN once |
+| Copy message | - | - | Copies the sign-in message with the ID, PIN and link |
+| Send on WhatsApp | route | - | Opens WhatsApp to the phone HR has saved. Hidden when there is none |
 | Save and continue | `POST /api/auth/change-password` | `users.password_hash`, `users.must_change_password` | Clears the forced-change flag |
 | Back to sign in | route | — | `/login` |
 | Log out | `POST /api/auth/logout` | `sessions` (delete) | Clears the cookie, returns to `/login` |

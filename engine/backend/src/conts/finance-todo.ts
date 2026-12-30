@@ -26,13 +26,13 @@ export type TodoRule =
   | 'requests' | 'utilities' | 'claims-check' | 'claims-pay'
   | 'pv-check' | 'pv-approve' | 'ap-overdue' | 'ap-due' | 'limits'
   | 'bank-missing' | 'bank-decide'
-  | 'receipts' | 'deposit-invoices' | 'einvoice';
+  | 'receipts' | 'reno-invoices' | 'deposit-invoices' | 'einvoice';
 
 /** Every rule, in the order the rules page lists them; each can be switched off in To do rules. */
 export const BUILT_IN_RULES = [
   'requests', 'utilities', 'claims-check', 'claims-pay', 'pv-check', 'pv-approve', 'ap-overdue', 'ap-due', 'limits',
   'bank-missing', 'bank-decide',
-  'receipts', 'deposit-invoices', 'einvoice',
+  'receipts', 'reno-invoices', 'deposit-invoices', 'einvoice',
 ] as const satisfies readonly TodoRule[];
 
 export type TodoGroup = 'pay' | 'bank' | 'in';
@@ -55,6 +55,21 @@ export type TodoJob = {
 };
 
 export type TodoDone = { key: string; text: string; ref: string | null; at: string };
+
+/** A payment voucher's steps, as the done list reads them. */
+export type VoucherSteps = { id: string; pvNumber: string | null; payee: string | null; checkedAt: unknown; approvedAt: unknown; postedAt: unknown };
+
+/** One line for a voucher worked on today, however many steps it went through ("Checked, approved and posted Kian"),
+ *  at the time of its last step today; null when none of its steps was today. Walk W5-42, 26 Dec 2026: one voucher
+ *  checked, approved and posted read as three lines, so "6 of 8 done today" counted it three times. */
+export function voucherDone(v: VoucherSteps, isToday: (at: unknown) => boolean, clock: (at: unknown) => string): TodoDone | null {
+  const steps = ([['Checked', v.checkedAt], ['Approved', v.approvedAt], ['Posted', v.postedAt]] as const).filter(([, at]) => isToday(at));
+  const last = steps.at(-1);
+  if (!last) return null;
+  const verbs = steps.map(([verb], i) => (i === 0 ? verb : verb.toLowerCase()));
+  const words = verbs.length > 1 ? `${verbs.slice(0, -1).join(', ')} and ${verbs.at(-1)}` : verbs.join('');
+  return { key: `pv:${v.id}`, text: `${words} ${v.payee ?? 'voucher'}`, ref: v.pvNumber, at: clock(last[1]) };
+}
 /** `detail` is the line's explanation, shown on hover ("Debits equal credits"). */
 export type TodoCheck = { key: string; label: string; value: string; state: 'ok' | 'open' | 'late'; to: string | null; detail?: string };
 
@@ -83,6 +98,9 @@ export type TodoBankAccount = { accountCode: string; bankCode: string; accountNa
 export type TodoBankLine = { accountCode: string; statementId: number; amountSen: number; periodTo: string | null; uploadedOn: string; month: string };
 /** A customer payment's receipt still DRAFT: the money is not confirmed in the bank yet. */
 export type TodoReceipt = { no: string; customer: string; amountSen: number; paidOn: string | null };
+/** A renovation instalment the customer has paid in full, with no invoice and its contract's invoices not held (scm/lib/renovation-auto-bill
+    listPaidStages); `needsPerson`: the system does not bill it by itself even when that is switched on. */
+export type TodoRenoStage = { contract: string; project: string | null; amountSen: number; paidOn: string; needsPerson: boolean };
 /** A confirmed order payment still owed its deposit invoice (acc/deposit-invoices missingDepositInvoices). */
 export type TodoDeposit = { soDocNo: string; amountSen: number; paidOn: string | null };
 /** An e-invoice outbox row finance must act on: NOT_READY (details missing) or REJECTED. */
@@ -101,6 +119,7 @@ export type TodoFacts = {
   /** Accounts whose LAST month is locked. */
   lockedLastMonth: string[];
   receipts: TodoReceipt[];
+  renoStages: TodoRenoStage[];
   deposits: TodoDeposit[];
   einvoices: TodoEInvoice[];
   /** Σ debit − Σ credit over every posted line (the trial balance); null when it was not read. */
@@ -339,6 +358,17 @@ function moneyInJobs(f: TodoFacts): Raised[] {
       detail: `Receipts stay draft until the money is seen in the bank · ${firstFew(f.receipts.map((x) => x.customer))}`,
       amountSen: sum(f.receipts.map((x) => x.amountSen)), since: minDay(f.receipts.map((x) => x.paidOn)),
       action: { label: 'Confirm', to: '/scm/official-receipts?status=DRAFT', primary: true }, desk: 'finance',
+    });
+  }
+  const n = f.renoStages.length;
+  if (n > 0) {
+    const decide = f.renoStages.filter((x) => x.needsPerson).length;
+    out.push({
+      key: 'reno-invoices', rule: 'reno-invoices', group: 'in', tone: 'money', icon: 'file-text',
+      title: `Bill ${n} renovation ${plural(n, 'instalment')} paid in full`,
+      detail: `${decide ? `${decide} to decide · ` : ''}${firstFew(f.renoStages.map((x) => x.project ?? x.contract))}`,
+      amountSen: sum(f.renoStages.map((x) => x.amountSen)), since: minDay(f.renoStages.map((x) => x.paidOn)),
+      action: { label: 'Open', to: '/scm/accounting?tab=check', primary: false }, desk: 'finance',
     });
   }
   const d = f.deposits.length;

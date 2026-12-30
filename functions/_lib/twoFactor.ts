@@ -1,5 +1,6 @@
 import { type Env, all, one, run, nowIso, audit } from './db';
 import { hasColumn, timingSafeEqualStr } from './auth';
+import { giveBack, takeCount } from './tries';
 
 /**
  * Two-step sign-in: a six-digit code from an authenticator app (TOTP, RFC 6238: HMAC-SHA1, 30-second steps),
@@ -174,10 +175,10 @@ export async function readChallenge(env: Env, token: unknown): Promise<string | 
 
 /* ------------------------------ sign-in record ------------------------------ */
 
-export type LoginResult = 'success' | 'wrong_password' | 'locked' | '2fa_failed' | 'inactive';
+export type LoginResult = 'success' | 'wrong_password' | 'locked' | '2fa_failed' | 'inactive' | 'pin_requested';
 export type LoginMethod = 'password' | 'totp' | 'backup_code' | 'reset_link' | 'pin';
 
-const clientIp = (request: Request) =>
+export const clientIp = (request: Request) =>
   request.headers.get('cf-connecting-ip') ?? request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? null;
 
 /** Failed sign-ins from one address in the last 15 minutes after which it is refused for a while. The per-account lock
@@ -185,22 +186,51 @@ const clientIp = (request: Request) =>
  *  above what an office of people mistyping on one shared connection reaches. */
 export const ADDRESS_FAILURE_LIMIT = 20;
 const ADDRESS_WINDOW_MS = 15 * 60_000;
+const ADDRESS_PIN_REQUEST_LIMIT = 10;
+/** Houzs Connect's server signs all its people in from one address and has its own limit per person, so it gets more. */
+export const CONNECT_FAILURE_LIMIT = 200;
+
+async function countRecentFromAddress(env: Env, request: Request, results: LoginResult[]): Promise<number> {
+  const ip = clientIp(request);
+  if (!ip) return 0;
+  try {
+    if (!(await twoFactorTables(env))) return 0;
+    const row = await one<{ n: number }>(env, `
+      SELECT count(*) AS n FROM login_events
+      WHERE at > ? AND ip = ? AND result IN (${results.map(() => '?').join(', ')})`,
+      new Date(Date.now() - ADDRESS_WINDOW_MS).toISOString(), ip, ...results);
+    return Number(row?.n ?? 0);
+  } catch { return 0; }
+}
+
+/** Counts one request for a reset link or a new PIN from this address, and says whether that is too many. */
+export async function takeResetRequest(env: Env, request: Request): Promise<boolean> {
+  if (await countRecentFromAddress(env, request, ['pin_requested']) >= ADDRESS_PIN_REQUEST_LIMIT) return true;
+  const ip = clientIp(request);
+  return !!ip && (await takeCount(env, `reset:${ip}`) ?? 0) > ADDRESS_PIN_REQUEST_LIMIT;
+}
 
 /** A refusal message when this address has failed too often lately, else null. Read from the sign-in record, so it needs
  *  no store of its own; a database without migration 0098, or a read error, never stops anyone signing in. */
-export async function addressRefusal(env: Env, request: Request): Promise<string | null> {
+export async function addressRefusal(env: Env, request: Request, limit = ADDRESS_FAILURE_LIMIT): Promise<string | null> {
+  // A try refused because the account is locked is not a guess, so it does not count against everyone else there.
+  return await countRecentFromAddress(env, request, ['wrong_password', '2fa_failed']) >= limit ? ADDRESS_REFUSED : null;
+}
+
+const ADDRESS_REFUSED = 'Too many failed sign-ins from this connection. Wait 15 minutes and try again, or ask management to reset your password.';
+
+export interface AddressTry { refusal: string | null; giveBack: () => Promise<void> }
+
+/** Holds this address's place before a secret is checked, so tries sent together are limited too. Give it back when the
+ *  secret was right, or when nothing was checked; a wrong one stays counted. */
+export async function takeAddressTry(env: Env, request: Request, limit = ADDRESS_FAILURE_LIMIT): Promise<AddressTry> {
   const ip = clientIp(request);
-  if (!ip) return null;
-  try {
-    if (!(await twoFactorTables(env))) return null;
-    const row = await one<{ n: number }>(env, `
-      SELECT count(*) AS n FROM login_events
-      WHERE at > ? AND ip = ? AND result IN ('wrong_password', '2fa_failed', 'locked')`,
-      new Date(Date.now() - ADDRESS_WINDOW_MS).toISOString(), ip);
-    return Number(row?.n ?? 0) >= ADDRESS_FAILURE_LIMIT
-      ? 'Too many failed sign-ins from this connection. Wait 15 minutes and try again, or ask management to reset your password.'
-      : null;
-  } catch { return null; }
+  const key = `address:${ip}`;
+  const n = ip ? await takeCount(env, key) : null;
+  const release = async () => { if (n !== null) await giveBack(env, [key]); };
+  if (n === null || n <= limit) return { refusal: null, giveBack: release };
+  await release();
+  return { refusal: ADDRESS_REFUSED, giveBack: async () => {} };
 }
 
 /** Never blocks or fails the sign-in it records: a database without migration 0098, or any write error,
@@ -216,12 +246,18 @@ export async function logLogin(env: Env, request: Request, e: { userId: string |
   await audit(env, signInAudit(e));
 }
 
+const auditActionOf = (result: LoginResult, method: LoginMethod): string => {
+  if (result === 'success') return 'auth.sign_in';
+  if (result !== 'pin_requested') return 'auth.sign_in_failed';
+  return method === 'reset_link' ? 'account.reset_requested' : 'account.pin_requested';
+};
+
 /** The same attempt on the audit trail (owner, 13 Dec 2026: sign-ins, failed ones too, beside every other action), on
  *  the account's own history; an address with no account is kept under that address. audit() never fails it. */
 export function signInAudit(e: { userId: string | null; email: string; result: LoginResult; method: LoginMethod }) {
   const email = e.email.trim().toLowerCase().slice(0, 200);
   return {
-    actorId: e.userId, actorLabel: email || 'unknown', action: e.result === 'success' ? 'auth.sign_in' : 'auth.sign_in_failed',
+    actorId: e.userId, actorLabel: email || 'unknown', action: auditActionOf(e.result, e.method),
     entityTable: 'users', entityId: e.userId ?? `email:${email}`, after: { result: e.result, method: e.method }, source: 'sign_in',
   };
 }

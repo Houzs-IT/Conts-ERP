@@ -2,10 +2,14 @@ import { type Env, all, one, run, audit, nowIso, transaction } from './db';
 import { numericDay } from './format';
 import { CHARGE_TO } from './expenses';
 import { closedMonthsFor, lateFromSetting } from './ownerLocks';
-import { o2Date } from './lockGuards';
-import { chargeMonth, mytMonth } from '../../src/lib/deductMonth';
+import { editNotices, o2Date } from './lockGuards';
+import { quietly } from './stageLocks';
+import { putInPlace, sentBackBill } from './utilityReplace';
+import { unlinkRequest } from './utilityRequests';
+import { chargeMonth, fromContract, mytMonth } from '../../src/lib/deductMonth';
 import { contractSplit, type SplitContract } from '../../src/lib/utilitySplit';
 import type { AccountMark, RecentBill } from '../../src/lib/utilityMatch';
+import { replaceProblem, type SentBackBill } from '../../src/lib/utilityReplace';
 
 /** Scanned utility bills (plan docs/superpowers/plans/2026-11-02-utility-bill-scan.md Task 4; spec
  *  docs/superpowers/specs/2026-10-27-utility-bills-design.md §5). The engine reads a page; this file holds what Property
@@ -15,10 +19,14 @@ import type { AccountMark, RecentBill } from '../../src/lib/utilityMatch';
  *      statement while that month is not closed (not final, Utilities not locked; chew 4 Dec 2026), even when scanned
  *      later; when it is closed, on the statement of the month it is scanned (a late bill: the owner workbook charged a
  *      bill when it came in and was paid, chew 30 Nov 2026), the first open one from there (deductMonth.ts chargeMonth);
+ *      a bill from before the unit's contract on the statement of the month the contract starts, its owner lines too
+ *      (deductMonth.ts fromContract);
  *    - a period crossing the contract's start or end is split by days (FINANCE-SOP §3.10): the expense keeps the days
  *      inside, the days outside are the owner's alone as an O2 charge; a bill wholly outside is kept record-only;
  *    - "Owner paid this bill": the full amount back to the owner as an O2 credit (chew, 2 Nov 2026);
- *    - the account's marks, so next month's page matches by itself.
+ *    - the account's marks, so next month's page matches by itself;
+ *    - a bill on file already is refused, unless its payment request came back and the row names it (`replaces`): the page
+ *      then takes that bill's place on the same request (owner, 30 Dec 2026; utilityReplace.ts).
  *  What the user typed or picked is what is saved: the model's figures are never re-applied. */
 export const SCAN_KINDS = ['electricity', 'water', 'internet', 'sewerage'] as const;
 export const KIND_LABEL: Record<string, string> = { electricity: 'Electricity', water: 'Water', internet: 'Internet', sewerage: 'Indah Water' };
@@ -83,12 +91,17 @@ export type RecordRow = {
    *  unit's owner or not (chargeTo), paid by that owner or not (ownerPaid), with that owner's own part. Amount is the
    *  whole bill; what the shares leave is this row's unit's part. */
   shares?: BillShare[] | null;
+  /** The bill on file this page replaces (SentBackBill.id), named only once the screen has said so. With no chargeTo it
+   *  stays with whoever bore the old one. */
+  replaces?: string | null;
 };
 export type BillShare = { unitId: string; amountSen: number; chargeTo?: string; ownerPaid?: boolean; ownerPartSen?: number | null };
 export type RecordResult =
   | { ok: true; recorded: number; alreadyDone: number; rolled: { scanId: string; deductMonth: string }[]; ownerLines: number; notSplit: string[];
-      toPay: { provider: string; count: number; amountSen: number; scanIds: string[] }[] }
-  | { ok: false; status: number; code: string; message: string; fields?: Record<string, string> };
+      toPay: { provider: string; count: number; amountSen: number; scanIds: string[] }[];
+      /** The pages that took a sent back bill's place, and what is said when a locked month keeps the old figure. */
+      replaced: string[]; notices: string[] }
+  | { ok: false; status: number; code: string; message: string; fields?: Record<string, string>; replaces?: SentBackBill | null };
 
 type ScanRow = { id: string; batch_id: string; document_id: string; read: Record<string, unknown>; expense_id: string | null };
 
@@ -127,6 +140,8 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
   const keyOf = (r: RecordRow) => `${r.unitId}|${r.kind}|${r.billMonth}|${r.accountId ?? ''}`;
   const dup = rows.find((r, i) => rows.findIndex(x => keyOf(x) === keyOf(r)) !== i);
   if (dup) return bad(dup.scanId, 'Two pages are the same account and month.');
+  const sameOld = rows.find((r, i) => r.replaces && rows.findIndex(x => x.replaces === r.replaces) !== i);
+  if (sameOld) return bad(sameOld.scanId, 'Two pages replace the same bill.');
 
   const ctx = await scanContext(env);
   const unitOf = new Map(ctx.units.map(u => [u.id, u]));
@@ -142,6 +157,7 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
   const lateFrom = await lateFromSetting(env);
   const rolled: { scanId: string; deductMonth: string }[] = [], notSplit: string[] = [];
   let ownerLines = 0, alreadyDone = 0;
+  const replaced: { scanId: string; unitId: string; before: string | null; after: string | null }[] = [];
 
   try {
     await transaction(env, async tx => {
@@ -165,11 +181,23 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
            account is checked on its own number, so a unit's second meter takes its own bill for the month. */
         await run(tx, 'SELECT pg_advisory_xact_lock(hashtext(?))', `utility-bill|${r.unitId}|${r.kind}|${r.billMonth}`);
         const there = r.accountId
-          ? await one(tx, `SELECT 1 AS x FROM expenses WHERE unit_id = ? AND category = ? AND reference = ? AND incurred_on >= ? AND incurred_on <= ?`,
+          ? await one<{ deduct_month: string }>(tx, `SELECT deduct_month FROM expenses WHERE unit_id = ? AND category = ? AND reference = ? AND incurred_on >= ? AND incurred_on <= ?`,
             r.unitId, r.kind, account!.account_no, `${r.billMonth}-01`, lastDay(r.billMonth))
-          : await one(tx, `SELECT 1 AS x FROM expenses WHERE unit_id = ? AND category = ? AND incurred_on >= ? AND incurred_on <= ?`,
+          : await one<{ deduct_month: string }>(tx, `SELECT deduct_month FROM expenses WHERE unit_id = ? AND category = ? AND incurred_on >= ? AND incurred_on <= ?`,
             r.unitId, r.kind, `${r.billMonth}-01`, lastDay(r.billMonth));
-        if (there) throw new Refused(r.scanId, 'Already recorded');
+        /* On file already. Only a bill whose payment request came back is replaced, and only when the row names it: the
+           refusal carries that bill, so the screen can say what the page would replace. */
+        const old = there ? await sentBackBill(tx, r) : null;
+        if (there && (!old || r.replaces !== old.id)) throw new Refused(r.scanId, 'Already recorded', old);
+        const cannot = old && replaceProblem(old, r);
+        if (cannot) throw new Refused(r.scanId, cannot, old);
+        /* Who bears it: as the row says, else as before when it replaces a bill, else the owner. */
+        const payer = r.chargeTo ?? old?.chargeTo ?? 'owner';
+        if (r.ownerPartSen && payer !== 'owner') throw new Refused(r.scanId, "Only a bill the owner shares can have an owner's own part.", old);
+        if (old && !r.accountId) {
+          account = await one<{ id: string; account_no: string; provider: string | null }>(tx, `SELECT a.id, a.account_no, a.provider FROM expenses e
+            JOIN unit_utility_accounts a ON a.unit_id = e.unit_id AND a.kind = e.category AND a.account_no = e.reference WHERE e.id = ? LIMIT 1`, old.id) ?? account;
+        }
         /* The provider the page names only when the kind was not corrected by hand; else the account's, else the kind. */
         const provider = (read.kind === r.kind && typeof read.provider === 'string' && read.provider.trim()) || account?.provider || KIND_LABEL[r.kind];
         if (!account) {
@@ -188,7 +216,7 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
         const shares = r.shares ?? [];
         const sharedSen = shares.reduce((n, x) => n + x.amountSen, 0);
         const parts: Array<BillShare & { main: boolean }> = [
-          { unitId: r.unitId, amountSen: r.amountSen - sharedSen, chargeTo: r.chargeTo, ownerPaid: r.ownerPaid, ownerPartSen: r.ownerPartSen, main: true },
+          { unitId: r.unitId, amountSen: r.amountSen - sharedSen, chargeTo: payer, ownerPaid: r.ownerPaid, ownerPartSen: r.ownerPartSen, main: true },
           ...shares.map(x => ({ ...x, main: false })),
         ];
         const label = `${KIND_LABEL[r.kind]} ${monthName(r.billMonth)}${provider ? ` (${provider})` : ''}`;
@@ -203,9 +231,8 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
               part.unitId, r.kind, account.account_no, `${r.billMonth}-01`, lastDay(r.billMonth));
             if (thereToo) throw new Refused(r.scanId, `${unitOf.get(part.unitId)?.label ?? 'A unit'} already has this bill for the month`);
           }
-          const deductMonth = chargeMonth(r.billMonth, recordedMonth, finals.get(part.unitId) ?? new Set(), lateFrom);
-          if (part.main && deductMonth !== r.billMonth) rolled.push({ scanId: r.scanId, deductMonth });
           const unit = unitOf.get(part.unitId)!;
+          let deductMonth = chargeMonth(fromContract(r.billMonth, unit.contracts), recordedMonth, finals.get(part.unitId) ?? new Set(), lateFrom);
           /* The owner's own part: what is typed (a previous balance, say) is the owner's whole; the rest of the part is
              split by days at the contract as ever (chew, 19 Nov 2026: R-16-22's typed arrears had stopped the 29 days
              before its contract from counting). Nothing typed: only the days outside the contract. */
@@ -215,17 +242,28 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
           const own = typed + (split.kind === 'split' ? split.outsideSen : 0);
           const inside = part.amountSen - own;
           const shareNote = shares.length ? `, ${rm(part.amountSen)} of a ${rm(r.amountSen)} bill shared with ${others(part.unitId)}` : '';
-          const id = crypto.randomUUID();
+          const id = part.main && old ? old.id : crypto.randomUUID();
           if (part.main) expenseId = id;
           if (!part.ownerPaid) payableSen += part.amountSen;
-          await run(tx, `INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, deduct_month, rolled, record_only, reference, charge_to,
-              receipt_document_id, period_from, period_to, created_by, created_at, owner_paid, split_of)
-            VALUES (?, ?, ?, ?, ?, 'MYR', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            id, part.unitId, r.kind,
-            (split.kind === 'split' && inside > 0 ? `${label}, ${split.insideDays} of ${split.totalDays} days in the contract` : label) + shareNote,
-            inside > 0 ? inside : part.amountSen, lastDay(r.billMonth), deductMonth, deductMonth !== r.billMonth, inside <= 0,
-            account.account_no, part.chargeTo ?? 'owner', scan.document_id, r.periodFrom ?? null, r.periodTo ?? null, session.userId, now, !!part.ownerPaid,
-            part.main ? null : expenseId);
+          const description = (split.kind === 'split' && inside > 0 ? `${label}, ${split.insideDays} of ${split.totalDays} days in the contract` : label) + shareNote;
+          const amountSen = inside > 0 ? inside : part.amountSen;
+          if (part.main && old) {
+            /* The old bill's place, in the month that bill is deducted in: its request, and what a lock kept of it, follow it. */
+            deductMonth = await putInPlace(tx, id, { description, amountSen, recordOnly: inside <= 0, accountNo: account.account_no, chargeTo: payer, documentId: scan.document_id,
+              periodFrom: r.periodFrom ?? null, periodTo: r.periodTo ?? null, ownerPaid: !!part.ownerPaid });
+            replaced.push({ scanId: r.scanId, unitId: r.unitId, before: old.chargeTo === 'owner' ? there!.deduct_month : null, after: payer === 'owner' ? deductMonth : null });
+            await audit(tx, { actorId: session.userId, actorLabel: session.fullName ?? '', action: 'expense.utility_bill_replaced', entityTable: 'expenses', entityId: id,
+              before: { bill: old.amountSen, chargeTo: old.chargeTo, request: old.requestNo, status: old.status, reason: old.reason },
+              after: { bill: r.amountSen, chargeTo: payer, ownerPaid: !!part.ownerPaid, scanId: r.scanId, documentId: scan.document_id } });
+          } else {
+            await run(tx, `INSERT INTO expenses (id, unit_id, category, description, amount, currency, incurred_on, deduct_month, rolled, record_only, reference, charge_to,
+                receipt_document_id, period_from, period_to, created_by, created_at, owner_paid, split_of)
+              VALUES (?, ?, ?, ?, ?, 'MYR', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              id, part.unitId, r.kind, description, amountSen, lastDay(r.billMonth), deductMonth, deductMonth !== r.billMonth, inside <= 0,
+              account.account_no, part.chargeTo ?? 'owner', scan.document_id, r.periodFrom ?? null, r.periodTo ?? null, session.userId, now, !!part.ownerPaid,
+              part.main ? null : expenseId);
+          }
+          if (part.main && deductMonth !== r.billMonth) rolled.push({ scanId: r.scanId, deductMonth });
 
           /* The owner lines go on the unit's owner: the same owner whose statement carries the bill. */
           const owner = unit.ownerId ?? (split.kind === 'split' ? split.ownerId : null);
@@ -245,6 +283,8 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
           if (part.ownerPaid) await adjust(part.amountSen, `${label}${shareNote ? `, this unit's ${rm(part.amountSen)}` : ''}, paid by the owner`);
           if (!part.main) await run(tx, 'UPDATE documents SET unit_id = coalesce(unit_id, ?) WHERE id = ?', part.unitId, scan.document_id);
         }
+        /* Its owner paid it after all: nothing is left for the company to pay, so the bill comes off its request. */
+        if (old && payableSen === 0) await unlinkRequest(tx, [old.id]);
 
         const meter = typeof read.meterCurrent === 'number' ? read.meterCurrent : null;
         await run(tx, `INSERT INTO utility_account_marks (account_id, account_no_pattern, deposit_sen, building_text, owner_name, last_meter_reading, last_bill_month, updated_at)
@@ -268,24 +308,28 @@ export async function recordScannedBills(env: Env, session: { userId: string; fu
         await run(tx, 'UPDATE documents SET unit_id = ? WHERE id = ? AND unit_id IS NULL', r.unitId, scan.document_id);
       }
       await audit(tx, { actorId: session.userId, actorLabel: session.fullName ?? '', action: 'expense.utility_scan', entityTable: 'expenses', entityId: batchId,
-        after: { batchId, recorded: rows.length - alreadyDone, alreadyDone, rolled: rolled.length, ownerLines, notSplit } });
+        after: { batchId, recorded: rows.length - alreadyDone, alreadyDone, replaced: replaced.length, rolled: rolled.length, ownerLines, notSplit } });
     });
   } catch (e) {
-    if (e instanceof Refused) return { ok: false, status: 409, code: e.message === 'Already recorded' ? 'ALREADY_RECORDED' : 'REFUSED', message: e.message, fields: { [e.scanId]: e.message } };
+    if (e instanceof Refused) return { ok: false, status: 409, code: e.message === 'Already recorded' ? 'ALREADY_RECORDED' : 'REFUSED', message: e.message, fields: { [e.scanId]: e.message }, replaces: e.replaces };
     throw e;
   }
   /* One payment request per bill (chew, 18 Nov 2026), so finance pays and files each on its own, by its due date. */
   const toPay = (await billsToPay(env, batchId, rows.map(r => r.scanId)))
     .flatMap(g => g.bills.map((x, i) => ({ provider: g.provider, count: 1, amountSen: x.amountSen, scanIds: [g.scanIds[i]!] })));
-  return { ok: true, recorded: rows.length - alreadyDone, alreadyDone, rolled, ownerLines, notSplit, toPay };
+  /* A replaced bill in a month whose utilities are locked: that month keeps the old figure and the difference goes on. */
+  const at = (unitId: string, deductMonth: string | null) => (deductMonth ? { unitId, deductMonth, stage: 'utilities' as const } : null);
+  const said = await quietly(() => Promise.all(replaced.map(x => editNotices(env, at(x.unitId, x.before), at(x.unitId, x.after)))), []);
+  return { ok: true, recorded: rows.length - alreadyDone, alreadyDone, rolled, ownerLines, notSplit, toPay,
+    replaced: replaced.map(x => x.scanId), notices: said.filter((x): x is string => !!x) };
 }
 
-class Refused extends Error { constructor(public scanId: string, message: string) { super(message); } }
+class Refused extends Error { constructor(public scanId: string, message: string, public replaces: SentBackBill | null = null) { super(message); } }
 
 /** The bills of one save (`scanIds`) the company pays (not ticked "Owner paid"), by provider, for the payment requests. */
 export async function billsToPay(env: Env, batchId: string, scanIds: string[], provider?: string): Promise<{ provider: string; scanIds: string[]; expenseIds: string[]; bills: { unitId: string; kind: string; billMonth: string; billDate: string | null; dueDate: string | null; accountNo: string | null; amountSen: number }[] }[]> {
   const rows = await all<{ id: string; expense_id: string; provider: string; unit_id: string; category: string; incurred_on: string; bill_date: string | null; due_date: string | null; account_no: string | null; bill_sen: number; parts: string[] | string }>(env, `
-    SELECT s.id, s.expense_id, s.provider, e.unit_id, e.category, e.incurred_on, left(coalesce(e.period_to::text, e.incurred_on::text), 10) AS bill_date, left(s.due_date::text, 10) AS due_date, s.account_no,
+    SELECT s.id, s.expense_id, s.provider, e.unit_id, e.category, e.incurred_on, left(e.incurred_on::text, 10) AS bill_date, left(s.due_date::text, 10) AS due_date, s.account_no,
       coalesce(s.payable_sen, s.bill_sen) AS bill_sen,
       coalesce((SELECT json_agg(x.id) FROM expenses x WHERE x.split_of = s.expense_id), '[]') AS parts
     FROM utility_bill_scans s JOIN expenses e ON e.id = s.expense_id

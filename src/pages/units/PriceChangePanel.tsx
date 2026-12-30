@@ -12,7 +12,7 @@ export type PriceKind = 'cleaning' | 'maintenance';
 export interface ScheduleUnit { id: string; label: string; building: string; hint: string }
 interface RosterUnit { id: string; unitNumber: string; propertyName: string; ownerName: string }
 interface CatalogItem { id: string; code: string; name: string; active: boolean }
-interface PriceList { ready: boolean; mayPrice: boolean; items: CatalogItem[] }
+interface PriceList { ready: boolean; mayPrice: boolean; showPay: boolean; items: CatalogItem[] }
 
 const EVERY = 'every';
 const PANEL_TITLE: Record<PriceKind, string> = { cleaning: 'Schedule cleaning price change', maintenance: 'Schedule item price change' };
@@ -24,7 +24,7 @@ function useScheduleUnits(): ScheduleUnit[] {
     { id, label: `${propertyName} ${unitNumber}`, building: propertyName, hint: personName(ownerName) }));
 }
 
-function CleaningPercent({ onSaved }: { onSaved: () => void }) {
+function CleaningPercent({ showPay, onSaved }: { showPay: boolean; onSaved: () => void }) {
   const units = useScheduleUnits();
   const [unitId, setUnitId] = useState(EVERY);
   const unit = units.find(({ id }) => id === unitId) ?? null;
@@ -32,7 +32,7 @@ function CleaningPercent({ onSaved }: { onSaved: () => void }) {
     <>
       <SearchSelect label="Units" showLabel size="md" placeholder="Search unit" value={unitId} onChange={setUnitId}
         options={[{ value: EVERY, label: 'All units' }, ...units.map(({ id, label, building, hint }) => ({ value: id, label, group: building, hint }))]} />
-      <PercentSchedule key={unitId} kind="cleaning" targets={CLEAN_TARGETS} unit={unit} onSaved={onSaved} />
+      <PercentSchedule key={unitId} kind="cleaning" targets={CLEAN_TARGETS} unit={unit} showInternal={showPay} onSaved={onSaved} />
     </>
   );
 }
@@ -47,7 +47,7 @@ function MaintenancePercent({ items, onSaved }: { items: CatalogItem[]; onSaved:
     <>
       <SearchSelect label="Items" showLabel size="md" placeholder="Search item" value={itemId} onChange={setItemId}
         options={[{ value: EVERY, label: 'All items' }, ...active.map(({ id, code, name }) => ({ value: id, label: `${code} ${name}` }))]} />
-      <PercentSchedule key={itemId} kind="maintenance" targets={targets} unit={null} onSaved={onSaved} />
+      <PercentSchedule key={itemId} kind="maintenance" targets={targets} unit={null} showInternal onSaved={onSaved} />
     </>
   );
 }
@@ -73,7 +73,7 @@ export function PriceChangePanel({ kind, onClose, onSaved }: { kind: PriceKind; 
     if (!list.data) return <Skeleton height={220} />;
     if (!list.data.ready) return <p className="m-0 text-copy text-muted-ink">Service prices are not switched on yet.</p>;
     if (!list.data.mayPrice) return <p className="m-0 text-copy text-muted-ink">Only management changes prices.</p>;
-    return kind === 'cleaning' ? <CleaningPercent onSaved={onSaved} /> : <MaintenancePercent items={list.data.items} onSaved={onSaved} />;
+    return kind === 'cleaning' ? <CleaningPercent showPay={list.data.showPay} onSaved={onSaved} /> : <MaintenancePercent items={list.data.items} onSaved={onSaved} />;
   };
   return <SidePanel title={PANEL_TITLE[kind]} onClose={onClose}>{body()}</SidePanel>;
 }

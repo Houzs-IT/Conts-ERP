@@ -11,6 +11,8 @@ import { useMemo, useState } from "react";
 import { read, utils } from "../lib/xlsx-runtime";
 import { api } from "../api/client";
 import { formatCurrency } from "../lib/utils";
+import { fmtDate } from "../vendor/shared/format";
+import { userErrorText } from "../lib/error-sentences";
 
 type FinanceLine = { kind: "income" | "cost"; category: string; amount: number };
 type Salesperson = { name: string; sales: number };
@@ -62,7 +64,7 @@ export function FairReportFill() {
       (res.events ?? []).forEach((r, i) => { if (r.candidates[0]) pk[i] = r.candidates[0].id; });
       setPicked(pk);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not read the file.");
+      setError(userErrorText(e, "Could not read the file."));
     } finally { setBusy(false); }
   }
 
@@ -75,7 +77,7 @@ export function FairReportFill() {
       const res = await api.post<ApplyResult>(`/projects/${projectId}/fair-report/apply`, { lines: row.financeLines });
       setResults((s) => ({ ...s, [idx]: res }));
     } catch (e) {
-      setResults((s) => ({ ...s, [idx]: { created: 0, skipped: [], errors: [e instanceof Error ? e.message : "failed"] } }));
+      setResults((value) => ({ ...value, [idx]: { created: 0, skipped: [], errors: [userErrorText(e, "The fair report was not filled in. Refresh to check, then try again.")] } }));
     } finally { setApplying((s) => ({ ...s, [idx]: false })); }
   }
 
@@ -146,7 +148,7 @@ export function FairReportFill() {
                   <>
                     <select value={picked[i] ?? ""} onChange={(e) => setPicked((s) => ({ ...s, [i]: Number(e.target.value) }))}
                       style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid var(--border,#ccc)", fontSize: 13 }}>
-                      {r.candidates.map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name} ({c.startDate})</option>)}
+                      {r.candidates.map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name} ({fmtDate(c.startDate)})</option>)}
                     </select>
                     <button onClick={() => apply(i)} disabled={applying[i] || !!res}
                       style={{ padding: "6px 14px", borderRadius: 8, border: "none", background: res ? "#9aa" : "var(--c-primary,#146c43)", color: "#fff", fontSize: 13, fontWeight: 600, cursor: res ? "default" : "pointer" }}>

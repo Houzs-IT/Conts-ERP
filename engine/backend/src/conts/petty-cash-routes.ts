@@ -8,10 +8,12 @@
 //   GET   /accounting/petty-cash/floats/:id/receipts?month=YYYY-MM
 //   POST  /accounting/petty-cash/floats/:id/top-up         { bankAccountCode }  -> a draft voucher to the keeper
 //   POST  /accounting/petty-cash/floats/:id/returned       { amountSen, date, note? }
-//   GET   /accounting/petty-cash/receipts?month=           receipts finance pays back (no float), each with the bank it goes to
+//   GET   /accounting/petty-cash/receipts?month=&id=       receipts finance pays back (no float), each with the bank it goes to
 //   GET   /accounting/petty-cash/receipts/:id/files/:fileId
 //   POST  /accounting/petty-cash/receipts/check            { items: [{ id, amountSen?, lines? }] }
 //   POST  /accounting/petty-cash/receipts/:id/accounts     { lines: [{ id, accountCode }] }  change the accounts, checked or not
+//   POST  /accounting/petty-cash/receipts/:id/undo-check   a checked float receipt waits for a check again
+//   PUT   /accounting/petty-cash/receipts/:id/split-draft  { lines, changeTotal }  a split saved half done (0573)
 //   POST  /accounting/petty-cash/receipts/:id/reject       { reason }
 //   POST  /accounting/petty-cash/receipts/:id/repaid       { date? }
 //   POST  /accounting/petty-cash/receipts/:id/write-off    { accountCode, date? }
@@ -27,7 +29,7 @@ import { hasHouzsPerm } from '../scm/lib/houzs-perms';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
 import { todayMyt } from '../scm/lib/my-time';
 import { CONTROL_ROLES, resolveRoles } from '../acc/rules';
-import { projectLimit } from './project-limit';
+import { projectsOverLimit } from './project-limit';
 import { MAX_LINES, topUpAmount } from './petty-cash';
 import { linkTopUpRequest, openTopUpRequests } from './petty-cash-topup';
 import { postReceiptJournal, postWriteOffJournal } from './petty-cash-ledger';
@@ -38,7 +40,7 @@ import { withTargetLabels } from './claims-lines';
 import { RECEIPT_CHARGED_STATUSES, fitRecoveries, recoveriesOf, unitCaps } from './owner-recovery';
 import type { Staff } from './staff-identity';
 import {
-  RECEIPT_COLS, allRows, departmentNames, filesOf, floatBalances, floatsOf, linesAndPos, linesOf, monthRange, receiptView, staffNames,
+  RECEIPT_COLS, allRows, departmentNames, filesOf, floatBalances, floatsOf, linesAndPos, linesOf, monthRange, receiptView, splitDraftsOf, staffNames,
   type FloatRow, type ReceiptLineRow, type ReceiptRow,
 } from './petty-cash-store';
 
@@ -181,27 +183,25 @@ async function loadReceipt(c: Ctx, companyId: number, id: string): Promise<Recei
 /** Receipts with their lines, files, names, and an over-limit flag on any project already past its limit. */
 async function receiptViews(sb: any, companyId: number, rows: ReceiptRow[]) {
   const ids = rows.map(r => r.id);
-  const [{ lines, pos }, files, names, recovers] = await Promise.all([linesAndPos(sb, rows), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt')]);
-  const projects = [...new Set([...lines.values()].flat().map(l => l.project_id).filter((p): p is number => p != null))];
-  const over = new Set<number>();
-  for (const p of projects) {
-    const lim = await projectLimit(sb, companyId, Number(p));
-    if (lim.ok && lim.checked && lim.leftSen < 0) over.add(Number(p));
-  }
+  /* Only a claim still waiting has a draft to go on with, and only a float's claim is split. */
+  const waiting = rows.filter(r => r.status === 'HANDED_IN' && r.float_id).map(r => r.id);
+  const [{ lines, pos }, files, names, recovers, drafts] = await Promise.all([linesAndPos(sb, rows), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt'), splitDraftsOf(sb, waiting)]);
+  const over = await projectsOverLimit(sb, companyId, [...lines.values()].flat().flatMap(l => (l.project_id != null ? [Number(l.project_id)] : [])));
   return rows.map(r => {
     const ls = lines.get(r.id) ?? [];
     return { ...receiptView(r, ls, files.get(r.id) ?? [], names, pos), overLimit: ls.some(l => l.project_id != null && over.has(Number(l.project_id))),
-      recoveries: recovers.get(r.id) ?? [] };
+      recoveries: recovers.get(r.id) ?? [], splitDraft: drafts.get(r.id) ?? null };
   });
 }
 
-/** A month of receipts (or all), every page. */
-async function receiptsWhere(sb: any, companyId: number, floatId: string | null, month: string | undefined): Promise<ReceiptRow[]> {
+/** A month of receipts (or all, or the one named), every page. */
+async function receiptsWhere(sb: any, companyId: number, floatId: string | null, month: string | undefined, id?: string): Promise<ReceiptRow[]> {
   const m = monthRange(month);
   return allRows<ReceiptRow>((f, t) => {
     let q = sb.from('staff_receipts').select(RECEIPT_COLS).eq('company_id', companyId);
     q = floatId ? q.eq('float_id', floatId) : q.is('float_id', null);
     if (m) q = q.gte('spend_date', m.from).lt('spend_date', m.to);
+    if (id) q = q.eq('id', id);
     return q.order('id').range(f, t);
   });
 }
@@ -394,13 +394,11 @@ export const financeReceiptsHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
-  const found = (await receiptsWhere(sb, co.companyId, null, c.req.query('month'))).sort((a, b) => String(a.spend_date).localeCompare(String(b.spend_date)));
-  const reviewers = await renoReviewersOf(sb, co.companyId);
-  const rows = found.map(r => ({ ...r, ...reviewers.get(r.id) }));
+  const [receipts, reviewers, names] = await Promise.all([receiptsWhere(sb, co.companyId, null, c.req.query('month'), c.req.query('id')), renoReviewersOf(sb, co.companyId), staffNames(sb)]);
+  const rows = receipts.sort((a, b) => String(a.spend_date).localeCompare(String(b.spend_date))).map(r => ({ ...r, ...reviewers.get(r.id) }));
   /* Only a claim still to be paid back carries the float note: one paid, rejected or in a float needs no warning. */
   const toPay = (r: { float_id: string | null; status: string; payback_pv_id: string | null }) =>
     !r.float_id && (r.status === 'HANDED_IN' || r.status === 'CHECKED') && !r.payback_pv_id;
-  const names = await staffNames(sb);
   const [views, saved, keepers] = await Promise.all([
     receiptViews(sb, co.companyId, rows), savedBanksOf(sb, co.companyId, [...names.keys(), ...rows.map(r => String(r.submitter_user_id))]),
     floatKeepersOf(sb, co.companyId, rows.filter(toPay).map(r => String(r.submitter_user_id))),
@@ -477,8 +475,15 @@ async function checkOne(c: Ctx, companyId: number, it: Record<string, unknown>):
     subs.lines.forEach((s, i) => { if (s) parsed[i]!.department = s.department; });
     const fit = await checkProjectsFit(sb, companyId, subs.list, parsed.map((l) => ({ subDepartmentId: l.sub_department_id ?? null, department: l.department, projectId: l.project_id })));
     if (fit) return { id, ok: false, error: 'project_mismatch', message: `${r.receipt_no}: ${fit}` };
-    /* The PO a line paid for stays on the line in its place. */
-    lines = parsed.map((l, i) => ({ ...l, purchase_order_id: current[i]?.purchase_order_id ?? null }));
+    /* The PO a line paid for stays on it: by the line it names (a claim split into its receipts names one line several
+       times; finance, 29 Dec 2026), else by its place, else the one PO every line was for. */
+    const sent = it.lines as LineIn[];
+    const pos = new Set(current.map((l) => l.purchase_order_id ?? null));
+    const onlyPo = pos.size === 1 ? [...pos][0] : null;
+    lines = parsed.map((l, i) => {
+      const from = sent[i]!.id ? current.find((now) => now.id === sent[i]!.id) : parsed.length === current.length ? current[i] : undefined;
+      return { ...l, purchase_order_id: from ? from.purchase_order_id ?? null : onlyPo };
+    });
   } else if (it.amountSen !== undefined) {
     const v = Number(it.amountSen);
     if (!(Number.isInteger(v) && v > 0) || lines.length !== 1) return { id, ok: false, error: 'lines_invalid', message: `${r.receipt_no}: send the lines with the new amount.` };
@@ -522,6 +527,8 @@ async function checkOne(c: Ctx, companyId: number, it: Record<string, unknown>):
       return { id, ok: false, error: 'journal_failed', message: `${r.receipt_no}: ${(je as { reason?: string }).reason ?? je.status}` };
     }
     await sb.from('staff_receipts').update({ je_id: (je as { jeId?: string }).jeId ?? null }).eq('id', r.id);
+    /* Its split is done: a check undone later starts from the lines it was checked with, not from an older draft. */
+    await sb.from('staff_receipt_split_drafts').delete().eq('receipt_id', r.id);
   }
   return { id, ok: true };
 }
@@ -536,6 +543,74 @@ export const checkReceiptsHandler = async (c: Ctx): Promise<Response> => {
   const results: CheckResult[] = [];
   for (const it of items) results.push(await checkOne(c, co.companyId, it));
   return c.json({ results }, results.every(x => x.ok) ? 200 : 207);
+};
+
+/** PUT /accounting/petty-cash/receipts/:id/split-draft { lines, changeTotal } — a split saved half done (finance, 29 Dec
+ *  2026). A line may still miss its account, department or amount; nothing is booked and the claim's own lines stay. The
+ *  last save wins, whoever made it. */
+export const saveSplitDraftHandler = async (c: Ctx): Promise<Response> => {
+  if (!hasHouzsPerm(c, EDIT_KEY)) return forbid(c);
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const b = await bodyOf(c);
+  const raw = Array.isArray(b?.lines) ? (b!.lines as unknown[]) : [];
+  const text = (v: unknown, max: number) => (typeof v === 'string' && v ? v.slice(0, max) : null);
+  if (raw.length === 0 || raw.length > MAX_LINES || raw.some(l => !l || typeof l !== 'object')) return c.json({ error: 'validation', message: 'There is nothing to save yet.' }, 422);
+  const lines = (raw as Array<Record<string, unknown>>).map(l => {
+    const amount = Number(l.amountSen), project = Number(l.projectId), page = Number(l.page);
+    return { fromId: text(l.fromId, 60), page: Number.isInteger(page) && page > 0 ? page : null, description: text(l.description, 300) ?? '', accountCode: text(l.accountCode, 40) ?? '',
+      amountSen: Number.isSafeInteger(amount) && amount > 0 ? amount : 0, department: DEPTS.has(String(l.department)) ? String(l.department) : 'shared',
+      subDepartmentId: text(l.subDepartmentId, 60), unitId: text(l.unitId, 60), projectId: Number.isInteger(project) && project > 0 ? project : null };
+  });
+  const r = await loadReceipt(c, co.companyId, c.req.param('id'));
+  if (!r) return c.json({ error: 'not_found' }, 404);
+  if (r.status !== 'HANDED_IN' || !r.float_id) return c.json({ error: 'not_waiting', message: `${r.receipt_no} is not waiting for a check.` }, 409);
+  const { error } = await c.get('supabase').from('staff_receipt_split_drafts')
+    .upsert({ receipt_id: r.id, lines, change_total: b?.changeTotal === true, saved_by: who(c), saved_at: now() }, { onConflict: 'receipt_id' });
+  return error ? c.json({ error: 'update_failed', message: 'The draft was not saved. Try again.' }, 500) : c.json({ ok: true });
+};
+
+/** POST /accounting/petty-cash/receipts/:id/undo-check — a float receipt checked by mistake waits for a check again
+ *  (finance, 29 Dec 2026). Its journal is reversed on its own day; its lines stay as they were checked. Refused once a
+ *  top-up counts it, or while an owner is charged for it on a statement that is closed. */
+export const undoCheckHandler = async (c: Ctx): Promise<Response> => {
+  if (!hasHouzsPerm(c, EDIT_KEY)) return forbid(c);
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const sb = c.get('supabase');
+  const r = await loadReceipt(c, co.companyId, c.req.param('id'));
+  if (!r) return c.json({ error: 'not_found' }, 404);
+  if (r.status !== 'CHECKED' || !r.float_id) return c.json({ error: 'not_checked', message: `${r.receipt_no} is not a checked petty cash receipt.` }, 409);
+  const inTopUp = () => c.json({ error: 'in_top_up', message: `${r.receipt_no} is already in a top-up: cancel that voucher first.` }, 409);
+  if (r.topup_pv_id) return inTopUp();
+  const { data: jes, error: jeErr } = await sb.from('journal_entries').select('id, entry_date, reversed').eq('company_id', co.companyId).eq('source_type', 'CLM').eq('source_doc_no', r.receipt_no);
+  if (jeErr) return c.json({ error: 'journal_read_failed', message: 'The journal could not be read; nothing was changed.' }, 500);
+  const live = ((jes ?? []) as Array<{ id: string; entry_date: string; reversed: boolean | null }>).find(j => !j.reversed);
+
+  const before = { checked_at: r.checked_at, checked_by: r.checked_by };
+  /* The receipt first, so a top-up landing at the same moment cannot count it. */
+  const { data: mine, error: claimErr } = await sb.from('staff_receipts').update({ status: 'HANDED_IN', checked_at: null, checked_by: null, updated_at: now() })
+    .eq('id', r.id).eq('status', 'CHECKED').is('topup_pv_id', null).select('id').maybeSingle();
+  if (claimErr) return c.json({ error: 'update_failed', message: 'Not undone. Try again.' }, 500);
+  if (!mine) return inTopUp();
+  const back = () => claim(sb, r.id, 'HANDED_IN', { status: 'CHECKED', ...before });
+
+  /* The database takes back what the owner was charged when the status changes (0363); what is still charged is on a
+     closed statement. */
+  if (((await recoveriesOf(sb, [r.id], 'receipt')).get(r.id) ?? []).some(x => x.charged)) {
+    await back();
+    return c.json({ error: 'charged', message: `An owner is already charged for ${r.receipt_no}: undo that on the owner's statement first.` }, 409);
+  }
+  if (live) {
+    const rev = await reverseJournal(sb, { sourceType: 'CLM', jeId: live.id, companyId: co.companyId, entryDate: String(live.entry_date).slice(0, 10),
+      narration: (o) => `Reversal of ${o.je_no}: the check of petty cash receipt ${r.receipt_no} was undone` });
+    if (!rev.ok || (rev.status !== 'reversed' && rev.status !== 'already_reversed')) {
+      await back();
+      return c.json({ error: 'journal_failed', message: `${r.receipt_no}: the journal could not be reversed (${rev.status}); it is still checked.` }, 500);
+    }
+  }
+  await sb.from('staff_receipts').update({ je_id: null }).eq('id', r.id).eq('status', 'HANDED_IN');
+  return c.json({ ok: true });
 };
 
 /** POST /accounting/petty-cash/receipts/:id/accounts { lines: [{ id, accountCode }] } — finance changes the account a

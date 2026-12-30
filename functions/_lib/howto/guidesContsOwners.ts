@@ -18,7 +18,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'add-owner',
     title: 'Add a unit owner (with their bank account)',
-    keywords: ['add owner', 'new owner', 'owner bank account', 'landlord', '新业主', '加业主', '业主资料', 'pemilik baru', 'tambah pemilik'],
+    keywords: ['add owner', 'new owner', 'owner bank account', 'landlord', '新业主', '加业主', '业主资料', 'pemilik baru', 'tambah pemilik', '新增业主'],
     module: 'Owners',
     companies: ['conts'],
     purpose: 'Create the owner record that units, contracts, owner statements and payouts hang on.',
@@ -62,7 +62,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'add-unit',
     title: 'Add a new unit and its management contract',
-    keywords: ['add unit', 'new unit', 'onboard unit', 'new listing', 'management contract', '加单位', '新单位', '新房源', '合约', 'unit baru', 'tambah unit'],
+    keywords: ['add unit', 'new unit', 'onboard unit', 'new listing', 'management contract', '加单位', '新单位', '新房源', '合约', 'unit baru', 'tambah unit', '新增单位'],
     module: 'Units',
     companies: ['conts'],
     purpose: 'Put a new unit into the system with its building, owner, layout and the contract that decides the owner split.',
@@ -99,6 +99,12 @@ export const GUIDES: HowToGuide[] = [
       {
         do: 'Step "Contract": pick the "Package" and fill the boxes it asks for, then click "Add unit".',
         page: '/properties/units/new',
+        fields: [
+          // functions/_lib/revenueModel.ts invalidDraft: a type with a fixed owner amount (MANAGE) needs both
+          { label: 'Owner (RM)', required: false, value: "Listing management only (needed there): the tenant's monthly rent. The operator share is Management % of it.", example: "'3,000.00'" },
+          { label: 'Rent collected by', required: false, value: 'Listing management only (needed there): The Conts, and the owner is paid the rent less the operator share and owner-paid costs; or Owner, and only the operator share is income.', example: "'The Conts'" },
+          { label: 'Bills the tenant pays', required: false, value: 'Asked when The Conts collects the rent. A ticked bill is never deducted from the owner.', example: "'Electricity, Water'" },
+        ],
         highlight: 'Add unit',
         then: 'The unit is created and its contract saved. If the contract fails, the page says "The unit is added. Only its contract is left to save." and the button becomes "Save contract".',
       },
@@ -190,7 +196,8 @@ export const GUIDES: HowToGuide[] = [
       { do: 'Click "Add bill".', then: 'The bill is listed on Accounts payable and on the unit\'s costs for its month.' },
     ],
     checkBefore: ['The right unit and bill month.', 'Owner-paid bills have the receipt attached.'],
-    result: 'An expense on the unit for that month; owner-paid ones are deducted on the owner statement.',
+    // src/lib/deductMonth.ts fromContract: a new unit's bills from before its contract
+    result: "An expense on the unit for that month; owner-paid ones are deducted on the owner statement. A utility bill for a month before the unit's contract is deducted on the statement of the month the contract starts.",
     warnings: ["A bill in a month that is already final is refused: (That month's owner statement is already final, so nothing can be added to it)"],
     undo: 'Open the expense on Accounts payable and use "Delete expense" > "Confirm delete" (Finance), then add it again.',
     commonMistakes: [{ mistake: 'Using the payment date instead of the bill date.', fix: 'The bill date decides the statement month: use the date on the bill.' }],
@@ -260,7 +267,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'owner-payout-run',
     title: 'Pay owners: start a payout run and mark payouts paid',
-    keywords: ['owner payout', 'pay owner', 'payout run', 'bank transfer file', 'mark paid', '付业主', '业主付款', '转账给业主', 'bayar pemilik'],
+    keywords: ['owner payout', 'pay owner', 'payout run', 'bank transfer file', 'mark paid', '付业主', '业主付款', '转账给业主', 'bayar pemilik', '付款给业主', '付钱给业主'],
     module: 'Owners',
     companies: ['conts'],
     purpose: 'Move the pending owner payouts (created when statements are sent) into a run, download the bank transfer file, transfer at the bank and mark each one paid.',

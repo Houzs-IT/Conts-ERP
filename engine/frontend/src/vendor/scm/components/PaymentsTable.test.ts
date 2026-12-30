@@ -199,6 +199,18 @@ describe("carriedPaymentRows — money counted in Paid shows as rows of its own"
     const rows = carriedPaymentRows(5501900, 12000);
     expect(rows.map((r) => [r.label, r.amountSen])).toEqual([["Paid before go-live", 5501900], ["Received on invoices", 12000]]);
   });
+  /* Owner, 29 Dec 2026: "可以记录比较详细的吗". */
+  it("gives each AutoCount receipt a row with its own date and number, where they are known", () => {
+    const receipts = [{ received_on: "2026-08-20", receipt_no: "OR-009001", method: null, amount_sen: 200000 }, { received_on: "2026-10-05", receipt_no: "OR-009002", method: "Bank", amount_sen: 100000 }];
+    const rows = carriedPaymentRows(300000, 12000, receipts);
+    expect(rows.map((r) => [r.date, r.label, r.note, r.amountSen])).toEqual([
+      ["2026-08-20", "Paid before go-live", "AutoCount receipt OR-009001", 200000],
+      ["2026-10-05", "Paid before go-live", "AutoCount receipt OR-009002 · Bank", 100000],
+      [undefined, "Received on invoices", "Receipts recorded on this order's sales invoices.", 12000],
+    ]);
+    expect(new Set(rows.map((r) => r.key)).size).toBe(3);
+    expect(carriedPaymentRows(300000, 0, null).map((r) => [r.date, r.amountSen])).toEqual([[undefined, 300000]]);
+  });
   it("adds nothing when there is none", () => {
     expect(carriedPaymentRows(0, 0)).toEqual([]);
   });

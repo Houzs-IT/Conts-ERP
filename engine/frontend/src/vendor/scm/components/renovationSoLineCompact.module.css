@@ -1,7 +1,8 @@
 /* Renovation mode (Conts, owner 24 Oct 2026): the Sales Order editor shows each line as one
    compact row, in the same column order as the read-only table, instead of Houzs's tall card.
    The header and every row share one grid, so the column widths are fixed (no `auto` track):
-   separate grids only line up when every track is sized the same way.
+   separate grids only line up when every track is sized the same way. --cols-so-lines is the widths a person dragged
+   (RenovationLineHead).
    Children of .row, in order: no, item, remarks, qty, price, discount, processing, delivery, amount, photos,
    actions, then five .label spans that show only on a narrow list. */
 
@@ -14,18 +15,19 @@
 .row,
 .head {
   display: grid;
-  grid-template-columns:
+  grid-template-columns: var(--cols-so-lines,
     22px                  /* No */
     minmax(134px, 2fr)    /* Item */
     minmax(72px, 1fr)     /* Remarks */
-    56px                  /* Qty */
+    118px                 /* Qty + its unit */
     84px                  /* Unit price */
     86px                  /* Disc */
     106px                 /* Processing */
     106px                 /* Delivery */
     88px                  /* Amount */
     32px                  /* Photos */
-    60px;                 /* Move / remove */
+    60px                  /* Move / remove */
+  );
   align-items: center;
   column-gap: 4px;
 }
@@ -42,7 +44,7 @@
 
 .row > input,
 .row > :nth-child(2) > input,
-.row > :nth-child(4) input,
+.row > :nth-child(4) > [data-unit-box],
 .row > :nth-child(6) input,
 .row > :nth-child(7),
 .row > :nth-child(8) {
@@ -56,6 +58,12 @@
   font-size: var(--fs-12);
   font-weight: 400;
   box-shadow: none;
+}
+
+.row > :nth-child(3) > * {
+  min-height: 34px;
+  padding-block: 7px;
+  border-color: var(--line-strong);
 }
 
 .row > :nth-child(7),
@@ -72,7 +80,8 @@
 
 .row > input:focus,
 .row > :nth-child(2) > input:focus,
-.row > :nth-child(4) input:focus,
+.row > :nth-child(3) > textarea:focus,
+.row > :nth-child(4) > [data-unit-box]:focus-within,
 .row > :nth-child(6) input:focus,
 .row > :nth-child(7):focus-within,
 .row > :nth-child(8):focus-within {
@@ -83,19 +92,21 @@
 
 .row > input:disabled,
 .row > :nth-child(2) > input:disabled,
-.row > :nth-child(4) input:disabled,
+.row > :nth-child(4) > [data-unit-box]:has(input:disabled),
 .row > :nth-child(6) input:disabled {
   background: var(--c-cream);
   color: var(--fg-muted);
 }
 
 :global(html[data-beta-skin="night"]) .row > :nth-child(2) > button,
+:global(html[data-beta-skin="night"]) .row > :nth-child(4) > [data-unit-box],
 :global(html[data-beta-skin="night"]) .row > :nth-child(7),
 :global(html[data-beta-skin="night"]) .row > :nth-child(8) {
   background: var(--input-bg);
   border-color: var(--input-border);
 }
 
+:global(html[data-beta-skin="night"]) .row > :nth-child(4) > [data-unit-box]:has(input:disabled),
 :global(html[data-beta-skin="night"]) .row > :nth-child(7):has(input:disabled),
 :global(html[data-beta-skin="night"]) .row > :nth-child(8):has(input:disabled) {
   background: var(--input-bg-locked);
@@ -103,6 +114,8 @@
 }
 
 .head > :nth-child(n + 2):nth-child(-n + 8) { padding-inline: 8px; }
+
+.head > span { position: relative; }
 
 .right { text-align: right; }
 .center { text-align: center; }
@@ -210,7 +223,7 @@
 }
 
 /* A narrow list (a phone, or a window beside a menu): each line stacks into labelled rows. */
-@container (max-width: 939px) {
+@container (max-width: 991px) {
   .head { display: none; }
   .row {
     grid-template-columns: 64px minmax(0, 1fr) minmax(0, 1fr) 64px;
@@ -276,11 +289,12 @@
   .card { padding: 10px 4px; }
   .row > input,
   .row > :nth-child(2) > input,
-  .row > :nth-child(4) input,
+  .row > :nth-child(4) > [data-unit-box],
   .row > :nth-child(6) input,
   .row > :nth-child(7),
   .row > :nth-child(8) { height: 44px; }
-  .row > :nth-child(2) > button { min-height: 44px; }
+  .row > :nth-child(2) > button,
+  .row > :nth-child(3) > textarea { min-height: 44px; }
   .iconBtn { width: 44px; height: 44px; }
 }
 

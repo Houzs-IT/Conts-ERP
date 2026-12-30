@@ -117,6 +117,15 @@ export type Env = {
   // same service-tier caller as DASHBOARD_API_KEY (see middleware/auth.ts),
   // so Connect authenticates with its own credential.
   CONNECT_SERVICE_TOKEN: string;
+  SERVICE_KEYS_ENABLED?: string;
+  CORS_ALLOW_LOCALHOST?: string;
+  // Shared with the Pages proxy (engine/frontend/functions/api/[[path]].ts), which signs the person's address with it
+  // (middleware/clientIpProof.ts). A secret, at least 32 characters. Unset: the proxy's address is used, as before.
+  CLIENT_IP_PROOF_SECRET?: string;
+  /** Conts: the IR CRM's own key (conts/ir-crm). A secret, at least 32 characters; unset, its calls are refused. */
+  IR_CRM_KEY?: string;
+  /** Conts: the IR CRM's https address, told at once when a SKU changes (conts/ir-crm/push.ts). Unset: it is not told. */
+  IR_CRM_URL?: string;
   GOOGLE_MAPS_API_KEY?: string;
   // Email (Resend). Leave RESEND_API_KEY unset to run in no-op mode —
   // send() will log + skip, never throw.
@@ -142,6 +151,8 @@ export type Env = {
   // Public origin for building email links (portal survey URLs etc.).
   // Falls back to the worker URL if unset.
   PUBLIC_APP_URL?: string;
+  /** Conts: the supply chain screens' own site, where the invitation and password reset pages are. */
+  SIGN_IN_SITE_URL?: string;
   // Commit this Worker build was deployed from. Stamped ONLY by deploy.yml
   // (`wrangler deploy --var GIT_SHA:<sha>`); absent on any bare local deploy.
   // Read by GET /health and compared against main by the deploy-watchdog

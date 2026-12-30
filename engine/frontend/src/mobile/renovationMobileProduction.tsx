@@ -1,24 +1,26 @@
 /* A production order on the phone (owner, 6 Nov 2026): what a worker on site needs, plan first, raw materials and the day's
    photos, with one thumb action at the bottom. The dialogs, the day strip and the press logic are the desktop page's own
-   (pages/scm-v2/renovationProductionParts.tsx), so the two screens cannot disagree. */
+   (pages/scm/renovationProductionParts.tsx), so the two screens cannot disagree. */
 
 import { useMemo, useState, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { fmtDate, fmtMoneySen, fmtQty } from "@2990s/shared";
 import { Button } from "../components/Button";
-import { ModalOverlay } from "../components/scm-v2/DocumentRelationshipMapModal";
+import { ModalOverlay } from "../components/scm/DocumentRelationshipMapModal";
 import { PhotoAddButtons, PhotoUploads } from "../components/PhotoAdd";
 import { cn } from "../lib/utils";
 import { useAuth } from "../auth/AuthContext";
-import { ProductionHoursPanel } from "../pages/scm-v2/ProductionHours";
+import { ProductionHoursPanel } from "../pages/scm/ProductionHours";
 import { canOperateProductionOrders } from "../auth/salesAccess";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
-import { useConfirmProductionOrder, useProductionOrderDetail, useReopenProductionOrder, type MaterialStatus, type ProductionDetail } from "../vendor/scm/lib/production-order-queries";
-import { fmtNeed, issuedNote, materialCalculation } from "../pages/scm-v2/renovationProductionDays";
-import { AddMaterialDialog, AssignDialog, ChangeNotice, ProductionTimeDialog, ProgressPhotos, ProgressSummary, RequestMoreDialog, ReturnStockDialog, useAddPhotos, useProductionPress } from "../pages/scm-v2/renovationProductionParts";
-import { usePoCancelAction } from "../pages/scm-v2/use-production-cancel-action";
-import { useHoldAction } from "../pages/scm-v2/use-hold-action";
+import { poProjectName } from "../conts/poProject";
+import { isForSeveralProjects, SEVERAL_PROJECTS, useConfirmProductionOrder, useProductionOrderDetail, useReopenProductionOrder, type MaterialStatus, type ProductionDetail } from "../vendor/scm/lib/production-order-queries";
+import { fmtNeed, issuedNote, materialCalculation } from "../pages/scm/renovationProductionDays";
+import { AddMaterialDialog, AssignDialog, ChangeNotice, ProductionTimeDialog, ProgressPhotos, ProgressSummary, RequestMoreDialog, ReturnStockDialog, useAddPhotos, useProductionPress } from "../pages/scm/renovationProductionParts";
+import { usePoCancelAction } from "../pages/scm/use-production-cancel-action";
+import { useHoldAction } from "../pages/scm/use-hold-action";
+import { userErrorText } from "../lib/error-sentences";
 
 const CAPS = "text-[10px] font-semibold uppercase tracking-[.1em] text-ink-muted";
 const H2 = "m-0 text-[11px] font-semibold uppercase tracking-[.12em] text-ink-secondary";
@@ -49,8 +51,10 @@ export function MobileProductionOrder({ id, onBack }: { id: string; onBack: () =
   const page = detail.data as unknown as ProductionDetail | undefined;
   const order = page?.purchaseOrder;
   const extra = order as unknown as { plan_start?: string | null; actual_start_at?: string | null; actual_start_by_name?: string | null; production_time_hours?: number | string | null; completion_step?: string | null; completion_error?: string | null } | undefined;
-  const title = page?.project && (page.project.building || page.project.unit_no)
-    ? [page.project.building, page.project.unit_no].filter(Boolean).join(" ")
+  const hasSeveralProjects = isForSeveralProjects(page?.items ?? []);
+  const site = hasSeveralProjects ? null : page?.project;
+  const title = site && (site.building || site.unit_no)
+    ? [site.building, site.unit_no].filter(Boolean).join(" ")
     : (page?.linkedSo?.debtor_name as string | undefined) || order?.po_number || "Production order";
   const press = useProductionPress({ id, po_number: order?.po_number ?? "", title }, () => void detail.refetch());
   const photos = useAddPhotos(id);
@@ -70,7 +74,7 @@ export function MobileProductionOrder({ id, onBack }: { id: string; onBack: () =
   if (detail.error || !order || !page) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 bg-bg p-6 text-center">
-        <p className="text-[13px] text-err">{detail.error instanceof Error ? detail.error.message : "The production order was not found."}</p>
+        <p className="text-[13px] text-err">{userErrorText(detail.error, "The production order was not found.")}</p>
         <Button variant="secondary" onClick={onBack}>Back</Button>
       </div>
     );
@@ -98,7 +102,7 @@ export function MobileProductionOrder({ id, onBack }: { id: string; onBack: () =
         </div>
         <div className="mt-1 flex justify-between gap-2.5 text-[12px]">
           <span className="font-mono font-semibold">{order.po_number}</span>
-          <span className={cn("text-[11px] font-semibold uppercase tracking-[.06em]", statusTone)}>{progress.statusLabel}</span>
+          <span className={cn("text-[11px] font-semibold", statusTone)}>{progress.statusLabel}</span>
         </div>
       </div>
 
@@ -129,9 +133,9 @@ export function MobileProductionOrder({ id, onBack }: { id: string; onBack: () =
             <div className="text-[15px] font-bold">{status === "RECEIVED" ? "Completed" : press.tally.ready ? "Ready" : "Not ready"}</div>
             <div className="mb-2.5 mt-0.5 text-[13px] text-ink-secondary">{press.tally.total === 0 ? "No raw materials on this order" : `Raw materials ${press.tally.readyCount} of ${press.tally.total} ready`}</div>
             <div className="grid grid-cols-2 gap-2.5">
-              <Info label="Unit number">{page.project?.unit_no || "—"}</Info>
-              <Info label="Building">{page.project?.building || "—"}</Info>
-              <Info label="Project ID">{page.project?.code || "—"}</Info>
+              <Info label="Unit number">{site?.unit_no || "—"}</Info>
+              <Info label="Building">{site?.building || "—"}</Info>
+              <Info label="Project ID">{site?.code || (hasSeveralProjects ? SEVERAL_PROJECTS : "—")}</Info>
               <Info label="Sales order">{(page.linkedSo?.doc_no as string | undefined) || "—"}</Info>
             </div>
           </section>
@@ -144,6 +148,7 @@ export function MobileProductionOrder({ id, onBack }: { id: string; onBack: () =
               <div key={l.id} className="border-t border-border-subtle p-3 first:border-t-0">
                 <div className="text-[14px] font-semibold">{l.item_code}</div>
                 <div className="mt-0.5 text-[13px] text-ink-secondary">{[(l as unknown as { room?: string | null }).room, `${fmtQty(Number(l.qty))} ${l.uom ?? ""}`].filter(Boolean).join(" · ")}</div>
+                {l.line_project && <div className="mt-0.5 text-[13px] text-ink-secondary">{poProjectName(l.line_project)}</div>}
               </div>
             ))}
           </section>
@@ -213,6 +218,7 @@ export function MobileProductionOrder({ id, onBack }: { id: string; onBack: () =
             <div className="flex flex-col gap-2">
               <PhotoUploads queue={photos} hideDone />
               <PhotoAddButtons queue={photos} video />
+              {press.photoNote && <p className="text-center text-[12.5px] text-ink-secondary">{press.photoNote}</p>}
               <button type="button" disabled={press.completing !== null} onClick={() => void press.complete()} className="h-[52px] w-full rounded-md border border-border bg-surface text-[15px] font-bold disabled:opacity-50">{press.completing ?? (stopped ? "Retry Complete" : "Complete")}</button>
             </div>
           )}
@@ -232,7 +238,7 @@ export function MobileProductionOrder({ id, onBack }: { id: string; onBack: () =
             <Button variant="secondary" onClick={() => {
               setDialog(null);
               void (async () => {
-                if (await confirm({ title: `Reopen ${order.po_number}?`, confirmLabel: "Reopen" })) reopen.mutate(id, { onError: (e) => notify({ title: "Not reopened", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" }) });
+                if (await confirm({ title: `Reopen ${order.po_number}?`, confirmLabel: "Reopen" })) reopen.mutate(id, { onError: (error) => notify({ title: "Not reopened", body: userErrorText(error, "Refresh to check, then try again."), tone: "error" }) });
               })();
             }}>Reopen</Button>
           )}

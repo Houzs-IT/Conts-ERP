@@ -16,14 +16,14 @@
  * entry's body keys (a named action's narrower BODY_FENCE where it has one). The permit is single use and lives 60
  * seconds (mcpInner.ts). Anything else stays 403.
  */
-import { COMPANY_DOMAINS, DAILY_LIMITS, bodyAllowed, catalogEntry, deletesRowsUnallowed, entryMatches, fenceAdmits, isDeleteAction, isDeleteRoute, isOutside, outsideAddresses, queryAllowed } from './mcpCatalog';
+import { COMPANY_DOMAINS, bodyAllowed, catalogEntry, deletesRowsUnallowed, entryMatches, fenceAdmits, isDeleteAction, isDeleteRoute, isOutside, outsideAddresses, queryAllowed } from './mcpCatalog';
+import { dayInMalaysia } from './format';
+import { mustNeverOpen } from './mcpOpenActions';
 
 export const ACTION_KINDS = ['meeting', 'email', 'mail_reply', 'reservation_note', 'cleaning_note', 'change'] as const;
 export type ActionKind = typeof ACTION_KINDS[number];
 /** A proposal lapses after 10 minutes. */
 export const ACTION_TTL_MS = 10 * 60_000;
-/** Confirmed actions per person in any 24 hours (the normal count of mcpCatalog.ts DAILY_LIMITS, the one rule). */
-export const MAX_CONFIRMED_PER_DAY = DAILY_LIMITS.normal;
 /** The owner's switch on the AI Connector page, in the settings table. Off unless set to '1'. */
 export const ACTIONS_SETTING_KEY = 'mcp.actionsEnabled';
 export const ACTIONS_OFF = 'AI actions are switched off by your admin. Management can turn on "Allow AI actions" on System > AI Connector.';
@@ -81,11 +81,13 @@ export function connectorDecision(x: { method: string; path: string; innerOk: bo
   if (!x.actionId || !x.permit || !x.userId) return 'refuse';
   const p = x.permit;
   const e = catalogEntry(p.entryId);
-  // An address the catalog does not know is refused; so is any delete (owner rule, 15 Dec 2026), checked here again
-  // on the request itself, whatever the catalog data says: the method, the address, the entry's own address, an
-  // action word in the body, and a handler that deletes rows beyond its override.
+  // An address the catalog does not know is refused; so is anything on the red line, checked here again on the request
+  // itself, whatever the catalog data says (mcpOpenActions.ts MUST_NEVER_OPEN).
   if (!e || !fenceAdmits(e) || !entryMatches(e, method, x.path)) return 'refuse';
-  if (isDeleteRoute(method, x.path) || isDeleteRoute(e.method, e.path) || deletesRowsUnallowed(e.method, e.path) || isDeleteAction(x.body)) return 'refuse';
+  if (mustNeverOpen(x.path) || mustNeverOpen(e.path)) return 'refuse';
+  // A removal runs only where the owner opened that route (owner, 22 Dec 2026): everywhere else the 15 Dec rule stands,
+  // by the method, the address, the entry's own address, an action word in the body, and a handler that deletes rows.
+  if (!e.open && (isDeleteRoute(method, x.path) || isDeleteRoute(e.method, e.path) || deletesRowsUnallowed(e.method, e.path) || isDeleteAction(x.body))) return 'refuse';
   if (p.exp <= x.now || p.userId !== x.userId || p.method.toUpperCase() !== method) return 'refuse';
   const [path, ...q] = String(x.path).split('?');
   const [ppath, ...pq] = String(p.path).split('?');
@@ -225,6 +227,7 @@ export function proposeMeeting(args: Record<string, unknown>, dir: MeetingDirect
     `With: ${who.length ? who.join(', ') : 'nobody else (just you)'}`,
     notes ? `Notes: ${notes}` : '',
     'Everyone invited gets the Meetings notice and email, as when you book on the Meetings page. The meeting is booked in your name.',
+    'Nothing is booked yet. To book it, say yes here.',
   ].filter(Boolean).join('\n');
   return { ok: true, payload, summary, target: `meeting: "${title.slice(0, 80)}" ${mytLabel(start)}` };
 }
@@ -287,6 +290,7 @@ export function proposeEmail(args: Record<string, unknown>, defaultFrom: string)
     text,
     '',
     'It leaves the company once sent and cannot be called back. Mail Center sends it only if you may send from that mailbox; it is kept in the mailbox\'s Sent history.',
+    'Nothing is sent yet. To send it, say yes here.',
   ].filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
   const more = mail.to.length + mail.cc.length - 1;
   return { ok: true, payload: mail, summary, target: `email: to ${mail.to[0]}${more > 0 ? ` +${more}` : ''}, "${subject.slice(0, 60)}"` };
@@ -351,7 +355,7 @@ export function reservationFlow(x: {
     chain.push({
       type: d.type === 'receipt' ? 'Official receipt' : d.type === 'invoice' ? 'Guest invoice' : str(d.typeLabel) || 'Document',
       number: str(d.docNo), status: d.voidedAt ? `void${d.voidReason ? ` (${str(d.voidReason)})` : ''}` : 'issued',
-      date: str(d.issuedAt).slice(0, 10) || null, amountRM: rm(d.amount), url: x.origin + (str(d.pdf) || `/api/guest-documents/${enc(str(d.id))}/pdf`),
+      date: dayInMalaysia(str(d.issuedAt)) || null, amountRM: rm(d.amount), url: x.origin + (str(d.pdf) || `/api/guest-documents/${enc(str(d.id))}/pdf`),
     });
   }
   if (x.payments !== null) {
@@ -421,6 +425,21 @@ export function conflictText(body: unknown, dir: MeetingDirectory | null): strin
   return `${parts.length ? parts.join('; ') : 'the time is not available'}.${suggest}${free}`;
 }
 
+/** The one refusal for a confirmation that cannot be used. It names this system, because a person can have several
+ *  connected, and does not say which of the reasons it was: the server cannot tell them apart safely. */
+export const NOT_OPEN_TEXT = 'This id is not open in The Conts ERP: it lapsed after 10 minutes, or it was prepared in another system or on another connection. Nothing was done now. Check which system prepared it before proposing it again.';
+
+/** The answer when the same person confirms the same id again on the same connection (an app retrying after a lost
+ *  reply): what came of the FIRST time. Never run again (drill, 25 Dec 2026: "not open, propose it again" had the AI do
+ *  it twice). `outcome` null: it was started and its result is not recorded. */
+export function settledAnswer(r: { outcome: string | null; result: string | null }): { ok: boolean; message: string } {
+  const said = (r.result ?? '').trim();
+  if (r.outcome === 'done') return { ok: true, message: `Already confirmed once, so it was not run again. The first time: ${said || 'done.'}` };
+  if (r.outcome === 'cancelled') return { ok: false, message: 'This was cancelled or rejected, so nothing was done. Propose it again only if the person asks for it.' };
+  if (r.outcome === 'failed') return { ok: false, message: `Already confirmed once, so it was not run again. The first time: ${said || 'it did not finish. Check in The Conts ERP before trying again.'}` };
+  return { ok: false, message: 'Already confirmed once and not run again. Its result is not recorded yet, so it is not known whether it was done. Check in The Conts ERP before proposing it again.' };
+}
+
 /** The pending-action statements (mcpStore.ts runs them; src/lib/mcpActions.test.mjs runs them on PGlite against the
  *  0380 migration, so single use, lapse and wrong-owner refusals are tested on real SQL). `?` placeholders, as db.ts. */
 export const PENDING_SQL = {
@@ -431,30 +450,23 @@ export const PENDING_SQL = {
   consume: `UPDATE mcp_pending_actions SET used_at = ?
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?
       RETURNING id, kind, payload_json, summary, expires_at`,
-  /** args: usedAt, id, tokenId, userId, now, userId, since, max. `consume` with the day's count below max in the same
-   *  statement (security review round 2, item C), before migration 0475 (every action normal). */
-  consumeLimited: `UPDATE mcp_pending_actions SET used_at = ?
-      WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?
-        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ? AND (c.outcome IS NULL OR c.outcome <> 'cancelled')) < ?
-      RETURNING id, kind, payload_json, summary, expires_at`,
-  /** The same once 0475 is applied: the named actions count as normal, high-risk ones apart. */
-  consumeLimitedTiers: `UPDATE mcp_pending_actions SET used_at = ?
+  /** The same once 0475 is applied: a high-risk proposal is never claimed from the chat, so it is excluded here. */
+  consumeTiers: `UPDATE mcp_pending_actions SET used_at = ?
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind <> 'change'
         AND tier IS DISTINCT FROM 'high'
-        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ?
-               AND (c.outcome IS NULL OR c.outcome <> 'cancelled') AND c.tier IS DISTINCT FROM 'high') < ?
       RETURNING id, kind, payload_json, summary, expires_at`,
   /** args: usedAt, id, tokenId, userId */
   cancel: `UPDATE mcp_pending_actions SET used_at = ?, outcome = 'cancelled'
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL RETURNING id`,
   /** args: outcome, result, id */
   finish: 'UPDATE mcp_pending_actions SET outcome = ?, result = ? WHERE id = ?',
+  /** args: id, tokenId, userId. What came of a proposal this SAME person already used on this SAME connection; reads
+   *  only. Anyone else's id finds nothing, exactly as one that never existed. */
+  settled: `SELECT outcome, result FROM mcp_pending_actions
+      WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NOT NULL`,
   /** args: id, tokenId, userId, now. The kind of a proposal this connection may still confirm; claims nothing. */
   peek: `SELECT kind FROM mcp_pending_actions
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ?`,
-  /** args: userId, since */
-  countDay: `SELECT count(*)::int AS n FROM mcp_pending_actions
-      WHERE user_id = ? AND used_at > ? AND (outcome IS NULL OR outcome <> 'cancelled')`,
   /* ---- the write catalog (migration 0475): a 'change' proposal with its tier and catalog entry ---- */
   /** args: id, tokenId, userId, kind, payload, summary, createdAt, expiresAt. A named action that goes OUTSIDE the
    *  company: high tier, so it is only ever sent for approval in the ERP, never claimed from the chat. */
@@ -471,35 +483,31 @@ export const PENDING_SQL = {
   arm: `UPDATE mcp_pending_actions SET armed_at = ?, expires_at = ?
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND tier = 'high' AND armed_at IS NULL
       RETURNING id, expires_at`,
-  /** args: usedAt, id, tokenId, userId, now, userId, since, max. confirm_action claims a NORMAL proposal once (a
-   *  high-risk one never from the chat), with the day's normal count below max in the same statement (security review
-   *  round 2, item C; mcpStore runs it under a per-person transaction lock, so parallel confirms cannot pass it). */
+  /** args: usedAt, id, tokenId, userId, now. confirm_action claims a NORMAL proposal once (a high-risk one never from
+   *  the chat): used_at is still empty, in the same statement that fills it, so a second confirm finds nothing. */
   consumeChange: `UPDATE mcp_pending_actions SET used_at = ?
       WHERE id = ? AND token_id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind = 'change'
         AND tier IS DISTINCT FROM 'high'
-        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ?
-               AND (c.outcome IS NULL OR c.outcome <> 'cancelled') AND c.tier IS DISTINCT FROM 'high') < ?
       RETURNING id, kind, payload_json, summary, expires_at, tier, action_id`,
-  /** args: usedAt, id, userId, now, userId, since, max. The person approves THEIR OWN high-risk proposal in the ERP:
-   *  waiting (sent for approval), not expired, claimed once, the day's high count below max in the same statement. */
+  /** args: usedAt, id, userId, now. The person approves THEIR OWN high-risk proposal in the ERP: waiting (sent for
+   *  approval), not expired, claimed once. */
   approveHigh: `UPDATE mcp_pending_actions SET used_at = ?
       WHERE id = ? AND user_id = ? AND used_at IS NULL AND expires_at > ? AND kind IN ('change', 'meeting', 'email', 'mail_reply')
         AND tier = 'high' AND armed_at IS NOT NULL
-        AND (SELECT count(*) FROM mcp_pending_actions c WHERE c.user_id = ? AND c.used_at > ?
-               AND (c.outcome IS NULL OR c.outcome <> 'cancelled') AND c.tier = 'high') < ?
       RETURNING id, kind, payload_json, summary, expires_at, tier, action_id`,
   /** args: usedAt, id, userId. Rejected in the ERP by the person: never runs. */
   rejectHigh: `UPDATE mcp_pending_actions SET used_at = ?, outcome = 'cancelled', result = 'rejected in the ERP'
       WHERE id = ? AND user_id = ? AND used_at IS NULL AND kind IN ('change', 'meeting', 'email', 'mail_reply') AND tier = 'high' AND armed_at IS NOT NULL
       RETURNING id`,
-  /** args: userId. The person's high-risk actions sent for approval (waiting, expired, done, rejected), newest first,
+  /** args: userId, now, userId. The person's high-risk actions sent for approval, newest first: every one still
+   *  waiting, and the latest 50 of any state, so a busy day never pushes a waiting one off the page. Each comes
    *  with the AI app's return address (it names the app; the name an app gives itself is not trusted). */
   listApprovals: `SELECT p.id, p.kind, p.action_id, p.summary, p.payload_json, p.created_at, p.armed_at, p.expires_at, p.used_at, p.outcome, p.result,
         c.redirect_uris, t.redirect_uri, t.client_id
       FROM mcp_pending_actions p LEFT JOIN mcp_tokens t ON t.id = p.token_id LEFT JOIN mcp_oauth_clients c ON c.client_id = t.client_id
       WHERE p.user_id = ? AND p.kind IN ('change', 'meeting', 'email', 'mail_reply') AND p.tier = 'high' AND p.armed_at IS NOT NULL
-      ORDER BY p.armed_at DESC LIMIT 50`,
-  /** args: userId, since. Confirmed actions in 24 hours, normal (the named actions too) and high apart. */
-  countDayTiers: `SELECT count(*) FILTER (WHERE tier IS DISTINCT FROM 'high')::int AS normal, count(*) FILTER (WHERE tier = 'high')::int AS high
-      FROM mcp_pending_actions WHERE user_id = ? AND used_at > ? AND (outcome IS NULL OR outcome <> 'cancelled')`,
+        AND ((p.used_at IS NULL AND p.expires_at > ?) OR p.id IN (SELECT l.id FROM mcp_pending_actions l
+          WHERE l.user_id = ? AND l.kind IN ('change', 'meeting', 'email', 'mail_reply') AND l.tier = 'high' AND l.armed_at IS NOT NULL
+          ORDER BY l.armed_at DESC LIMIT 50))
+      ORDER BY p.armed_at DESC`,
 };

@@ -31,13 +31,13 @@ const src = (rel: string) =>
    prints the entire component on failure, which buries the finding. */
 const hit = (rel: string, re: RegExp): string | null => src(rel).match(re)?.[0] ?? null;
 
-/* The pages that RUN the cascade. DeliveryOrderNewV2 is deliberately absent:
+/* The pages that RUN the cascade. DeliveryOrderNew is deliberately absent:
    it seeds at pick time and never follows, and whether a delivery-order line
    should follow line 1 at all is an owner decision, not a defect. When that is
    answered, add it here — the guard below then holds it to the same rule. */
 const CASCADING_PAGES = [
-  "pages/scm-v2/SalesOrderNew.tsx",
-  "pages/scm-v2/ConsignmentOrderNew.tsx",
+  "pages/scm/SalesOrderNew.tsx",
+  "pages/scm/ConsignmentOrderNew.tsx",
   "mobile/MobileNewSO.tsx",
 ] as const;
 
@@ -46,7 +46,7 @@ const CASCADING_PAGES = [
    never inherits another sofa's build identity or its remark. */
 const SEEDING_PAGES = [
   ...CASCADING_PAGES,
-  "pages/scm-v2/DeliveryOrderNewV2.tsx",
+  "pages/scm/DeliveryOrderNew.tsx",
 ] as const;
 
 describe("the cascade rule has exactly one home", () => {

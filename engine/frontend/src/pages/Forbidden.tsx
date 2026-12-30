@@ -1,6 +1,21 @@
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ShieldOff, ArrowLeft, Home } from "lucide-react";
 import { Button } from "../components/Button";
+import { ALL_NAV_TABS, type NavTab } from "../components/Sidebar";
+
+/** The menu's own name for this address (the deepest entry it sits under), or "" when the menu has none. */
+function menuName(tabs: readonly NavTab[], path: string): string {
+  let best: { to: string; label: string } | null = null;
+  const walk = (list: readonly NavTab[]) => {
+    for (const t of list) {
+      const to = t.to?.split("?")[0];
+      if (to && to !== "/" && (path === to || path.startsWith(`${to}/`)) && (!best || to.length > (best as { to: string }).to.length)) best = { to, label: t.label };
+      if (t.children) walk(t.children);
+    }
+  };
+  walk(tabs);
+  return (best as { label: string } | null)?.label ?? "";
+}
 
 /**
  * Generic access-denied / error page. Renders inline (URL unchanged)
@@ -15,13 +30,10 @@ import { Button } from "../components/Button";
  */
 export function Forbidden({
   kind = "forbidden",
-  page,
   reason,
 }: {
   kind?: "forbidden" | "not-found";
-  /** Page key the guard rejected (e.g. "projects.finances"). Rendered
-   *  as muted detail so admins can debug a misconfigured role from a
-   *  screenshot. */
+  /** Page key the guard rejected (e.g. "projects.finances"). Never shown. */
   page?: string;
   /** Optional override for the body copy. */
   reason?: string;
@@ -30,13 +42,13 @@ export function Forbidden({
   const location = useLocation();
 
   const isForbidden = kind === "forbidden";
-  const code = isForbidden ? "403" : "404";
-  const headline = isForbidden ? "Access denied" : "Page not found";
+  const name = menuName(ALL_NAV_TABS, location.pathname);
+  const headline = isForbidden ? (name ? `You cannot open ${name}` : "You cannot open this page") : "We could not find this page";
   const body =
     reason ??
     (isForbidden
-      ? "Your role doesn't have access to this page. If you think this is a mistake, contact an administrator to update your role."
-      : "We couldn't find what you were looking for. Check the link or head back to the dashboard.");
+      ? "Ask your manager or an administrator for access."
+      : "The link may be mistyped, or the page has moved. Go back, or open the dashboard.");
 
   return (
     <div className="flex min-h-[70vh] items-center justify-center px-4 py-12">
@@ -44,21 +56,12 @@ export function Forbidden({
         <div className="mx-auto mb-5 inline-flex h-14 w-14 items-center justify-center rounded-full border border-border bg-surface text-ink-muted">
           <ShieldOff size={26} strokeWidth={1.5} />
         </div>
-        <div className="mb-1 font-mono text-[10px] font-semibold uppercase tracking-brand text-ink-muted">
-          Error {code}
-        </div>
         <h1 className="font-display text-[24px] font-extrabold tracking-tight text-ink">
           {headline}
         </h1>
         <p className="mt-2 text-[13px] leading-relaxed text-ink-secondary">
           {body}
         </p>
-        {page && (
-          <div className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 font-mono text-[10.5px] text-ink-muted">
-            <span className="text-ink-muted">page:</span>
-            <span className="text-ink">{page}</span>
-          </div>
-        )}
         <div className="mt-6 flex items-center justify-center gap-2">
           <Button
             variant="secondary"
@@ -77,9 +80,6 @@ export function Forbidden({
             </Button>
           </Link>
         </div>
-        <p className="mt-8 font-mono text-[10px] text-ink-muted">
-          {location.pathname}
-        </p>
       </div>
     </div>
   );

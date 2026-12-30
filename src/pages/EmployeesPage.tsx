@@ -1,26 +1,28 @@
-import { lazy, Suspense, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Suspense, useState, type ReactNode } from 'react';
+import { lazyPage } from '../lib/lazyPage';
+import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import { StatTile, StatRow, Segmented } from '../components/Metric';
 import { EmptyState } from '../components/States';
 import { TabBar, tabId, panelId } from '../components/TabBar';
 import { Select, type SelectOption } from '../components/Select';
 import { useApi } from '../lib/useApi';
+import { PinRequestsCard } from './workers/PinRequestsCard';
 import type { AttendanceLine } from '../../functions/api/attendance/index';
 
-const WorkingHoursTab = lazy(() => import('./workers/WorkingHoursTab'));
-const AttendanceTab = lazy(() => import('./workers/AttendanceTab'));
-const PunchSitesTab = lazy(() => import('./workers/PunchSitesTab'));
-const PayrollTab = lazy(() => import('./workers/PayrollTab'));
-const AdvancesTab = lazy(() => import('./workers/AdvancesTab'));
-const EmployeesTab = lazy(() => import('./workers/EmployeesTab'));
-const OutsideTab = lazy(() => import('./workers/OutsideTab'));
-const LeaveTab = lazy(() => import('./workers/LeaveTab'));
-const PenaltiesTab = lazy(() => import('./workers/PenaltiesTab'));
-const LaborCostTab = lazy(() => import('./workers/LaborCostTab'));
-const DepartmentLaborTab = lazy(() => import('./workers/DepartmentLaborTab'));
-const EmployeePerformanceTab = lazy(() => import('./workers/EmployeePerformanceTab'));
-const StandardTimesTab = lazy(() => import('./workers/StandardTimesTab'));
+const WorkingHoursTab = lazyPage(() => import('./workers/WorkingHoursTab'));
+const AttendanceTab = lazyPage(() => import('./workers/AttendanceTab'));
+const PunchSitesTab = lazyPage(() => import('./workers/PunchSitesTab'));
+const PayrollTab = lazyPage(() => import('./workers/PayrollTab'));
+const AdvancesTab = lazyPage(() => import('./workers/AdvancesTab'));
+const EmployeesTab = lazyPage(() => import('./workers/EmployeesTab'));
+const OutsideTab = lazyPage(() => import('./workers/OutsideTab'));
+const LeaveTab = lazyPage(() => import('./workers/LeaveTab'));
+const PenaltiesTab = lazyPage(() => import('./workers/PenaltiesTab'));
+const LaborCostTab = lazyPage(() => import('./workers/LaborCostTab'));
+const DepartmentLaborTab = lazyPage(() => import('./workers/DepartmentLaborTab'));
+const EmployeePerformanceTab = lazyPage(() => import('./workers/EmployeePerformanceTab'));
+const StandardTimesTab = lazyPage(() => import('./workers/StandardTimesTab'));
 
 /* ------------------------------------------------------------------ *
  * HR > Employees: Hookka's Employees page (erp.hookka.com /employees),
@@ -77,11 +79,12 @@ const UNDECIDED: Partial<Record<TabKey, string>> = {
 };
 
 export default function EmployeesPage() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const asked = params.get('tab');
   const tab: TabKey = isTab(asked) ? asked : 'working-hours';
-  const setTab = (t: TabKey) => setParams(p => { const n = new URLSearchParams(p); n.set('tab', t); n.delete('month'); n.delete('day'); n.delete('year'); return n; }, { replace: true });
+  const setTab = (nextTab: TabKey) => nextTab !== tab && setParams(current => { const next = new URLSearchParams(current); next.set('tab', nextTab); next.delete('month'); next.delete('day'); next.delete('year'); return next; });
   const section = sectionOf(tab);
+  const [pinResetCount, setPinResetCount] = useState(0);
   const today = useApi<{ data: AttendanceLine[] }>('/attendance');
   const lines = today.data?.data ?? [];
   const present = lines.filter(l => l.punch).length;
@@ -96,7 +99,7 @@ export default function EmployeesPage() {
   else if (tab === 'punch-sites') body = <PunchSitesTab />;
   else if (tab === 'payroll') body = <PayrollTab />;
   else if (tab === 'advances') body = <AdvancesTab />;
-  else if (tab === 'employee-master') body = <EmployeesTab />;
+  else if (tab === 'employee-master') body = <EmployeesTab onPinReset={() => setPinResetCount(n => n + 1)} />;
   else if (tab === 'outside') body = <OutsideTab />;
   else if (tab === 'leave') body = <LeaveTab />;
   else if (tab === 'penalties') body = <PenaltiesTab />;
@@ -106,18 +109,19 @@ export default function EmployeesPage() {
   else if (tab === 'standard-times') body = <StandardTimesTab />;
   else {
     body = <EmptyState icon="Activity" title="Production time is not decided yet"
-      body={`${UNDECIDED[tab] ?? ''} On Hookka this comes from factory job cards. It stays empty until The Conts decides what counts as production time for cleaning and repair jobs.`} />;
+      body={`${UNDECIDED[tab] ?? ''} It stays empty until The Conts decides what counts as production time for cleaning and repair jobs.`} />;
   }
 
   return (
     <>
-      <PageHeader title="Employees & Attendance"
+      <PageHeader title="Employees"
         sub={workers === undefined ? 'Worker attendance, production hours, and efficiency tracking'
           : `${workers} ${workers === 1 ? 'worker' : 'workers'}${!today.data ? '' : ` · ${present} clocked in today`} · attendance, production hours and efficiency`} />
+      <PinRequestsCard reloadKey={pinResetCount} />
       {/* The two lists are for finding a person on a phone: today's attendance figures would push them off the screen. */}
       <div className={tab === 'employee-master' || tab === 'outside' ? 'hidden md:block' : undefined}>
         <StatRow cols={4}>
-          <StatTile label="Total Workers" value={workers === undefined ? undefined : String(workers)} loading={workersLoading} />
+          <StatTile label="Total employees" value={workers === undefined ? undefined : String(workers)} loading={workersLoading} />
           <StatTile label="Present" value={today.data ? `${present} / ${lines.length}` : undefined} hint="Clocked in today" loading={today.loading && !today.data} />
           <StatTile label="Working Hours" value={today.data ? `${(minutes / 60).toFixed(1)} h` : undefined} hint="Today so far" loading={today.loading && !today.data} />
           <StatTile label="Avg Efficiency" value="—" hint="Production time not decided" />

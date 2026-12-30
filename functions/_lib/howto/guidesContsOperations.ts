@@ -18,7 +18,7 @@ export const GUIDES: HowToGuide[] = [
       'assign cleaner', 'cleaning job', 'housekeeping', 'add cleaning job', 'deep clean', 'turnover', 'who cleans', // vocab-ok: search keywords staff type
       '安排清洁', '派清洁工', '清洁', '打扫', '加清洁单',
       'tugaskan pembersih', 'kerja pembersihan', 'cuci',
-    ],
+     'pencuci', 'tugaskan pencuci'],
     module: 'Operations',
     companies: ['conts'],
     purpose:
@@ -85,7 +85,7 @@ export const GUIDES: HowToGuide[] = [
       'maintenance job', 'repair', 'report damage', 'aircon', 'quote', 'owner approval', 'technician', 'contractor', 'fix', 'broken',
       '维修', '报修', '修理', '坏了', '报价', '业主批准', '冷气',
       'baiki', 'kerosakan', 'penyelenggaraan', 'sebut harga',
-    ],
+     'rosak', 'aircond rosak', 'aduan kerosakan'],
     module: 'Operations',
     companies: ['conts'],
     purpose:
@@ -171,7 +171,7 @@ export const GUIDES: HowToGuide[] = [
       'block dates', 'block nights', 'close dates', 'not available', 'owner block', 'repair block', 'calendar',
       '封房', '关房', '锁日期', '日历',
       'sekat tarikh', 'tutup tarikh', 'kalendar',
-    ],
+     '日期关', '关日期', '关起来', '不给订'],
     module: 'Reservations',
     companies: ['conts'],
     purpose: 'Stop anyone reserving a unit for some nights, on every channel at once, for a repair, an owner stay or another reason.',
@@ -197,7 +197,8 @@ export const GUIDES: HowToGuide[] = [
       { do: 'Click "Block nights" at the bottom of the window.', highlight: 'Block nights', then: 'The nights show as blocked on the calendar and are blocked on the channels the unit is linked to.' },
     ],
     checkBefore: ['The checkout day is the day after the last blocked night.', 'The right unit.'],
-    result: 'The nights show as blocked (or as an owner stay) on the calendar; no channel can sell them.',
+    // functions/api/blocks.ts: ensureTurnovers for an owner stay only
+    result: 'The nights show as blocked (or as an owner stay) on the calendar; no channel can sell them. After an owner stay a cleaning job is planned for the day the owner leaves; after a repair none is.',
     warnings: ['A blocked unit earns nothing those nights: check with the owner before long blocks.'],
     undo: 'Click the blocked nights on the calendar and use "Remove block" (or "Remove owner stay") in the drawer, or "Change dates" to shorten it.',
     commonMistakes: [{ mistake: 'Choosing the last night as the end, so one night too few is blocked.', fix: 'The end is the checkout day: pick the day after the last night.' }],

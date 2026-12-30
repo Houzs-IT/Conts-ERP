@@ -1,7 +1,7 @@
 // A BOUND SKU MUST NEVER READ AS UNBOUND.
 //
 // The MRP page renders "— none —" in the Supplier cell of any shortage row whose
-// SKU carries no bindings (frontend/src/pages/scm-v2/Mrp.tsx:1223), and the
+// SKU carries no bindings (frontend/src/pages/scm/Mrp.tsx:1223), and the
 // convert refuses with `missing_bindings` naming the SKU
 // (mfg-purchase-orders.ts, the `noBinding` guard). Both are correct answers to
 // the question "does this SKU have a supplier?" — and both are wrong answers

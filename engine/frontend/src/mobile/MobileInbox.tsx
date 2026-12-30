@@ -1,4 +1,6 @@
 import { useMemo, useState } from "react";
+import { useAuth } from "../auth/AuthContext";
+import { ReportMessage } from "../components/ReportMessage";
 import { api } from "../api/client";
 import { relativeTime, parseDate, todayInAppTz } from "../lib/utils";
 import {
@@ -6,6 +8,7 @@ import {
   type NotificationItem,
 } from "../hooks/useNotifications";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 // Activity-type -> icon tile (matches the design's inboxRow icon slot). The
 // feed is project-activity notifications, so the icon is derived from the row's
@@ -129,7 +132,7 @@ export function MobileInbox({
         );
       }
     } catch (e) {
-      setMarkError(e instanceof Error ? e.message : "Couldn't mark these read.");
+      setMarkError(userErrorText(e, "Couldn't mark these read."));
     } finally {
       setMarking(false);
     }
@@ -228,9 +231,13 @@ function Row({
   unread: boolean;
   onOpen?: (item: NotificationItem) => void;
 }) {
+  const { user: me } = useAuth();
   const title = item.project_name || item.project_code || "Project";
+  const theirs = item.action === "note" && item.user_id !== me?.id;
   return (
+    <div>
     <button
+      disabled={!onOpen}
       onClick={() => onOpen?.(item)}
       style={{
         display: "flex", alignItems: "center", gap: 11, width: "100%", textAlign: "left",
@@ -257,5 +264,11 @@ function Row({
         {relativeTime(item.created_at)}
       </span>
     </button>
+    {theirs && (
+      <div style={{ padding: "0 13px 6px 64px" }}>
+        <ReportMessage projectId={item.project_id} activityId={item.id} />
+      </div>
+    )}
+    </div>
   );
 }

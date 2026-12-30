@@ -170,8 +170,13 @@ const rowNo = (r: Row, i: number) => (typeof r._row === 'number' ? r._row : i + 
 /* Names                                                               */
 /* ------------------------------------------------------------------ */
 
+const BUILDING_RENAMED_ON_HOSTPLATFORM: Partial<Record<string, string>> = { embassy: 'Skyline Embassy' };
+
 /** 'Skyline KL The Conts' -> 'Skyline KL'. Every HostPlatform property carries the company suffix. */
-export const buildingName = (propertyName: unknown) => str(propertyName).replace(/\s+The Conts$/i, '').trim();
+export const buildingName = (propertyName: unknown): string => {
+  const listedName = str(propertyName).replace(/\s+The Conts$/i, '').trim();
+  return BUILDING_RENAMED_ON_HOSTPLATFORM[listedName.toLowerCase()] ?? listedName;
+};
 
 /** 'C35-03 2B2B' -> code 'C35-03', 2 bed, 2 bath. 'B17-05(A) 1B1B' -> 'B17-05 (A)'. Half baths round up. */
 export function parseUnitName(name: unknown): { code: string; bedrooms: number | null; bathrooms: number | null } {
@@ -495,7 +500,7 @@ export function mapApiReservations(list: HpReservation[], today: string): Reserv
 /* Matching workbook unit ids ('SKYLINE-A13A03') to units              */
 /* ------------------------------------------------------------------ */
 
-export interface KnownUnit { id: string; unitNumber: string; propertyId: string; propertyName: string; ownerId?: string; contractId?: string | null }
+export interface KnownUnit { id: string; unitNumber: string; unitCode?: string | null; propertyId: string; propertyName: string; ownerId?: string; contractId?: string | null }
 export interface KnownProperty { id: string; name: string }
 
 const normCode = (s: string) => s.toUpperCase().replace(/[\s-]/g, '');

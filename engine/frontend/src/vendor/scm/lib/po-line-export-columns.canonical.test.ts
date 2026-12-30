@@ -88,15 +88,15 @@ describe('the Status word', () => {
   });
 
   test('a held order keeps its status and says it is held — once', () => {
-    expect(poStatusWord('SUBMITTED', true)).toBe('Submitted (On Hold)');
-    expect(poStatusWord('ON_HOLD', true)).toBe('On Hold');
+    expect(poStatusWord('SUBMITTED', true)).toBe('Submitted (On hold)');
+    expect(poStatusWord('ON_HOLD', true)).toBe('On hold');
   });
 
   test('says exactly what the Purchase Orders list says, status by status', () => {
     /* The list keeps its own STATUS_TONE map (localStatusMapsAgree.test.ts
        watches it against status-pill.ts). The export must print the words that
        map puts on screen, so read them out of the page itself. */
-    const page = readFileSync(resolve(process.cwd(), 'src/pages/scm-v2/PurchaseOrdersListV2.tsx'), 'utf8');
+    const page = readFileSync(resolve(process.cwd(), 'src/pages/scm/PurchaseOrdersList.tsx'), 'utf8');
     const block = /const STATUS_TONE[\s\S]*?\n};/.exec(page)?.[0] ?? '';
     const onScreen = Object.fromEntries(
       [...block.matchAll(/^\s*([A-Z_]+):\s*\{[^}]*label:\s*"([^"]+)"/gm)].map((m) => [m[1], m[2]]),

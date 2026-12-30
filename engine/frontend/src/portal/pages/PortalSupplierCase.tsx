@@ -28,10 +28,12 @@ import { Button } from "../../components/Button";
 import { Skeleton } from "../../components/Skeleton";
 import { ASSR_STAGE_LABEL } from "../../vendor/scm/lib/assr-stage-labels";
 import { useDialog } from "../../hooks/useDialog";
-import { PrintPreviewModal, usePrintPreview } from "../../components/scm-v2/PrintPreviewModal";
+import { PrintPreviewModal, usePrintPreview } from "../../components/scm/PrintPreviewModal";
 import type { PortalStatusColor } from "../types";
 import { fmtDate } from "../../vendor/shared/format";
 import { formatCurrency } from "../../lib/utils";
+import { humaniseStatusKey } from "../../vendor/scm/lib/status-pill";
+import { userErrorText } from "../../lib/error-sentences";
 
 const ALLOWED_EXT = ["jpg", "jpeg", "png", "webp"];
 const MAX_SIZE = 10 * 1024 * 1024;
@@ -187,7 +189,7 @@ export function PortalSupplierCasePage() {
       const d = await portalApi.get<SupplierCase>("/api/supplier-portal/case", token);
       setData(d);
     } catch (e: any) {
-      setErr(e?.message || "Couldn't load case");
+      setErr(userErrorText(e, "Couldn't load case"));
     } finally {
       setLoading(false);
     }
@@ -211,7 +213,7 @@ export function PortalSupplierCasePage() {
       await portalApi.post("/api/supplier-portal/accept", token);
       await load();
     } catch (e: any) {
-      setErr(e?.message || "Failed to accept job");
+      setErr(userErrorText(e, "Failed to accept job"));
     } finally {
       setAccepting(false);
     }
@@ -232,7 +234,7 @@ export function PortalSupplierCasePage() {
       setQuoteMaterials("");
       await load();
     } catch (e: any) {
-      setErr(e?.message || "Failed to submit quote");
+      setErr(userErrorText(e, "Failed to submit quote"));
     } finally {
       setSubmittingQuote(false);
     }
@@ -247,7 +249,7 @@ export function PortalSupplierCasePage() {
       setRemark("");
       await load();
     } catch (e: any) {
-      setErr(e?.message || "Failed to post remark");
+      setErr(userErrorText(e, "Failed to post remark"));
     } finally {
       setSavingRemark(false);
     }
@@ -261,7 +263,7 @@ export function PortalSupplierCasePage() {
       });
       await load();
     } catch (e: any) {
-      setErr(e?.message || "Failed to save service note");
+      setErr(userErrorText(e, "Failed to save service note"));
     } finally {
       setSavingServiceNote(false);
     }
@@ -302,7 +304,7 @@ export function PortalSupplierCasePage() {
       );
       await load();
     } catch (e: any) {
-      setErr(e?.message || "Upload failed");
+      setErr(userErrorText(e, "Upload failed"));
     } finally {
       setUploadingSlot(null);
     }
@@ -320,7 +322,7 @@ export function PortalSupplierCasePage() {
       await portalApi.post(`/api/supplier-portal/attachments/${attId}/archive`, token);
       await load();
     } catch (e: any) {
-      setErr(e?.message || "Failed to remove");
+      setErr(userErrorText(e, "Failed to remove"));
     }
   }
 
@@ -347,7 +349,7 @@ export function PortalSupplierCasePage() {
   if (!data) return null;
 
   const cs = data.case;
-  const stageLabel = STAGE_LABEL[cs.stage] || cs.stage;
+  const stageLabel = STAGE_LABEL[cs.stage] || humaniseStatusKey(cs.stage);
 
   const stageColor = STAGE_COLOR[cs.stage] ?? "grey";
   const currentStep = supplierStepFor(cs);

@@ -10,7 +10,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!mayWork(session, MANAGE)) return fail('FORBIDDEN', 'Your access does not include changing employee records.', 403);
-  if (!(await hasRenovationDepartment(env))) return fail('NOT_MIGRATED', 'The Renovation department needs a database update (migration 0315) that has not been applied yet.', 503);
+  if (!(await hasRenovationDepartment(env))) return fail('NOT_MIGRATED', 'The Renovation department needs a system update from IT.', 503);
 
   const body = await request.json<Record<string, unknown>>().catch(() => null);
   if (typeof body?.isActive !== 'boolean') return fail('VALIDATION', 'Say whether to switch them on or off.', 422);

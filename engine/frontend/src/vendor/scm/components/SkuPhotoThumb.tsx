@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { resolveApiAssetUrl } from '../../../components/scm-v2/PhotoGallery';
+import { resolveApiAssetUrl } from '../../../components/scm/PhotoGallery';
 import { useSkuPhotoThumbByCode } from '../lib/mfg-products-queries';
 
 const SKU_THUMB_PX = 32;

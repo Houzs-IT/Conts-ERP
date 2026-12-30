@@ -1,4 +1,5 @@
 import { env } from "cloudflare:test";
+import { storedTokenKey } from "../src/services/token-hash";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { createOutboundFetchMock } from "./outboundFetchMock";
 import { app } from "../src/index";
@@ -142,8 +143,8 @@ afterAll(async () => {
   await env.DB.prepare(`DELETE FROM email_addresses WHERE assigned_user_id IN (?, ?) OR address LIKE 'alias-%@theconts.com'`)
     .bind(userId, otherUserId)
     .run();
-  await env.DB.prepare(`DELETE FROM sessions WHERE token IN (?, ?)`)
-    .bind(token, otherToken)
+  await env.DB.prepare(`DELETE FROM sessions WHERE token IN (?, ?, ?, ?)`)
+    .bind(token, otherToken, await storedTokenKey(token), await storedTokenKey(otherToken))
     .run();
   await env.DB.prepare(`DELETE FROM users WHERE id IN (?, ?)`)
     .bind(userId, otherUserId)
@@ -422,7 +423,7 @@ describe("personal Mail Center alias revocation", () => {
     const oldFrom = await compose(token, oldAlias);
     expect(oldFrom.status).toBe(403);
     expect(await oldFrom.json()).toMatchObject({
-      error: `not allowed to send from ${oldAlias}`,
+      error: `You are not allowed to send from ${oldAlias}`,
     });
 
     mockResend("new-alias-sent");

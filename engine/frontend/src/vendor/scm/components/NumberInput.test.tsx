@@ -60,6 +60,27 @@ describe('NumberInput — leading zero and sign', () => {
     expect(box().value).toBe('12.53');
   });
 
+  test('typing 2 . 5 key by key in a whole-number box keeps 2, never 25, and says so', () => {
+    render(<Harness sign="unsigned" decimal={false} initial={1} emptyAs={0} />);
+    fireEvent.focus(box());
+    fireEvent.change(box(), { target: { value: '2' } });
+    for (const key of ['.', '5']) fireEvent.change(box(), { target: { value: box().value + key } });
+    expect(box().value).toBe('2.5');
+    expect(val()).toBe('2');
+    fireEvent.blur(box());
+    expect(box().value).toBe('2');
+    expect(screen.getByRole('alert').textContent).toBe('Whole numbers only. Using 2.');
+    fireEvent.change(box(), { target: { value: '3' } });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('1,000.00 pasted in a whole-number box is 1000 with no warning', () => {
+    render(<Harness sign="unsigned" decimal={false} initial={1} emptyAs={0} />);
+    fireEvent.change(box(), { target: { value: '1,000.00' } });
+    expect(val()).toBe('1000');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   test('an empty box emits null; a nullable caller stays empty on blur', () => {
     render(<Harness sign="unsigned" decimal={false} initial={7} emptyAs={null} />);
     fireEvent.focus(box());
@@ -87,8 +108,10 @@ describe('NumberInput — leading zero and sign', () => {
 });
 
 describe('cleanNumericText / parseNumericText', () => {
-  test('unsigned int strips minus and dot', () => {
-    expect(cleanNumericText('-1.5abc', 'unsigned', false)).toBe('15');
+  test('unsigned int strips minus and stops at the dot: 2.5 is never read as 25', () => {
+    expect(cleanNumericText('-1.5abc', 'unsigned', false)).toBe('1');
+    expect(cleanNumericText('2.5', 'unsigned', false)).toBe('2');
+    expect(cleanNumericText('.5', 'unsigned', false)).toBe('');
   });
   test('signed int keeps only a leading minus', () => {
     expect(cleanNumericText('1-2-3', 'signed', false)).toBe('123');
@@ -151,5 +174,31 @@ describe('NumberInput — stepper (DEV-62 line qty)', () => {
   test('no step prop renders no arrows', () => {
     render(<Harness sign="unsigned" decimal={false} initial={1} emptyAs={0} />);
     expect(screen.queryByLabelText('Increase')).toBeNull();
+  });
+});
+
+describe('NumberInput with a unit', () => {
+  function UnitHarness() {
+    const [qty, setQty] = useState<number | null>(2);
+    return <NumberInput value={qty} sign="unsigned" decimal={false} step={1} min={1} unit="PANELSET" aria-label="n" onValueChange={setQty} />;
+  }
+
+  test('shows the unit, describes the box with it and draws no arrow buttons', () => {
+    render(<UnitHarness />);
+    const unitText = screen.getByTitle('PANELSET');
+    expect(unitText.textContent).toBe('PANELSET');
+    expect(box().getAttribute('aria-describedby')).toBe(unitText.id);
+    expect(screen.queryByLabelText('Increase')).toBeNull();
+    expect(screen.queryByLabelText('Decrease')).toBeNull();
+  });
+
+  test('ArrowUp / ArrowDown still step the value', () => {
+    render(<UnitHarness />);
+    fireEvent.focus(box());
+    fireEvent.keyDown(box(), { key: 'ArrowUp' });
+    expect(box().value).toBe('3');
+    fireEvent.keyDown(box(), { key: 'ArrowDown' });
+    fireEvent.keyDown(box(), { key: 'ArrowDown' });
+    expect(box().value).toBe('1');
   });
 });

@@ -1,13 +1,16 @@
 import { type Env, all } from './db';
 import { numericDay } from './format';
 import { monthEndExclusive } from './revenue';
-import { loadInputs, withYearToDate, computeMonth, statementSettings, fmtPct, classifyCost, DEDUCTIONS, type Query } from './ownerStatement';
+import { loadInputs, withYearToDate, computeMonth, statementSettings, fmtPct, classifyCost, incomeKind, DEDUCTIONS, type Query } from './ownerStatement';
 import { unitExample } from './unitContract';
-import { isTenancy } from './revenueModel';
+import { isRentLine, rentLineText } from './unitReport';
+import { GROSS_TERM, operatorTerm } from '../../src/lib/statementTerms';
 import { DEDUCTION_WORDS } from './unitCosts';
 import { hasCleanPrices } from './cleaningPrices';
 import { cleaningMoney, maintenanceMoney } from './jobProfit';
 import { companyLateFor } from './ownerLocks';
+import { unitWithCarry } from './carryOver';
+import { OWN_STAY_RECORD_SQL } from './ownStay';
 
 export type Item = { label: string; amount: number };
 export type PnlRow = { label: string; amount: number; type: string; items?: Item[] };
@@ -47,15 +50,17 @@ export async function unitMonthPnl(env: Env, q: Query, unitId: string, month: st
     statementSettings(q),
     loadInputs(q, from, toEx, { unitId }),
     unitExample(q, unitId, month),
-    // Every cost on the unit in the month, whoever paid it, with the cleaning job kind so it classifies as the statement does.
+    // Every cost on the unit in the month, whoever paid it, with the cleaning job kind so it classifies as the statement
+    // does. The record of the clean after the owner's own stay is no cost of the unit: it shows on the Costs card only.
     all<any>(env, `SELECT e.id, e.category, e.charge_to, e.description, e.amount, e.incurred_on, t.kind AS task_kind
       FROM expenses e LEFT JOIN tasks t ON t.id = e.task_id
-      WHERE e.unit_id = ? AND e.incurred_on >= ? AND e.incurred_on < ? ORDER BY e.incurred_on`, unitId, from, toEx),
+      WHERE e.unit_id = ? AND e.incurred_on >= ? AND e.incurred_on < ? AND NOT ${OWN_STAY_RECORD_SQL('e')} ORDER BY e.incurred_on`, unitId, from, toEx),
     // The company's share of late changes to an earlier, locked month that counts this month (part 2b, choice A).
     companyLateFor(env, [unitId], month, month),
   ]);
-  const m = computeMonth(month, await withYearToDate(q, inputs, month, settings), settings, 'dated').find(x => x.unitId === unitId) ?? null;
-  if (!m) return {};
+  const own = computeMonth(month, await withYearToDate(q, inputs, month, settings), settings, 'dated').find(x => x.unitId === unitId) ?? null;
+  if (!own) return {};
+  const m = await unitWithCarry(env, q, own, inputs.units.find(u => u.id === unitId)!, settings);
   const channelOf = new Map(inputs.stays.map(st => [st.id, st.channel]));
 
   const grossItems = (lines: typeof m.lines): Item[] => lines.filter(l => l.type === 'gross').map(l => {
@@ -71,21 +76,22 @@ export async function unitMonthPnl(env: Env, q: Query, unitId: string, month: st
   const ownerAdjustments = m.lines.filter(l => l.type === 'adjustment' && !['guarantee_top_up', 'fixed_rent'].includes(l.category ?? ''))
     .map(l => ({ label: `${l.description} · ${dm(l.occurredOn)}`, amount: l.amount }));
 
+  const kind = incomeKind(m.terms);
   const pnl: PnlRow[] = m.terms.basis === 'none'
     ? [{ label: 'Master lease: no owner statement', amount: 0, type: 'gross' }]
     : m.terms.basis === 'fixed_rent'
     ? [{ label: 'Fixed monthly rent', amount: m.fixedRent, type: 'gross' }]
     : [
-      { label: isTenancy(m.terms.model) ? 'Gross Income (monthly rent from tenant)' : 'Gross Income (reservations)', amount: m.gross, type: 'gross',
-        items: isTenancy(m.terms.model) ? undefined : orNone(grossItems(m.lines)) },
+      { label: GROSS_TERM[kind], amount: m.gross, type: 'gross',
+        items: kind === 'stays' ? orNone(grossItems(m.lines)) : m.managed ? m.lines.filter(isRentLine).map(l => ({ label: rentLineText(l), amount: l.amount })) : undefined },
       // Every deduction the statement has, nil ones too, so the month reads the same shape every time.
       ...m.deductionGroups.map(g => ({ label: DEDUCTION_WORDS[g.category] ?? g.label, amount: neg(g.amount), type: 'expense',
         items: g.category === 'misc' ? undefined : expenseItems(g.category) })),
-      { label: isTenancy(m.terms.model) ? `${fmtPct(100 - (m.ownerPct ?? 0))} To Operator (of the rent)` : `${fmtPct(100 - (m.ownerPct ?? 0))} To Operator`, amount: neg(m.operatorShare), type: 'fee' },
+      { label: operatorTerm(kind, 100 - (m.ownerPct ?? 0)), amount: neg(m.operatorShare), type: 'fee' },
       ...(m.topUp ? [{ label: 'Minimum Guarantee Top-up', amount: m.topUp, type: 'adjustment' }] : []),
     ];
   // The owner's credits and charges come off after the split, as on every statement already sent.
-  if (m.adjustmentsTotal) pnl.push({ label: m.adjustmentsTotal < 0 ? 'Owner Adjustments (charges), after the split' : 'Owner Adjustments (credits), after the split', amount: m.adjustmentsTotal, type: 'adjustment', items: ownerAdjustments });
+  if (ownerAdjustments.length) pnl.push({ label: m.adjustmentsTotal < 0 ? 'Owner Adjustments (charges), after the split' : 'Owner Adjustments (credits), after the split', amount: m.adjustmentsTotal, type: 'adjustment', items: ownerAdjustments });
   pnl.push({ label: 'Net Payout to Owner', amount: m.netPayout, type: 'net' });
 
   if (!example) return { pnl };
@@ -133,7 +139,7 @@ export async function unitMonthPnl(env: Env, q: Query, unitId: string, month: st
       { label: 'Their actual cost (invoices, cleaner pay)', amount: neg(cost), type: 'expense', items: jobs.map(j => ({ label: `${j.label} · ${dm(j.day)}${j.estimated ? ' · estimated' : ''}`, amount: neg(j.internal) })) },
     ] : [];
     companyPnl = [
-      { label: isTenancy(m.terms.model) ? 'Operator share' : `${fmtPct(100 - (m.ownerPct ?? 0))} To Operator (management and agent)`, amount: m.operatorShare, type: 'gross' },
+      { label: kind !== 'stays' ? 'Operator share' : `${fmtPct(100 - (m.ownerPct ?? 0))} To Operator (management and agent)`, amount: m.operatorShare, type: 'gross' },
       ...(m.topUp ? [{ label: 'Minimum guarantee top-up paid', amount: -m.topUp, type: 'fee' }] : []),
       ...service,
       ...others,

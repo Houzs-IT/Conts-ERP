@@ -23,7 +23,7 @@ const DESCRIPTIONS: Partial<Record<string, Record<string, string>>> = {
   "sales-invoices-v2": {
     due_date: "Payment due date. Red: passed and not paid.",
     outstanding: "Total minus payments, minus the deposit already paid on the Sales Order.",
-    so_deposit: "The deposit paid on the source Sales Order, counted against this invoice.",
+    so_deposit: "The deposit paid on the source Sales Order, counted against this invoice. On a renovation contract from before go-live, what was paid in AutoCount counts too, less what AutoCount had billed.",
     paid: "Payments recorded on this invoice.",
     source_pos: SOURCE_PO,
     total_cost_sen: "Cost of the goods on this invoice.",

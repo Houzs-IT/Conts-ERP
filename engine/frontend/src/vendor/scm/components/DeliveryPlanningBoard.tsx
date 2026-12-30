@@ -55,10 +55,12 @@ import { useHelpers, type HelperRow } from '../lib/helpers-queries';
 import { useStaffLookup } from '../../../hooks/useStaffLookup';
 import styles from './DeliveryPlanningBoard.module.css';
 import { DateField } from "./DateField";
+import { GrowingTextarea } from "./GrowingTextarea";
 import { deliveryDateChange } from "../lib/delivery-date-edit";
 import { SearchCombo } from "./SearchCombo";
 import { crewComboOptions, crewComboValue, latestDoId, KEEP_CURRENT } from "../lib/dispatch-cell";
 import { useDeliveryRowMarks, rowMarkTint, useBulkSetRowMark, useBulkClearRowMark, ROW_MARK_PALETTE } from "../lib/delivery-row-mark";
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* HC "Remark 4" delivery sub-status → a small pill class (reuse the cream
    palette; unknown/blank → muted). Default-shown column. */
@@ -370,10 +372,24 @@ function AmendReasonEditCell({ order, updateFields }: { order: PlanningOrder; up
 
 /* A plain inline text editor for a free-text SO field (owner 2026-09-22:
    Disposal Request, Remarks). SO rows only; commits on blur / Enter. */
-function TextEditCell({ order, value, onCommit, placeholder }: {
-  order: PlanningOrder; value: string | null; onCommit: (next: string | null) => void; placeholder?: string;
+function TextEditCell({ order, value, onCommit, placeholder, isMultiline }: {
+  order: PlanningOrder; value: string | null; onCommit: (next: string | null) => void; placeholder?: string; isMultiline?: boolean;
 }) {
+  const [draft, setDraft] = useState(value ?? '');
   if (isAssr(order) || isDp(order) || isProject(order)) return <NotApplicable />;
+  if (isMultiline) return (
+    <span {...stopRow} style={{ display: 'block', minWidth: 180 }}>
+      <GrowingTextarea
+        className={styles.inlineEdit}
+        style={{ minHeight: 22, lineHeight: '16px', paddingBlock: 2 }}
+        value={draft}
+        placeholder={placeholder}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={(event) => { const next = event.target.value.trim() || null; if (next !== (value ?? null)) onCommit(next); }}
+        onKeyDown={(event) => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.blur(); } }}
+      />
+    </span>
+  );
   return (
     <input
       className={styles.inlineEdit}
@@ -612,7 +628,7 @@ const PlanningExpandedLines = ({ docNo }: { docNo: string }) => {
   if (q.error) {
     return (
       <div style={{ padding: '8px 12px', fontSize: 'var(--fs-11)', color: '#b8331f' }}>
-        Failed to load lines: {q.error instanceof Error ? q.error.message : String(q.error)}
+        Failed to load lines: {userErrorText(q.error, 'Try again.')}
       </div>
     );
   }
@@ -906,7 +922,7 @@ export function DeliveryPlanningBoard({
             await sched.mutateAsync({ type: 'so', id: docNo, ...patch });
             ok += 1;
           } catch (e) {
-            failed.push(`${docNo} (${e instanceof Error ? e.message : 'Something went wrong.'})`);
+            failed.push(`${docNo} (${userErrorText(e, 'Refresh to check, then try again.')})`);
           }
         }));
       }
@@ -1215,7 +1231,7 @@ export function DeliveryPlanningBoard({
     },
     {
       key: 'dp_remark', label: 'Remarks', width: 200, defaultHidden: true,
-      accessor: (o) => <TextEditCell order={o} value={o.dp_remark} onCommit={(v) => updateFields.mutate({ type: 'so', id: o.so_doc_no, dpRemark: v })} placeholder="Remarks…" />,
+      accessor: (order) => <TextEditCell key={order.dp_remark ?? ''} order={order} isMultiline value={order.dp_remark} onCommit={(remark) => updateFields.mutate({ type: 'so', id: order.so_doc_no, dpRemark: remark })} placeholder="Remarks…" />,
       searchValue: (o) => o.dp_remark ?? '',
       exportValue: (o) => o.dp_remark ?? '',
     },
@@ -1602,7 +1618,7 @@ export function DeliveryPlanningBoard({
       {!!error && !isLoading && (
         <div className="rounded-lg border border-err/40 bg-err/10 px-4 py-3 text-[13px] text-err">
           <strong>Failed to load delivery planning.</strong>{' '}
-          {error instanceof Error ? error.message : 'Something went wrong.'}
+          {userErrorText(error, 'This did not load. Try again.')}
         </div>
       )}
 

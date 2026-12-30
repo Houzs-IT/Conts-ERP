@@ -25,6 +25,7 @@ import { cancelDepositInvoiceForPaymentBestEffort, reissueDepositInvoiceBestEffo
 import { companyCodeById } from './doc-no';
 import { recomputeSiPaidForOrder } from './si-order-deposit';
 import { checkPaymentSlipDate } from '../shared/payment-slip-date';
+import { draftEntryBestEffort } from '../../acc/receipt-draft-entry';
 
 /* Account Sheet auto-fill (Loo 2026-06-07) — "where did the money land".
    Derived from the payment's own method fields whenever the operator didn't
@@ -160,6 +161,8 @@ async function draftReceiptBestEffort(sb: any, row: Record<string, unknown>, whe
     });
     /* A renovation order's receipt names the instalment invoice the money is for (acc/receipt-invoice). */
     if (made.ok && made.status === 'DRAFT') await linkReceiptInvoiceBestEffort(sb, made.id);
+    /* The entry it will post, drafted now; bank reconciliation confirms it (acc/receipt-draft-entry). */
+    if (made.ok && made.status === 'DRAFT') await draftEntryBestEffort(sb, 'SOPAY', paymentId, companyId);
   } catch (e) {
     // eslint-disable-next-line no-console
     console.error(`[receipts] draft OR not created for SO ${where}:`, e);
@@ -231,6 +234,8 @@ export async function repostSoPaymentBestEffort(
   };
   /* The draft receipt follows the edit, so finance confirms what the payment now says (SOP 4.2). */
   await syncDraftReceipt(sb, 'SOPAY', p.id, { amountSen: p.next.amount_sen, method: p.next.method, paidAt: p.next.paid_at });
+  /* And its draft entry, written again from the edited row (acc/receipt-draft-entry). */
+  await draftEntryBestEffort(sb, 'SOPAY', p.id, p.companyId, { again: true });
   const out = await repostSoPaymentEdit(sb, { before: ledgerFactsOf(p.before), after });
   /* The deposit invoice follows the edit the way the ledger does (docs/bugs/
      0828): a moved amount or date cancels the standing invoice by contra and

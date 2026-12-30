@@ -30,9 +30,11 @@ import type { Env, Variables } from '../env';
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
 import { dateOrNull } from '../lib/date-coerce';
+import { fieldChange } from '../lib/entity-audit';
 import { postJournal, reverseJournal, validateJournal, type EngineLine } from '../../acc/engine';
 import { ledgerDatesRefusal } from '../../acc/ledger-settings';
 import { DEFAULT_DEPARTMENT, type Department } from '../../acc/rules';
+import { openTrail } from '../../conts/books-history';
 import { readLineTags, unknownTags } from '../../conts/line-tags';
 import { checkProjectsFit, resolveLinesSub } from '../../conts/sub-departments';
 
@@ -150,6 +152,9 @@ export const journalEntryEdit = async (c: Ctx) => {
     if (refused) return c.json({ error: refused.error }, refused.failed ? 500 : 409);
   }
 
+  const trail = await openTrail(c, 'JOURNAL_ENTRY', 'UPDATE', co.companyId, je.id);
+  if ('resp' in trail) return trail.resp;
+
   /* A draft has booked nothing: rewrite it in place, same number. */
   if (je.posted !== true) {
     const { data: oldLines, error: oldErr } = await sb.from('journal_entry_lines')
@@ -162,7 +167,10 @@ export const journalEntryEdit = async (c: Ctx) => {
     );
     if (headErr) return c.json({ error: 'update_failed', reason: headErr.message }, 500);
     const { error: delErr } = await sb.from('journal_entry_lines').delete().eq('journal_entry_id', je.id);
-    if (delErr) return c.json({ error: 'update_failed', reason: delErr.message }, 500);
+    if (delErr) {
+      await trail.keep('UPDATE'); // its date, words and total did change
+      return c.json({ error: 'update_failed', reason: delErr.message }, 500);
+    }
     const { error: insErr } = await sb.from('journal_entry_lines').insert(lines.map((l, i) => ({
       company_id: co.companyId,
       journal_entry_id: je.id,
@@ -182,8 +190,10 @@ export const journalEntryEdit = async (c: Ctx) => {
     if (insErr) {
       /* The old lines go back so the draft is never a header alone. */
       if (oldLines.length > 0) await sb.from('journal_entry_lines').insert(oldLines);
+      await trail.keep('UPDATE');
       return c.json({ error: 'update_failed', reason: insErr.message }, 500);
     }
+    await trail.keep('UPDATE');
     /* The draft IS rewritten at this point — a failed read-back degrades the
        response body, never the outcome (the create route's own rule). */
     const { data: after, error: afterErr } = await sb.from('journal_entries').select('*').eq('id', je.id).maybeSingle();
@@ -217,6 +227,9 @@ export const journalEntryEdit = async (c: Ctx) => {
     sb.from('journal_entries').update({ posted: true }).eq('id', made.jeId),
     co.companyId,
   ).select('*').maybeSingle();
+  /* The old entry's last row, then the first of the one that replaces it: what differs between the two. */
+  await trail.keep('REVERSE', { note: `Edited, replaced by ${made.jeNo}`, changes: [fieldChange('reversalJeNo', null, contraJeNo)] });
+  await trail.keep('CREATE', { id: made.jeId, note: `Edited from ${je.je_no}` });
   if (postErr) {
     return c.json({
       error: 'post_failed',

@@ -83,7 +83,7 @@ export default tseslint.config(
        its first appearance, so it must fail the build, not sit at a ceiling.
        AST-based, so the many comments that MENTION window.confirm don't trip it
        (the regex guards' strip-comments trap does not exist here). */
-    files: ['src/pages/scm-v2/**/*.{ts,tsx}', 'src/components/scm-v2/**/*.{ts,tsx}', 'src/vendor/scm/**/*.{ts,tsx}'],
+    files: ['src/pages/scm/**/*.{ts,tsx}', 'src/components/scm/**/*.{ts,tsx}', 'src/vendor/scm/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-properties': ['error',
         { object: 'window', property: 'confirm', message: 'Use useConfirm() from vendor/scm/components/ConfirmDialog — the provider is mounted by Scm2990Shell on every /scm/* route.' },
@@ -118,8 +118,8 @@ export default tseslint.config(
        carry the scoped block above, with the dialog-service.ts exemption. */
     files: ['src/**/*.ts', 'src/**/*.tsx'],
     ignores: [
-      'src/pages/scm-v2/**',
-      'src/components/scm-v2/**',
+      'src/pages/scm/**',
+      'src/components/scm/**',
       'src/vendor/scm/**',
     ],
     rules: {

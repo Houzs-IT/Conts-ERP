@@ -252,7 +252,7 @@ const uid = (c: Ctx): number => (c as unknown as { get?: (k: string) => number }
 
 export async function openSupplierReturnRoute(c: Ctx) {
   const id = parseInt(c.req.param("id") ?? "", 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const body = await c.req.json<SupplierReturnInput>().catch(() => ({}) as SupplierReturnInput);
   const round = await openSupplierReturn(c.env, id, uid(c), body);
   return round ? c.json({ ok: true, round }) : c.json({ error: "Not found" }, 404);
@@ -261,7 +261,7 @@ export async function openSupplierReturnRoute(c: Ctx) {
 export async function patchSupplierReturnRoute(c: Ctx) {
   const id = parseInt(c.req.param("id") ?? "", 10);
   const roundId = parseInt(c.req.param("roundId") ?? "", 10);
-  if (isNaN(id) || isNaN(roundId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id) || isNaN(roundId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const body = await c.req.json<SupplierReturnInput>().catch(() => ({}) as SupplierReturnInput);
   const ok = await patchSupplierReturn(c.env, id, roundId, body);
   return ok ? c.json({ ok: true }) : c.json({ error: "Not found" }, 404);
@@ -270,7 +270,7 @@ export async function patchSupplierReturnRoute(c: Ctx) {
 export async function archiveSupplierReturnRoute(c: Ctx) {
   const id = parseInt(c.req.param("id") ?? "", 10);
   const roundId = parseInt(c.req.param("roundId") ?? "", 10);
-  if (isNaN(id) || isNaN(roundId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id) || isNaN(roundId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const ok = await archiveSupplierReturn(c.env, id, roundId, uid(c));
   return ok ? c.json({ ok: true }) : c.json({ error: "Not found" }, 404);
 }

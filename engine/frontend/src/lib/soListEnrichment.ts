@@ -1,7 +1,7 @@
 /* The deferred, MRP-derived half of a Sales-Order list row — fetched a beat
    after the list renders (GET /mfg-sales-orders/list-mrp-enrichment) and merged
    into the already-shown rows. ONE derivation, shared by the desktop list
-   (pages/scm-v2/MfgSalesOrdersListV2.tsx) and the mobile Orders card
+   (pages/scm/MfgSalesOrdersList.tsx) and the mobile Orders card
    (mobile/MobileSalesOrders.tsx): desktop and mobile are one product, so the
    overlay rule must be identical on both surfaces.
 

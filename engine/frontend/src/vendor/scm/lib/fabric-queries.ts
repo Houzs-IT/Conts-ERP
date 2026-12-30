@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { serviceNotify } from './dialog-service';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* EVERY fabric write in this file used to fail SILENTLY. All nine mutations had
    an onSuccess and not one had an onError, so a refused PATCH — the area guard
@@ -31,7 +32,7 @@ import { retryUnlessClientError } from '../../../lib/retryPolicy';
 const fabricWriteFailed = (err: unknown) => {
   void serviceNotify({
     title: 'That change was not saved',
-    body: err instanceof Error ? err.message : 'Something went wrong. Please try again.',
+    body: userErrorText(err, 'Something went wrong. Please try again.'),
     tone: 'error',
   });
 };

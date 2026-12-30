@@ -1,4 +1,5 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { lazyPage as lazy } from "./conts/pageTiming";
 import { BackTrailRecorder } from "./lib/backTrail";
 import { Routes, Route, Navigate, useParams, useLocation } from "react-router-dom";
 import { CONTS_HOME, CONTS_EXTRAS, isContsHiddenPath } from "./conts/navOnly";
@@ -90,51 +91,51 @@ const MailThread = lazy(() => import("./pages/MailCenter/Thread").then((m) => ({
 // Ported 2990's SCM (furniture supply chain) — owner-gated under /scm/*.
 // These are the VENDORED (wholesale-copied) 2990 pages, now the canonical /scm/*
 // surface. The native pages/scm/* set was retired in the cutover.
-const ScmSuppliersV2 = lazy(() => import("./pages/scm-v2/SuppliersV2Route"));
+const ScmSuppliers = lazy(() => import("./pages/scm/SuppliersRoute"));
 // Each list/detail page is a NAMED export wrapped at the route in <Scm2990Shell>
 // (the Notify/Confirm/dialog-service providers).
-const Scm2990Shell = lazy(() => import("./pages/scm-v2/Scm2990Shell"));
-const ScmSkuComposition = lazy(() => import("./pages/scm-v2/SkuCompositionPage").then((m) => ({ default: m.SkuCompositionPage })));
-const ScmProductionOrders = lazy(() => import("./pages/scm-v2/ProductionOrdersListV2").then((m) => ({ default: m.ProductionOrdersListV2 })));
-const ScmProductionOrderNew = lazy(() => import("./pages/scm-v2/ProductionOrderNew").then((m) => ({ default: m.ProductionOrderNew })));
-const ScmProductionOrderFromSo = lazy(() => import("./pages/scm-v2/ProductionOrderFromSo").then((m) => ({ default: m.ProductionOrderFromSo })));
-const ScmProductionOrderDetail = lazy(() => import("./pages/scm-v2/ProductionOrderDetailV2").then((m) => ({ default: m.ProductionOrderDetailV2 })));
-const ScmPurchaseOrdersV2 = lazy(() => import("./pages/scm-v2/PurchaseOrdersListV2").then((m) => ({ default: m.PurchaseOrdersListV2 })));
-const ScmPurchaseOrderNewV2 = lazy(() => import("./pages/scm-v2/PurchaseOrderNew").then((m) => ({ default: m.PurchaseOrderNew })));
-const ScmPurchaseOrderFromSoV2 = lazy(() => import("./pages/scm-v2/PurchaseOrderFromSo").then((m) => ({ default: m.PurchaseOrderFromSo })));
-const ScmPurchaseOrderFromProduction = lazy(() => import("./pages/scm-v2/PurchaseOrderFromProduction").then((m) => ({ default: m.PurchaseOrderFromProduction })));
-const ScmPurchaseOrderDetailV2 = lazy(() => import("./pages/scm-v2/PurchaseOrderDetailV2").then((m) => ({ default: m.PurchaseOrderDetailV2 })));
+const Scm2990Shell = lazy(() => import("./pages/scm/Scm2990Shell"));
+const ScmSkuComposition = lazy(() => import("./pages/scm/SkuCompositionPage").then((page) => ({ default: page.SkuCompositionPage })));
+const ScmProductionOrders = lazy(() => import("./pages/scm/ProductionOrdersList").then((page) => ({ default: page.ProductionOrdersList })));
+const ScmProductionOrderNew = lazy(() => import("./pages/scm/ProductionOrderNew").then((page) => ({ default: page.ProductionOrderNew })));
+const ScmProductionOrderFromSo = lazy(() => import("./pages/scm/ProductionOrderFromSo").then((page) => ({ default: page.ProductionOrderFromSo })));
+const ScmProductionOrderDetail = lazy(() => import("./pages/scm/ProductionOrderDetail").then((page) => ({ default: page.ProductionOrderDetail })));
+const ScmPurchaseOrders = lazy(() => import("./pages/scm/PurchaseOrdersList").then((page) => ({ default: page.PurchaseOrdersList })));
+const ScmPurchaseOrderNew = lazy(() => import("./pages/scm/PurchaseOrderNew").then((page) => ({ default: page.PurchaseOrderNew })));
+const ScmPurchaseOrderFromSo = lazy(() => import("./pages/scm/PurchaseOrderFromSo").then((page) => ({ default: page.PurchaseOrderFromSo })));
+const ScmPurchaseOrderFromProduction = lazy(() => import("./pages/scm/PurchaseOrderFromProduction").then((page) => ({ default: page.PurchaseOrderFromProduction })));
+const ScmPurchaseOrderDetail = lazy(() => import("./pages/scm/PurchaseOrderDetail").then((page) => ({ default: page.PurchaseOrderDetail })));
 // TEMP — vendored 2990's MRP + read/list pages (wave 2), parallel to native.
-const ScmMrpV2 = lazy(() => import("./pages/scm-v2/Mrp").then((m) => ({ default: m.Mrp })));
-const ScmHinlimStock = lazy(() => import("./pages/scm-v2/HinlimStock").then((pageModule) => ({ default: pageModule.HinlimStock })));
-const ScmAccountingV2 = lazy(() => import("./pages/scm-v2/Accounting").then((m) => ({ default: m.Accounting })));
-const ScmDailyBank = lazy(() => import("./pages/scm-v2/DailyBank").then((m) => ({ default: m.DailyBank })));
-const ScmMerchantRecon = lazy(() => import("./pages/scm-v2/MerchantRecon").then((m) => ({ default: m.MerchantRecon })));
-const ScmBankRecon = lazy(() => import("./pages/scm-v2/BankRecon").then((m) => ({ default: m.BankRecon })));
-const ScmSettlementSetup = lazy(() => import("./pages/scm-v2/SettlementSetup").then((m) => ({ default: m.SettlementSetup })));
-const ScmOutstandingV2 = lazy(() => import("./pages/scm-v2/Outstanding").then((m) => ({ default: m.Outstanding })));
-const ScmUnbilledDeliveriesV2 = lazy(() => import("./pages/scm-v2/UnbilledDeliveriesV2").then((m) => ({ default: m.UnbilledDeliveriesV2 })));
-const ScmFabricTrackingV2 = lazy(() => import("./pages/scm-v2/FabricTracking").then((m) => ({ default: m.FabricTracking })));
-const ScmWarehousesV2 = lazy(() => import("./pages/scm-v2/Warehouses").then((m) => ({ default: m.Warehouses })));
-const ScmWarehouseRacksV2 = lazy(() => import("./pages/scm-v2/WarehouseRacks").then((m) => ({ default: m.WarehouseRacks })));
-const ScmCurrenciesV2 = lazy(() => import("./pages/scm-v2/Currencies").then((m) => ({ default: m.Currencies })));
-const ScmProductsV2 = lazy(() => import("./pages/scm-v2/Products").then((m) => ({ default: m.Products })));
-const ScmProductModelsV2 = lazy(() => import("./pages/scm-v2/ProductModels").then((m) => ({ default: m.ProductModels })));
-const ScmProductModelDetailV2 = lazy(() => import("./pages/scm-v2/ProductModelDetail").then((m) => ({ default: m.ProductModelDetail })));
-const ScmGoodsReceivedV2 = lazy(() => import("./pages/scm-v2/GoodsReceivedListV2").then((m) => ({ default: m.GoodsReceivedListV2 })));
-const ScmGrnNewV2 = lazy(() => import("./pages/scm-v2/GrnNew").then((m) => ({ default: m.GrnNew })));
-const ScmGrnFromPoV2 = lazy(() => import("./pages/scm-v2/GrnFromPo").then((m) => ({ default: m.GrnFromPo })));
-const ScmGoodsReceivedDetailV2 = lazy(() => import("./pages/scm-v2/GoodsReceivedDetailV2").then((m) => ({ default: m.GoodsReceivedDetailV2 })));
-const ScmPurchaseInvoicesV2 = lazy(() => import("./pages/scm-v2/PurchaseInvoicesListV2").then((m) => ({ default: m.PurchaseInvoicesListV2 })));
-const ScmPurchaseInvoiceNewV2 = lazy(() => import("./pages/scm-v2/PurchaseInvoiceNew").then((m) => ({ default: m.PurchaseInvoiceNew })));
-const ScmPurchaseInvoiceFromGrnV2 = lazy(() => import("./pages/scm-v2/PurchaseInvoiceFromGrn").then((m) => ({ default: m.PurchaseInvoiceFromGrn })));
-const ScmPurchaseInvoiceDetailV2 = lazy(() => import("./pages/scm-v2/PurchaseInvoiceDetailV2").then((m) => ({ default: m.PurchaseInvoiceDetailV2 })));
-const ScmPaymentVouchersV2 = lazy(() => import("./pages/scm-v2/PaymentVouchers").then((m) => ({ default: m.PaymentVouchers })));
-const ScmPaymentListing = lazy(() => import("./pages/scm-v2/PaymentListing").then((m) => ({ default: m.PaymentListing })));
-const ScmUnmatchedPayments = lazy(() => import("./pages/scm-v2/UnmatchedPayments").then((m) => ({ default: m.UnmatchedPayments })));
-const ScmPaymentVoucherNewV2 = lazy(() => import("./pages/scm-v2/PaymentVoucherNew").then((m) => ({ default: m.PaymentVoucherNew })));
-const ScmPaymentVoucherScanV2 = lazy(() => import("./pages/scm-v2/PaymentVoucherScan").then((m) => ({ default: m.PaymentVoucherScan })));
-const ScmChartOfAccountsV2 = lazy(() => import("./pages/scm-v2/ChartOfAccounts").then((m) => ({ default: m.ChartOfAccounts })));
+const ScmMrp = lazy(() => import("./pages/scm/Mrp").then((page) => ({ default: page.Mrp })));
+const ScmHinlimStock = lazy(() => import("./pages/scm/HinlimStock").then((pageModule) => ({ default: pageModule.HinlimStock })));
+const ScmAccounting = lazy(() => import("./pages/scm/Accounting").then((page) => ({ default: page.Accounting })));
+const ScmDailyBank = lazy(() => import("./pages/scm/DailyBank").then((page) => ({ default: page.DailyBank })));
+const ScmMerchantRecon = lazy(() => import("./pages/scm/MerchantRecon").then((page) => ({ default: page.MerchantRecon })));
+const ScmBankRecon = lazy(() => import("./pages/scm/BankRecon").then((page) => ({ default: page.BankRecon })));
+const ScmSettlementSetup = lazy(() => import("./pages/scm/SettlementSetup").then((page) => ({ default: page.SettlementSetup })));
+const ScmOutstanding = lazy(() => import("./pages/scm/Outstanding").then((page) => ({ default: page.Outstanding })));
+const ScmUnbilledDeliveries = lazy(() => import("./pages/scm/UnbilledDeliveries").then((page) => ({ default: page.UnbilledDeliveries })));
+const ScmFabricTracking = lazy(() => import("./pages/scm/FabricTracking").then((page) => ({ default: page.FabricTracking })));
+const ScmWarehouses = lazy(() => import("./pages/scm/Warehouses").then((page) => ({ default: page.Warehouses })));
+const ScmWarehouseRacks = lazy(() => import("./pages/scm/WarehouseRacks").then((page) => ({ default: page.WarehouseRacks })));
+const ScmCurrencies = lazy(() => import("./pages/scm/Currencies").then((page) => ({ default: page.Currencies })));
+const ScmProducts = lazy(() => import("./pages/scm/Products").then((page) => ({ default: page.Products })));
+const ScmProductModels = lazy(() => import("./pages/scm/ProductModels").then((page) => ({ default: page.ProductModels })));
+const ScmProductModelDetail = lazy(() => import("./pages/scm/ProductModelDetail").then((page) => ({ default: page.ProductModelDetail })));
+const ScmGoodsReceived = lazy(() => import("./pages/scm/GoodsReceivedList").then((page) => ({ default: page.GoodsReceivedList })));
+const ScmGrnNew = lazy(() => import("./pages/scm/GrnNew").then((page) => ({ default: page.GrnNew })));
+const ScmGrnFromPo = lazy(() => import("./pages/scm/GrnFromPo").then((page) => ({ default: page.GrnFromPo })));
+const ScmGoodsReceivedDetail = lazy(() => import("./pages/scm/GoodsReceivedDetail").then((page) => ({ default: page.GoodsReceivedDetail })));
+const ScmPurchaseInvoices = lazy(() => import("./pages/scm/PurchaseInvoicesList").then((page) => ({ default: page.PurchaseInvoicesList })));
+const ScmPurchaseInvoiceNew = lazy(() => import("./pages/scm/PurchaseInvoiceNew").then((page) => ({ default: page.PurchaseInvoiceNew })));
+const ScmPurchaseInvoiceFromGrn = lazy(() => import("./pages/scm/PurchaseInvoiceFromGrn").then((page) => ({ default: page.PurchaseInvoiceFromGrn })));
+const ScmPurchaseInvoiceDetail = lazy(() => import("./pages/scm/PurchaseInvoiceDetail").then((page) => ({ default: page.PurchaseInvoiceDetail })));
+const ScmPaymentVouchers = lazy(() => import("./pages/scm/PaymentVouchers").then((page) => ({ default: page.PaymentVouchers })));
+const ScmPaymentListing = lazy(() => import("./pages/scm/PaymentListing").then((page) => ({ default: page.PaymentListing })));
+const ScmUnmatchedPayments = lazy(() => import("./pages/scm/UnmatchedPayments").then((page) => ({ default: page.UnmatchedPayments })));
+const ScmPaymentVoucherNew = lazy(() => import("./pages/scm/PaymentVoucherNew").then((page) => ({ default: page.PaymentVoucherNew })));
+const ScmPaymentVoucherScan = lazy(() => import("./pages/scm/PaymentVoucherScan").then((page) => ({ default: page.PaymentVoucherScan })));
+const ScmChartOfAccounts = lazy(() => import("./pages/scm/ChartOfAccounts").then((page) => ({ default: page.ChartOfAccounts })));
 // Conts: the ledger's own settings — the day the books start, the fiscal year end (finance phase 1).
 const ContsPartyLedger = lazy(() => import("./conts/PartyLedger").then((m) => ({ default: m.PartyLedger })));
 const ContsLimitRequests = lazy(() => import("./conts/LimitRequests").then((m) => ({ default: m.LimitRequests })));
@@ -154,60 +155,60 @@ const ContsRenoProjects = lazy(() => import("./conts/RenoProjects").then((m) => 
 const ContsCommission = lazy(() => import("./conts/Commission").then((m) => ({ default: m.ContsCommission })));
 const ContsRentalUnitCosts = lazy(() => import("./conts/RentalUnitCosts").then((m) => ({ default: m.RentalUnitCosts })));
 const ContsDepartmentSpend = lazy(() => import("./conts/DepartmentSpend").then((m) => ({ default: m.DepartmentSpend })));
-const ContsCleaningPnl = lazy(() => import("./conts/CleaningPnl").then((m) => ({ default: m.CleaningPnl })));
 const ContsProfitAndLoss = lazy(() => import("./conts/ProfitAndLoss").then((m) => ({ default: m.ProfitAndLoss })));
+const ContsReceiptsAndPayments = lazy(() => import("./conts/ReceiptsAndPayments").then((m) => ({ default: m.ReceiptsAndPayments })));
 const ContsMaintenanceSpend = lazy(() => import("./conts/MaintenanceSpend").then((m) => ({ default: m.MaintenanceSpend })));
 const ContsAiUsage = lazy(() => import("./conts/AiUsage").then((m) => ({ default: m.AiUsage })));
-const ScmOtherDebtorsV2 = lazy(() => import("./pages/scm-v2/OtherDebtors").then((m) => ({ default: m.OtherDebtors })));
-const ScmReceiptsV2 = lazy(() => import("./pages/scm-v2/Receipts").then((m) => ({ default: m.Receipts })));
-const ScmOfficialReceiptsV2 = lazy(() => import("./pages/scm-v2/OfficialReceipts").then((m) => ({ default: m.OfficialReceipts })));
-const ScmApInvoicesV2 = lazy(() => import("./pages/scm-v2/ApInvoices").then((m) => ({ default: m.ApInvoices })));
-const ScmDuplicateSupplierBills = lazy(() => import("./pages/scm-v2/DuplicateSupplierBills").then((m) => ({ default: m.DuplicateSupplierBills })));
-const ScmCreditNotesV2 = lazy(() => import("./pages/scm-v2/CreditNotes").then((m) => ({ default: m.CreditNotes })));
-const ScmDepositInvoicesV2 = lazy(() => import("./pages/scm-v2/DepositInvoices").then((m) => ({ default: m.DepositInvoices })));
-const ScmForecastPnlV2 = lazy(() => import("./pages/scm-v2/ForecastPnl").then((m) => ({ default: m.ForecastPnl })));
-const ScmFinanceDashboardV2 = lazy(() => import("./pages/scm-v2/FinanceDashboard").then((m) => ({ default: m.FinanceDashboard })));
-const ScmPaymentVoucherDetailV2 = lazy(() => import("./pages/scm-v2/PaymentVoucherDetail").then((m) => ({ default: m.PaymentVoucherDetail })));
-const ScmStockAdjustmentsV2 = lazy(() => import("./pages/scm-v2/StockAdjustments").then((m) => ({ default: m.StockAdjustments })));
-const ScmStockAdjustmentNewV2 = lazy(() => import("./pages/scm-v2/StockAdjustmentNew").then((m) => ({ default: m.StockAdjustmentNew })));
-const ScmStockAdjustmentEditV2 = lazy(() => import("./pages/scm-v2/StockAdjustmentNew").then((m) => ({ default: m.StockAdjustmentEdit })));
-const ScmStockAdjustmentDetailV2 = lazy(() => import("./pages/scm-v2/StockAdjustmentDetail").then((m) => ({ default: m.StockAdjustmentDetail })));
-const ScmStockTransfersV2 = lazy(() => import("./pages/scm-v2/StockTransfersListV2").then((m) => ({ default: m.StockTransfersListV2 })));
-const ScmStockTransferNewV2 = lazy(() => import("./pages/scm-v2/StockTransferNew").then((m) => ({ default: m.StockTransferNew })));
-const ScmStockTransferDetailV2 = lazy(() => import("./pages/scm-v2/StockTransferDetail").then((m) => ({ default: m.StockTransferDetail })));
-const ScmStockTakesV2 = lazy(() => import("./pages/scm-v2/StockTakesListV2").then((m) => ({ default: m.StockTakesListV2 })));
-const ScmStockTakeNewV2 = lazy(() => import("./pages/scm-v2/StockTakeNew").then((m) => ({ default: m.StockTakeNew })));
-const ScmStockTakeDetailV2 = lazy(() => import("./pages/scm-v2/StockTakeDetail").then((m) => ({ default: m.StockTakeDetail })));
+const ScmOtherDebtors = lazy(() => import("./pages/scm/OtherDebtors").then((page) => ({ default: page.OtherDebtors })));
+const ScmReceipts = lazy(() => import("./pages/scm/Receipts").then((page) => ({ default: page.Receipts })));
+const ScmOfficialReceipts = lazy(() => import("./pages/scm/OfficialReceipts").then((page) => ({ default: page.OfficialReceipts })));
+const ScmApInvoices = lazy(() => import("./pages/scm/ApInvoices").then((page) => ({ default: page.ApInvoices })));
+const ScmDuplicateSupplierBills = lazy(() => import("./pages/scm/DuplicateSupplierBills").then((page) => ({ default: page.DuplicateSupplierBills })));
+const ScmCreditNotes = lazy(() => import("./pages/scm/CreditNotes").then((page) => ({ default: page.CreditNotes })));
+const ScmDepositInvoices = lazy(() => import("./pages/scm/DepositInvoices").then((page) => ({ default: page.DepositInvoices })));
+const ScmForecastPnl = lazy(() => import("./pages/scm/ForecastPnl").then((page) => ({ default: page.ForecastPnl })));
+const ScmFinanceDashboard = lazy(() => import("./pages/scm/FinanceDashboard").then((page) => ({ default: page.FinanceDashboard })));
+const ScmPaymentVoucherDetail = lazy(() => import("./pages/scm/PaymentVoucherDetail").then((page) => ({ default: page.PaymentVoucherDetail })));
+const ScmStockAdjustments = lazy(() => import("./pages/scm/StockAdjustments").then((page) => ({ default: page.StockAdjustments })));
+const ScmStockAdjustmentNew = lazy(() => import("./pages/scm/StockAdjustmentNew").then((page) => ({ default: page.StockAdjustmentNew })));
+const ScmStockAdjustmentEdit = lazy(() => import("./pages/scm/StockAdjustmentNew").then((page) => ({ default: page.StockAdjustmentEdit })));
+const ScmStockAdjustmentDetail = lazy(() => import("./pages/scm/StockAdjustmentDetail").then((page) => ({ default: page.StockAdjustmentDetail })));
+const ScmStockTransfers = lazy(() => import("./pages/scm/StockTransfersList").then((page) => ({ default: page.StockTransfersList })));
+const ScmStockTransferNew = lazy(() => import("./pages/scm/StockTransferNew").then((page) => ({ default: page.StockTransferNew })));
+const ScmStockTransferDetail = lazy(() => import("./pages/scm/StockTransferDetail").then((page) => ({ default: page.StockTransferDetail })));
+const ScmStockTakes = lazy(() => import("./pages/scm/StockTakesList").then((page) => ({ default: page.StockTakesList })));
+const ScmStockTakeNew = lazy(() => import("./pages/scm/StockTakeNew").then((page) => ({ default: page.StockTakeNew })));
+const ScmStockTakeDetail = lazy(() => import("./pages/scm/StockTakeDetail").then((page) => ({ default: page.StockTakeDetail })));
 // HR / Commission — the payroll surface over /api/scm/hr.
-const ScmHrCommission = lazy(() => import("./pages/scm-v2/HrCommission").then((m) => ({ default: m.HrCommission })));
-const ScmHrSettings = lazy(() => import("./pages/scm-v2/HrSettings").then((m) => ({ default: m.HrSettings })));
+const ScmHrCommission = lazy(() => import("./pages/scm/HrCommission").then((page) => ({ default: page.HrCommission })));
+const ScmHrSettings = lazy(() => import("./pages/scm/HrSettings").then((page) => ({ default: page.HrSettings })));
 // TEMP — vendored 2990's PR / Inventory / Stock Card / Supplier Detail / Drivers
 // pages (this wave), parallel to the native /scm/* routes below.
-const ScmPurchaseReturnsV2 = lazy(() => import("./pages/scm-v2/PurchaseReturnsListV2").then((m) => ({ default: m.PurchaseReturnsListV2 })));
-const ScmPurchaseReturnNewV2 = lazy(() => import("./pages/scm-v2/PurchaseReturnNew").then((m) => ({ default: m.PurchaseReturnNew })));
-const ScmPurchaseReturnDetailV2 = lazy(() => import("./pages/scm-v2/PurchaseReturnDetailV2").then((m) => ({ default: m.PurchaseReturnDetailV2 })));
-const ScmInventoryV2 = lazy(() => import("./pages/scm-v2/Inventory").then((m) => ({ default: m.Inventory })));
-const ScmStockCardV2 = lazy(() => import("./pages/scm-v2/StockCard").then((m) => ({ default: m.StockCard })));
-const ScmSupplierDetailV2 = lazy(() => import("./pages/scm-v2/SupplierDetail").then((m) => ({ default: m.SupplierDetail })));
+const ScmPurchaseReturns = lazy(() => import("./pages/scm/PurchaseReturnsList").then((page) => ({ default: page.PurchaseReturnsList })));
+const ScmPurchaseReturnNew = lazy(() => import("./pages/scm/PurchaseReturnNew").then((page) => ({ default: page.PurchaseReturnNew })));
+const ScmPurchaseReturnDetail = lazy(() => import("./pages/scm/PurchaseReturnDetail").then((page) => ({ default: page.PurchaseReturnDetail })));
+const ScmInventory = lazy(() => import("./pages/scm/Inventory").then((page) => ({ default: page.Inventory })));
+const ScmStockCard = lazy(() => import("./pages/scm/StockCard").then((page) => ({ default: page.StockCard })));
+const ScmSupplierDetail = lazy(() => import("./pages/scm/SupplierDetail").then((page) => ({ default: page.SupplierDetail })));
 // Delivery Planning + TMS (Stage 3 — ported 2026-06-28 from 2990).
-const ScmDeliveryPlanningV2 = lazy(() => import("./pages/scm-v2/DeliveryPlanning").then((m) => ({ default: m.DeliveryPlanning })));
-const ScmDpOrdersV2 = lazy(() => import("./pages/scm-v2/DpOrders").then((m) => ({ default: m.DpOrders })));
-const ScmTrips = lazy(() => import("./pages/scm-v2/Trips").then((m) => ({ default: m.Trips })));
-const ScmDeliveryPlanningRegionsV2 = lazy(() => import("./pages/scm-v2/DeliveryPlanningRegions").then((m) => ({ default: m.DeliveryPlanningRegions })));
-const ScmDeliveryResidenceRulesV2 = lazy(() => import("./pages/scm-v2/DeliveryResidenceRules").then((m) => ({ default: m.DeliveryResidenceRules })));
+const ScmDeliveryPlanning = lazy(() => import("./pages/scm/DeliveryPlanning").then((page) => ({ default: page.DeliveryPlanning })));
+const ScmDpOrders = lazy(() => import("./pages/scm/DpOrders").then((page) => ({ default: page.DpOrders })));
+const ScmTrips = lazy(() => import("./pages/scm/Trips").then((page) => ({ default: page.Trips })));
+const ScmDeliveryPlanningRegions = lazy(() => import("./pages/scm/DeliveryPlanningRegions").then((page) => ({ default: page.DeliveryPlanningRegions })));
+const ScmDeliveryResidenceRules = lazy(() => import("./pages/scm/DeliveryResidenceRules").then((page) => ({ default: page.DeliveryResidenceRules })));
 // Fleet Module A1 — postcode->zone map admin + auto-propose delivery-date + lock.
-const ScmDeliveryZonesV2 = lazy(() => import("./pages/scm-v2/DeliveryZones").then((m) => ({ default: m.DeliveryZones })));
+const ScmDeliveryZones = lazy(() => import("./pages/scm/DeliveryZones").then((page) => ({ default: page.DeliveryZones })));
 // Fleet Module C — delivery rate-card config + cost calculator + 3PL reconciliation.
-const ScmDeliveryRateCardsV2 = lazy(() => import("./pages/scm-v2/DeliveryRateCards").then((m) => ({ default: m.DeliveryRateCards })));
-const ScmAutoScheduleV2 = lazy(() => import("./pages/scm-v2/AutoSchedule").then((m) => ({ default: m.AutoSchedule })));
-const ScmDriverLeaveV2 = lazy(() => import("./pages/scm-v2/DriverLeave").then((m) => ({ default: m.DriverLeave })));
-const ScmThreePLCompaniesV2 = lazy(() => import("./pages/scm-v2/ThreePLCompanies").then((m) => ({ default: m.ThreePLCompanies })));
-const ScmFleetV2 = lazy(() => import("./pages/scm-v2/Fleet").then((m) => ({ default: m.Fleet })));
-const ScmDeliveryMaintenanceV2 = lazy(() => import("./pages/scm-v2/DeliveryMaintenance").then((m) => ({ default: m.DeliveryMaintenance })));
-const ScmLorryCapacityV2 = lazy(() => import("./pages/scm-v2/LorryCapacity").then((m) => ({ default: m.LorryCapacity })));
+const ScmDeliveryRateCards = lazy(() => import("./pages/scm/DeliveryRateCards").then((page) => ({ default: page.DeliveryRateCards })));
+const ScmAutoSchedule = lazy(() => import("./pages/scm/AutoSchedule").then((page) => ({ default: page.AutoSchedule })));
+const ScmDriverLeave = lazy(() => import("./pages/scm/DriverLeave").then((page) => ({ default: page.DriverLeave })));
+const ScmThreePLCompanies = lazy(() => import("./pages/scm/ThreePLCompanies").then((page) => ({ default: page.ThreePLCompanies })));
+const ScmFleet = lazy(() => import("./pages/scm/Fleet").then((page) => ({ default: page.Fleet })));
+const ScmDeliveryMaintenance = lazy(() => import("./pages/scm/DeliveryMaintenance").then((page) => ({ default: page.DeliveryMaintenance })));
+const ScmLorryCapacity = lazy(() => import("./pages/scm/LorryCapacity").then((page) => ({ default: page.LorryCapacity })));
 // Fleet Module A4 — day-view map + printable driver run-sheet (read/render over trips).
-const ScmFleetDayV2 = lazy(() => import("./pages/scm-v2/FleetDay").then((m) => ({ default: m.FleetDay })));
-const ScmFleetRunSheetV2 = lazy(() => import("./pages/scm-v2/FleetRunSheet").then((m) => ({ default: m.FleetRunSheet })));
+const ScmFleetDay = lazy(() => import("./pages/scm/FleetDay").then((page) => ({ default: page.FleetDay })));
+const ScmFleetRunSheet = lazy(() => import("./pages/scm/FleetRunSheet").then((page) => ({ default: page.FleetRunSheet })));
 // Sales Order READ side (vendored 2990 list + detail + maintenance). New-SO
 // configurator + SoFromProducts come in a later wave. NOTE: 2990 uses :docNo
 // (not :id) for SO detail, and the literal /maintenance route MUST precede
@@ -217,16 +218,16 @@ const Overview = lazy(() => import("./pages/Overview").then((m) => ({ default: m
 // Supply Chain Hub — section landing page (flattens the 3-level SCM nesting).
 const ScmHub = lazy(() => import("./pages/ScmHub").then((m) => ({ default: m.ScmHub })));
 const ScmSubgroupHub = lazy(() => import("./pages/ScmSubgroupHub").then((m) => ({ default: m.ScmSubgroupHub })));
-const ScmSalesOrdersV2 = lazy(() => import("./pages/scm-v2/MfgSalesOrdersListV2").then((m) => ({ default: m.MfgSalesOrdersListV2 })));
-const ScmSalesOrderMaintenanceV2 = lazy(() => import("./pages/scm-v2/SalesOrderMaintenance").then((m) => ({ default: m.SalesOrderMaintenance })));
-const RenoQuotationDetail = lazy(() => import("./pages/scm-v2/RenovationQuotationDetail").then((m) => ({ default: m.RenovationQuotationDetail })));
-const ScmSalesOrderNewV2 = lazy(() => import("./pages/scm-v2/SalesOrderNew").then((m) => ({ default: m.SalesOrderNew })));
-const ScmSalesOrderNewGuidedV2 = lazy(() => import("./pages/scm-v2/SalesOrderNewGuided").then((m) => ({ default: m.SalesOrderNewGuided })));
-const ScmSalesOrderNewFromProductsV2 = lazy(() => import("./pages/scm-v2/SalesOrderNewFromProducts").then((m) => ({ default: m.SalesOrderNewFromProducts })));
-const ScmCategoriesV2 = lazy(() => import("./pages/scm-v2/Categories").then((m) => ({ default: m.Categories })));
-const ScmSoFromProductsV2 = lazy(() => import("./pages/scm-v2/SoFromProducts").then((m) => ({ default: m.SoFromProducts })));
-const ScmSalesOrderDetail = lazy(() => import("./pages/scm-v2/SalesOrderDetail").then((m) => ({ default: m.SalesOrderDetail })));
-const ScmDocumentFilesImport = lazy(() => import("./pages/scm-v2/DocumentFilesImport").then((m) => ({ default: m.DocumentFilesImport })));
+const ScmSalesOrders = lazy(() => import("./pages/scm/MfgSalesOrdersList").then((page) => ({ default: page.MfgSalesOrdersList })));
+const ScmSalesOrderMaintenance = lazy(() => import("./pages/scm/SalesOrderMaintenance").then((page) => ({ default: page.SalesOrderMaintenance })));
+const RenoQuotationDetail = lazy(() => import("./pages/scm/RenovationQuotationDetail").then((page) => ({ default: page.RenovationQuotationDetail })));
+const ScmSalesOrderNew = lazy(() => import("./pages/scm/SalesOrderNew").then((page) => ({ default: page.SalesOrderNew })));
+const ScmSalesOrderNewGuided = lazy(() => import("./pages/scm/SalesOrderNewGuided").then((page) => ({ default: page.SalesOrderNewGuided })));
+const ScmSalesOrderNewFromProducts = lazy(() => import("./pages/scm/SalesOrderNewFromProducts").then((page) => ({ default: page.SalesOrderNewFromProducts })));
+const ScmCategories = lazy(() => import("./pages/scm/Categories").then((page) => ({ default: page.Categories })));
+const ScmSoFromProducts = lazy(() => import("./pages/scm/SoFromProducts").then((page) => ({ default: page.SoFromProducts })));
+const ScmSalesOrderDetail = lazy(() => import("./pages/scm/SalesOrderDetail").then((page) => ({ default: page.SalesOrderDetail })));
+const ScmDocumentFilesImport = lazy(() => import("./pages/scm/DocumentFilesImport").then((page) => ({ default: page.DocumentFilesImport })));
 // Renovation sales documents (Conts, 2026-10-09): quotations, package templates, the contract, VOs, terms.
 const RenoQuotationsList = lazy(() => import("./pages/renovation/QuotationsList").then((m) => ({ default: m.QuotationsList })));
 const RenoQuotationTemplates = lazy(() => import("./pages/renovation/QuotationTemplates").then((m) => ({ default: m.QuotationTemplates })));
@@ -236,53 +237,53 @@ const RenoPackageSetup = lazy(() => import("./pages/renovation/RenovationPackage
 const RenoPackageEditor = lazy(() => import("./pages/renovation/RenovationPackageEditor").then((m) => ({ default: m.RenovationPackageEditor })));
 const RenoVariationOrderEditor = lazy(() => import("./pages/renovation/VariationOrderEditor").then((m) => ({ default: m.VariationOrderEditor })));
 const RenoSettings = lazy(() => import("./pages/renovation/RenovationSettings").then((m) => ({ default: m.RenovationSettings })));
-const ScmAmendmentsV2 = lazy(() => import("./pages/scm-v2/Amendments").then((m) => ({ default: m.Amendments })));
-const ScmAmendmentDetailV2 = lazy(() => import("./pages/scm-v2/AmendmentDetailV2").then((m) => ({ default: m.AmendmentDetailV2 })));
-const ScmPoAmendmentsV2 = lazy(() => import("./pages/scm-v2/PoAmendments").then((m) => ({ default: m.PoAmendments })));
-const ScmCancelRequestsV2 = lazy(() => import("./pages/scm-v2/CancelRequests").then((m) => ({ default: m.CancelRequests })));
-const ScmFairPending = lazy(() => import("./pages/scm-v2/FairPending").then((m) => ({ default: m.FairPending })));
-const ScmPoAmendmentDetailV2 = lazy(() => import("./pages/scm-v2/PoAmendmentDetailV2").then((m) => ({ default: m.PoAmendmentDetailV2 })));
-const ScmSoDetailListingV2 = lazy(() => import("./pages/scm-v2/SalesOrderDetailListing").then((m) => ({ default: m.SalesOrderDetailListing })));
-const ScmDoDetailListingV2 = lazy(() => import("./pages/scm-v2/DeliveryOrderDetailListing").then((m) => ({ default: m.DeliveryOrderDetailListing })));
-const ScmSiDetailListingV2 = lazy(() => import("./pages/scm-v2/SalesInvoiceDetailListing").then((m) => ({ default: m.SalesInvoiceDetailListing })));
-const ScmDrDetailListingV2 = lazy(() => import("./pages/scm-v2/DeliveryReturnDetailListing").then((m) => ({ default: m.DeliveryReturnDetailListing })));
-const FairReportV2 = lazy(() => import("./pages/scm-v2/FairReport").then((m) => ({ default: m.FairReport })));
-const ScmDeliveryOrdersV2 = lazy(() => import("./pages/scm-v2/MfgDeliveryOrdersListV2").then((m) => ({ default: m.MfgDeliveryOrdersListV2 })));
-const ScmDeliveryOrderNewV2 = lazy(() => import("./pages/scm-v2/DeliveryOrderNewV2").then((m) => ({ default: m.DeliveryOrderNewV2 })));
-const ScmDeliveryOrderFromSoV2 = lazy(() => import("./pages/scm-v2/DeliveryOrderFromSo").then((m) => ({ default: m.DeliveryOrderFromSo })));
-const ScmDeliveryOrderDetailV2 = lazy(() => import("./pages/scm-v2/DeliveryOrderDetailV2").then((m) => ({ default: m.DeliveryOrderDetailV2 })));
-const ScmDoLoadScan = lazy(() => import("./pages/scm-v2/DoLoadScan").then((m) => ({ default: m.DoLoadScan })));
-const ScmLoadingList = lazy(() => import("./pages/scm-v2/LoadingList").then((m) => ({ default: m.LoadingList })));
-const ScmSalesInvoicesV2 = lazy(() => import("./pages/scm-v2/SalesInvoicesListV2").then((m) => ({ default: m.SalesInvoicesListV2 })));
-const ScmSalesInvoiceNewV2 = lazy(() => import("./pages/scm-v2/SalesInvoiceNew").then((m) => ({ default: m.SalesInvoiceNew })));
-const ScmSalesInvoiceFromDoV2 = lazy(() => import("./pages/scm-v2/SalesInvoiceFromDo").then((m) => ({ default: m.SalesInvoiceFromDo })));
-const ScmSalesInvoiceDetailV2 = lazy(() => import("./pages/scm-v2/SalesInvoiceDetailV2").then((m) => ({ default: m.SalesInvoiceDetailV2 })));
-const ScmDeliveryReturnsV2 = lazy(() => import("./pages/scm-v2/DeliveryReturnsListV2").then((m) => ({ default: m.DeliveryReturnsListV2 })));
-const ScmDeliveryReturnNewV2 = lazy(() => import("./pages/scm-v2/DeliveryReturnNew").then((m) => ({ default: m.DeliveryReturnNew })));
-const ScmDeliveryReturnFromDoV2 = lazy(() => import("./pages/scm-v2/DeliveryReturnFromDo").then((m) => ({ default: m.DeliveryReturnFromDo })));
-const ScmDeliveryReturnDetailV2 = lazy(() => import("./pages/scm-v2/DeliveryReturnDetailV2").then((m) => ({ default: m.DeliveryReturnDetailV2 })));
-const ScmConsignmentOrdersV2 = lazy(() => import("./pages/scm-v2/ConsignmentOrders").then((m) => ({ default: m.ConsignmentOrders })));
-const ScmConsignmentOrderNewV2 = lazy(() => import("./pages/scm-v2/ConsignmentOrderNew").then((m) => ({ default: m.ConsignmentOrderNew })));
-const ScmConsignmentOrderDetailV2 = lazy(() => import("./pages/scm-v2/ConsignmentOrderDetail").then((m) => ({ default: m.ConsignmentOrderDetail })));
-const ScmConsignmentNotesV2 = lazy(() => import("./pages/scm-v2/ConsignmentNotes").then((m) => ({ default: m.ConsignmentNotes })));
-const ScmConsignmentNoteNewV2 = lazy(() => import("./pages/scm-v2/ConsignmentNoteNew").then((m) => ({ default: m.ConsignmentNoteNew })));
-const ScmConsignmentNoteFromOrderV2 = lazy(() => import("./pages/scm-v2/ConsignmentNoteFromOrder").then((m) => ({ default: m.ConsignmentNoteFromOrder })));
-const ScmConsignmentNoteDetailV2 = lazy(() => import("./pages/scm-v2/ConsignmentNoteDetail").then((m) => ({ default: m.ConsignmentNoteDetail })));
-const ScmConsignmentReturnsV2 = lazy(() => import("./pages/scm-v2/ConsignmentReturns").then((m) => ({ default: m.ConsignmentReturns })));
-const ScmConsignmentReturnNewV2 = lazy(() => import("./pages/scm-v2/ConsignmentReturnNew").then((m) => ({ default: m.ConsignmentReturnNew })));
-const ScmConsignmentReturnFromNoteV2 = lazy(() => import("./pages/scm-v2/ConsignmentReturnFromNote").then((m) => ({ default: m.ConsignmentReturnFromNote })));
-const ScmConsignmentReturnDetailV2 = lazy(() => import("./pages/scm-v2/ConsignmentReturnDetail").then((m) => ({ default: m.ConsignmentReturnDetail })));
-const ScmPurchaseConsignmentOrdersV2 = lazy(() => import("./pages/scm-v2/PurchaseConsignmentOrders").then((m) => ({ default: m.PurchaseConsignmentOrders })));
-const ScmPurchaseConsignmentOrderNewV2 = lazy(() => import("./pages/scm-v2/PurchaseConsignmentOrderNew").then((m) => ({ default: m.PurchaseConsignmentOrderNew })));
-const ScmPurchaseConsignmentOrderDetailV2 = lazy(() => import("./pages/scm-v2/PurchaseConsignmentOrderDetail").then((m) => ({ default: m.PurchaseConsignmentOrderDetail })));
-const ScmPurchaseConsignmentReceivesV2 = lazy(() => import("./pages/scm-v2/PurchaseConsignmentReceives").then((m) => ({ default: m.PurchaseConsignmentReceives })));
-const ScmPurchaseConsignmentReceiveNewV2 = lazy(() => import("./pages/scm-v2/PurchaseConsignmentReceiveNew").then((m) => ({ default: m.PurchaseConsignmentReceiveNew })));
-const ScmPurchaseConsignmentReceiveFromOrderV2 = lazy(() => import("./pages/scm-v2/PurchaseConsignmentReceiveFromOrder").then((m) => ({ default: m.PurchaseConsignmentReceiveFromOrder })));
-const ScmPurchaseConsignmentReceiveDetailV2 = lazy(() => import("./pages/scm-v2/PurchaseConsignmentReceiveDetail").then((m) => ({ default: m.PurchaseConsignmentReceiveDetail })));
-const ScmPurchaseConsignmentReturnsV2 = lazy(() => import("./pages/scm-v2/PurchaseConsignmentReturns").then((m) => ({ default: m.PurchaseConsignmentReturns })));
-const ScmPurchaseConsignmentReturnNewV2 = lazy(() => import("./pages/scm-v2/PurchaseConsignmentReturnNew").then((m) => ({ default: m.PurchaseConsignmentReturnNew })));
-const ScmPurchaseConsignmentReturnFromReceiveV2 = lazy(() => import("./pages/scm-v2/PurchaseConsignmentReturnFromReceive").then((m) => ({ default: m.PurchaseConsignmentReturnFromReceive })));
-const ScmPurchaseConsignmentReturnDetailV2 = lazy(() => import("./pages/scm-v2/PurchaseConsignmentReturnDetail").then((m) => ({ default: m.PurchaseConsignmentReturnDetail })));
+const ScmAmendments = lazy(() => import("./pages/scm/Amendments").then((page) => ({ default: page.Amendments })));
+const ScmAmendmentDetail = lazy(() => import("./pages/scm/AmendmentDetail").then((page) => ({ default: page.AmendmentDetail })));
+const ScmPoAmendments = lazy(() => import("./pages/scm/PoAmendments").then((page) => ({ default: page.PoAmendments })));
+const ScmCancelRequests = lazy(() => import("./pages/scm/CancelRequests").then((page) => ({ default: page.CancelRequests })));
+const ScmFairPending = lazy(() => import("./pages/scm/FairPending").then((page) => ({ default: page.FairPending })));
+const ScmPoAmendmentDetail = lazy(() => import("./pages/scm/PoAmendmentDetail").then((page) => ({ default: page.PoAmendmentDetail })));
+const ScmSoDetailListing = lazy(() => import("./pages/scm/SalesOrderDetailListing").then((page) => ({ default: page.SalesOrderDetailListing })));
+const ScmDoDetailListing = lazy(() => import("./pages/scm/DeliveryOrderDetailListing").then((page) => ({ default: page.DeliveryOrderDetailListing })));
+const ScmSiDetailListing = lazy(() => import("./pages/scm/SalesInvoiceDetailListing").then((page) => ({ default: page.SalesInvoiceDetailListing })));
+const ScmDrDetailListing = lazy(() => import("./pages/scm/DeliveryReturnDetailListing").then((page) => ({ default: page.DeliveryReturnDetailListing })));
+const FairReport = lazy(() => import("./pages/scm/FairReport").then((page) => ({ default: page.FairReport })));
+const ScmDeliveryOrders = lazy(() => import("./pages/scm/MfgDeliveryOrdersList").then((page) => ({ default: page.MfgDeliveryOrdersList })));
+const ScmDeliveryOrderNew = lazy(() => import("./pages/scm/DeliveryOrderNew").then((page) => ({ default: page.DeliveryOrderNew })));
+const ScmDeliveryOrderFromSo = lazy(() => import("./pages/scm/DeliveryOrderFromSo").then((page) => ({ default: page.DeliveryOrderFromSo })));
+const ScmDeliveryOrderDetail = lazy(() => import("./pages/scm/DeliveryOrderDetail").then((page) => ({ default: page.DeliveryOrderDetail })));
+const ScmDoLoadScan = lazy(() => import("./pages/scm/DoLoadScan").then((page) => ({ default: page.DoLoadScan })));
+const ScmLoadingList = lazy(() => import("./pages/scm/LoadingList").then((page) => ({ default: page.LoadingList })));
+const ScmSalesInvoices = lazy(() => import("./pages/scm/SalesInvoicesList").then((page) => ({ default: page.SalesInvoicesList })));
+const ScmSalesInvoiceNew = lazy(() => import("./pages/scm/SalesInvoiceNew").then((page) => ({ default: page.SalesInvoiceNew })));
+const ScmSalesInvoiceFromDo = lazy(() => import("./pages/scm/SalesInvoiceFromDo").then((page) => ({ default: page.SalesInvoiceFromDo })));
+const ScmSalesInvoiceDetail = lazy(() => import("./pages/scm/SalesInvoiceDetail").then((page) => ({ default: page.SalesInvoiceDetail })));
+const ScmDeliveryReturns = lazy(() => import("./pages/scm/DeliveryReturnsList").then((page) => ({ default: page.DeliveryReturnsList })));
+const ScmDeliveryReturnNew = lazy(() => import("./pages/scm/DeliveryReturnNew").then((page) => ({ default: page.DeliveryReturnNew })));
+const ScmDeliveryReturnFromDo = lazy(() => import("./pages/scm/DeliveryReturnFromDo").then((page) => ({ default: page.DeliveryReturnFromDo })));
+const ScmDeliveryReturnDetail = lazy(() => import("./pages/scm/DeliveryReturnDetail").then((detailPage) => ({ default: detailPage.DeliveryReturnDetail })));
+const ScmConsignmentOrders = lazy(() => import("./pages/scm/ConsignmentOrders").then((page) => ({ default: page.ConsignmentOrders })));
+const ScmConsignmentOrderNew = lazy(() => import("./pages/scm/ConsignmentOrderNew").then((page) => ({ default: page.ConsignmentOrderNew })));
+const ScmConsignmentOrderDetail = lazy(() => import("./pages/scm/ConsignmentOrderDetail").then((page) => ({ default: page.ConsignmentOrderDetail })));
+const ScmConsignmentNotes = lazy(() => import("./pages/scm/ConsignmentNotes").then((page) => ({ default: page.ConsignmentNotes })));
+const ScmConsignmentNoteNew = lazy(() => import("./pages/scm/ConsignmentNoteNew").then((page) => ({ default: page.ConsignmentNoteNew })));
+const ScmConsignmentNoteFromOrder = lazy(() => import("./pages/scm/ConsignmentNoteFromOrder").then((page) => ({ default: page.ConsignmentNoteFromOrder })));
+const ScmConsignmentNoteDetail = lazy(() => import("./pages/scm/ConsignmentNoteDetail").then((page) => ({ default: page.ConsignmentNoteDetail })));
+const ScmConsignmentReturns = lazy(() => import("./pages/scm/ConsignmentReturns").then((page) => ({ default: page.ConsignmentReturns })));
+const ScmConsignmentReturnNew = lazy(() => import("./pages/scm/ConsignmentReturnNew").then((page) => ({ default: page.ConsignmentReturnNew })));
+const ScmConsignmentReturnFromNote = lazy(() => import("./pages/scm/ConsignmentReturnFromNote").then((page) => ({ default: page.ConsignmentReturnFromNote })));
+const ScmConsignmentReturnDetail = lazy(() => import("./pages/scm/ConsignmentReturnDetail").then((page) => ({ default: page.ConsignmentReturnDetail })));
+const ScmPurchaseConsignmentOrders = lazy(() => import("./pages/scm/PurchaseConsignmentOrders").then((page) => ({ default: page.PurchaseConsignmentOrders })));
+const ScmPurchaseConsignmentOrderNew = lazy(() => import("./pages/scm/PurchaseConsignmentOrderNew").then((page) => ({ default: page.PurchaseConsignmentOrderNew })));
+const ScmPurchaseConsignmentOrderDetail = lazy(() => import("./pages/scm/PurchaseConsignmentOrderDetail").then((page) => ({ default: page.PurchaseConsignmentOrderDetail })));
+const ScmPurchaseConsignmentReceives = lazy(() => import("./pages/scm/PurchaseConsignmentReceives").then((page) => ({ default: page.PurchaseConsignmentReceives })));
+const ScmPurchaseConsignmentReceiveNew = lazy(() => import("./pages/scm/PurchaseConsignmentReceiveNew").then((page) => ({ default: page.PurchaseConsignmentReceiveNew })));
+const ScmPurchaseConsignmentReceiveFromOrder = lazy(() => import("./pages/scm/PurchaseConsignmentReceiveFromOrder").then((page) => ({ default: page.PurchaseConsignmentReceiveFromOrder })));
+const ScmPurchaseConsignmentReceiveDetail = lazy(() => import("./pages/scm/PurchaseConsignmentReceiveDetail").then((page) => ({ default: page.PurchaseConsignmentReceiveDetail })));
+const ScmPurchaseConsignmentReturns = lazy(() => import("./pages/scm/PurchaseConsignmentReturns").then((page) => ({ default: page.PurchaseConsignmentReturns })));
+const ScmPurchaseConsignmentReturnNew = lazy(() => import("./pages/scm/PurchaseConsignmentReturnNew").then((page) => ({ default: page.PurchaseConsignmentReturnNew })));
+const ScmPurchaseConsignmentReturnFromReceive = lazy(() => import("./pages/scm/PurchaseConsignmentReturnFromReceive").then((page) => ({ default: page.PurchaseConsignmentReturnFromReceive })));
+const ScmPurchaseConsignmentReturnDetail = lazy(() => import("./pages/scm/PurchaseConsignmentReturnDetail").then((page) => ({ default: page.PurchaseConsignmentReturnDetail })));
 
 /**
  * Wraps a route element in a permission check. Failures render the
@@ -470,7 +471,7 @@ function DeliveryReturnsGuard({ children }: { children: React.ReactNode }) {
  * owner's 2026-07-15 exclusion of non-director Sales still holds (the sales
  * cohort satisfies neither term). Pinned in backend/tests/capabilities.test.ts.
  *
- * Same capability drives the SO-list toolbar button (MfgSalesOrdersListV2
+ * Same capability drives the SO-list toolbar button (MfgSalesOrdersList
  * `canMaintain`) and both mobile sites (MobileApp's menu row + overlay), which
  * is the point: ONE logic layer, computed once, consumed by desktop and phone.
  */
@@ -534,6 +535,17 @@ export default function App() {
       <IosInstallGuide />
       <AndroidInstallGuide />
       <Layout>
+        <StaffRoutes />
+      </Layout>
+      </BreadcrumbsProvider>
+      </NotificationsProvider>
+    </GlobalSearchProvider>
+  );
+}
+
+/** Every staff page behind its own guard: the computer shell's content, also shown inside the phone's frame. */
+export function StaffRoutes() {
+  return (
         <RouteCrashBoundary>
         <Suspense fallback={<PageSkeleton />}>
         <ContsModuleGate>
@@ -774,7 +786,7 @@ export default function App() {
           path="/scm/suppliers"
           element={
             <ScmGuard area="scm.procurement.suppliers">
-              <ScmSuppliersV2 />
+              <ScmSuppliers />
             </ScmGuard>
           }
         />
@@ -786,69 +798,69 @@ export default function App() {
         <Route path="/scm/production-orders/new" element={<ScmGuard area="scm.procurement.production"><Scm2990Shell><ScmProductionOrderNew /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/production-orders/from-so" element={<ScmGuard area="scm.procurement.production"><Scm2990Shell><ScmProductionOrderFromSo /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/production-orders/:id" element={<ScmGuard area="scm.procurement.production"><Scm2990Shell><ScmProductionOrderDetail /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-orders" element={<ScmGuard area="scm.procurement.po"><Scm2990Shell><ScmPurchaseOrdersV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-orders/new" element={<ScmGuard area="scm.procurement.po"><Scm2990Shell><ScmPurchaseOrderNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-orders/from-so" element={<ScmGuard area="scm.procurement.po"><Scm2990Shell><ScmPurchaseOrderFromSoV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-orders" element={<ScmGuard area="scm.procurement.po"><Scm2990Shell><ScmPurchaseOrders /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-orders/new" element={<ScmGuard area="scm.procurement.po"><Scm2990Shell><ScmPurchaseOrderNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-orders/from-so" element={<ScmGuard area="scm.procurement.po"><Scm2990Shell><ScmPurchaseOrderFromSo /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/purchase-orders/from-production" element={<ScmGuard area="scm.procurement.production"><Scm2990Shell><ScmPurchaseOrderFromProduction /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-orders/:id" element={<ScmGuard area="scm.procurement.po"><Scm2990Shell><ScmPurchaseOrderDetailV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-orders/:id" element={<ScmGuard area="scm.procurement.po"><Scm2990Shell><ScmPurchaseOrderDetail /></Scm2990Shell></ScmGuard>} />
         {/* PO amendment / revision queue + job card (Houzs, mig 0192). Same
             Procurement-PO area guard as the Purchase Orders list; the finer
             scm.po_amendment.* gates layer on inside the pages + backend. The
             literal /po-amendments segments precede the PO /:id route above only
             in the sidebar sense — routes are matched exactly, so order is safe. */}
-        <Route path="/scm/po-amendments" element={<ScmGuard area="scm.procurement.po"><Scm2990Shell><ScmPoAmendmentsV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/po-amendments/:id" element={<ScmGuard area="scm.procurement.po"><Scm2990Shell><ScmPoAmendmentDetailV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/po-amendments" element={<ScmGuard area="scm.procurement.po"><Scm2990Shell><ScmPoAmendments /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/po-amendments/:id" element={<ScmGuard area="scm.procurement.po"><Scm2990Shell><ScmPoAmendmentDetail /></Scm2990Shell></ScmGuard>} />
         {/* Cancellation requests (owner 2026-09-08) — one inbox for both documents; a
             row's actions still hit the per-document routes behind their own area guards. */}
-        <Route path="/scm/cancel-requests" element={<ScmGuard area="scm" allowDirector><Scm2990Shell><ScmCancelRequestsV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/cancel-requests" element={<ScmGuard area="scm" allowDirector><Scm2990Shell><ScmCancelRequests /></Scm2990Shell></ScmGuard>} />
         {/* Fair links still to settle (owner 2026-09-13). Same guard as the SO
             list — deciding which exhibition a sale belongs to is a sales-order
             decision, and the row's own write goes through the SO routes. */}
         <Route path="/scm/fair-pending" element={<ScmGuard area="scm" allowDirector><Scm2990Shell><ScmFairPending /></Scm2990Shell></ScmGuard>} />
         {/* Vendored 2990's MRP + read/list pages. Each wrapped in <Scm2990Shell>.
             product-models list precedes /:id so the literal segment matches first. */}
-        <Route path="/scm/mrp" element={<ScmGuard area="scm.procurement.mrp"><Scm2990Shell><ScmMrpV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/mrp" element={<ScmGuard area="scm.procurement.mrp"><Scm2990Shell><ScmMrp /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/hinlim-stock" element={<ScmGuard area="scm.procurement.hinlim_stock"><Scm2990Shell><ScmHinlimStock /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/accounting" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmAccountingV2 /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
+        <Route path="/scm/accounting" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmAccounting /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/daily-bank" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmDailyBank /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/merchant-recon" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmMerchantRecon /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/bank-recon" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmBankRecon /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/unmatched-payments" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmUnmatchedPayments /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/settlement-setup" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmSettlementSetup /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/outstanding" element={<ScmGuard area="scm.finance.outstanding"><Scm2990Shell><ScmOutstandingV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/outstanding" element={<ScmGuard area="scm.finance.outstanding"><Scm2990Shell><ScmOutstanding /></Scm2990Shell></ScmGuard>} />
         {/* Delivered-but-not-billed, aged. Same area key as Outstanding — it is the
             money answer to the question that page's DO tab asks with a status flag. */}
-        <Route path="/scm/unbilled-deliveries" element={<ScmGuard area="scm.finance.outstanding"><Scm2990Shell><ScmUnbilledDeliveriesV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/unbilled-deliveries" element={<ScmGuard area="scm.finance.outstanding"><Scm2990Shell><ScmUnbilledDeliveries /></Scm2990Shell></ScmGuard>} />
         {/* Currencies master (Phase 1-A FX) — owner-maintained currency + rate
             table feeding the GRN / PI / PV foreign-currency posting. Gated on the
             flat scm.currency.manage permission (Owner / IT Admin cover it via *). */}
-        <Route path="/scm/currencies" element={<Guard anyPerm={["*", "scm.currency.manage"]}><Scm2990Shell><ScmCurrenciesV2 /></Scm2990Shell></Guard>} />
-        <Route path="/scm/fabric-tracking" element={<ScmGuard area="scm.procurement.products"><Scm2990Shell><ScmFabricTrackingV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/currencies" element={<Guard anyPerm={["*", "scm.currency.manage"]}><Scm2990Shell><ScmCurrencies /></Scm2990Shell></Guard>} />
+        <Route path="/scm/fabric-tracking" element={<ScmGuard area="scm.procurement.products"><Scm2990Shell><ScmFabricTracking /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/loading-list" element={<ScmGuard area="scm.warehouse.inventory"><Scm2990Shell><ScmLoadingList /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/warehouses" element={<ScmGuard area="scm.warehouse.inventory"><Scm2990Shell><ScmWarehousesV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/warehouses/racks" element={<ScmGuard area="scm.warehouse.inventory"><Scm2990Shell><ScmWarehouseRacksV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/products" element={<ScmGuard area="scm.procurement.products"><Scm2990Shell><ScmProductsV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/categories" element={<ScmGuard area="scm.procurement.products"><Scm2990Shell><ScmCategoriesV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/product-models" element={<ScmGuard area="scm.procurement.products"><Scm2990Shell><ScmProductModelsV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/product-models/:id" element={<ScmGuard area="scm.procurement.products"><Scm2990Shell><ScmProductModelDetailV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/warehouses" element={<ScmGuard area="scm.warehouse.inventory"><Scm2990Shell><ScmWarehouses /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/warehouses/racks" element={<ScmGuard area="scm.warehouse.inventory"><Scm2990Shell><ScmWarehouseRacks /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/products" element={<ScmGuard area="scm.procurement.products"><Scm2990Shell><ScmProducts /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/categories" element={<ScmGuard area="scm.procurement.products"><Scm2990Shell><ScmCategories /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/product-models" element={<ScmGuard area="scm.procurement.products"><Scm2990Shell><ScmProductModels /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/product-models/:id" element={<ScmGuard area="scm.procurement.products"><Scm2990Shell><ScmProductModelDetail /></Scm2990Shell></ScmGuard>} />
         {/* TEMP — vendored 2990's GRN + Purchase Invoice pages (wave 3), parallel
             to the native /scm/* below. Each wrapped in <Scm2990Shell>. Literal
             segments (/new, /from-po, /from-grn) precede /:id so they match first. */}
-        <Route path="/scm/grns" element={<ScmGuard area="scm.procurement.grn"><Scm2990Shell><ScmGoodsReceivedV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/grns/new" element={<ScmGuard area="scm.procurement.grn"><Scm2990Shell><ScmGrnNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/grns/from-po" element={<ScmGuard area="scm.procurement.grn"><Scm2990Shell><ScmGrnFromPoV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/grns/:id" element={<ScmGuard area="scm.procurement.grn"><Scm2990Shell><ScmGoodsReceivedDetailV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-invoices" element={<ScmGuard area="scm.procurement.pi"><Scm2990Shell><ScmPurchaseInvoicesV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-invoices/new" element={<ScmGuard area="scm.procurement.pi"><Scm2990Shell><ScmPurchaseInvoiceNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-invoices/from-grn" element={<ScmGuard area="scm.procurement.pi"><Scm2990Shell><ScmPurchaseInvoiceFromGrnV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-invoices/:id" element={<ScmGuard area="scm.procurement.pi"><Scm2990Shell><ScmPurchaseInvoiceDetailV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/grns" element={<ScmGuard area="scm.procurement.grn"><Scm2990Shell><ScmGoodsReceived /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/grns/new" element={<ScmGuard area="scm.procurement.grn"><Scm2990Shell><ScmGrnNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/grns/from-po" element={<ScmGuard area="scm.procurement.grn"><Scm2990Shell><ScmGrnFromPo /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/grns/:id" element={<ScmGuard area="scm.procurement.grn"><Scm2990Shell><ScmGoodsReceivedDetail /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-invoices" element={<ScmGuard area="scm.procurement.pi"><Scm2990Shell><ScmPurchaseInvoices /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-invoices/new" element={<ScmGuard area="scm.procurement.pi"><Scm2990Shell><ScmPurchaseInvoiceNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-invoices/from-grn" element={<ScmGuard area="scm.procurement.pi"><Scm2990Shell><ScmPurchaseInvoiceFromGrn /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-invoices/:id" element={<ScmGuard area="scm.procurement.pi"><Scm2990Shell><ScmPurchaseInvoiceDetail /></Scm2990Shell></ScmGuard>} />
         {/* Payment Vouchers — standalone AP cash-out doc (port of 2990 0189/0202,
             Phase 1-B MYR). Gated on the finance area; /new precedes /:id. */}
-        <Route path="/scm/payment-vouchers" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmPaymentVouchersV2 /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
+        <Route path="/scm/payment-vouchers" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmPaymentVouchers /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/payment-listing" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmPaymentListing /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
-        <Route path="/scm/payment-vouchers/new" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmPaymentVoucherNewV2 /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
-        <Route path="/scm/payment-vouchers/scan" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmPaymentVoucherScanV2 /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
-        <Route path="/scm/chart-of-accounts" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmChartOfAccountsV2 /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
+        <Route path="/scm/payment-vouchers/new" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmPaymentVoucherNew /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
+        <Route path="/scm/payment-vouchers/scan" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmPaymentVoucherScan /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
+        <Route path="/scm/chart-of-accounts" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmChartOfAccounts /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/ledger-setup" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsLedgerSetup /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/party-ledger" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsPartyLedger /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/limit-requests" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsLimitRequests /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
@@ -867,25 +879,29 @@ export default function App() {
         <Route path="/scm/reno-projects" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsRenoProjects /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/rental-unit-costs" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsRentalUnitCosts /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/department-spend" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsDepartmentSpend /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
-        <Route path="/scm/cleaning-pnl" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsCleaningPnl /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
-        {/* Profit and loss by department (finance, 18 Dec 2026): ?view=overall|rental|cleaning|maintenance|renovation. */}
+        {/* The Cleaning P&L page became Profit and loss · Cleaning, its Checks with it (chew, 22 Dec 2026). */}
+        <Route path="/scm/cleaning-pnl" element={<Navigate to="/scm/pnl?view=cleaning" replace />} />
+        {/* Profit and loss by department (finance, 18 Dec 2026): ?view=overall|rental|cleaning|maintenance|renovation|company,
+            picked on the page (owner, 29 Dec 2026). */}
         <Route path="/scm/pnl" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsProfitAndLoss /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
+        {/* Receipts and payments, in the Profit and loss's format (owner, 28 Dec 2026): the same ?view=, picked on the page. */}
+        <Route path="/scm/receipts-and-payments" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsReceiptsAndPayments /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/maintenance-spend" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsMaintenanceSpend /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         <Route path="/scm/ai-usage" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ContsAiUsage /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
-        <Route path="/scm/other-debtors" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmOtherDebtorsV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/receipts" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmReceiptsV2 /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
-        <Route path="/scm/official-receipts" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmOfficialReceiptsV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/ap-invoices" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmApInvoicesV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/other-debtors" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmOtherDebtors /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/receipts" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmReceipts /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
+        <Route path="/scm/official-receipts" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmOfficialReceipts /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/ap-invoices" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmApInvoices /></Scm2990Shell></ScmGuard>} />
         {/* Supplier bills booked more than once (ported from Houzs), reached from the AP invoices page. */}
         <Route path="/scm/ap-invoices/duplicates" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmDuplicateSupplierBills /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/ap-invoices/scan" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmPaymentVoucherScanV2 target="ap" /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/ap-invoices/scan" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmPaymentVoucherScan target="ap" /></Scm2990Shell></ScmGuard>} />
         {/* Credit and debit notes (owner 2026-09-12; docs/bugs/0827). */}
-        <Route path="/scm/credit-notes" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmCreditNotesV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/deposit-invoices" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmDepositInvoicesV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/credit-notes" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmCreditNotes /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/deposit-invoices" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmDepositInvoices /></Scm2990Shell></ScmGuard>} />
         {/* The Forecast P&L (owner 2026-09-21): targets on the P&L's own tree; nothing posts. */}
-        <Route path="/scm/forecast" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmForecastPnlV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/finance-dashboard" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmFinanceDashboardV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/payment-vouchers/:id" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmPaymentVoucherDetailV2 /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
+        <Route path="/scm/forecast" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmForecastPnl /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/finance-dashboard" element={<ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmFinanceDashboard /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/payment-vouchers/:id" element={<ContsLedgerGate><ScmGuard area="scm.finance.accounting"><Scm2990Shell><ScmPaymentVoucherDetail /></Scm2990Shell></ScmGuard></ContsLedgerGate>} />
         {/* TEMP — vendored 2990's stock-movement pages (wave 4: Adjustments /
             Transfers / Takes), parallel to the native /scm/* below. Each wrapped
             in <Scm2990Shell>. Literal /new precedes /:id so it matches first. */}
@@ -894,16 +910,16 @@ export default function App() {
             (scm/index.ts) — split off inventory-view because adjusting changes
             valuation. Guard the route on that same key so a position with
             inventory-view but no adjustments grant reaches Inventory, not this. */}
-        <Route path="/scm/stock-adjustments" element={<ScmGuard area="scm.warehouse.adjustments"><Scm2990Shell><ScmStockAdjustmentsV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/stock-adjustments/new" element={<ScmGuard area="scm.warehouse.adjustments"><Scm2990Shell><ScmStockAdjustmentNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/stock-adjustments/:id" element={<ScmGuard area="scm.warehouse.adjustments"><Scm2990Shell><ScmStockAdjustmentDetailV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/stock-adjustments/:id/edit" element={<ScmGuard area="scm.warehouse.adjustments"><Scm2990Shell><ScmStockAdjustmentEditV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/stock-transfers" element={<ScmGuard area="scm.warehouse.transfers"><Scm2990Shell><ScmStockTransfersV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/stock-transfers/new" element={<ScmGuard area="scm.warehouse.transfers"><Scm2990Shell><ScmStockTransferNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/stock-transfers/:id" element={<ScmGuard area="scm.warehouse.transfers"><Scm2990Shell><ScmStockTransferDetailV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/stock-takes" element={<ScmGuard area="scm.warehouse.stock_take"><Scm2990Shell><ScmStockTakesV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/stock-takes/new" element={<ScmGuard area="scm.warehouse.stock_take"><Scm2990Shell><ScmStockTakeNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/stock-takes/:id" element={<ScmGuard area="scm.warehouse.stock_take"><Scm2990Shell><ScmStockTakeDetailV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/stock-adjustments" element={<ScmGuard area="scm.warehouse.adjustments"><Scm2990Shell><ScmStockAdjustments /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/stock-adjustments/new" element={<ScmGuard area="scm.warehouse.adjustments"><Scm2990Shell><ScmStockAdjustmentNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/stock-adjustments/:id" element={<ScmGuard area="scm.warehouse.adjustments"><Scm2990Shell><ScmStockAdjustmentDetail /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/stock-adjustments/:id/edit" element={<ScmGuard area="scm.warehouse.adjustments"><Scm2990Shell><ScmStockAdjustmentEdit /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/stock-transfers" element={<ScmGuard area="scm.warehouse.transfers"><Scm2990Shell><ScmStockTransfers /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/stock-transfers/new" element={<ScmGuard area="scm.warehouse.transfers"><Scm2990Shell><ScmStockTransferNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/stock-transfers/:id" element={<ScmGuard area="scm.warehouse.transfers"><Scm2990Shell><ScmStockTransferDetail /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/stock-takes" element={<ScmGuard area="scm.warehouse.stock_take"><Scm2990Shell><ScmStockTakes /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/stock-takes/new" element={<ScmGuard area="scm.warehouse.stock_take"><Scm2990Shell><ScmStockTakeNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/stock-takes/:id" element={<ScmGuard area="scm.warehouse.stock_take"><Scm2990Shell><ScmStockTakeDetail /></Scm2990Shell></ScmGuard>} />
         {/* HR / Commission. Flat <Guard>, NOT <ScmGuard>: HR has no L2 page-access
             area, and the report returns every colleague's pay — it must not ride
             the broad scm.access umbrella. Same two keys the backend checks.
@@ -920,12 +936,12 @@ export default function App() {
             Drivers pages (this wave), parallel to the native /scm/* below. Each
             wrapped in <Scm2990Shell>. Literal segments (/new, /stock-card)
             precede the /:id routes so they match first. */}
-        <Route path="/scm/purchase-returns" element={<ScmGuard area="scm.procurement.pr"><Scm2990Shell><ScmPurchaseReturnsV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-returns/new" element={<ScmGuard area="scm.procurement.pr"><Scm2990Shell><ScmPurchaseReturnNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-returns/:id" element={<ScmGuard area="scm.procurement.pr"><Scm2990Shell><ScmPurchaseReturnDetailV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/inventory" element={<ScmGuard area="scm.warehouse.inventory"><Scm2990Shell><ScmInventoryV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/inventory/stock-card/:itemCode" element={<ScmGuard area="scm.warehouse.inventory"><Scm2990Shell><ScmStockCardV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/suppliers/:id" element={<ScmGuard area="scm.procurement.suppliers"><Scm2990Shell><ScmSupplierDetailV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-returns" element={<ScmGuard area="scm.procurement.pr"><Scm2990Shell><ScmPurchaseReturns /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-returns/new" element={<ScmGuard area="scm.procurement.pr"><Scm2990Shell><ScmPurchaseReturnNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-returns/:id" element={<ScmGuard area="scm.procurement.pr"><Scm2990Shell><ScmPurchaseReturnDetail /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/inventory" element={<ScmGuard area="scm.warehouse.inventory"><Scm2990Shell><ScmInventory /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/inventory/stock-card/:itemCode" element={<ScmGuard area="scm.warehouse.inventory"><Scm2990Shell><ScmStockCard /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/suppliers/:id" element={<ScmGuard area="scm.procurement.suppliers"><Scm2990Shell><ScmSupplierDetail /></Scm2990Shell></ScmGuard>} />
         {/* /scm/drivers is RETIRED (owner 2026-07-17: "fleet 里面也是有 driver，
             所以我都不需要多一个 driver"). Its page is now the Drivers section of
             /scm/fleet, which carries the same scm.transportation.drivers gate.
@@ -933,21 +949,21 @@ export default function App() {
             route, no prefetch, so nothing mounts and no query fires. Do not
             re-add this route. */}
         {/* Delivery Planning + TMS Stage 3 — all under the existing scm.transportation.drivers area. */}
-        <Route path="/scm/delivery-planning"         element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDeliveryPlanningV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/dp-orders"                 element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDpOrdersV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/delivery-planning"         element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDeliveryPlanning /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/dp-orders"                 element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDpOrders /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/trips"                     element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmTrips /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/delivery-planning-regions" element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDeliveryPlanningRegionsV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/delivery-residence-rules"  element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDeliveryResidenceRulesV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/delivery-zones"            element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDeliveryZonesV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/delivery-rate-cards"       element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDeliveryRateCardsV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/auto-schedule"             element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmAutoScheduleV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/driver-leave"              element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDriverLeaveV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/threepl-companies"         element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmThreePLCompaniesV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/fleet"                     element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmFleetV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/delivery-maintenance"      element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDeliveryMaintenanceV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/lorry-capacity"            element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmLorryCapacityV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/fleet-day"                 element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmFleetDayV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/fleet-run-sheet"           element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmFleetRunSheetV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/delivery-planning-regions" element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDeliveryPlanningRegions /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/delivery-residence-rules"  element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDeliveryResidenceRules /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/delivery-zones"            element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDeliveryZones /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/delivery-rate-cards"       element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDeliveryRateCards /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/auto-schedule"             element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmAutoSchedule /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/driver-leave"              element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDriverLeave /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/threepl-companies"         element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmThreePLCompanies /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/fleet"                     element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmFleet /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/delivery-maintenance"      element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmDeliveryMaintenance /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/lorry-capacity"            element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmLorryCapacity /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/fleet-day"                 element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmFleetDay /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/fleet-run-sheet"           element={<ScmGuard area="scm.transportation.drivers"><Scm2990Shell><ScmFleetRunSheet /></Scm2990Shell></ScmGuard>} />
         {/* Supply Chain Hub — section landing page (main app layout, NOT the 2990 shell). */}
         <Route path="/scm" element={<ScmGuard area="scm" allowDirector><ScmHub /></ScmGuard>} />
         {/* Nick 2026-07-09 — Level 2 sub-group hubs (mirror /projects?view=hub).
@@ -968,28 +984,28 @@ export default function App() {
         {/* Sales Orders READ side (vendored). The literal /maintenance route
             MUST precede /:docNo so 'maintenance' isn't caught as a doc number.
             2990 uses :docNo (not :id) for the SO detail. */}
-        <Route path="/scm/sales-orders" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmSalesOrdersV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/sales-orders" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmSalesOrders /></Scm2990Shell></ScmGuard>} />
         {/* SO amendment / revision queue (Phase 1-C). Sales-Orders-area surface —
             same ScmGuard + allowSales as the Sales Orders list, so a salesperson
             reaches their own amendments (Owner 2026-07-16); the backend scopes the
             list/detail to their own+downline SOs. Directors / office / `*` and any
             amendment-perm holder pass via the area key. */}
-        <Route path="/scm/amendments" element={<ScmGuard area="scm.sales.amendments" allowSales><Scm2990Shell><ScmAmendmentsV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/amendments" element={<ScmGuard area="scm.sales.amendments" allowSales><Scm2990Shell><ScmAmendments /></Scm2990Shell></ScmGuard>} />
         {/* Amendment job card — before/after diff detail for one revision. Same
             guard as the queue; reached by double-clicking a queue row. */}
-        <Route path="/scm/amendments/:id" element={<ScmGuard area="scm.sales.amendments" allowSales><Scm2990Shell><ScmAmendmentDetailV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/sales-orders/maintenance" element={<SoMaintenanceGuard><Scm2990Shell><ScmSalesOrderMaintenanceV2 /></Scm2990Shell></SoMaintenanceGuard>} />
+        <Route path="/scm/amendments/:id" element={<ScmGuard area="scm.sales.amendments" allowSales><Scm2990Shell><ScmAmendmentDetail /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/sales-orders/maintenance" element={<SoMaintenanceGuard><Scm2990Shell><ScmSalesOrderMaintenance /></Scm2990Shell></SoMaintenanceGuard>} />
         {/* Literal /new + /generate MUST precede /:docNo so they match first.
             All Sales-Orders-area routes carry allowSales so a rep reaches their
             own SO list / create / detail without the matrix page-access. */}
-        <Route path="/scm/sales-orders/new" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmSalesOrderNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/sales-orders/new/guided" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmSalesOrderNewGuidedV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/sales-orders/new/from-products" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmSalesOrderNewFromProductsV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/sales-orders/generate" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmSoFromProductsV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/sales-orders/new" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmSalesOrderNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/sales-orders/new/guided" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmSalesOrderNewGuided /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/sales-orders/new/from-products" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmSalesOrderNewFromProducts /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/sales-orders/generate" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmSoFromProducts /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/sales-orders/:docNo" element={<ScmGuard area="scm.sales.orders" allowSales><Scm2990Shell><ScmSalesOrderDetail /></Scm2990Shell></ScmGuard>} />
         {/* Renovation sales documents (Conts, 2026-10-09). Sales Orders area; writes check scm.renovation.* on the server. */}
         <Route path="/scm/renovation/quotations" element={<ScmGuard area="scm.sales.quotations"><Scm2990Shell><RenoQuotationsList /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/renovation/quotations/new" element={<ScmGuard area="scm.sales.quotations"><Scm2990Shell><ScmSalesOrderNewV2 asQuotation /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/renovation/quotations/new" element={<ScmGuard area="scm.sales.quotations"><Scm2990Shell><ScmSalesOrderNew asQuotation /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/renovation/quotations/:id" element={<ScmGuard area="scm.sales.quotations"><Scm2990Shell><RenoQuotationDetail /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/renovation/templates" element={<ScmGuard area="scm.sales.quotations"><Scm2990Shell><RenoQuotationTemplates /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/renovation/templates/:id" element={<ScmGuard area="scm.sales.quotations"><Scm2990Shell><RenoOldTemplateAddress /></Scm2990Shell></ScmGuard>} />
@@ -1003,60 +1019,60 @@ export default function App() {
         <Route path="/scm/renovation/settings" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><RenoSettings /></Scm2990Shell></ScmGuard>} />
         <Route path="/scm/document-files/import" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><ScmDocumentFilesImport /></Scm2990Shell></ScmGuard>} />
         {/* SCM Reports v2 — AutoCount-style detail listings. Each wrapped in <Scm2990Shell>. */}
-        <Route path="/scm/reports/sales-order-detail-listing" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><ScmSoDetailListingV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/reports/delivery-order-detail-listing" element={<ScmGuard area="scm.sales.delivery"><Scm2990Shell><ScmDoDetailListingV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/reports/sales-invoice-detail-listing" element={<ScmGuard area="scm.sales.invoices"><Scm2990Shell><ScmSiDetailListingV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/reports/delivery-return-detail-listing" element={<DeliveryReturnsGuard><Scm2990Shell><ScmDrDetailListingV2 /></Scm2990Shell></DeliveryReturnsGuard>} />
+        <Route path="/scm/reports/sales-order-detail-listing" element={<ScmGuard area="scm.sales.orders"><Scm2990Shell><ScmSoDetailListing /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/reports/delivery-order-detail-listing" element={<ScmGuard area="scm.sales.delivery"><Scm2990Shell><ScmDoDetailListing /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/reports/sales-invoice-detail-listing" element={<ScmGuard area="scm.sales.invoices"><Scm2990Shell><ScmSiDetailListing /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/reports/delivery-return-detail-listing" element={<DeliveryReturnsGuard><Scm2990Shell><ScmDrDetailListing /></Scm2990Shell></DeliveryReturnsGuard>} />
         {/* Fair Report — exhibition-performance report (SO / DO / Invoice stages).
             Top-level /reports/* (not nested under /scm) so it reads as a clean
             management report, not a deep SCM leaf. Management + Sales Director
             only (FairReportGuard mirrors the backend fairReportAccess cohort). */}
-        <Route path="/reports/fair-report" element={<FairReportGuard><Scm2990Shell><FairReportV2 /></Scm2990Shell></FairReportGuard>} />
+        <Route path="/reports/fair-report" element={<FairReportGuard><Scm2990Shell><FairReport /></Scm2990Shell></FairReportGuard>} />
         {/* allowSales — a salesperson READS the DO list/detail generated from
             their own SOs (backend row-scopes own+downline, strips cost/margin).
             Create routes below deliberately OMIT allowSales (read-only). */}
-        <Route path="/scm/delivery-orders" element={<ScmGuard area="scm.sales.delivery" allowSales><Scm2990Shell><ScmDeliveryOrdersV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/delivery-orders/new" element={<ScmGuard area="scm.sales.delivery"><Scm2990Shell><ScmDeliveryOrderNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/delivery-orders/from-so" element={<ScmGuard area="scm.sales.delivery"><Scm2990Shell><ScmDeliveryOrderFromSoV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/delivery-orders/:id" element={<ScmGuard area="scm.sales.delivery" allowSales><Scm2990Shell><ScmDeliveryOrderDetailV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/delivery-orders" element={<ScmGuard area="scm.sales.delivery" allowSales><Scm2990Shell><ScmDeliveryOrders /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/delivery-orders/new" element={<ScmGuard area="scm.sales.delivery"><Scm2990Shell><ScmDeliveryOrderNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/delivery-orders/from-so" element={<ScmGuard area="scm.sales.delivery"><Scm2990Shell><ScmDeliveryOrderFromSo /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/delivery-orders/:id" element={<ScmGuard area="scm.sales.delivery" allowSales><Scm2990Shell><ScmDeliveryOrderDetail /></Scm2990Shell></ScmGuard>} />
         {/* The DO print's "SCAN · MARK LOADED" QR lands here (warehouse loading confirmation). */}
         <Route path="/scm/do-load" element={<ScmGuard area="scm.sales.delivery" allowSales allowCapability="scm.do.load"><Scm2990Shell><ScmDoLoadScan /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/sales-invoices" element={<ScmGuard area="scm.sales.invoices" allowSales><Scm2990Shell><ScmSalesInvoicesV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/sales-invoices/new" element={<ScmGuard area="scm.sales.invoices"><Scm2990Shell><ScmSalesInvoiceNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/sales-invoices/from-do" element={<ScmGuard area="scm.sales.invoices"><Scm2990Shell><ScmSalesInvoiceFromDoV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/sales-invoices/:id" element={<ScmGuard area="scm.sales.invoices" allowSales><Scm2990Shell><ScmSalesInvoiceDetailV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/delivery-returns" element={<DeliveryReturnsGuard><Scm2990Shell><ScmDeliveryReturnsV2 /></Scm2990Shell></DeliveryReturnsGuard>} />
-        <Route path="/scm/delivery-returns/new" element={<DeliveryReturnsGuard><Scm2990Shell><ScmDeliveryReturnNewV2 /></Scm2990Shell></DeliveryReturnsGuard>} />
-        <Route path="/scm/delivery-returns/from-do" element={<DeliveryReturnsGuard><Scm2990Shell><ScmDeliveryReturnFromDoV2 /></Scm2990Shell></DeliveryReturnsGuard>} />
-        <Route path="/scm/delivery-returns/:id" element={<DeliveryReturnsGuard><Scm2990Shell><ScmDeliveryReturnDetailV2 /></Scm2990Shell></DeliveryReturnsGuard>} />
-        <Route path="/scm/consignment-orders" element={<ScmGuard area="scm.consignment.orders"><Scm2990Shell><ScmConsignmentOrdersV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/consignment-orders/new" element={<ScmGuard area="scm.consignment.orders"><Scm2990Shell><ScmConsignmentOrderNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/consignment-orders/:docNo" element={<ScmGuard area="scm.consignment.orders"><Scm2990Shell><ScmConsignmentOrderDetailV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/consignment-notes" element={<ScmGuard area="scm.consignment.notes"><Scm2990Shell><ScmConsignmentNotesV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/consignment-notes/new" element={<ScmGuard area="scm.consignment.notes"><Scm2990Shell><ScmConsignmentNoteNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/consignment-notes/from-order" element={<ScmGuard area="scm.consignment.notes"><Scm2990Shell><ScmConsignmentNoteFromOrderV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/consignment-notes/:id" element={<ScmGuard area="scm.consignment.notes"><Scm2990Shell><ScmConsignmentNoteDetailV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/sales-invoices" element={<ScmGuard area="scm.sales.invoices" allowSales><Scm2990Shell><ScmSalesInvoices /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/sales-invoices/new" element={<ScmGuard area="scm.sales.invoices"><Scm2990Shell><ScmSalesInvoiceNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/sales-invoices/from-do" element={<ScmGuard area="scm.sales.invoices"><Scm2990Shell><ScmSalesInvoiceFromDo /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/sales-invoices/:id" element={<ScmGuard area="scm.sales.invoices" allowSales><Scm2990Shell><ScmSalesInvoiceDetail /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/delivery-returns" element={<DeliveryReturnsGuard><Scm2990Shell><ScmDeliveryReturns /></Scm2990Shell></DeliveryReturnsGuard>} />
+        <Route path="/scm/delivery-returns/new" element={<DeliveryReturnsGuard><Scm2990Shell><ScmDeliveryReturnNew /></Scm2990Shell></DeliveryReturnsGuard>} />
+        <Route path="/scm/delivery-returns/from-do" element={<DeliveryReturnsGuard><Scm2990Shell><ScmDeliveryReturnFromDo /></Scm2990Shell></DeliveryReturnsGuard>} />
+        <Route path="/scm/delivery-returns/:id" element={<DeliveryReturnsGuard><Scm2990Shell><ScmDeliveryReturnDetail /></Scm2990Shell></DeliveryReturnsGuard>} />
+        <Route path="/scm/consignment-orders" element={<ScmGuard area="scm.consignment.orders"><Scm2990Shell><ScmConsignmentOrders /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/consignment-orders/new" element={<ScmGuard area="scm.consignment.orders"><Scm2990Shell><ScmConsignmentOrderNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/consignment-orders/:docNo" element={<ScmGuard area="scm.consignment.orders"><Scm2990Shell><ScmConsignmentOrderDetail /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/consignment-notes" element={<ScmGuard area="scm.consignment.notes"><Scm2990Shell><ScmConsignmentNotes /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/consignment-notes/new" element={<ScmGuard area="scm.consignment.notes"><Scm2990Shell><ScmConsignmentNoteNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/consignment-notes/from-order" element={<ScmGuard area="scm.consignment.notes"><Scm2990Shell><ScmConsignmentNoteFromOrder /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/consignment-notes/:id" element={<ScmGuard area="scm.consignment.notes"><Scm2990Shell><ScmConsignmentNoteDetail /></Scm2990Shell></ScmGuard>} />
         {/* Consignment Returns (DR-clone) + Purchase Consignment Orders (PO-clone),
             vendored 2990 pages wrapped in <Scm2990Shell>. Literal segments
             (/new, /from-note) precede /:id so they match first. */}
-        <Route path="/scm/consignment-returns" element={<ScmGuard area="scm.consignment.returns"><Scm2990Shell><ScmConsignmentReturnsV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/consignment-returns/new" element={<ScmGuard area="scm.consignment.returns"><Scm2990Shell><ScmConsignmentReturnNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/consignment-returns/from-note" element={<ScmGuard area="scm.consignment.returns"><Scm2990Shell><ScmConsignmentReturnFromNoteV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/consignment-returns/:id" element={<ScmGuard area="scm.consignment.returns"><Scm2990Shell><ScmConsignmentReturnDetailV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-consignment-orders" element={<ScmGuard area="scm.consignment.po_orders"><Scm2990Shell><ScmPurchaseConsignmentOrdersV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-consignment-orders/new" element={<ScmGuard area="scm.consignment.po_orders"><Scm2990Shell><ScmPurchaseConsignmentOrderNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-consignment-orders/:id" element={<ScmGuard area="scm.consignment.po_orders"><Scm2990Shell><ScmPurchaseConsignmentOrderDetailV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-consignment-receives" element={<ScmGuard area="scm.consignment.po_receives"><Scm2990Shell><ScmPurchaseConsignmentReceivesV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-consignment-receives/new" element={<ScmGuard area="scm.consignment.po_receives"><Scm2990Shell><ScmPurchaseConsignmentReceiveNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-consignment-receives/from-pc-order" element={<ScmGuard area="scm.consignment.po_receives"><Scm2990Shell><ScmPurchaseConsignmentReceiveFromOrderV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-consignment-receives/:id" element={<ScmGuard area="scm.consignment.po_receives"><Scm2990Shell><ScmPurchaseConsignmentReceiveDetailV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-consignment-returns" element={<ScmGuard area="scm.consignment.po_returns"><Scm2990Shell><ScmPurchaseConsignmentReturnsV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-consignment-returns/new" element={<ScmGuard area="scm.consignment.po_returns"><Scm2990Shell><ScmPurchaseConsignmentReturnNewV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-consignment-returns/from-receive" element={<ScmGuard area="scm.consignment.po_returns"><Scm2990Shell><ScmPurchaseConsignmentReturnFromReceiveV2 /></Scm2990Shell></ScmGuard>} />
-        <Route path="/scm/purchase-consignment-returns/:id" element={<ScmGuard area="scm.consignment.po_returns"><Scm2990Shell><ScmPurchaseConsignmentReturnDetailV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/consignment-returns" element={<ScmGuard area="scm.consignment.returns"><Scm2990Shell><ScmConsignmentReturns /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/consignment-returns/new" element={<ScmGuard area="scm.consignment.returns"><Scm2990Shell><ScmConsignmentReturnNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/consignment-returns/from-note" element={<ScmGuard area="scm.consignment.returns"><Scm2990Shell><ScmConsignmentReturnFromNote /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/consignment-returns/:id" element={<ScmGuard area="scm.consignment.returns"><Scm2990Shell><ScmConsignmentReturnDetail /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-consignment-orders" element={<ScmGuard area="scm.consignment.po_orders"><Scm2990Shell><ScmPurchaseConsignmentOrders /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-consignment-orders/new" element={<ScmGuard area="scm.consignment.po_orders"><Scm2990Shell><ScmPurchaseConsignmentOrderNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-consignment-orders/:id" element={<ScmGuard area="scm.consignment.po_orders"><Scm2990Shell><ScmPurchaseConsignmentOrderDetail /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-consignment-receives" element={<ScmGuard area="scm.consignment.po_receives"><Scm2990Shell><ScmPurchaseConsignmentReceives /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-consignment-receives/new" element={<ScmGuard area="scm.consignment.po_receives"><Scm2990Shell><ScmPurchaseConsignmentReceiveNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-consignment-receives/from-pc-order" element={<ScmGuard area="scm.consignment.po_receives"><Scm2990Shell><ScmPurchaseConsignmentReceiveFromOrder /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-consignment-receives/:id" element={<ScmGuard area="scm.consignment.po_receives"><Scm2990Shell><ScmPurchaseConsignmentReceiveDetail /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-consignment-returns" element={<ScmGuard area="scm.consignment.po_returns"><Scm2990Shell><ScmPurchaseConsignmentReturns /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-consignment-returns/new" element={<ScmGuard area="scm.consignment.po_returns"><Scm2990Shell><ScmPurchaseConsignmentReturnNew /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-consignment-returns/from-receive" element={<ScmGuard area="scm.consignment.po_returns"><Scm2990Shell><ScmPurchaseConsignmentReturnFromReceive /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/purchase-consignment-returns/:id" element={<ScmGuard area="scm.consignment.po_returns"><Scm2990Shell><ScmPurchaseConsignmentReturnDetail /></Scm2990Shell></ScmGuard>} />
         {/* Maintenance — no standalone vendored page; the vendored Products page
             hosts the Maintenance tab. The "Maintenance" nav item resolves here. */}
-        <Route path="/scm/maintenance" element={<ScmGuard area="scm.procurement.products"><Scm2990Shell><ScmProductsV2 /></Scm2990Shell></ScmGuard>} />
+        <Route path="/scm/maintenance" element={<ScmGuard area="scm.procurement.products"><Scm2990Shell><ScmProducts /></Scm2990Shell></ScmGuard>} />
         {/* Inbox — the mobile bottom-nav Inbox tab + the desktop bell's
             "view all" land here. Reuses the shared NotificationsProvider
             feed. Gated on projects.read (same gate as the bell + the mobile
@@ -1089,9 +1105,5 @@ export default function App() {
         </ContsModuleGate>
         </Suspense>
         </RouteCrashBoundary>
-      </Layout>
-      </BreadcrumbsProvider>
-      </NotificationsProvider>
-    </GlobalSearchProvider>
   );
 }

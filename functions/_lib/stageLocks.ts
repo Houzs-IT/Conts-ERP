@@ -177,6 +177,9 @@ export const lockedText = (stage: Stage, unitLabel: string, label: string): stri
 /** A new cost dated in a closed month goes on the next open statement. */
 export const rolledText = (unitLabel: string, fromLabel: string, toLabel: string, why: 'locked' | 'final', stage: CostStage): string =>
   `${why === 'locked' ? lockedText(stage, unitLabel, fromLabel) : `The ${fromLabel} statement is final for ${unitLabel}.`} This cost goes on the ${toLabel} statement.`;
+/** A utility bill for a month before the unit's contract goes on the statement of the month the contract starts. */
+export const beforeContractText = (unitLabel: string, toLabel: string): string =>
+  `The contract of ${unitLabel} starts in ${toLabel}. This cost goes on the ${toLabel} statement.`;
 /** A cost changed on a month whose category is locked: the month keeps it as locked, the difference moves on. */
 export const editedText = (unitLabel: string, label: string, stage: CostStage): string =>
   `${lockedText(stage, unitLabel, label)} The ${label} statement keeps the old amount; the difference goes to the next open month as an owner adjustment.`;
@@ -263,10 +266,15 @@ export type FinalUnlock = { kind: 'draft'; cancelPayout: string | null } | { kin
  *    not paid (final, or sent with the payout pending or failed): back to draft, the payout cancelled;
  *    the transfer under way (processing): refused until it is paid or has failed;
  *    paid: the statement and its payout stay; the month is worked out again and the difference goes to the next open
- *          month as an owner adjustment. */
-export function unlockFinalPlan(statementState: string, payout: { id: string; state: string } | null): FinalUnlock {
+ *          month as an owner adjustment.
+ *  `voucher`: the one that pays a unit of it (ownersOwed.ts). In the ledger, the statement counts as paid; while it waits
+ *  to be approved nothing may change under it.
+ *  `sentOn`: an earlier unlock sent its difference to a later month. That voucher may be cancelled since, but the statement
+ *  stays as it is: as a draft, made final again, it would hold the difference a second time. */
+export function unlockFinalPlan(statementState: string, payout: { id: string; state: string } | null, voucher: { no: string; posted: boolean } | null = null, sentOn = false): FinalUnlock {
   if (statementState === 'provisional') return { kind: 'refused', problem: 'This statement is a draft, so there is nothing to unlock.' };
-  if (statementState === 'paid' || payout?.state === 'paid') return { kind: 'paid' };
+  if (statementState === 'paid' || payout?.state === 'paid' || voucher?.posted || sentOn) return { kind: 'paid' };
+  if (voucher) return { kind: 'refused', problem: `${voucher.no} pays this statement and waits to be approved. Unlock the statement once it is approved, or cancel the voucher first.` };
   if (payout?.state === 'processing') return { kind: 'refused', problem: 'The payout is being transferred. Unlock the statement once the transfer is paid or has failed.' };
   return { kind: 'draft', cancelPayout: payout && (payout.state === 'pending' || payout.state === 'failed') ? payout.id : null };
 }

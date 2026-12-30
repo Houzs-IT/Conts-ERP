@@ -10,7 +10,7 @@
 import {
   type ListingPlan, type ReservationPlan, type WorkbookUnitIn, type AirbnbEarningIn, type CleaningIn, type ExpenseIn, type CreditIn,
   type PayoutMonthIn, type KnownUnit, type KnownProperty, type RowError,
-  PLACEHOLDER_OWNER, RESERVATION_MONEY_COLUMNS, CHANNEL_LABEL, placeholderGuestName, guestId as guestIdFor, type Channel, normaliseLocation, canonicalState, canonicalCity, slug, hash, unitKey, workbookMatcher, matchWorkbookUnitHow, buildingForPrefix, splitWorkbookId, workbookOwnerId, listingOwnerId, stayState, planOwnerBanks, bankKey, type BankPick,
+  PLACEHOLDER_OWNER, RESERVATION_MONEY_COLUMNS, CHANNEL_LABEL, placeholderGuestName, guestId as guestIdFor, type Channel, normaliseLocation, canonicalState, canonicalCity, slug, hash, unitKey, workbookMatcher, matchWorkbookUnitHow, buildingForPrefix, splitWorkbookId, workbookOwnerId, listingOwnerId, stayState, planOwnerBanks, bankKey, todayInKL, type BankPick,
 } from './hostplatformImport';
 import { placeholderOwnerId } from './placeholderOwner';
 
@@ -58,12 +58,12 @@ interface Snapshot { units: (KnownUnit & { ownerName: string })[]; properties: K
 
 async function snapshot(db: Db): Promise<Snapshot> {
   const units = await db.all<any>(`
-    SELECT u.id, u.unit_number, u.property_id, u.owner_id, u.contract_id, p.name AS property_name, o.display_name AS owner_name
+    SELECT u.id, u.unit_number, u.unit_code, u.property_id, u.owner_id, u.contract_id, p.name AS property_name, o.display_name AS owner_name
     FROM units u JOIN properties p ON p.id = u.property_id JOIN owners o ON o.id = u.owner_id`);
   const properties = await db.all<any>('SELECT id, name FROM properties');
   const owners = await db.all<any>('SELECT id, display_name, ic_number FROM owners');
   return {
-    units: units.map(u => ({ id: u.id, unitNumber: u.unit_number, propertyId: u.property_id, propertyName: u.property_name, ownerId: u.owner_id, contractId: u.contract_id, ownerName: u.owner_name })),
+    units: units.map(u => ({ id: u.id, unitNumber: u.unit_number, unitCode: u.unit_code, propertyId: u.property_id, propertyName: u.property_name, ownerId: u.owner_id, contractId: u.contract_id, ownerName: u.owner_name })),
     properties: properties.map(p => ({ id: p.id, name: p.name })),
     owners: owners.map(o => ({ id: o.id, name: o.display_name, ic: o.ic_number })),
   };
@@ -180,14 +180,33 @@ export async function importListing(db: Db, plan: ListingPlan, now: string): Pro
 /* Reservations                                                        */
 /* ------------------------------------------------------------------ */
 
+/** Airbnb sends no phone, so staff type it on HostPlatform days after the booking reached us. Fills it on the guest of a
+ *  booking already here, only where the guest has none: a phone in Property OS is never replaced. Two guests with the
+ *  same name and no phone or email share one record (guestId), and a phone put there would send one guest's door codes to
+ *  the other, so a guest with another stay not yet over is filled only when this pull gives that stay the same phone. */
+async function fillGuestPhones(db: Db, rows: { id: string; phone: string }[], now: string): Promise<number> {
+  const typed = rows.map(r => ({ ...r, digits: r.phone.replace(/[^0-9]/g, '') })).filter(r => r.digits.length >= 7);
+  if (!typed.length) return 0;
+  const list = JSON.stringify(typed);
+  return (await db.all(`
+    UPDATE guests g SET phone = f.phone
+    FROM (SELECT r.guest_id, min(x.phone) AS phone
+      FROM jsonb_to_recordset(?::text::jsonb) AS x(id text, phone text, digits text) JOIN reservations r ON r.id = x.id
+      WHERE r.guest_id IS NOT NULL GROUP BY r.guest_id HAVING count(DISTINCT x.digits) = 1) f
+    WHERE g.id = f.guest_id AND COALESCE(trim(g.phone), '') = ''
+      AND NOT EXISTS (SELECT 1 FROM reservations o WHERE o.guest_id = g.id AND o.state NOT IN ('cancelled', 'no_show') AND o.check_out >= ?
+        AND o.id NOT IN (SELECT y.id FROM jsonb_to_recordset(?::text::jsonb) AS y(id text)))
+    RETURNING g.id`, list, todayInKL(Date.parse(now)), list)).length;
+}
+
 /** What an API pull changed, for the caller to replan cleaning (cleaning.ts needs the environment, this file does not). */
 export interface ReservationEffects { live: string[]; cancelled: string[]; checkoutMoved: string[] }
 
 /** source 'api' (the HostPlatform API pull) only moves an existing booking's unit, dates, guest count and references,
  *  and cancels or reinstates it. Everything else stays as Property OS has it: money (the API has no taxes, deposits or
  *  payment received), channel (the API cannot tell an owner stay from a direct booking), notes (they carry the workbook
- *  mark), the guest record (guest documents hang off it) and where the guest is in the stay (staff tick check-in and
- *  checkout). A new booking that overlaps one made in Property OS is left out rather than doubled. */
+ *  mark), the guest record (guest documents hang off it; only an empty phone is filled, fillGuestPhones) and where the
+ *  guest is in the stay (staff tick check-in and checkout). A new booking that overlaps one made in Property OS is left out rather than doubled. */
 export async function importReservations(db: Db, plan: ReservationPlan, now: string, opts: { source?: 'csv' | 'api' } = {}): Promise<ImportResult & { effects?: ReservationEffects }> {
   const api = opts.source === 'api';
   const res: ImportResult & { effects?: ReservationEffects } = empty();
@@ -202,14 +221,20 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
   // A building renamed here (Agile to AGILE BUKIT BINTANG) keeps the id the listing import gave it, hp-prop-<slug of
   // HostPlatform's name>; matching on the name alone refused every new booking there (C13-13A, 2 Nov 2026).
   const pidOf = (building: string) => `id:hp-prop-${slug(building)}`;
-  for (const u of snap.units) {
-    for (const k of [looseKey(u.propertyName, u.unitNumber), looseKey(`id:${u.propertyId}`, u.unitNumber)]) {
-      loose.set(k, loose.has(k) && loose.get(k) !== u.id ? null : u.id);
+  const looseByUnitCode = new Map<string, string | null>();
+  const addLooseMatch = (unitIdByKey: Map<string, string | null>, unit: KnownUnit, code: string): void => {
+    for (const key of [looseKey(unit.propertyName, code), looseKey(`id:${unit.propertyId}`, code)]) {
+      unitIdByKey.set(key, unitIdByKey.has(key) && unitIdByKey.get(key) !== unit.id ? null : unit.id);
     }
+  };
+  for (const u of snap.units) {
+    addLooseMatch(loose, u, u.unitNumber);
+    if (u.unitCode) addLooseMatch(looseByUnitCode, u, u.unitCode);
     unitOf.set(unitKey(`id:${u.propertyId}`, u.unitNumber), u.id);
   }
   const unitIdFor = (building: string, code: string): string | undefined => unitOf.get(unitKey(building, code)) ?? unitOf.get(unitKey(pidOf(building), code))
-    ?? loose.get(looseKey(building, code)) ?? loose.get(looseKey(pidOf(building), code)) ?? undefined;
+    ?? loose.get(looseKey(building, code)) ?? loose.get(looseKey(pidOf(building), code))
+    ?? looseByUnitCode.get(looseKey(building, code)) ?? looseByUnitCode.get(looseKey(pidOf(building), code)) ?? undefined;
 
   const ids = plan.reservations.map(r => r.id), refs = plan.reservations.map(r => r.externalRef);
   const existing = plan.reservations.length ? await db.all<{ id: string; external_ref: string | null; unit_id: string; state: string; check_out: string }>(`
@@ -236,6 +261,7 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
   const prevOf = new Map(existing.map(e => [e.id, e]));
   const effects: ReservationEffects = { live: [], cancelled: [], checkoutMoved: [] };
 
+  const phones: { id: string; guestId: string }[] = [];
   const keep: Record<string, unknown>[] = [], usedGuests = new Set<string>(), unitFacts = new Map<string, { size: number; at: string }>();
   for (const r of plan.reservations) {
     const unitId = unitIdFor(r.building, r.unitNumber);
@@ -254,6 +280,7 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
     const prev = prevOf.get(id);
     // An API row only brings its guest when the booking is new: an existing booking keeps its guest record.
     if (r.guestId && !(api && prev)) usedGuests.add(r.guestId);
+    if (r.guestId && api && prev && r.state !== 'cancelled') phones.push({ id, guestId: r.guestId });
     if (api) {
       if (r.state === 'cancelled') { if (prev && prev.state !== 'cancelled') effects.cancelled.push(id); }
       else {
@@ -307,6 +334,13 @@ export async function importReservations(db: Db, plan: ReservationPlan, now: str
   if (keep.length && await hasColumn(db, 'guests', 'merged_into')) {
     await db.run(`UPDATE reservations r SET guest_id = g.merged_into FROM guests g
       WHERE r.guest_id = g.id AND g.merged_into IS NOT NULL AND r.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, JSON.stringify(keep.map(k => String(k.id))));
+  }
+
+  if (api) {
+    const phoneOf = new Map(plan.guests.map(g => [g.id, g.phone]));
+    const n = await fillGuestPhones(db, phones.map(p => ({ id: p.id, phone: phoneOf.get(p.guestId) ?? '' })), now);
+    add(res, 'guests', { created: 0, updated: n });
+    res.stats = { ...res.stats, phonesFilled: n };
   }
 
   const facts = [...unitFacts.entries()].map(([id, { size }]) => ({ id, size_sqft: size }));
@@ -506,7 +540,7 @@ export async function importWorkbookUnits(db: Db, units: WorkbookUnitIn[], now: 
   // it, only where it points at none today and no person chose one on the unit page (bank_account_chosen, the main
   // account included): an account a person set is never changed.
   if (bankPlan.extras.length && !bankReady) {
-    res.notes.push(`${bankPlan.extras.length} units use a different bank account from their owner's main one. They are paid to the main account until migration 0180 is applied.`);
+    res.notes.push(`${bankPlan.extras.length} units use a different bank account from their owner's main one. They are paid to the main account until IT has done a system update.`);
   } else if (bankPlan.extras.length) {
     const made = new Map<string, Record<string, unknown>>(), points: Record<string, unknown>[] = [];
     for (const p of bankPlan.extras) {
@@ -668,7 +702,7 @@ export async function splitCollapsedGuests(db: Db, now: string): Promise<ImportR
 async function writeInstalments(db: Db, res: ImportResult, lines: Record<string, unknown>[], reservationIds: string[]) {
   if (!reservationIds.length) return;
   const has = await db.all<{ n: number }>(`SELECT COUNT(*)::int AS n FROM information_schema.tables WHERE table_name = 'booking_payments' AND table_schema = ANY(current_schemas(false))`);
-  if (!Number(has[0]?.n)) { res.notes.push('Payout lines were not stored: the payments table (migration 0091) is not on this database yet.'); return; }
+  if (!Number(has[0]?.n)) { res.notes.push('Payout lines were not stored: the payments table is not on this system yet.'); return; }
   add(res, 'booking_payments', await upsert(db, 'booking_payments',
     [['id', 'text'], ['reservation_id', 'text'], ['amount', 'int'], ['received_on', 'text'], ['status', 'text'], ['reference', 'text'], ['note', 'text'],
      ['kind', 'text'], ['source', 'text'], ['created_at', 'text']],

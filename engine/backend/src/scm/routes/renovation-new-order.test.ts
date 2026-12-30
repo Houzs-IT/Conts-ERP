@@ -19,7 +19,7 @@ describe('what a renovation form still misses', () => {
   });
   test('the order information first, then what makes it a contract', () => {
     expect(fields({ ...FULL, phone: '', renovation: { ...FULL.renovation, projectId: null, layoutLabel: '', instalments: [] } }, { live: true, isNew: true }))
-      .toEqual(['Phone number', 'Layout', 'Project', 'Payment terms']);
+      .toEqual(['Layout', 'Project', 'Payment terms']);
   });
   test('a draft is not held to any of it', () => {
     expect(fields({ items: [], renovation: { instalments: [] } }, { live: false, isNew: true })).toEqual([]);

@@ -20,6 +20,7 @@
 //   is kept verbatim.
 // ---------------------------------------------------------------------------
 
+import { plainFieldWords, sentenceForCode, wordsAndNextStep } from '../../../lib/error-sentences';
 import { serviceConfirm } from './dialog-service';
 import { describeRefusal } from './refusal-detail';
 import {
@@ -41,7 +42,7 @@ import {
   requestIdFromResponse,
 } from '../../../lib/requestCorrelation';
 import { companyHeader } from '../../../lib/activeCompany';
-import { abortableDelay, combineAbortSignals } from '../../../lib/abort';
+import { abortableDelay, retryWaitMs, combineAbortSignals } from '../../../lib/abort';
 import { reportServerFailure, reportAccessDenied } from '../../../lib/errorReporter';
 
 // `||` not `??`: the CI build inlines VITE_API_URL as an EMPTY STRING when the
@@ -300,6 +301,23 @@ async function confirmShortStock(raw: string): Promise<boolean> {
   }
 }
 
+/* The supplier's delivery order number is already on another receipt. It can be true (one delivery order, two receipts), so
+   ask; replays with receiveAnyway:true on confirm. */
+async function confirmSupplierDoTwice(raw: string): Promise<boolean> {
+  try {
+    const { message } = JSON.parse(raw) as { message?: string };
+    if (!message) return false;
+    return await serviceConfirm({
+      title: 'Supplier DO No. already received',
+      body: `${message}\n\nContinue only if this is another delivery under the same supplier DO.`,
+      confirmLabel: 'Receive anyway',
+      danger: true,
+    });
+  } catch {
+    return false;
+  }
+}
+
 export async function authedFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const token = readAuthToken();
   // Stage 3: the signed staff pass, sent beside the token so the SCM list
@@ -354,16 +372,16 @@ export async function authedFetch<T>(path: string, init?: RequestInit): Promise<
       res = await fetchRidingInFlight(() => fetchWithTimeout(`${API_URL}${path}`, { ...init, headers }, path), hasIdemKey, abortSignal);
     } catch (e) {
       if (init?.signal?.aborted) throw e;
-      if (isGet && attempt < 4 && !SLOW_READ_PATH.test(path)) { await abortableDelay(600 + attempt * 1200, init?.signal); continue; }
+      if (isGet && attempt < 4 && !SLOW_READ_PATH.test(path)) { await abortableDelay(retryWaitMs(attempt), init?.signal); continue; }
       /* A timed-out / dropped IDEMPOTENT mutation is safe to replay (the key
          dedupes), so ride out a transient stall instead of failing the save. */
       const transientThrow = typeof e === 'object' && e !== null && (e as { transient?: unknown }).transient === true;
       if (!isGet && hasIdemKey && attempt < 4 && transientThrow) {
-        await abortableDelay(600 + attempt * 1200, abortSignal); continue;
+        await abortableDelay(retryWaitMs(attempt), abortSignal); continue;
       }
       throw e;
     }
-    if (res.status === 503 && isGet && attempt < 4) { await abortableDelay(600 + attempt * 1200, init?.signal); continue; }
+    if (res.status === 503 && isGet && attempt < 4) { await abortableDelay(retryWaitMs(attempt), init?.signal); continue; }
     // Cold Hyperdrive pool answers 503 with a "database briefly unavailable" body
     // BEFORE the handler/DB runs, so a mutation never executed → safe to retry
     // (no double-write). Retry ONLY this specific cold-pool 503 for mutations, so
@@ -371,7 +389,7 @@ export async function authedFetch<T>(path: string, init?: RequestInit): Promise<
     if (res.status === 503 && !isGet && attempt < 4) {
       const warmText = await res.clone().text().catch(() => '');
       if (/briefly unavailable|warming up|try again in a moment/i.test(warmText)) {
-        await abortableDelay(600 + attempt * 1200, init?.signal); continue;
+        await abortableDelay(retryWaitMs(attempt), init?.signal); continue;
       }
     }
     /* A 502/504 is a transient GATEWAY timeout — a busy Worker or a cold Hyperdrive
@@ -379,7 +397,7 @@ export async function authedFetch<T>(path: string, init?: RequestInit): Promise<
        safe to replay; a mutation is safe only with an Idempotency-Key, which makes
        the server return the original outcome, never a second document. */
     if ((res.status === 502 || res.status === 504) && (isGet || hasIdemKey) && attempt < 4) {
-      await abortableDelay(600 + attempt * 1200, abortSignal); continue;
+      await abortableDelay(retryWaitMs(attempt), abortSignal); continue;
     }
     break;
   }
@@ -408,6 +426,9 @@ export async function authedFetch<T>(path: string, init?: RequestInit): Promise<
           );
         }
         mergedBody = { ...mergedBody, confirmNotReady: true };
+      } else if (text.includes('"supplier_do_received_twice"') && mergedBody.receiveAnyway !== true) {
+        if (!(await confirmSupplierDoTwice(text))) break; // declined: the refusal below names the receipts
+        mergedBody = { ...mergedBody, receiveAnyway: true };
       } else if (text.includes('"short_stock"') && mergedBody.confirmShortStock !== true) {
         /* ASK ONCE (2026-07-31). "Ship as drop-ship?" and "Ship anyway?" are the
            same question — the goods are not here — and the operator has already
@@ -687,6 +708,8 @@ const ERROR_CODE_MESSAGES: Record<string, string> = {
   // (reload), not a system-internals sentence.
   so_version_conflict:
     'Someone else updated this order while you were editing. Your changes are still on this screen. Copy anything you need, then refresh to review the latest order.',
+  po_version_conflict:
+    'Someone else changed this purchase order while you were editing. Your changes are still on this screen. Copy anything you need, then refresh to review the latest order.',
   so_version_required:
     'This order was opened with an older screen. Your changes are still here. Copy anything you need, then refresh the order before saving again.',
   so_version_invalid:
@@ -764,7 +787,9 @@ export function codeToWords(code: string): string {
    `so_migrated_readonly` earns it because since 2026-09-08 the answer differs
    per order — one still differs from the account book on `document total`, its
    neighbour matches and is open — and a class-level sentence cannot say which. */
-const SERVER_SENTENCE_WINS: ReadonlySet<string> = new Set(['so_migrated_readonly', 'payment_edit_locked', 'already_on_report']);
+/* qty_exceeds_remaining: goods receipt sends no sentence (the curated one below is about receiving), a purchase
+   order sends its own about ordering, which must win (staff list, 25 Dec 2026). */
+const SERVER_SENTENCE_WINS: ReadonlySet<string> = new Set(['so_migrated_readonly', 'payment_edit_locked', 'already_on_report', 'qty_exceeds_remaining']);
 
 /* A machine CODE, not a sentence: snake_case, no spaces. Mirrors the guard in
    api/client.ts. Without it an UNCURATED code that the backend echoes into both
@@ -796,7 +821,7 @@ export function humanApiError(status: number, body: string): string {
       /* A bare five-digit run is a Postgres SQLSTATE (23505); one inside a document number (QT-TC-00148, IV/2610/00137)
          is the document the sentence names, and dropping it hid "this bill is already booked as …" behind "That clashes
          with something already in the system" (chew, 25 Nov 2026). */
-      !/violates|constraint|null value|column|relation|syntax|PGRST|error_code|(?<![-/\w])\d{5}\b/i.test(r);
+      !/violates|constraint|null value|column|relation|syntax|PGRST|error_code|(?:^|[^-/\w])\d{5}\b/i.test(r);
 
     /* THE DIAGNOSTIC TAIL, DROPPED INSTEAD OF THE WHOLE SENTENCE.
        Sixteen fail-closed refusals in this tree write the operator's sentence
@@ -820,9 +845,9 @@ export function humanApiError(status: number, body: string): string {
     const withoutTail = (r: string) => r.replace(/\s*\([^()]*\)\s*(\.?)\s*$/, '$1').trim();
     const sayable = (raw: unknown): string | null => {
       if (typeof raw !== 'string') return null;
-      if (isPlain(raw)) return raw;
+      if (isPlain(raw)) return plainFieldWords(raw);
       const trimmed = withoutTail(raw);
-      return trimmed !== raw && isPlain(trimmed) ? trimmed : null;
+      return trimmed !== raw && isPlain(trimmed) ? plainFieldWords(trimmed) : null;
     };
     // 1. Known error code → curated plain message.
     if (typeof j.error === 'string') {
@@ -890,9 +915,19 @@ export function humanApiError(status: number, body: string): string {
     //    message below.
     const said = sayable(j.message) ?? sayable(j.reason);
     if (said) return said;
-    /* 3. A refused input with only an uncurated code: its words say more than the generic line below. */
-    if ((status === 400 || status === 422) && typeof j.error === 'string' && isErrorCode(j.error)) {
-      const words = codeToWords(j.error);
+    /* 2b. A code the server sent with no sentence of its own: the written list (lib/error-sentences). */
+    if (typeof j.error === 'string' && isErrorCode(j.error)) {
+      const written = sentenceForCode(j.error);
+      if (written) return written;
+    }
+    /* 2c. A sentence put in `error` itself: some refusals do that, and it used to be thrown away for the status line. */
+    if (typeof j.error === 'string' && !isErrorCode(j.error)) {
+      const inError = sayable(j.error);
+      if (inError) return inError;
+    }
+    /* 3. A refusal with only an unwritten code: its words and what to do say more than the generic status line. */
+    if ((status === 400 || status === 404 || status === 409 || status === 422) && typeof j.error === 'string' && isErrorCode(j.error) && j.error.length >= 3) {
+      const words = wordsAndNextStep(status, j.error);
       if (words) return words;
     }
   } catch { /* body wasn't JSON — fall through to the status map */ }
@@ -901,6 +936,7 @@ export function humanApiError(status: number, body: string): string {
   if (status === 404) return 'That item could no longer be found — it may have been changed or removed. Please refresh.';
   if (status === 409) return 'That clashes with something already in the system. Please refresh and check.';
   if (status === 400 || status === 422) return "Some of the details weren't accepted. Please check what you entered and try again.";
+  if (status === 413) return 'That file is too large. Make it smaller (for a photo, a lower size) and try again.';
   if (status >= 500) return 'The system hit a problem. Please try again — if it keeps happening, let IT know.';
   return 'Something went wrong. Please try again.';
 }

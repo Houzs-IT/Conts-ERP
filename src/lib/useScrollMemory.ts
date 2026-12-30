@@ -27,6 +27,8 @@ function snapshot(main: HTMLElement): Record<string, number> {
  */
 export function useScrollMemory(ref: RefObject<HTMLElement | null>, path: string) {
   const navType = useNavigationType();
+  const latestNavType = useRef(navType);
+  latestNavType.current = navType;
   const shown = useRef(path);
 
   useEffect(() => {
@@ -45,7 +47,7 @@ export function useScrollMemory(ref: RefObject<HTMLElement | null>, path: string
     const main = ref.current;
     if (!main) return;
     shown.current = path;
-    const want = navType === 'POP' ? read()[path] : undefined;
+    const want = latestNavType.current === 'POP' ? read()[path] : undefined;
     main.scrollTop = 0;
 
     // Focus the content area unless the new screen already put the cursor somewhere (a search box).
@@ -86,5 +88,5 @@ export function useScrollMemory(ref: RefObject<HTMLElement | null>, path: string
       main.removeEventListener('touchstart', stop, opts);
       window.removeEventListener('keydown', stop, opts);
     };
-  }, [ref, path, navType]);
+  }, [ref, path]);
 }

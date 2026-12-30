@@ -1,6 +1,6 @@
 import { type Env, one, all } from './db';
 import { numericDate } from './format';
-import { firstOpenMonth } from '../../src/lib/deductMonth';
+import { firstOpenMonth, fromContract, type ContractDays } from '../../src/lib/deductMonth';
 
 export const EXPENSE_CATEGORIES = ['internet', 'electricity', 'water', 'sewerage', 'cleaning', 'housekeeping', 'maintenance', 'utilities', 'consumables', 'furniture', 'management_fee', 'channel_fee', 'other'];
 /** Who pays an expense ("Paid by" on screen). Only 'owner' reaches the owner statement; the rest stay in the unit's
@@ -47,8 +47,24 @@ export async function openDeduction(env: Env, unitId: string, date: string): Pro
   return { deductMonth, rolled: deductMonth !== month };
 }
 
-/** Which statement deducts a utility bill on this unit dated `date`: its own month, or the next open one (rolled). */
-export const utilityDeduction = openDeduction;
+/** Each unit's contracts by their days, the ended ones too, for the month its bills are deducted from (fromContract). */
+export async function contractDaysFor(env: Env, unitIds: string[]): Promise<Map<string, ContractDays[]>> {
+  const out = new Map<string, ContractDays[]>();
+  if (!unitIds.length) return out;
+  const rows = await all<{ unit_id: string; starts_on: string; ends_on: string | null }>(env, `
+    SELECT unit_id, starts_on, ends_on FROM owner_contracts
+    WHERE starts_on IS NOT NULL AND unit_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))`, JSON.stringify([...new Set(unitIds)]));
+  for (const r of rows) out.set(r.unit_id, [...(out.get(r.unit_id) ?? []), { startsOn: r.starts_on, endsOn: r.ends_on }]);
+  return out;
+}
+
+/** Which statement deducts a utility bill on this unit dated `date`: its own month, or the one the unit's contract starts
+ *  in when the bill is from before it (fromContract), or the next open one (rolled: not its own month). */
+export async function utilityDeduction(env: Env, unitId: string, date: string): Promise<{ deductMonth: string; rolled: boolean }> {
+  const month = date.slice(0, 7), from = fromContract(month, (await contractDaysFor(env, [unitId])).get(unitId) ?? []);
+  const { deductMonth } = await openDeduction(env, unitId, `${from}-01`);
+  return { deductMonth, rolled: deductMonth !== month };
+}
 
 /** Is this expense on (or due on) a statement that is final? See LOCKED_SQL. */
 export async function isExpenseLocked(env: Env, e: { unit_id: string; deduct_month: string }): Promise<boolean> {

@@ -41,7 +41,7 @@ export async function markGuestLeft(env: Env, input: { task: LeftTask | null; re
       await run(env, `
         INSERT INTO tasks (id, unit_id, reservation_id, kind, state, title, scheduled_for, due_at, next_guest_at, requires_photo, guest_left_at, created_at, updated_at)
         VALUES (?, ?, ?, 'turnover', 'open', 'Turnover after check-out', ?, ?, ?, 1, ?, ?, ?)`,
-        id, reservation.unit_id, reservation.id, `${reservation.check_out}T${reservation.check_out_time || '11:00'}:00+08:00`, due, due, now, now, now);
+        id, reservation.unit_id, reservation.id, `${reservation.check_out}T${reservation.check_out_time || '11:00'}:00+08:00`, due, due, input.leftAt ?? now, now, now);
       await audit(env, { actorId: actor.id, actorLabel: actor.label, action: 'housekeeping.create', entityTable: 'tasks', entityId: id, after: { unitId: reservation.unit_id, reservationId: reservation.id, kind: 'turnover', via: 'guest_left' }, source: actor.source });
       task = { id, unit_id: reservation.unit_id, state: 'open', kind: 'turnover', reservation_id: reservation.id, assignee_id: null, guest_left_at: null, day: reservation.check_out };
       created = true;
@@ -80,8 +80,8 @@ export interface DueDeparture { id: string; unit_id: string; state: string; chec
  * The departures due an automatic "Guest has left" at `now` (owner, 2 Nov 2026): checking out today (Malaysia), the
  * checkout time passed (the late checkout's when one is requested or paid, else the booking's, else the standard
  * checkout), and not marked yet: no mark on its clean, the booking not Checked out, the clean not finished, and nobody
- * pressed Undo on it (staff undoing the mark wins). A booking with no clean gets one only when the board would list it
- * as a checkout to plan (not an owner stay, no cancelled clean).
+ * pressed Undo on it (staff undoing the mark wins). A booking with no clean gets one, the owner's own stay too, unless
+ * its clean was cancelled.
  */
 export async function dueDepartures(env: Env, now: number, limit = 40): Promise<DueDeparture[]> {
   const today = new Date(now + 8 * 3600e3).toISOString().slice(0, 10);
@@ -102,8 +102,8 @@ export async function dueDepartures(env: Env, now: number, limit = 40): Promise<
       AND ${time} ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' AND ${time} <= ?
       AND (c.id IS NULL OR (c.guest_left_at IS NULL AND c.state <> 'resolved'
         AND NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.entity_table = 'tasks' AND l.entity_id = c.id AND l.action = 'task.guest_left_undo')))
-      AND (c.id IS NOT NULL OR (r.channel <> 'owner_stay'
-        AND NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.entity_table = 'reservations' AND l.entity_id = r.id AND l.action = 'cleaning.cancel')))
+      AND (c.id IS NOT NULL OR NOT EXISTS (
+        SELECT 1 FROM audit_log l WHERE l.entity_table = 'reservations' AND l.entity_id = r.id AND l.action = 'cleaning.cancel'))
     ORDER BY ${time}, r.id LIMIT ${Math.max(1, Math.floor(limit))}`,
     stdOut, stdOut, stdOut, today, stdOut, stdOut, nowHm, stdOut);
 }

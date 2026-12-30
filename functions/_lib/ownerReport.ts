@@ -7,6 +7,7 @@ import { grrRows, grrSummary } from './grrTracker';
 import { monthEndExclusive } from './revenue';
 import { companyFrom, type Company } from './letterhead';
 import { loadFigures, applyFigures } from './reportFigures';
+import { incomeKindOf, type IncomeKind } from '../../src/lib/statementTerms';
 
 const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
@@ -56,7 +57,7 @@ export interface ReportRow { key: string; label: string; quantity: number | null
 export interface YearRow { month: string; label: string; gross: number | null; deductions: number | null; operator: number | null; net: number | null; source: 'statement' | 'computed' | 'workbook' | 'none' }
 export interface ReportUnit {
   unitId: string; code: string; refNo: string; address: string | null; propertyName: string; unitNumber: string;
-  basis: 'share' | 'fixed_rent'; model: string | null; nights: number; days: number; occupancy: number;
+  basis: 'share' | 'fixed_rent'; model: string | null; incomeKind: IncomeKind; nights: number; days: number; occupancy: number;
   gross: number; deductions: ReportRow[]; deductionsTotal: number; net: number; operatorPct: number | null; operatorShare: number;
   guarantee: number; topUp: number; fixedRent: number; payoutBeforeAdjustments: number;
   adjustments: { id: string; description: string; amount: number }[]; netPayout: number;
@@ -119,7 +120,7 @@ export async function buildReport(q: Query, statementId: string, onlyUnit: strin
     const code = unitCode(u.property_name, u.unit_number);
     out.push({
       unitId: u.unit_id, code, refNo: `${period.slice(2, 4)}${period.slice(5, 7)}-${code}`, address: u.address, propertyName: u.property_name, unitNumber: u.unit_number,
-      basis: u.basis, model: u.revenue_model ?? null, nights: Number(u.nights), days: Number(u.days), occupancy: Number(u.days) ? Number(u.nights) / Number(u.days) : 0,
+      basis: u.basis, model: u.revenue_model ?? null, incomeKind: incomeKindOf(u.revenue_model, mine), nights: Number(u.nights), days: Number(u.days), occupancy: Number(u.days) ? Number(u.nights) / Number(u.days) : 0,
       gross: Number(u.gross_income), deductions, deductionsTotal: Number(u.deductions), net: Number(u.net_income),
       operatorPct: u.owner_pct === null ? null : 100 - Number(u.owner_pct), operatorShare: Number(u.operator_share),
       guarantee: Number(u.guarantee), topUp: Number(u.top_up), fixedRent: Number(u.fixed_rent), payoutBeforeAdjustments: Number(u.payout_before_adjustments),
@@ -197,8 +198,8 @@ export function mergePairs(units: ReportUnit[], pairs: Map<string, string[]>, na
     // A half with nothing on this month's statement still names the pair (the tracker is the pair's).
     if (!ids || ids.length < 2) { out.push(u); continue; }
     // Long-term tenancies stay apart, each its own tenant and rent (finance, 9 Dec 2026: "trion b5606 and trion b6106
-    // and regalia dont need combine as they are long term").
-    if (group.some(g => g.model === 'long_term')) { out.push(u); continue; }
+    // and regalia dont need combine as they are long term"). So does a managed unit let by the month.
+    if (group.some(g => g.incomeKind !== 'stays')) { out.push(u); continue; }
     for (const g of group) done.add(g.unitId);
     const lead = group[0], sum = (k: 'nights' | 'days' | 'gross' | 'deductionsTotal' | 'net' | 'operatorShare' | 'guarantee' | 'topUp' | 'fixedRent' | 'payoutBeforeAdjustments' | 'netPayout') => group.reduce((n, g) => n + g[k], 0);
     const nameOf = (id: string) => names.get(id) ?? { code: units.find(x => x.unitId === id)?.code ?? id, unitNumber: units.find(x => x.unitId === id)?.unitNumber ?? '' };

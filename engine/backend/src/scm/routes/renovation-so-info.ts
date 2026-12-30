@@ -14,6 +14,9 @@
 // this PUT share applyRenovationSoInfo below. Reads ride the Sales Orders view
 // level; the PUT needs Sales Orders edit (area guard in scm/index.ts).
 // ----------------------------------------------------------------------------
+import type { Next } from 'hono';
+import { handlesTheProject, salesOrderHidden } from '../lib/sales-doc-scope';
+import { hasHouzsPerm } from '../lib/houzs-perms';
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { activeCompanyId, activeCompanySql } from '../lib/companyScope';
@@ -35,7 +38,7 @@ import {
   writeSoToProject,
   type SoShared,
 } from '../../services/renovation/customerProperty';
-import { cleanRoomName, cleanRoomSections, readPropertyInput, renoSoRequiredProblems, type PropertyProblem } from '../shared/renovation-property';
+import { bedroomsAsTyped, cleanRoomName, cleanRoomSections, readPropertyInput, renoSoRequiredProblems, type PropertyProblem } from '../shared/renovation-property';
 import { canonicalizeVariants } from '../shared/so-variant-rule';
 import { buildVariantSummary } from '../shared/variant-summary';
 import { variantCategoryOf } from '../lib/renovation-flow-rules';
@@ -49,6 +52,18 @@ export const renovationSoInfo = new Hono<{ Bindings: Env; Variables: Variables }
 renovationSoInfo.use('*', supabaseAuth);
 
 const dbOf = (c: { env: Env }) => c.env.DB as unknown as Db;
+
+/* One order's details and files follow the salesperson scope, like the order itself (owner, 29 Dec 2026). */
+async function ownOrder(c: Context<{ Bindings: Env; Variables: Variables }>, next: Next) {
+  if (await salesOrderHidden(c, c.req.param('docNo'))) return c.json({ error: 'so_not_found', message: 'That sales order does not exist.' }, 404);
+  await next();
+}
+/* Line options are also set from the project page, on orders they did not sell, by purchasing and by whoever handles a
+   step of the project (the designer picking variants). */
+async function ownOrderOrProject(c: Context<{ Bindings: Env; Variables: Variables }>, next: Next) {
+  if (hasHouzsPerm(c, 'scm.renovation.po_split') || await handlesTheProject(c, c.req.param('docNo'))) return next();
+  return ownOrder(c, next);
+}
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
 /** The renovation block a SO form sends (`body.renovation`), read and checked. */
@@ -124,9 +139,9 @@ export async function projectOrderTaken(db: Db, projectId: number | null, except
 }
 
 /** Every reason a renovation SO cannot be saved: invalid values, then the required fields. */
-export function renovationSoProblems(input: RenovationSoInput, head: Omit<Parameters<typeof renoSoRequiredProblems>[0], 'property'>): PropertyProblem[] {
+export function renovationSoProblems(input: RenovationSoInput, head: Omit<Parameters<typeof renoSoRequiredProblems>[0], 'property' | 'unitNo'>): PropertyProblem[] {
   const invalid = new Set(input.problems.map((p) => p.field));
-  return [...input.problems, ...renoSoRequiredProblems({ ...head, property: input.property }).filter((p) => !invalid.has(p.field))];
+  return [...input.problems, ...renoSoRequiredProblems({ ...head, unitNo: input.unitNo, property: input.property }).filter((p) => !invalid.has(p.field))];
 }
 
 /** Whether a request may use the renovation block at all: renovation mode and migration 0112 applied. */
@@ -208,7 +223,7 @@ renovationSoInfo.get('/projects/:id', async (c: C) => {
   return c.json({ project: p });
 });
 
-renovationSoInfo.get('/so/:docNo', async (c: C) => {
+renovationSoInfo.get('/so/:docNo', ownOrder, async (c: C) => {
   const db = dbOf(c);
   const routeTimer = createStepTimer('route');
   const avail = await renovationSoAvailable(db);
@@ -216,7 +231,7 @@ renovationSoInfo.get('/so/:docNo', async (c: C) => {
   if (!avail.ok) return c.json(avail.body, avail.status);
   const r = await db.prepare(
     `SELECT project_id::int AS project_id, so_kind, branding, (SELECT k.brand_id::int FROM scm.reno_so_contracts k WHERE k.so_doc_no = doc_no) AS contract_brand_id, debtor_name, phone, email, address1, address2, building, unit_no, property_type, layout_label,
-            bedrooms, bathrooms, built_up_sqft::float8 AS built_up_sqft, land_area_sqft::float8 AS land_area_sqft, land_size
+            bedrooms, (to_jsonb(mfg_sales_orders) ->> 'bedrooms_text') AS bedrooms_text, bathrooms, built_up_sqft::float8 AS built_up_sqft, land_area_sqft::float8 AS land_area_sqft, land_size
        FROM scm.mfg_sales_orders WHERE doc_no = ?${activeCompanySql(c)}`,
   ).bind(c.req.param('docNo') ?? '').first<Record<string, unknown>>();
   routeTimer.lap('so-row');
@@ -240,7 +255,7 @@ renovationSoInfo.get('/so/:docNo', async (c: C) => {
       /* The project is the master record: what the order lacks comes from it, so its edit form opens filled in. */
       building: t(r.building) || t(project?.building), unitNo: t(r.unit_no) || t(project?.unitNo),
       propertyType: t(r.property_type) || t(project?.propertyType), layoutLabel: t(r.layout_label) || t(project?.layoutLabel),
-      bedrooms: t(r.bedrooms) || t(project?.bedrooms), bathrooms: t(r.bathrooms) || t(project?.bathrooms),
+      bedrooms: bedroomsAsTyped(r.bedrooms == null ? null : Number(r.bedrooms), r.bedrooms_text) || t(project?.bedroomsText), bathrooms: t(r.bathrooms) || t(project?.bathrooms),
       builtUpSqft: t(r.built_up_sqft) || t(project?.builtUpSqft),
       landAreaSqft: t(r.land_area_sqft) || t(project?.landAreaSqft), landSize: t(r.land_size) || t(project?.landSize),
     },
@@ -271,7 +286,7 @@ async function writeLineOrder(db: ReturnType<typeof dbOf>, docNo: string, ids: r
 }
 
 /* The rooms alone (the edit form saves them after its lines, when new lines have their ids). */
-renovationSoInfo.put('/:docNo/rooms', async (c: C) => {
+renovationSoInfo.put('/:docNo/rooms', ownOrder, async (c: C) => {
   const db = dbOf(c);
   const avail = await renovationSoAvailable(db);
   if (!avail.ok) return c.json(avail.body, avail.status);
@@ -293,7 +308,7 @@ renovationSoInfo.put('/:docNo/rooms', async (c: C) => {
 
 /* Lines dragged into a new order (owner, 1 Dec 2026: Edit SO and Edit VO). The order is layout like the rooms, not money,
    so it saves directly on any order still open, never as a VO. */
-renovationSoInfo.put('/:docNo/line-order', async (c: C) => {
+renovationSoInfo.put('/:docNo/line-order', ownOrder, async (c: C) => {
   const db = dbOf(c);
   const docNo = c.req.param('docNo') ?? '';
   const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
@@ -307,7 +322,7 @@ renovationSoInfo.put('/:docNo/line-order', async (c: C) => {
 });
 
 /* Which brand the order is under (owner, 5 Nov 2026). On a contract the brand also picks its letterhead, so both move. */
-renovationSoInfo.put('/:docNo/brand', async (c: C) => {
+renovationSoInfo.put('/:docNo/brand', ownOrder, async (c: C) => {
   const db = dbOf(c);
   const docNo = c.req.param('docNo') ?? '';
   const body = (await c.req.json().catch(() => null)) as { brandId?: unknown } | null;
@@ -330,7 +345,7 @@ renovationSoInfo.put('/:docNo/brand', async (c: C) => {
   return c.json({ ok: true, brandId, name: brand.name });
 });
 
-renovationSoInfo.put('/:docNo', async (c: C) => {
+renovationSoInfo.put('/:docNo', ownOrder, async (c: C) => {
   const db = dbOf(c);
   const avail = await renovationSoAvailable(db);
   if (!avail.ok) return c.json(avail.body, avail.status);
@@ -338,9 +353,9 @@ renovationSoInfo.put('/:docNo', async (c: C) => {
   const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) return c.json({ error: 'invalid_json' }, 400);
   const so = await db.prepare(
-    `SELECT doc_no, coalesce(so_kind, 'STANDARD') AS so_kind, status::text AS status, debtor_name, phone, address1, company_id::int AS company_id
+    `SELECT doc_no, coalesce(so_kind, 'STANDARD') AS so_kind, status::text AS status, debtor_name, address1, company_id::int AS company_id
        FROM scm.mfg_sales_orders WHERE doc_no = ?${activeCompanySql(c)}`,
-  ).bind(docNo).first<{ so_kind: string; status: string; debtor_name: string | null; phone: string | null; address1: string | null; company_id: number }>();
+  ).bind(docNo).first<{ so_kind: string; status: string; debtor_name: string | null; address1: string | null; company_id: number }>();
   if (!so) return c.json({ error: 'so_not_found', message: `Sales order ${docNo} does not exist.` }, 404);
   if (so.status === 'CANCELLED' || so.status === 'CLOSED') return c.json({ error: 'so_closed', message: `Sales order ${docNo} is ${so.status.toLowerCase()}.` }, 409);
   /* A renovation contract shares its customer and property with the project both ways like any SO (owner, 1 Nov
@@ -348,9 +363,9 @@ renovationSoInfo.put('/:docNo', async (c: C) => {
      made every VO saved from the SO page fail on a contract. */
   const read = readRenovationBlock(body);
   const input = so.so_kind === 'STANDARD' ? read : { ...read, roomSections: null };
-  const isPhoneNeverSaved = (so.phone ?? '').trim() === '';
-  const problems = renovationSoProblems(input, { customerName: so.debtor_name ?? '', phone: so.phone ?? '', address1: so.address1 ?? '', isNew: false })
-    .filter((problem) => !(isPhoneNeverSaved && problem.field === 'Phone number'));
+  /* A draft saves with what is known so far: confirming it asks for the rest (lib/renovation-new-order
+     draftContractProblems). Only a value that cannot be read stops it. */
+  const problems = (so.status === 'DRAFT' ? input.problems : renovationSoProblems(input, { customerName: so.debtor_name ?? '', address1: so.address1 ?? '', isNew: false }));
   if (problems.length) return c.json({ error: 'validation_failed', problems }, 422);
   const r = await applyRenovationSoInfo(db, docNo, input, {
     companyId: activeCompanyId(c) ?? so.company_id, companySql: activeCompanySql(c, 'p.company_id'),
@@ -366,7 +381,7 @@ renovationSoInfo.put('/:docNo', async (c: C) => {
    pickers). Money, quantity and SKU never move here. A line a live PO already buys keeps what the supplier was sent:
    on a renovation contract the options save on the line with no VO, the amount did not move (owner, 4 Nov 2026), and
    each PO line is flagged so purchasing tells the supplier; on any other order it goes through the PO amendment. */
-renovationSoInfo.put('/:docNo/lines/:itemId/spec', async (c: C) => {
+renovationSoInfo.put('/:docNo/lines/:itemId/spec', ownOrderOrProject, async (c: C) => {
   const db = dbOf(c);
   const docNo = c.req.param('docNo') ?? '';
   const itemId = c.req.param('itemId') ?? '';
@@ -456,7 +471,7 @@ async function readAttachments(db: Db, docNo: string, companySql: string): Promi
   return Array.isArray(raw) ? (raw as SoAttachment[]) : [];
 }
 
-renovationSoInfo.get('/:docNo/attachments', async (c: C) => {
+renovationSoInfo.get('/:docNo/attachments', ownOrder, async (c: C) => {
   const db = dbOf(c);
   const avail = await renovationSoAvailable(db);
   if (!avail.ok) return c.json(avail.body, avail.status);
@@ -465,7 +480,7 @@ renovationSoInfo.get('/:docNo/attachments', async (c: C) => {
   return c.json({ attachments: list.map(({ key: _key, ...rest }) => rest) });
 });
 
-renovationSoInfo.post('/:docNo/attachments', async (c: C) => {
+renovationSoInfo.post('/:docNo/attachments', ownOrder, async (c: C) => {
   const db = dbOf(c);
   const avail = await renovationSoAvailable(db);
   if (!avail.ok) return c.json(avail.body, avail.status);
@@ -492,7 +507,7 @@ renovationSoInfo.post('/:docNo/attachments', async (c: C) => {
   return c.json({ attachment: shown }, 201);
 });
 
-renovationSoInfo.get('/:docNo/attachments/:id', async (c: C) => {
+renovationSoInfo.get('/:docNo/attachments/:id', ownOrder, async (c: C) => {
   const db = dbOf(c);
   const list = await readAttachments(db, c.req.param('docNo') ?? '', activeCompanySql(c));
   const hit = list?.find((a) => a.id === c.req.param('id'));
@@ -503,7 +518,7 @@ renovationSoInfo.get('/:docNo/attachments/:id', async (c: C) => {
   return new Response(obj.body, { headers: { 'content-type': hit.type, 'content-disposition': `inline; filename="${hit.name.replace(/"/g, '')}"`, 'cache-control': 'private, max-age=300' } });
 });
 
-renovationSoInfo.delete('/:docNo/attachments/:id', async (c: C) => {
+renovationSoInfo.delete('/:docNo/attachments/:id', ownOrder, async (c: C) => {
   const db = dbOf(c);
   const docNo = c.req.param('docNo') ?? '';
   const list = await readAttachments(db, docNo, activeCompanySql(c));

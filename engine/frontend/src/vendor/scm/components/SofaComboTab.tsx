@@ -43,6 +43,7 @@ import { useConfirm } from './ConfirmDialog';
 import { EffectiveDatedHistory } from './EffectiveDatedHistory';
 import { sortByText, sortByNumeric } from '../lib/sort-options';
 import { todayMyt } from '../lib/dates';
+import { userErrorText } from '../../../lib/error-sentences';
 
 // Seat-height columns mirror the live Maintenance pool (Products → Maintenance
 // → Sofa → Sizes; config key `sofaSizes`). This fallback only shows if that
@@ -154,7 +155,7 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
   // Supplier-scoped only: derive base_model → the supplier's OWN model code so
   // each combo card can show "Booqit · 5539" — the code Hookka recognises on
   // their side. Source = this supplier's bindings (supplier_material_bindings).
-  // A binding's item_code equals the product code (see PurchaseOrderDetail
+  // A binding's item_code equals the product code (see PurchaseOrderEdit
   // pickProduct: itemCode = p.code), so we resolve base_model via products,
   // then take the supplier_sku's leading code ("5539-2A(LHF)" → "5539"; bare
   // "5539" stays "5539"). When a base_model carries several supplier codes we
@@ -248,7 +249,7 @@ export const SofaComboTab = ({ supplierId }: ComboTabProps) => {
             Module-set combo deals with optional same-fabric-tier discount.
             Append-only history; edits = a new row with a fresher effective date.
             {supplierId
-              ? ' These combos are scoped to this supplier and used for purchasing (PO auto-pricing).'
+              ? ' These combos belong to this supplier and used for purchasing (PO auto-pricing).'
               : ' All combos apply to every customer (2990 B2C model).'}
           </p>
         </div>
@@ -749,7 +750,7 @@ function ComposerModal({
       /* String(e) printed "Error: <msg>" — the only surface in the tree that
          kept the constructor-name prefix. authedFetch already humanized the
          message itself. */
-      notify({ title: "Couldn't save this combo", body: e instanceof Error ? e.message : 'Something went wrong.', tone: 'error' });
+      notify({ title: "Couldn't save this combo", body: userErrorText(e, 'Refresh to check, then try again.'), tone: 'error' });
     }
   };
 
@@ -1130,7 +1131,7 @@ function BatchEditModal({
           color: 'var(--fg-soft)', margin: 0,
         }}>
           Appends a new effective-dated row for each selected combo with the new
-          prices. Existing rows stay in history; composition, scope, label, and
+          prices. Existing rows stay in history; composition, what they cover, label, and
           notes are preserved — only the seat-height prices change. To change a
           combo's modules, use <strong>Edit composition…</strong> on the card.
         </p>

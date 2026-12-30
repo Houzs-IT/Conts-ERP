@@ -5,7 +5,7 @@ import { useSearchParams, Link, useNavigate } from "react-router-dom";
 import { Truck, RefreshCw, X, AlertTriangle, ChevronRight, FileUp } from "lucide-react";
 import { PageHeader } from "../components/Layout";
 import { DataTable, type Column } from "../components/DataTable";
-import { PodPhotoAlbum } from "../components/scm-v2/PodPhotoAlbum";
+import { PodPhotoAlbum } from "../components/scm/PodPhotoAlbum";
 import { Button } from "../components/Button";
 import { StatCard } from "../components/StatCard";
 import { ResizableDetailDrawer } from "../components/ResizableDetailDrawer";
@@ -16,6 +16,7 @@ import { api } from "../api/client";
 import { cn } from "../lib/utils";
 import { fmtDate, fmtDateTime } from "../vendor/shared/format";
 import { DateField } from "../vendor/scm/components/DateField";
+import { userErrorText } from "../lib/error-sentences";
 
 // ---------------------------------------------------------------------------
 // Fleet Health — the Phase-1 desktop ops screen for Fleet Maintenance &
@@ -614,7 +615,7 @@ export function FleetHealth() {
                   {v.region && <span className="text-[10.5px] text-ink-muted">{v.region}</span>}
                 </span>
                 <span className="flex items-center gap-3">
-                  <span className="text-[11.5px] text-ink-secondary">{doc.expiryDate ?? "—"}</span>
+                  <span className="text-[11.5px] text-ink-secondary">{fmtDate(doc.expiryDate)}</span>
                   <Pill tone={doc.tone}>{doc.result === "FAIL" ? "FAILED" : fmtDays(doc.daysRemaining)}</Pill>
                 </span>
               </button>
@@ -1074,7 +1075,7 @@ export function MileageSection({ readings, vehicleId, onChanged }: {
             <div key={r.id} className="flex items-center justify-between gap-3 rounded-md border border-border/60 px-2.5 py-1.5 text-[12px]">
               <span className="flex items-center gap-2.5">
                 <span className="tabular-nums font-semibold text-ink">{r.odometerKm != null ? r.odometerKm.toLocaleString() : "—"} km</span>
-                <span className="text-[10.5px] text-ink-muted">{r.readingDate ?? "—"}</span>
+                <span className="text-[10.5px] text-ink-muted">{fmtDate(r.readingDate)}</span>
                 <span className="text-[10px] uppercase tracking-brand text-ink-muted">{r.source ?? ""}</span>
               </span>
               <span className="flex items-center gap-2">
@@ -1879,7 +1880,7 @@ function ComponentCard({ c, currentKm, onChanged }: { c: ComponentView; currentK
             {c.events.slice(0, 5).map((e) => (
               <div key={e.id} className="flex items-center gap-2 text-[10.5px] text-ink-muted">
                 <span className="uppercase tracking-brand">{e.eventType}</span>
-                <span>{e.eventDate}</span>
+                <span>{fmtDate(e.eventDate)}</span>
                 {e.odometerKm != null && <span className="tabular-nums">{e.odometerKm.toLocaleString()} km</span>}
                 {e.toPosition && <span>&rarr; {e.toPosition}</span>}
                 {e.note && <span className="text-ink-secondary">{e.note}</span>}
@@ -2015,7 +2016,7 @@ export function AddRenewalForm({ lorryId, docType, onSaved }: {
       setOpen(false);
       onSaved();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Could not save the renewal.");
+      setErr(userErrorText(e, "Could not save the renewal."));
     } finally { setBusy(false); }
   };
 

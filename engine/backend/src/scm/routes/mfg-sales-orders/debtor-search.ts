@@ -2,6 +2,8 @@ import type { Hono } from 'hono';
 import type { Env, Variables } from '../../env';
 import { scopeToCompany } from '../../lib/companyScope';
 import { escapeForOr } from '../../lib/postgrest-search';
+import { canViewAllSales } from '../../lib/houzs-perms';
+import { applySoScope, resolveSalesScopeIds } from '../../lib/salesScope';
 
 /* GET /debtors/search — moved out of mfg-sales-orders.ts, which calls this where the block
    stood, so registration order is unchanged. The body is moved verbatim and left
@@ -11,6 +13,8 @@ export function registerDebtorSearchRoutes(mfgSalesOrders: Hono<{ Bindings: Env;
 mfgSalesOrders.get('/debtors/search', async (c) => {
   const sb = c.get('supabase'); const q = c.req.query('q') ?? '';
   let query = scopeToCompany(sb.from('mfg_sales_orders').select('debtor_code, debtor_name, phone, address1, address2, address3, address4'), c).order('updated_at', { ascending: false }).limit(200);
+  /* The caller's own customers only, as on the order list (owner, 29 Dec 2026). */
+  query = applySoScope(query, await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c)));
   { const s = escapeForOr(q); if (s) query = query.or(`debtor_name.ilike.%${s}%,debtor_code.ilike.%${s}%`); }
   const { data, error } = await query;
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);

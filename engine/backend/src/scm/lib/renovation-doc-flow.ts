@@ -8,13 +8,15 @@
    applied keeps working with the quotation as it was. */
 
 import type { RenoDb } from './renovation-db';
-import { cleanRoomName, roomsWithLineRooms, soAddressFromSite } from '../shared/renovation-property';
+import type { DeliveryAddress } from './renovation-convert-check';
+import { bedroomsAsTyped, cleanRoomName, roomsWithLineRooms, soAddressFromSite } from '../shared/renovation-property';
 
 export interface QuoteProperty {
   siteAddress: string;
   propertyType: string;
   layoutLabel: string;
   bedrooms: number | null;
+  bedroomsText: string;
   bathrooms: number | null;
   builtUpSqft: number | null;
   landAreaSqft: number | null;
@@ -29,12 +31,12 @@ export interface QuoteProperty {
 }
 
 export const EMPTY_QUOTE_PROPERTY: QuoteProperty = {
-  siteAddress: '', propertyType: '', layoutLabel: '', bedrooms: null, bathrooms: null, builtUpSqft: null, landAreaSqft: null, landSize: '',
+  siteAddress: '', propertyType: '', layoutLabel: '', bedrooms: null, bedroomsText: '', bathrooms: null, builtUpSqft: null, landAreaSqft: null, landSize: '',
   salespersonId: '', state: '', city: '', postcode: '', country: '', salesLocation: '',
 };
 
 /* Columns never disappear once a migration is in, so a true answer is kept for the isolate's life. */
-const known = { quote: false, so: false };
+const known = { quote: false, so: false, bedroomsText: false };
 
 /** Migration 0116 (quotation property columns) is in this database. */
 export async function quotePropertyReady(db: RenoDb): Promise<boolean> {
@@ -60,12 +62,22 @@ async function soPropertyReady(db: RenoDb): Promise<boolean> {
   return known.so;
 }
 
+async function bedroomsTextReady(db: RenoDb): Promise<boolean> {
+  if (known.bedroomsText) return true;
+  const found = (await db.q<{ ok: boolean }>(
+    `select count(*) = 2 as ok from information_schema.columns
+      where table_schema = 'scm' and table_name in ('reno_quotation_revisions', 'mfg_sales_orders') and column_name = 'bedrooms_text'`,
+  )).at(0);
+  known.bedroomsText = found?.ok === true;
+  return known.bedroomsText;
+}
+
 const num = (v: unknown): number | null => (v === null || v === undefined || v === '' ? null : Number(v));
 
 export async function readRevisionProperty(db: RenoDb, revisionId: string): Promise<QuoteProperty> {
   if (!(await quotePropertyReady(db))) return { ...EMPTY_QUOTE_PROPERTY };
   const r = (await db.q<Record<string, unknown>>(
-    `select site_address, property_type, layout_label, bedrooms, bathrooms, built_up_sqft::float8 as built_up_sqft,
+    `select site_address, property_type, layout_label, bedrooms, to_jsonb(reno_quotation_revisions)->>'bedrooms_text' as bedrooms_text, bathrooms, built_up_sqft::float8 as built_up_sqft,
             land_area_sqft::float8 as land_area_sqft, land_size, salesperson_id::text as salesperson_id, customer_state, city, postcode, customer_country, sales_location
        from scm.reno_quotation_revisions where id = $1`,
     [revisionId],
@@ -73,7 +85,7 @@ export async function readRevisionProperty(db: RenoDb, revisionId: string): Prom
   if (!r) return { ...EMPTY_QUOTE_PROPERTY };
   return {
     siteAddress: String(r.site_address ?? ''), propertyType: String(r.property_type ?? ''), layoutLabel: String(r.layout_label ?? ''),
-    bedrooms: num(r.bedrooms), bathrooms: num(r.bathrooms), builtUpSqft: num(r.built_up_sqft),
+    bedrooms: num(r.bedrooms), bedroomsText: String(r.bedrooms_text ?? ''), bathrooms: num(r.bathrooms), builtUpSqft: num(r.built_up_sqft),
     landAreaSqft: num(r.land_area_sqft), landSize: String(r.land_size ?? ''),
     salespersonId: String(r.salesperson_id ?? ''), state: String(r.customer_state ?? ''), city: String(r.city ?? ''), postcode: String(r.postcode ?? ''),
     country: String(r.customer_country ?? ''), salesLocation: String(r.sales_location ?? ''),
@@ -90,6 +102,9 @@ export async function writeRevisionProperty(db: RenoDb, revisionId: string, p: P
     [revisionId, v.siteAddress, v.propertyType, v.layoutLabel, v.bedrooms, v.bathrooms, v.builtUpSqft, v.landAreaSqft, v.landSize,
       v.salespersonId, v.state, v.city, v.postcode, v.country, v.salesLocation],
   );
+  if (await bedroomsTextReady(db)) {
+    await db.q(`update scm.reno_quotation_revisions set bedrooms_text = nullif($2, '') where id = $1`, [revisionId, bedroomsAsTyped(v.bedrooms, v.bedroomsText)]);
+  }
 }
 
 export interface ProjectParty extends QuoteProperty {
@@ -106,7 +121,7 @@ export async function readProjectParty(db: RenoDb, projectId: number | null, com
   const hasProperty = await soPropertyReady(db);
   const r = (await db.q<Record<string, unknown>>(
     `select customer_name, customer_phone, customer_email, site_address, building, unit_no
-            ${hasProperty ? ', property_type, layout_label, bedrooms, bathrooms, built_up_sqft::float8 as built_up_sqft, land_area_sqft::float8 as land_area_sqft, land_size' : ''}
+            ${hasProperty ? ', property_type, layout_label, bedrooms, to_jsonb(projects)->>\'bedrooms_text\' as bedrooms_text, bathrooms, built_up_sqft::float8 as built_up_sqft, land_area_sqft::float8 as land_area_sqft, land_size' : ''}
        from public.projects where id = $1 and company_id = $2 and project_kind = 'renovation'`,
     [projectId, companyId],
   )).at(0);
@@ -116,23 +131,23 @@ export async function readProjectParty(db: RenoDb, projectId: number | null, com
     ...EMPTY_QUOTE_PROPERTY,
     customerName: s(r.customer_name), customerPhone: s(r.customer_phone), customerEmail: s(r.customer_email),
     siteAddress: s(r.site_address), building: s(r.building), unitNo: s(r.unit_no),
-    propertyType: s(r.property_type), layoutLabel: s(r.layout_label), bedrooms: num(r.bedrooms), bathrooms: num(r.bathrooms),
+    propertyType: s(r.property_type), layoutLabel: s(r.layout_label), bedrooms: num(r.bedrooms), bedroomsText: bedroomsAsTyped(num(r.bedrooms), r.bedrooms_text), bathrooms: num(r.bathrooms),
     builtUpSqft: num(r.built_up_sqft), landAreaSqft: num(r.land_area_sqft), landSize: s(r.land_size),
   };
 }
 
 type PartyFields = Partial<ProjectParty>;
 
-/** The project's two typed address lines (migration 0115), or null when it has none. Read through to_jsonb so a
-    database without those columns answers null instead of failing. */
-async function projectAddressLines(db: RenoDb, projectId: number | null, companyId: number): Promise<{ address1: string; address2: string } | null> {
-  if (projectId == null) return null;
-  const r = (await db.q<{ a1: string | null; a2: string | null }>(
-    `select to_jsonb(p)->>'address1' as a1, to_jsonb(p)->>'address2' as a2 from public.projects p where p.id = $1 and p.company_id = $2`,
+async function projectAddress(db: RenoDb, projectId: number | null, companyId: number): Promise<DeliveryAddress> {
+  const saved = projectId == null ? undefined : (await db.q<Record<keyof DeliveryAddress, string | null>>(
+    `select to_jsonb(p)->>'address1' as address1, to_jsonb(p)->>'address2' as address2, to_jsonb(p)->>'state' as state, to_jsonb(p)->>'city' as city,
+            to_jsonb(p)->>'postcode' as postcode, to_jsonb(p)->>'country' as country from public.projects p where p.id = $1 and p.company_id = $2`,
     [projectId, companyId],
   )).at(0);
-  const a1 = String(r?.a1 ?? '').trim();
-  return a1 ? { address1: a1, address2: String(r?.a2 ?? '').trim() } : null;
+  const textOf = (part: keyof DeliveryAddress) => (saved?.[part] ?? '').trim();
+  return {
+    address1: textOf('address1'), address2: textOf('address2'), state: textOf('state'), city: textOf('city'), postcode: textOf('postcode'), country: textOf('country'),
+  };
 }
 
 /** Fill every blank party field of a quotation header from its project (a typed value always stays). Pure. */
@@ -165,30 +180,45 @@ export function contractRooms(sections: readonly ContractSection[]): { roomSecti
   return { roomSections: roomsWithLineRooms(sections.map((s) => s.heading), lineRooms), itemRooms };
 }
 
+export async function contractAddress(
+  db: RenoDb,
+  quote: { projectId: number | null; companyId: number; property: QuoteProperty },
+  typedOnConvert: Partial<DeliveryAddress> = {},
+): Promise<DeliveryAddress> {
+  const project = await readProjectParty(db, quote.projectId, quote.companyId);
+  const fromProject = await projectAddress(db, quote.projectId, quote.companyId);
+  const siteAddress = quote.property.siteAddress.trim() || (project?.siteAddress.trim() ?? '');
+  /* When the site address is the project's own, its two typed address lines are used as they are: re-splitting the
+     one-text address put the postcode, city and state into line 2 (owner run, 24 Oct 2026). */
+  const isProjectSite = project !== null && siteAddress === project.siteAddress.trim() && fromProject.address1 !== '';
+  const lines = isProjectSite ? fromProject : soAddressFromSite(siteAddress);
+  const firstFilled = (...candidates: Array<string | undefined>) => candidates.map((candidate) => (candidate ?? '').trim()).find(Boolean) ?? '';
+  return {
+    address1: firstFilled(typedOnConvert.address1, lines.address1),
+    address2: firstFilled(typedOnConvert.address2, lines.address2),
+    state: firstFilled(typedOnConvert.state, quote.property.state, fromProject.state),
+    city: firstFilled(typedOnConvert.city, quote.property.city, fromProject.city),
+    postcode: firstFilled(typedOnConvert.postcode, quote.property.postcode, fromProject.postcode),
+    country: firstFilled(typedOnConvert.country, quote.property.country, fromProject.country),
+  };
+}
+
 /** Converting a quotation: stamp the new contract SO with the quotation's site address and property (its project's
     where the quotation left one blank), building, unit, room list and each line's room. */
 export async function stampContractFromQuotation(
   db: RenoDb,
   docNo: string,
-  q: { projectId: number | null; companyId: number; building: string; unitNo: string; property: QuoteProperty; sections: readonly ContractSection[] },
+  q: { projectId: number | null; companyId: number; building: string; unitNo: string; property: QuoteProperty; address: DeliveryAddress; sections: readonly ContractSection[] },
 ): Promise<void> {
   const project = await readProjectParty(db, q.projectId, q.companyId);
   const p = fillBlanksFromProject({ ...q.property, building: q.building, unitNo: q.unitNo }, project);
-  /* Without a site address the contract keeps what conversion always wrote (building, unit). When the site address
-     is the project's own, its two typed address lines are used as they are: re-splitting the one-text address put
-     the postcode, city and state into line 2 (owner run, 24 Oct 2026). */
-  const typed = project && p.siteAddress.trim() === project.siteAddress.trim() ? await projectAddressLines(db, q.projectId, q.companyId) : null;
-  const addr = typed ?? soAddressFromSite(p.siteAddress);
-  if (addr.address1) {
-    await db.q(`update scm.mfg_sales_orders set address1 = $2, address2 = $3 where doc_no = $1`, [docNo, addr.address1, addr.address2 || null]);
-  }
   /* What the quotation holds goes first; blanks stay for the project below. */
   const qp = q.property;
   await db.q(
     `update scm.mfg_sales_orders set salesperson_id = coalesce(nullif($2, '')::uuid, salesperson_id), customer_state = coalesce(nullif($3, ''), customer_state),
         city = coalesce(nullif($4, ''), city), postcode = coalesce(nullif($5, ''), postcode), customer_country = coalesce(nullif($6, ''), customer_country),
-        sales_location = coalesce(nullif($7, ''), sales_location) where doc_no = $1`,
-    [docNo, qp.salespersonId, qp.state, qp.city, qp.postcode, qp.country, qp.salesLocation],
+        sales_location = coalesce(nullif($7, ''), sales_location), address1 = $8, address2 = $9 where doc_no = $1`,
+    [docNo, qp.salespersonId, q.address.state, q.address.city, q.address.postcode, q.address.country, qp.salesLocation, q.address.address1, q.address.address2],
   );
   /* The project's other shared fields the quotation may not carry (salesperson, structured address, sales location):
      a converted SO came out with no salesperson though its project had one (owner run, 1 Nov 2026). Blanks only. */
@@ -212,6 +242,9 @@ export async function stampContractFromQuotation(
     [docNo, p.building || null, p.unitNo || null, p.propertyType || null, p.layoutLabel || null, p.bedrooms ?? null, p.bathrooms ?? null,
       p.builtUpSqft ?? null, JSON.stringify(rooms.roomSections), p.landAreaSqft ?? null, p.landSize ?? ''],
   );
+  if (await bedroomsTextReady(db)) {
+    await db.q(`update scm.mfg_sales_orders set bedrooms_text = nullif($2, '') where doc_no = $1`, [docNo, bedroomsAsTyped(p.bedrooms, p.bedroomsText)]);
+  }
   if (rooms.itemRooms.length) {
     await db.q(
       `update scm.mfg_sales_order_items i set room = nullif(x.room, '')

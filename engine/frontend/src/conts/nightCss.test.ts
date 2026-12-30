@@ -121,7 +121,7 @@ describe("night mapping of one rule", () => {
   });
 
   it("maps only the engine's own CSS, not the theme files", () => {
-    expect(isNightMappedFile(join(SRC_DIR, "pages/scm-v2/Inventory.module.css"))).toBe(true);
+    expect(isNightMappedFile(join(SRC_DIR, "pages/scm/Inventory.module.css"))).toBe(true);
     expect(isNightMappedFile(join(SRC_DIR, "conts/embed.css"))).toBe(false);
     expect(isNightMappedFile(join(SRC_DIR, "index.css"))).toBe(false);
     expect(isNightMappedFile(join(SRC_DIR, "vendor/design-system/tokens.css"))).toBe(false);
@@ -130,7 +130,7 @@ describe("night mapping of one rule", () => {
 
   it("leaves rules that only apply on night", async () => {
     const css = `:global(html[data-beta-skin="night"]) .x { background: ${WHITE}; }`;
-    const mapped = await postcss([contsNightPostcss()]).process(css, { from: join(SRC_DIR, "pages/scm-v2/Example.module.css") });
+    const mapped = await postcss([contsNightPostcss()]).process(css, { from: join(SRC_DIR, "pages/scm/Example.module.css") });
     expect(mapped.css).toBe(css);
   });
 });

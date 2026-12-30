@@ -29,7 +29,7 @@ import { buildVariantSummary } from '@2990s/shared';
 import { AC_DESC2_MAX } from '../../../lib/acColumnWidths';
 
 /** The word the WHOLE system uses for the variant summary. Do not invent a
- *  third name for this string — `pages/scm-v2/so-audit-labels.ts` and every
+ *  third name for this string - `pages/scm/so-audit-labels.ts` and every
  *  list column already say "Description 2". */
 export const DESCRIPTION_2_LABEL = 'Description 2';
 

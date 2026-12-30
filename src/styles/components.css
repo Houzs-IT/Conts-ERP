@@ -23,6 +23,11 @@
 }
 .ds-more-menu > * { width: 100%; justify-content: flex-start !important; border-color: transparent !important; background: transparent !important; box-shadow: none !important; }
 .ds-more-menu > *:hover { background: var(--color-muted) !important; }
+/* On a phone the buttons start at the left edge: the menu opens from the row's left, not off the screen. */
+@media (max-width: 639.98px) {
+  .ds-more { position: static; }
+  .ds-more-menu { left: 0; right: auto; }
+}
 
 /* ---------- Sub-tabs: one line with a gold underline, scrolling sideways when they do not fit ---------- */
 .ds-subnav {
@@ -196,4 +201,17 @@
 .meetings-ui { --meet-ended-opacity: 0.55; --meet-event-saturate: 1; }
 @media (pointer: coarse) {
   .meetings-ui .tap { min-height: 2.75rem; min-width: 2.75rem; }
+}
+
+.reviews-page { --control-height: 36px; --control-height-sm: 36px; }
+.reviews-page .review-tile { border-color: var(--color-line); gap: 4px; padding: 16px; }
+.reviews-page [class*="@container/dt"] { box-shadow: var(--shadow-card); }
+.reviews-page :is([role="tab"], tr[tabindex="0"]):focus-visible { outline: 2px solid var(--color-gold-ink); outline-offset: -2px; }
+a.review-link { color: var(--color-text-primary); text-decoration: underline; text-underline-offset: 2px; }
+@media (min-width: 40rem) { .reviews-page .h-\[34px\]:not(.max-md\:h-11) { height: 36px; } }
+@media (min-width: 48rem) { .reviews-page .h-\[34px\] { height: 36px; } }
+@media (max-width: 47.99rem) {
+  .reviews-page { --control-height: 44px; --control-height-sm: 44px; }
+  .reviews-page :is(select, input[type="search"]) { height: 44px; }
+  .reviews-page .review-tile { padding: 12px; }
 }

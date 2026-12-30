@@ -13,7 +13,7 @@ import {
   sortSoLinesByGroupRank,
 } from '@2990s/shared/so-line-display';
 import { formatPhone } from '@2990s/shared/phone';
-import { COMPANY, DOC_TABLE_HEAD_STYLES, DOC_TABLE_STYLES, deliverPdf, drawHeader, drawInfoColumns, ensurePdfCjkFont, fmtRm, safeName, fmtDocDate, type PdfAction } from './pdf-common';
+import { docPageLabel, COMPANY, DOC_TABLE_HEAD_STYLES, DOC_TABLE_STYLES, deliverPdf, drawHeader, drawInfoColumns, ensurePdfCjkFont, fmtRm, safeName, fmtDocDate, type PdfAction } from './pdf-common';
 import { supplierBlock } from './pdf-party-blocks';
 import { loadSupplierDocData, supplierCodeFor, docVariantLine } from './supplier-doc-data';
 /* The status WORD comes from the one home for it, never from a caser here:
@@ -184,7 +184,7 @@ export async function renderPurchaseInvoiceInto(
   drawRow('Tax',      fmtRm(header.tax_sen,      header.currency), ty); ty += 5;
   doc.setDrawColor(0); doc.line(totalsX, ty - 2, pageW - margin, ty - 2);
   doc.setFontSize(11);
-  drawRow('GRAND TOTAL', fmtRm(header.total_sen, header.currency), ty + 2, true); ty += 6;
+  drawRow('TOTAL', fmtRm(header.total_sen, header.currency), ty + 2, true); ty += 6;
   doc.setFontSize(9);
   drawRow('Paid',        fmtRm(header.paid_sen, header.currency), ty + 4); ty += 4;
   drawRow('Outstanding', fmtRm(header.total_sen - header.paid_sen, header.currency), ty + 4, true);
@@ -196,7 +196,7 @@ export async function renderPurchaseInvoiceInto(
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(110);
     doc.text(header.invoice_number, margin, 290);
     if (!CONTS_LINES_BY_NAME) doc.text(`${COMPANY.portalLabel} · ${fmtDocDate(header.invoice_date)}`, pageW / 2, 290, { align: 'center' });
-    doc.text(`Page ${p} of ${pageCount}`, pageW - margin, 290, { align: 'right' });
+    doc.text(docPageLabel(p, startPage, pageCount), pageW - margin, 290, { align: 'right' });
     doc.setTextColor(0);
   }
 }

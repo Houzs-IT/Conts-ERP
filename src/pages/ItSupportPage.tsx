@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
@@ -17,6 +17,7 @@ import { useToast } from '../components/Toast';
 import { useApi } from '../lib/useApi';
 import { api, ApiFailure, errorMessage } from '../lib/api';
 import { pageBeforeItSupport, refreshItUnread } from '../lib/itSupport';
+import { canEditRequest, editRequestCall } from '../lib/itRequestEdit';
 import { IT_MODULES, itModuleFor } from '../lib/itSupportModule';
 import { statusLabel } from '../lib/status';
 import { dateTime, relative } from '../lib/format';
@@ -38,7 +39,7 @@ interface RequestRow {
 }
 interface FileRef { id: number; event_id: number; filename: string; mime: string; size: number }
 interface Step {
-  id: number; kind: 'created' | 'comment' | 'status' | 'assign' | 'priority' | 'type';
+  id: number; kind: 'created' | 'comment' | 'status' | 'assign' | 'priority' | 'type' | 'edit';
   author_kind: 'reporter' | 'developer' | 'system'; author_name: string;
   body: string | null; from_value: string | null; to_value: string | null; created_at: string; attachments: FileRef[];
 }
@@ -212,6 +213,7 @@ function NewRequest({ from, onSent, onCancel }: { from: string; onSent: (code: s
 
 function stepLine(s: Step): string {
   if (s.kind === 'created') return 'sent this request';
+  if (s.kind === 'edit') return 'edited this request';
   if (s.kind === 'status') return `changed it to ${statusLabel('it_request', s.to_value ?? '')}`;
   if (s.kind === 'assign') return s.to_value ? `gave it to ${s.to_value}` : 'took it off the person handling it';
   return 'replied';
@@ -222,8 +224,11 @@ function OneRequest({ code }: { code: string }) {
   const { data, loading, error, reload, poll } = useApi<Detail>(`/it-support/tickets/${encodeURIComponent(code)}`);
   const [reply, setReply] = useState('');
   const [files, setFiles] = useState<File[]>([]);
-  const [busy, setBusy] = useState<'' | 'reply' | 'confirm'>('');
+  const [busy, setBusy] = useState<'' | 'reply' | 'confirm' | 'edit'>('');
   const [failed, setFailed] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDetails, setEditDetails] = useState('');
 
   // Opening a request marks it read at IT's end, so the menu's count has just changed.
   useEffect(() => { if (data) refreshItUnread(); }, [data]);
@@ -263,12 +268,37 @@ function OneRequest({ code }: { code: string }) {
     }
   }
 
+  async function saveEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!editTitle.trim()) { setFailed('Say in a few words what the problem is.'); return; }
+    setFailed(null); setBusy('edit');
+    try {
+      const call = editRequestCall(code, editTitle, editDetails);
+      await api.patch(call.path, call.body);
+      setEditing(false);
+      toast({ tone: 'success', title: `${code} is changed.`, body: 'IT sees the new text.' });
+      reload();
+    } catch (err) {
+      // 409: IT picked the request up while the form was open. Leave edit mode and reload, so the Edit button goes.
+      if (err instanceof ApiFailure && err.status === 409) {
+        setEditing(false);
+        toast({ tone: 'critical', title: `${code} can no longer be changed.`, body: errorMessage(err, 'IT has this request now.') });
+        reload();
+      } else {
+        setFailed(errorMessage(err, 'That was not saved. Try again in a moment.'));
+      }
+    } finally {
+      setBusy('');
+    }
+  }
+
   if (!data) {
     if (loading) return <Card><TableSkeleton rows={4} cols={2} /></Card>;
     return <EmptyState icon="LifeBuoy" title="This IT request could not be opened" body={error ?? 'Try again in a moment.'} action={{ label: 'Try again', onClick: reload }} forceAction />;
   }
   const t = data.ticket;
   const closed = t.status === 'closed' || t.status === 'rejected';
+  const editable = canEditRequest(t.status, t.assignee_name);
   return (
     <>
       {error && <StaleBanner message={`Showing what was last loaded. ${error}`} onRetry={reload} />}
@@ -280,8 +310,27 @@ function OneRequest({ code }: { code: string }) {
             <StatusBadge entity="it_urgency" value={t.priority} size="sm" dot={false} />
             <span className="text-meta text-muted-ink">{kindLabel(t.type)} · {t.assignee_name ? `Handled by ${t.assignee_name}` : 'Not picked up yet'}</span>
           </div>
-          <h2 className="m-0 text-title font-semibold [overflow-wrap:anywhere]">{t.title}</h2>
-          {t.description && <p className="m-0 text-copy leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere]">{t.description.replace(/\\r\\n|\\n|\\r/g, '\n')}</p>}
+          {editing ? (
+            <form onSubmit={saveEdit} className="flex flex-col gap-3">
+              <Field label={<>What is the problem? <span className="text-danger">*</span></>} required value={editTitle} maxLength={200} onChange={e => setEditTitle(e.target.value)} />
+              <textarea value={editDetails} maxLength={10000} rows={5} onChange={e => setEditDetails(e.target.value)} aria-label="Details" className={TEXTAREA} />
+              {failed && <div className="text-copy text-danger" role="alert">{failed}</div>}
+              <div className="flex justify-end gap-3">
+                <Button type="button" variant="secondary" onClick={() => setEditing(false)} disabled={busy === 'edit'} disabledReason="Saving">Cancel</Button>
+                <Button type="submit" variant="primary" loading={busy === 'edit'}>Save changes</Button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <h2 className="m-0 text-title font-semibold [overflow-wrap:anywhere]">{t.title}</h2>
+              {t.description && <p className="m-0 text-copy leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere]">{t.description.replace(/\\r\\n|\\n|\\r/g, '\n')}</p>}
+              {editable && (
+                <div>
+                  <Button size="sm" variant="secondary" onClick={() => { setEditTitle(t.title); setEditDetails(t.description); setFailed(null); setEditing(true); }}>Edit</Button>
+                </div>
+              )}
+            </>
+          )}
           {t.status === 'resolved' && (
             <div className="flex items-center gap-3 flex-wrap bg-success-bg rounded-control px-3 py-2.5">
               <span className="text-copy flex-1 min-w-[220px]">IT has marked this as done. If it is fixed, confirm to close it. If not, reply below and it goes back to IT.</span>
@@ -306,7 +355,7 @@ function OneRequest({ code }: { code: string }) {
               {s.attachments.length > 0 && (
                 <div className="flex gap-2 flex-wrap">
                   {s.attachments.map(a => (
-                    <a key={a.id} href={`/api/it-support/attachments/${a.id}`} target="_blank" rel="noreferrer"
+                    <a key={a.id} href={`/api/it-support/attachments/${a.id}`} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer"
                       className="inline-flex items-center gap-1.5 text-meta text-ink border border-solid border-line rounded-control px-2 py-1 no-underline hover:bg-muted">
                       <Icon name="Paperclip" size="sm" /> {a.filename}
                     </a>
@@ -347,7 +396,10 @@ const inTab = (status: string, tab: Tab) => tab === 'all' || (tab === 'resolved'
 const isTab = (s: string | null): s is Tab => s === 'all' || s === 'active' || s === 'resolved';
 const URGENCY_RANK = ['urgent', 'high', 'medium', 'low'];
 
-function List({ tab, onTab, onOpen, onNew }: { tab: Tab; onTab: (t: Tab) => void; onOpen: (code: string) => void; onNew: () => void }) {
+/** `onConnection` hears whether IT Support is connected here: null once the hub answered, the reason when it is not. */
+function List({ tab, onTab, onOpen, onNew, onConnection }: {
+  tab: Tab; onTab: (t: Tab) => void; onOpen: (code: string) => void; onNew: () => void; onConnection: (off: string | null) => void;
+}) {
   const [rows, setRows] = useState<RequestRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [off, setOff] = useState<string | null>(null);
@@ -355,9 +407,12 @@ function List({ tab, onTab, onOpen, onNew }: { tab: Tab; onTab: (t: Tab) => void
 
   const load = useCallback(() => {
     api.get<{ tickets: RequestRow[] }>('/it-support/tickets')
-      .then(r => { setRows(r.tickets); setError(null); setOff(null); })
-      .catch(e => { if (notConnected(e)) setOff(errorMessage(e)); else setError(errorMessage(e, 'Your IT requests could not load. Try again in a moment.')); });
-  }, []);
+      .then(r => { setRows(r.tickets); setError(null); setOff(null); onConnection(null); })
+      .catch(e => {
+        if (notConnected(e)) { setOff(errorMessage(e)); onConnection(errorMessage(e)); }
+        else setError(errorMessage(e, 'Your IT requests could not load. Try again in a moment.'));
+      });
+  }, [onConnection]);
   useEffect(() => {
     load();
     const t = window.setInterval(() => { if (document.visibilityState === 'visible') load(); }, 60_000);
@@ -423,13 +478,15 @@ function List({ tab, onTab, onOpen, onNew }: { tab: Tab; onTab: (t: Tab) => void
 }
 
 export default function ItSupportPage() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const code = params.get('request') ?? '';
   const isNew = params.get('new') === '1';
   const tabParam = params.get('tab');
   const tab: Tab = isTab(tabParam) ? tabParam : 'all';
   const [sent, setSent] = useState(0);
-  const go = (next: Record<string, string>) => setParams(next);
+  // Not connected here: Report a problem stays off, so nobody fills in a whole request the hub cannot take (walk W8-31).
+  const [off, setOff] = useState<string | null>(null);
+  const go = (next: Record<string, string>) => setParams(() => new URLSearchParams(next));
 
   if (isNew) {
     return (
@@ -450,8 +507,8 @@ export default function ItSupportPage() {
   return (
     <>
       <PageHeader title="IT Support" sub="Report a problem with the system or ask for a change, and follow what IT is doing about it."
-        primary={<Button variant="primary" onClick={() => go({ new: '1' })}>Report a problem</Button>} />
-      <List key={sent} tab={tab} onTab={t => go(t === 'all' ? {} : { tab: t })} onOpen={c => go({ request: c })} onNew={() => go({ new: '1' })} />
+        primary={<Button variant="primary" disabled={!!off} disabledReason={off ?? undefined} onClick={() => go({ new: '1' })}>Report a problem</Button>} />
+      <List key={sent} tab={tab} onTab={t => go(t === 'all' ? {} : { tab: t })} onOpen={c => go({ request: c })} onNew={() => go({ new: '1' })} onConnection={setOff} />
     </>
   );
 }

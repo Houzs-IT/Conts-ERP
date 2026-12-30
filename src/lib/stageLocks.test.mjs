@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   lockMonthProblem, openMonthAfter, planLate, planUnlock, carriedText, monthAfter, monthLabel, lateText, incomeLockable,
-  lockable, lockedText, rolledText, editedText, refusedText, movedO2Text, o2Checks,
+  lockable, lockedText, rolledText, beforeContractText, editedText, refusedText, movedO2Text, o2Checks,
   companyFigure, companyCarriedText, incomeNoticeText, lateLabel, quietly, carriesLate, lateFromOf,
   finalWaiting, waitingText, unlockFinalPlan, finalUnlockText,
   STAGES, LATE_STAGES, COST_STAGES, STAGE_LABEL, stageName, costStageOf, lateShares, cleaningChecks, utilitiesChecks,
@@ -74,6 +74,15 @@ test('unlocking a final statement follows its payout', () => {
   assert.equal(transferring.kind, 'refused');
   assert.match(transferring.problem, /being transferred/);
   assert.equal(unlockFinalPlan('provisional', null).kind, 'refused');
+  // A payment voucher pays a unit of it (Paid on the Unit report): in the ledger it is paid; until then nothing may change.
+  assert.deepEqual(unlockFinalPlan('finalised', null, { no: 'TC-HPV-2612-901', posted: true }), { kind: 'paid' });
+  const waits = unlockFinalPlan('finalised', null, { no: 'TC-HPV-2612-901', posted: false });
+  assert.equal(waits.kind, 'refused');
+  assert.match(waits.problem, /^TC-HPV-2612-901 pays this statement and waits to be approved/);
+  assert.equal(unlockFinalPlan('provisional', null, { no: 'TC-HPV-2612-901', posted: true }).kind, 'refused');
+  // Its difference went to a later month, and the voucher is cancelled since: a draft made final again would pay it twice.
+  assert.deepEqual(unlockFinalPlan('finalised', null, null, true), { kind: 'paid' });
+  assert.equal(unlockFinalPlan('provisional', null, null, true).kind, 'refused');
 });
 
 test('a paid statement unlocked again names its change in the owner adjustment', () => {
@@ -235,6 +244,8 @@ test('what people are told when a month is locked or final', () => {
     'October 2026 cleaning is locked for Vista 22-04. This cost goes on the November 2026 statement.');
   assert.equal(rolledText('Vista 22-04', 'October 2026', 'December 2026', 'final', 'additional'),
     'The October 2026 statement is final for Vista 22-04. This cost goes on the December 2026 statement.');
+  assert.equal(beforeContractText('Vista 22-04', 'December 2026'),
+    'The contract of Vista 22-04 starts in December 2026. This cost goes on the December 2026 statement.');
   assert.equal(editedText('Vista 22-04', 'October 2026', 'additional'),
     'October 2026 other deductions are locked for Vista 22-04. The October 2026 statement keeps the old amount; the difference goes to the next open month as an owner adjustment.');
   assert.equal(refusedText('utilities', 'Vista 22-04', 'October 2026'), 'October 2026 utilities are locked for Vista 22-04. Ask someone who can unlock a step to unlock them first.');

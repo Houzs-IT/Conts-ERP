@@ -3,7 +3,9 @@ import { standardOn, type LevelPrices, type ChannelRule } from '../lib/pricing';
 import { Button } from '../components/Button';
 import { EmptyState } from '../components/States';
 import { usePhone } from './finance/listKit';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useTreeDevice } from '../lib/treeDevice';
+import { Link } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import Icon from '../components/Icon';
 import ChannelMark from '../components/ChannelMark';
@@ -84,7 +86,7 @@ interface IntegrationRow { provider: string; state: string; lastSyncedAt: string
 const SYNC_CHIP: Record<string, { label: string; tone: Tone }> = {
   connected: { label: 'Connected', tone: 'success' },
   degraded: { label: 'Errors', tone: 'warning' },
-  not_connected: { label: 'Not linked', tone: 'neutral' },
+  not_connected: { label: 'Not connected', tone: 'neutral' },
   expired: { label: 'Expired', tone: 'critical' },
   failed: { label: 'Failed', tone: 'critical' },
 };
@@ -154,8 +156,9 @@ function useFolded(userId: string | undefined) {
 }
 
 export default function CalendarPage() {
-  const phone = usePhone();
-  const [params] = useSearchParams();
+  // Which calendar, not how it is spaced: a fold keeps the one that is open, with its picked nights and dialogs.
+  const phone = useTreeDevice() === 'phone';
+  const [params] = useStepParams();
   if (phone && params.get('rates') !== '1') return <UnitMonthCalendar />;
   return <CalendarBoard />;
 }
@@ -164,8 +167,8 @@ export default function CalendarPage() {
 function CalendarBoard() {
   // The window lives in the address (?start=YYYY-MM-DD&days=N, ?b=building), so a link or a reload shows the same
   // board. With no start the window follows today, opening LEAD_DAYS before it; 30 days on a laptop, 14 on a phone.
-  const [params, setParams] = useSearchParams();
-  const setParam = (k: string, v: string | null) => setParams(p => { const n = new URLSearchParams(p); if (v == null) n.delete(k); else n.set(k, v); return n; }, { replace: true });
+  const [params, setParams] = useStepParams();
+  const setParam = (key: string, value: string | null) => setParams(current => { const next = new URLSearchParams(current); if (value == null) next.delete(key); else next.set(key, value); return next; });
   const phone = usePhone();
   const COL = phone ? PHONE_COL : DESK_COL;
   const todayIso = iso(today);
@@ -179,7 +182,7 @@ function CalendarBoard() {
     if (s) q.set('start', s); else q.delete('start');
     if (n === defaultDays) q.delete('days'); else q.set('days', String(n));
     return q;
-  }, { replace: true });
+  });
   const property = params.get('b') || 'all';
   const setProperty = (b: string) => setParam('b', b === 'all' ? null : b);
   const from = startParam ?? addDaysIso(todayIso, -LEAD_DAYS), to = addDaysIso(from, wantSpan - 1);
@@ -553,7 +556,7 @@ function CalendarBoard() {
           <div style={{ minWidth: `calc(var(--unit-col) + ${span * COL}px)` }} aria-busy={loading}
             className={`transition-opacity duration-150 ${loading && data ? 'opacity-70' : ''}`}>
             <div className="sticky top-0 z-20 flex bg-muted [border-bottom:1px_solid_var(--color-line)]">
-              <div className={`${STICKY_COL} bg-muted! z-30 flex items-end ${selectable ? 'pl-0' : 'pl-2 md:pl-3'} pr-2 md:pr-3 pb-2.5 text-meta font-semibold text-muted-ink whitespace-nowrap`}>
+              <div className={`${STICKY_COL} bg-muted! z-30 flex items-end ${selectable ? 'pl-0' : 'pl-2 md:pl-3'} pr-2 md:pr-3 pb-2.5 text-meta font-semibold text-muted-ink whitespace-nowrap pointer-coarse:max-md:whitespace-normal pointer-coarse:max-md:leading-tight`}>
                 {selectable && units.length > 0 && (
                   <label className="grid flex-none w-8 place-items-center cursor-pointer" title="Select every unit shown, for a price change">
                     <input type="checkbox" checked={selected.size > 0 && units.every(u => selected.has(u.id))} ref={el => { if (el) el.indeterminate = selected.size > 0 && !units.every(u => selected.has(u.id)); }}
@@ -829,7 +832,7 @@ function CalendarBoard() {
                                 <>
                                   <ChannelMark ch={r.mark} size={16} />
                                   <span className="md:hidden text-ink font-medium whitespace-nowrap overflow-hidden text-ellipsis">{r.short}</span>
-                                  <span className="hidden md:inline text-ink font-medium whitespace-nowrap overflow-hidden text-ellipsis" title={r.label}>{chip ? r.short : r.label}</span>
+                                  <span className="hidden md:inline text-ink font-medium whitespace-nowrap overflow-hidden text-ellipsis" title={r.label}>{r.label}</span>
                                   {chip && (
                                     <span className="hidden md:inline-block text-caption font-semibold px-1.5 rounded-full leading-[17px] whitespace-nowrap"
                                       style={{ background: TONE[chip.tone].bg, color: TONE[chip.tone].fg }}

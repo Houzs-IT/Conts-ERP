@@ -6,6 +6,7 @@ import { Button } from "@2990s/design-system";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useLimitSettings, useSaveLimitSettings } from "./projectLimitQueries";
 import { SetupCard } from "./SetupCard";
+import { userErrorText } from "../lib/error-sentences";
 
 const pctText = (bp: number): string => `${Number.isInteger(bp / 100) ? bp / 100 : (bp / 100).toFixed(2)}%`;
 
@@ -51,7 +52,7 @@ export function ProjectLimitSettings({ canSave }: { canSave: boolean }) {
       await save.mutateAsync({ checked, pctBp });
       setNote("Saved.");
     } catch (err) {
-      setNote(err instanceof Error ? err.message : "Not saved.");
+      setNote(userErrorText(err, "Not saved."));
     }
   };
 

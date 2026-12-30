@@ -50,3 +50,12 @@ export function matchRoute(routes: ApiRoute[], path: string, method?: string): {
   }
   return null;
 }
+
+/** Pages matches an address without looking at capital letters, but the permission lists compare it letter for letter
+ *  (access.ts, _middleware.ts). So a fixed part must be spelled exactly as the route spells it; an id keeps its own case. */
+export function exactAddress(routes: ApiRoute[], path: string, method: string): boolean {
+  const hit = matchRoute(routes, path, method);
+  if (!hit) return true;
+  const asked = path.split('/').filter(Boolean);
+  return hit.route.path.split('/').filter(Boolean).every((seg, i) => seg.startsWith(':') || seg === asked[i]);
+}

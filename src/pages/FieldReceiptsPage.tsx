@@ -11,7 +11,7 @@ import { ClaimBankFields, useSavedBank } from '../components/ops/ClaimBankFields
 import { useToast } from '../components/Toast';
 import { useApi } from '../lib/useApi';
 import { api, errorMessage } from '../lib/api';
-import { rm, todayMyt, buildingName } from '../lib/format';
+import { rm, todayMyt, buildingName, dayInMalaysia } from '../lib/format';
 import { usePortalText, usePortalDates, wordFor } from '../lib/portalI18n';
 import {
   bankProblem, postWithFiles, readReceipt, readRequestBill, receiptFileHref, sendFormalInvoice, thisMonthMyt,
@@ -90,7 +90,7 @@ function ReceiptCard({ r, by }: { r: Receipt; by?: boolean }) {
       {r.status === 'REJECTED' && r.rejectReason && <span className="text-meta text-danger">{tr.rejected(r.rejectReason)}</span>}
       {r.files.length > 0 && (
         <span className="flex gap-3">
-          {r.files.map((f, i) => <a key={f.id} className="text-meta underline" href={receiptFileHref(r.id, f.id)} target="_blank" rel="noreferrer">{tr.open}{r.files.length > 1 ? ` ${i + 1}` : ''}</a>)}
+          {r.files.map((f, i) => <a key={f.id} className="text-meta underline pointer-coarse:inline-flex pointer-coarse:items-center pointer-coarse:self-start pointer-coarse:min-h-11 pointer-coarse:pr-4" href={receiptFileHref(r.id, f.id)} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer">{tr.open}{r.files.length > 1 ? ` ${i + 1}` : ''}</a>)}
         </span>
       )}
     </div>
@@ -127,7 +127,7 @@ function OwedCard({ o, onSent }: { o: OwedItem; onSent: () => void }) {
       <span className={f.state === 'OWED' ? 'text-meta text-warning' : 'text-meta text-muted-ink'}>{words}</span>
       {o.papers.length > 0 && (
         <span className="flex flex-wrap gap-3">
-          {o.papers.map((p, i) => <a key={p.id} className="text-meta underline" href={owedFileHref(o, p.id)} target="_blank" rel="noreferrer">{o.quotation ? tr.owedQuoteFile : tr.open}{o.papers.length > 1 ? ` ${i + 1}` : ''}</a>)}
+          {o.papers.map((p, i) => <a key={p.id} className="text-meta underline" href={owedFileHref(o, p.id)} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer">{o.quotation ? tr.owedQuoteFile : tr.open}{o.papers.length > 1 ? ` ${i + 1}` : ''}</a>)}
         </span>
       )}
       <FileDropRow compact label={tr.owedPhoto} accept="image/*,application/pdf" multiple disabled={busy}
@@ -149,7 +149,7 @@ function RequestCard({ q }: { q: PaymentRequest }) {
         <span className="text-copy font-semibold [overflow-wrap:anywhere]">{q.payeeName}</span>
         <span className="text-copy font-semibold tabular-nums">{rm(q.amountSen)}</span>
       </span>
-      <span className="text-meta text-muted-ink">{short(q.createdAt.slice(0, 10))} · {wordFor(tr.requestStatus, q.status)}</span>
+      <span className="text-meta text-muted-ink">{short(dayInMalaysia(q.createdAt))} · {wordFor(tr.requestStatus, q.status)}</span>
       {q.status === 'REJECTED' && q.reason && <span className="text-meta text-danger">{tr.rejected(q.reason)}</span>}
     </div>
   );

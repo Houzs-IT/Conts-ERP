@@ -83,6 +83,9 @@ stays('/scm/sales-orders/1', '/finance/payment-vouchers', '/sales/orders');
 stays('/scm/accounting?tab=gl&accounts=310-0010&from=2026-08-01&to=2026-08-31', '/finance/profit-and-loss', '/finance/general-ledger');
 stays('/scm/receipts/abc', '/finance/payment-vouchers', '/finance/money-received');
 stays('/scm/accounting?tab=gl', '/supply/finance/trial-balance', '/supply/finance/general-ledger');
+// A department picked on Profit and loss (owner, 29 Dec 2026) stays on its one entry.
+stays('/scm/pnl?view=renovation', '/supply/finance/profit-and-loss', '/supply/finance/profit-and-loss');
+stays('/scm/pnl?view=renovation', '/finance/profit-and-loss', '/finance/profit-and-loss');
 stays('/scm/receipts/abc', '/sales/orders', '/supply/finance/money-received');
 
 // Approvals are off unless Settings turns them on (owner, 11 Oct 2026): hidden in both Finance groups.
@@ -147,7 +150,7 @@ check('the engine renovation calendar keeps Calendar highlighted', M.menuPathFor
 
 // Finance as one group, its nine parts opening to their screens (owner, 2 Nov 2026; Books since 21 Dec 2026), the same in
 // both sidebars. Every engine finance screen is on that side's menu once: in Finance, except Commission (HR or HOME) and
-// AI usage (SYSTEM). The Cleaning jobs report is on no menu: it opens from the Cleaning P&L.
+// AI usage (SYSTEM).
 for (const ws of ['rental', 'supply']) {
   const fin = M.navFor('management', true).filter((g) => g.workspace === ws && g.label.startsWith('FINANCE'));
   check(`${ws}: Finance is one group`, fin.length === 1 && fin[0].label === 'FINANCE', fin.map((g) => g.label).join('|'));
@@ -155,8 +158,8 @@ for (const ws of ['rental', 'supply']) {
   check(`${ws}: its nine parts, in order`, parts.map((i) => i.label).join('|') === 'To approve|Suppliers|Rental bills|Billing|Collections|Bank|Books|Reports|Setup', parts.map((i) => i.label).join('|'));
   const prefix = ws === 'rental' ? '/finance' : '/supply/finance';
   const onMenu = M.navFor('management', true).filter((g) => g.workspace === ws)
-    .flatMap((g) => g.items.flatMap((i) => [i.path, ...(i.children ?? []).filter((c) => !c.heading).map((c) => c.path)]));
-  const missing = M.LEDGER_SCREENS.filter((s) => onMenu.filter((p) => p === `${prefix}/${s.slug}`).length !== (s.slug === 'cleaning-pnl' ? 0 : 1)).map((s) => s.slug);
+    .flatMap((g) => g.items.flatMap((i) => [i.path, ...(i.children ?? []).map((c) => c.path)]));
+  const missing = M.LEDGER_SCREENS.filter((s) => onMenu.filter((p) => p === `${prefix}/${s.slug}`).length !== 1).map((s) => s.slug);
   check(`${ws}: every ledger screen is on the menu exactly once`, missing.length === 0, missing.join(' '));
   check(`${ws}: Payment requests is under To approve and opens the engine's payment requests`,
     parts[0]?.children?.some((c) => c.path === `${prefix}/payment-requests`) && M.ENGINE_PATH[`${prefix}/payment-requests`] === '/scm/payment-requests');

@@ -11,12 +11,13 @@ import {
   OPENING_DEPOSIT_COLUMNS, downloadOpeningDepositsTemplate, parseOpeningDepositsGrid, refusedProblems, useOpeningDeposits,
   useReverseOpeningDeposits, type DepositProblem, type OpeningDepositRow,
 } from "./openingDepositsQueries";
+import { userErrorText } from "../lib/error-sentences";
 
 const GOOD = "var(--c-success)";
 const BAD = "var(--c-error)";
 const MUTED = "var(--fg-muted)";
 const rm = (sen: number): string => (sen / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const errText = (e: unknown, fallback: string): string => (e instanceof Error ? e.message : fallback);
+const errText = (e: unknown, fallback: string): string => (userErrorText(e, fallback));
 
 export function OpeningDeposits({ canSave, ledgerStartDate }: { canSave: boolean; ledgerStartDate: string | null }) {
   const fileRef = useRef<HTMLInputElement>(null);

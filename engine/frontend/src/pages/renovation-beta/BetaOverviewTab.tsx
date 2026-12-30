@@ -11,7 +11,7 @@ import { BetaSiteProgressCard } from "./BetaSiteProgressCard";
 import { BetaWsDesignCard } from "./BetaWsDesignCard";
 import { BetaWsKeyCard } from "./BetaWsKeyCard";
 import {
-  TONE_ALERT, TONE_PAID, TONE_QUIET, WS, WsBadge, WsBtn, WsCard, btnStyle, cardStyle, h2Style, subStyle, type WsBtnKind,
+  TONE_ALERT, TONE_PAID, TONE_QUIET, TONE_WAIT_STRONG, WS, WsBadge, WsBtn, WsCard, btnStyle, cardStyle, h2Style, subStyle, type WsBtnKind,
 } from "./BetaWsUi";
 import { FileDialog, sendReminder, useGuarded, type BetaTabProps, type ViewedFile } from "./betaShared";
 import { add, ds, designKind } from "./renovationBetaBoard";
@@ -21,7 +21,7 @@ import {
   type PaymentTotals, type TodoAction, type TodoRow,
 } from "./renovationBetaModel";
 import { downloadAsPdf } from "./renovationBetaPdf";
-import { downloadSoPdf } from "../scm-v2/soPdfDownload";
+import { downloadSoPdf } from "../scm/soPdfDownload";
 import { sheetSetAt, sheetsApi } from "./renovationBetaSheets";
 import { BETA, GLASS, TONES } from "./renovationBetaTheme";
 import { useQuery } from "../../hooks/useQuery";
@@ -101,11 +101,11 @@ function PaymentsCard({ p }: { p: BetaTabProps }): ReactElement {
             const look = PAY_LOOK[v.look];
             const part = r.paidSen > 0 && r.paidSen < r.amountSen;
             return (
-              <li key={r.seq} style={{ border: look.border, background: look.bg, borderRadius: 18, padding: 16, display: "flex", flexDirection: "column", gap: 6, minWidth: 0 }}>
+              <li key={r.seq} style={{ border: look.border, background: look.bg, borderRadius: 18, padding: 16, display: "grid", gridRow: "span 3", gridTemplateRows: "subgrid", gap: 6, minWidth: 0 }}>
                 {/* Wraps so the badge drops under the name on a half-width phone tile. */}
-                <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: "4px 8px" }}>
+                <div className="pay-head" style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", alignContent: "flex-start", gap: "4px 8px" }}>
                   <span style={{ fontWeight: 600, overflowWrap: "anywhere" }}>{r.label}</span>
-                  <WsBadge tone={look.tone}>{v.badge}</WsBadge>
+                  <WsBadge tone={v.isWaitingForFinance ? TONE_WAIT_STRONG : look.tone}>{v.badge}</WsBadge>
                 </div>
                 <div style={{ fontSize: 20, fontWeight: 600, letterSpacing: "-.02em", color: r.amountSen > 0 ? undefined : BETA.muted }}>{r.amountSen > 0 ? money(part ? r.amountSen - r.paidSen : r.amountSen) : "-"}</div>
                 <div style={{ fontSize: 12, color: WS.text2 }}>{v.note}{part && ` · to collect, ${money(r.paidSen)} of ${money(r.amountSen)} paid`}</div>
@@ -177,7 +177,7 @@ function TodoCard({ rows, p }: { rows: TodoRow[]; p: BetaTabProps }): ReactEleme
           return;
         case "po":
           await markPoDone(p.projectId, m.today);
-          p.onDone("PO done");
+          p.onDone("Marked sent");
           return;
       }
     } catch (e) {

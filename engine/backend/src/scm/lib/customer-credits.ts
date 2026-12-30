@@ -17,6 +17,7 @@
 import { isMissingRpc } from './rpc-missing';
 import { fmtSen } from '../shared/format';
 import { awaitsConfirmation, confirmedPaymentIds } from '../../acc/receipts';
+import { openingCreditOnContracts } from '../../acc/reno-paid-before-golive';
 
 export type CreditSourceType =
   | 'SI_CANCEL_REFUND'   // SI was cancelled with paid_sen > 0 → credit equal to paid_sen
@@ -64,7 +65,8 @@ export async function addCustomerCredit(sb: any, args: AddCreditInput): Promise<
   return { ok: true, id: (data as { id: string }).id };
 }
 
-/** Sum the live credit balance for a customer, within ONE company.
+/** What a customer can still spend, within ONE company: the live credit balance, less money already spent on a
+ *  renovation contract (readCustomerCredit).
  *
  *  `companyId` is REQUIRED, and required for the reason `pwp-claim-single.ts`
  *  states for its own company argument: `debtor_code` is NOT globally unique.
@@ -86,10 +88,20 @@ export async function getCustomerCreditBalance(
   debtorCode: string,
   companyId: number | null,
 ): Promise<number> {
-  if (!debtorCode || !debtorCode.trim()) return 0;
+  const { balanceSen, onContractsSen } = await readCustomerCredit(sb, debtorCode, companyId);
+  return onContractsSen > 0 ? Math.max(0, balanceSen - onContractsSen) : balanceSen;
+}
+
+/** The balance, and the part of it renovation contracts AutoCount had count as paid before go-live already
+ *  (acc/reno-paid-before-golive). Money paid ahead in AutoCount is one sum shown twice: as an OPENING credit, and as
+ *  Received on the contract it was paid for. A new bill used to spend the credit as well, so the contract read it as
+ *  received a second time (chew, 21 Dec 2026). It is the contract's, so it is not spent again. A customer AutoCount
+ *  had no contract of keeps the whole credit. Read only for a customer with an opening credit. */
+async function readCustomerCredit(sb: Parameters<typeof openingCreditOnContracts>[0], debtorCode: string, companyId: number | null): Promise<{ balanceSen: number; onContractsSen: number }> {
+  if (!debtorCode || !debtorCode.trim()) return { balanceSen: 0, onContractsSen: 0 };
   let q = sb
     .from('customer_credits')
-    .select('amount_sen')
+    .select('amount_sen, source_type')
     .eq('debtor_code', debtorCode);
   if (companyId != null) q = q.eq('company_id', companyId);
   const { data, error } = await q;
@@ -103,9 +115,13 @@ export async function getCustomerCreditBalance(
      resolves error === null with data === [] and correctly sums to 0. Nothing is
      written before this read on any path, so throwing strands no partial state. */
   if (error) throw new Error(`getCustomerCreditBalance read failed: ${error.message}`);
-  let sum = 0;
-  for (const r of (data ?? []) as Array<{ amount_sen: number }>) sum += Number(r.amount_sen ?? 0);
-  return sum;
+  let balanceSen = 0;
+  let opening = false;
+  for (const r of (data ?? []) as Array<{ amount_sen: number; source_type?: string | null }>) {
+    balanceSen += Number(r.amount_sen ?? 0);
+    if (r.source_type === 'OPENING') opening = true;
+  }
+  return { balanceSen, onContractsSen: opening ? await openingCreditOnContracts(sb, companyId, debtorCode) : 0 };
 }
 
 type ApplyCreditArgs = {
@@ -170,20 +186,30 @@ export async function applyCustomerCreditToSi(
      branch below already chose, and for the same reason. */
   const { data: siRow, error: siErr } = await sb
     .from('sales_invoices')
-    .select('migrated_no_stock')
+    .select('migrated_no_stock, company_id')
     .eq('id', args.siId)
     .maybeSingle();
   if (siErr) return { applied: 0, reason: `migrated_check_failed: ${siErr.message}` };
-  if ((siRow as { migrated_no_stock?: boolean | null } | null)?.migrated_no_stock === true) {
-    return { applied: 0, reason: 'migrated_source' };
+  const si = siRow as { migrated_no_stock?: boolean | null; company_id?: number | null } | null;
+  if (si?.migrated_no_stock === true) return { applied: 0, reason: 'migrated_source' };
+
+  /* The function below sums the whole ledger, so what a renovation contract has spent already is kept from it here, by
+     asking for no more than what is left (readCustomerCredit). The legacy path takes it off on its own. */
+  let dueSen = Math.round(args.remainingDueSen);
+  try {
+    const credit = await readCustomerCredit(sb, args.debtorCode, si?.company_id ?? null);
+    if (credit.onContractsSen > 0) dueSen = Math.min(dueSen, credit.balanceSen - credit.onContractsSen);
+  } catch (e) {
+    return { applied: 0, reason: `credit_read_failed: ${e instanceof Error ? e.message : String(e)}` };
   }
+  if (dueSen <= 0) return { applied: 0, reason: 'no_balance' };
 
   // Preferred path: one atomic transaction in the DB.
   const { data, error } = await sb.rpc('apply_customer_credit_to_si', {
     p_debtor_code: args.debtorCode,
     p_si_id: args.siId,
     p_si_number: args.siNumber,
-    p_remaining_due_sen: Math.round(args.remainingDueSen),
+    p_remaining_due_sen: dueSen,
     p_debtor_name: args.debtorName ?? null,
     p_created_by: args.createdBy ?? null,
   });

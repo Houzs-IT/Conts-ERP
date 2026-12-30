@@ -250,7 +250,7 @@ describe('text lines (owner 2026-09-21: 有一些我只想放 description 罢了
     expect((await textOnly.json() as { error: string }).error).toBe('lines_required');
     const emptyLine = await post(app, '/d1/bills', { billDate: '2026-09-03', lines: [{ description: 'Rental', creditAccountCode: '700-0000', amountSen: 100 }, { description: '' }] });
     expect(emptyLine.status).toBe(400);
-    expect((await emptyLine.json() as { error: string }).error).toBe('bad_line');
+    expect(await emptyLine.json()).toEqual({ error: 'bad_line', message: 'Line 2 is empty. Type a description or remove it.' });
 
     /* An edit keeps a text line through the re-post: stored without an account, absent from the fresh journal. */
     const edited = await app.request(`/bills/${bill.id}`, {

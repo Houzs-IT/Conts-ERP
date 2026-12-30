@@ -28,7 +28,7 @@ import {
   type SoDeliveryState,
   type SoLifecycleState,
 } from './so-line-export-columns';
-import { soRowStatus, statusFor } from '../../../pages/scm-v2/so-list-status';
+import { soRowStatus, statusFor } from '../../../pages/scm/so-list-status';
 import { soStatusDisplay } from './so-status';
 
 describe('the two copies of this module are the same file', () => {
@@ -94,8 +94,8 @@ describe('the Status word is the list pill', () => {
   });
 
   test('a held order keeps its word and says it is held, once', () => {
-    expect(soListStatusWord('CONFIRMED', 'partial', 'delivered', true)).toBe('Partially Delivered (On Hold)');
-    expect(soListStatusWord('ON_HOLD', null, null, true)).toBe('On Hold');
+    expect(soListStatusWord('CONFIRMED', 'partial', 'delivered', true)).toBe('Partially Delivered (On hold)');
+    expect(soListStatusWord('ON_HOLD', null, null, true)).toBe('On hold');
     expect(soListStatusWord(null, null, null, false)).toBeNull();
   });
 });

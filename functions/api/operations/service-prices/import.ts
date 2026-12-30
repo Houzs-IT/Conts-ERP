@@ -1,4 +1,4 @@
-import { maySetServicePrices } from '../../../_lib/cleaningPowers';
+import { isPayHidden, maySetServicePrices } from '../../../_lib/cleaningPowers';
 import { type Env, all, run, json, fail, audit, nowIso, mytToday, transaction } from '../../../_lib/db';
 import { requireSession } from '../../../_lib/auth';
 import { mayWork } from '../../../_lib/access';
@@ -13,7 +13,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!session.manage && !mayWork(session, ITEM_WRITERS)) return fail('FORBIDDEN', 'Only operations and management change the service list.', 403);
-  if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a database update (migration 0127) that is not applied yet.', 501);
+  if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a system update from IT.', 501);
   const b = await request.json<any>().catch(() => null);
   if (!Array.isArray(b?.rows) || !b.rows.length) return fail('VALIDATION', 'The file has no rows.', 422, { file: 'Pick a file with rows.' });
   if (b.rows.length > 2000) return fail('VALIDATION', 'Keep one file under 2,000 rows.', 422, { file: 'Too many rows.' });
@@ -21,7 +21,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (!isDayStr(effectiveFrom)) return fail('VALIDATION', 'Pick the date the prices apply from.', 422, { effectiveFrom: 'Pick a date.' });
 
   const items = await all<any>(env, 'SELECT * FROM service_items');
-  const plan = planImport(b.rows, items, await loadPrices(env), effectiveFrom, await priceGrids(env));
+  const plan = planImport(b.rows, items, await loadPrices(env), effectiveFrom, await priceGrids(env), domain => isPayHidden(session, domain));
   const priceChanges = plan.prices.length + plan.creates.filter(c => c.prices).length;
   if (priceChanges && !maySetServicePrices(session)) plan.errors.push({ line: 0, message: 'The file changes prices, and setting prices is not in your access.' });
   const summary = {

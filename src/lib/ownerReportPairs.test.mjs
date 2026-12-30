@@ -18,7 +18,7 @@ const names = new Map([[A4712, { code: 'SKYLINE-A4712', unitNumber: 'A-47-12' }]
 /** One unit as the statement has it for the month (statement_units), with only what the merge reads. */
 const unit = (unitId, code, nights, days, more = {}) => ({
   unitId, code, refNo: `2611-${code}`, address: null, propertyName: 'Skyline KL', unitNumber: code,
-  basis: 'share', model: 'management_guarantee', nights, days, occupancy: days ? nights / days : 0,
+  basis: 'share', model: 'management_guarantee', incomeKind: 'stays', nights, days, occupancy: days ? nights / days : 0,
   gross: 0, deductions: [], deductionsTotal: 0, net: 0, operatorPct: 20, operatorShare: 0,
   guarantee: 0, topUp: 0, fixedRent: 0, payoutBeforeAdjustments: 0, adjustments: [], netPayout: 0,
   year: [], yearTotal: { gross: 0, deductions: 0, operator: 0, net: 0 }, ...more,
@@ -52,6 +52,14 @@ test('only the second listing on the statement: its own nights of the month', ()
   assert.equal(out.length, 1);
   assert.equal(out[0].days, 31);
   assert.equal(printed(out[0]), '35.48');
+});
+
+test('two halves let by the month to tenants, a long-term let or a managed unit, keep a report each', () => {
+  const pairs = new Map([['name:p1:C-12-10', ['room-a', 'room-b']]]);
+  const let_ = kind => mergePairs([unit('room-a', 'SKYLINE-C1210(A)', 0, 30, { model: 'management', incomeKind: kind }), unit('room-b', 'SKYLINE-C1210(B)', 12, 30)], pairs);
+  assert.deepEqual(let_('rent').map(u => u.code), ['SKYLINE-C1210(A)', 'SKYLINE-C1210(B)']);
+  assert.equal(let_('fee').length, 2);
+  assert.equal(let_('stays').length, 1);
 });
 
 test('rooms let apart, (A) and (B), still add their days', () => {

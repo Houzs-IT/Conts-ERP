@@ -12,6 +12,8 @@ import { FreshMount } from "../lib/freshMount";
 import { useIdempotencyKey } from "../lib/idempotency";
 import { MobileSkuPicker, type PickedSku } from "./MobileSkuPicker";
 import { DateField } from "../vendor/scm/components/DateField";
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
+import { userErrorText } from "../lib/error-sentences";
 
 /* ------------------------------------------------------------------ *
  * Mobile New Stock Transfer — From -> To (must differ) + date + notes,
@@ -26,7 +28,7 @@ type LineDraft = { _key: string; itemCode: string; productName: string; variantK
 // Humanise a variant_key ("fabriccode=bf-16|gap=16|legheight=2") into a compact
 // bucket label. '' = the unclassified / plain-SKU bucket.
 const humanizeVariantKey = (k: string): string =>
-  k ? k.split("|").map((s) => s.replace("=", " ")).join(" · ") : "(unclassified)";
+  k ? k.split("|").map((s) => s.replace("=", " ")).join(" · ") : "No options";
 
 // Sentinel for "no bucket picked yet" — distinct from '' (a real unclassified bucket).
 const UNPICKED = "__UNPICKED__";
@@ -74,7 +76,7 @@ function MobileTransferLine({
           {!fromWarehouseId ? "Pick source first"
             : bucketsQ.isLoading ? "Loading…"
             : variantBuckets.length === 0 ? "No stock at source"
-            : "Pick variant / bucket…"}
+            : "Pick variant…"}
         </option>
         {variantBuckets.map((v) => (
           <option key={v.variantKey || "__plain__"} value={v.variantKey}>
@@ -90,18 +92,20 @@ function MobileTransferLine({
         </div>
         <span className={`avail${over ? " over" : ""} tnum`}>
           {!fromWarehouseId ? "pick source"
-            : line.variantKey === undefined ? "pick bucket"
+            : line.variantKey === undefined ? "pick variant"
             : avail == null ? "avail —"
             : `avail ${avail}`}
         </span>
       </div>
-      <input
-        className="cal-sel"
-        style={{ marginTop: 8, fontSize: 13 }}
-        value={line.notes ?? ""}
-        onChange={(e) => setNotes(line._key, e.target.value)}
-        placeholder="Remarks (optional) — shown as Description 2"
-      />
+      <div style={{ marginTop: 8 }}>
+        <GrowingTextarea
+          className="cal-sel"
+          style={{ fontSize: 13, cursor: "text" }}
+          value={line.notes ?? ""}
+          onChange={(event) => setNotes(line._key, event.target.value)}
+          placeholder="Remarks (optional), shown as Description 2"
+        />
+      </div>
     </div>
   );
 }
@@ -201,7 +205,7 @@ function MobileStockTransferForm({
           })();
         },
         onError: (e) =>
-          void notify({ title: e instanceof Error ? e.message : "Couldn't create the transfer.", tone: "error" }),
+          void notify({ title: userErrorText(e, "Couldn't create the transfer."), tone: "error" }),
       },
     );
   };
@@ -245,7 +249,7 @@ function MobileStockTransferForm({
           </div>
           <div className="st-fld">
             <span className="st-fl">Notes</span>
-            <input className="cal-sel" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional" />
+            <GrowingTextarea className="cal-sel" style={{ cursor: "text" }} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Optional" />
           </div>
         </div>
 
@@ -264,7 +268,7 @@ function MobileStockTransferForm({
 
         {needsBucket && (
           <div className="st-warn">
-            Pick the variant bucket on every line — that is the exact stock (fabric / height / special) the transfer moves.
+            Pick which stock each line moves: an item with options is kept as separate stock for each option.
           </div>
         )}
 
@@ -273,7 +277,7 @@ function MobileStockTransferForm({
 
       <div className="actbar">
         <button className="btn" disabled={!canCreate} style={{ opacity: canCreate ? 1 : 0.5 }} onClick={submit}>
-          {create.isPending ? "Creating…" : "Create transfer"}
+          {create.isPending ? "Moving…" : "Move stock"}
         </button>
       </div>
 

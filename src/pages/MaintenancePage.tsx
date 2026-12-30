@@ -1,6 +1,7 @@
 import { maySee, mayWork } from '../lib/areaAccess';
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import { Button } from '../components/Button';
 import { DateField, DateTimeField, MoneyInput } from '../components/inputs';
@@ -14,6 +15,7 @@ import SplitPane from '../components/SplitPane';
 import { useToast } from '../components/Toast';
 import { useConfirm } from '../components/ConfirmDialog';
 import { useApi } from '../lib/useApi';
+import { shownFor, type JustGiven } from '../lib/justGiven';
 import { useSeedOnce } from '../lib/useSeedOnce';
 import { refreshNavCounts } from '../lib/navBadges';
 import { api, ApiFailure, errorMessage } from '../lib/api';
@@ -43,7 +45,7 @@ import type { Me } from '../lib/claims';
 import { HistoryDisclosure, PhoneHistory, RecordHistory } from '../components/RecordHistory';
 import { passKeyStatus, passKeyDay, type PassKeyStatus, type PassKeyDay } from '../lib/passKeyStatus';
 import { TASK_CATEGORY_LABEL, PASS_KEY_CODE, type TaskCategory } from '../lib/maintenanceTaskTypes';
-import { typeOf, isUrgent, needsSupport, awaitingOwner, isOffDayPassKey as offDayPassKey, openOrder, waitingFor, onOfficeTab, isContractorJob, type JobType, type WaitingReason } from '../lib/maintenanceOrder';
+import { typeOf, isUrgent, needsSupport, awaitingOwner, isOffDayPassKey as offDayPassKey, openOrder, waitingFor, onOfficeTab, isContractorJob, isOpenJob, type JobType, type WaitingReason } from '../lib/maintenanceOrder';
 
 /* ---------- the API's shape (functions/api/maintenance/issues.ts) ---------- */
 
@@ -87,10 +89,11 @@ const waitingParts = (i: Issue) => i.state !== 'resolved' && i.approvalStatus ==
 /** `billing` is false until migration 0108 is applied; billing date, collected and contractor payment are then hidden. */
 interface Payload { billing?: boolean; jobTypes?: boolean; data: Issue[] }
 /** ?view=open: the Open tab's first rows and the counts, which show while the full list is still on its way. */
-interface FirstView extends Payload { partial: true; summary: { open: number; urgent: number; support: number; office?: number; approval: number; passKeys: number; monthCost: number | null } }
+interface FirstView extends Payload { partial: true; summary: { open: number; toWork: number; urgent: number; support: number; office?: number; approval: number; passKeys: number; monthCost: number | null } }
 interface FileItem extends MediaItem { stage: 'before' | 'after' | null; uploadedAt: string; byteSize?: number }
 
-type Tab = 'open' | 'pass_key' | 'office' | 'approval' | 'done' | 'history' | 'catalog' | 'rules' | 'profit' | 'job_list' | 'tech_pay';
+const TABS = ['open', 'pass_key', 'office', 'approval', 'done', 'history', 'catalog', 'rules', 'profit', 'job_list', 'tech_pay'] as const;
+type Tab = (typeof TABS)[number];
 type JobTab = Exclude<Tab, 'catalog' | 'rules' | 'profit' | 'job_list' | 'tech_pay'>;
 const PAYER: Record<ChargeTo, string> = { owner: 'Owner (sharing)', the_conts: 'Company', guest_deposit: 'Guest (from the deposit)', warranty: 'Warranty' };
 const PAYER_SHORT: Record<ChargeTo, string> = { owner: 'owner pays', the_conts: 'company pays', guest_deposit: 'guest pays', warranty: 'warranty' };
@@ -141,14 +144,20 @@ export default function MaintenancePage() {
      /operations/maintenance/spend. Shown to those Ledger lets open it, where the engine is set up. */
   const engine = useApi<{ enabled: boolean }>('/supply-chain/engine');
   const spend = money && maySee(user, 'ledger') && !!engine.data?.enabled;
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const navigate = useNavigate();
   // ?tab=office: the bell's "waiting for the office" opens that tab.
-  const [tab, setTab] = useState<Tab>(() => params.get('tab') === 'office' ? 'office' : 'open');
+  const askedTab = TABS.find(key => key === params.get('tab')) ?? 'open';
+  const isAskedTabHidden = (askedTab === 'profit' && !money) || (askedTab === 'tech_pay' && FIELD_ROLES.includes(user!.role)) || (askedTab === 'catalog' && !SHOW_CATALOG);
+  const tab: Tab = isAskedTabHidden ? 'open' : askedTab;
+  const setTab = (nextTab: Tab, options?: { replace: boolean }) => setParams(current => {
+    if (nextTab === 'open') current.delete('tab'); else current.set('tab', nextTab);
+    return current;
+  }, options);
   const [passKeyDayShown, setPassKeyDayShown] = useState<PassKeyDay>('today');
   const [q, setQ] = useState('');
   const selected = params.get('id');
-  const setSelected = (id: string | null) => setParams(p => { const n = new URLSearchParams(p); if (id) n.set('id', id); else n.delete('id'); return n; }, { replace: true });
+  const setSelected = (id: string | null) => setParams(current => { const next = new URLSearchParams(current); if (id) next.set('id', id); else next.delete('id'); return next; });
   const [creating, setCreating] = useState(false);
 
   const { data, loading, error, reload: reloadData, fromSnapshot } = useApi<Payload>('/maintenance/issues');
@@ -164,18 +173,19 @@ export default function MaintenancePage() {
   // A link from a clean (?id=) opens the right tab.
   useEffect(() => {
     const it = issues.find(i => i.id === selected);
-    if (it && it.state !== 'resolved' && isOffDayPassKey(it)) { setTab('history'); return; }
-    if (it && tab !== 'history' && tab !== 'catalog' && tab !== 'rules' && tab !== 'profit' && tab !== 'job_list' && tab !== 'tech_pay' && tab !== 'pass_key') setTab(it.state === 'resolved' ? 'done' : awaitingOwner(it) ? 'approval' : waitingFor(it) ? 'office' : tab === 'office' && needsSupport(it) ? 'office' : 'open');
+    if (it && it.state !== 'resolved' && isOffDayPassKey(it)) { setTab('history', { replace: true }); return; }
+    if (it && tab !== 'history' && tab !== 'catalog' && tab !== 'rules' && tab !== 'profit' && tab !== 'job_list' && tab !== 'tech_pay' && tab !== 'pass_key') setTab(it.state === 'resolved' ? 'done' : awaitingOwner(it) ? 'approval' : waitingFor(it) ? 'office' : tab === 'office' && needsSupport(it) ? 'office' : 'open', { replace: true });
   }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const monthStart = mytDay(0).slice(0, 7);
-  const open = issues.filter(i => i.state !== 'resolved');
+  // Open is every job not done, as on the Dashboard and the unit page; the tabs below are its parts.
+  const open = issues.filter(isOpenJob);
   const approval = open.filter(awaitingOwner);
   const recentDone = issues.filter(i => i.state === 'resolved' && i.resolvedAt && Date.parse(i.resolvedAt) > Date.now() - 30 * 864e5);
-  // The header counts what the tabs count: a job waiting for its owner or for the office sits under that tab, not under
-  // Open (the same rule as onOpenTab, which counts the first view on the server).
+  // To work on: a job waiting for its owner or for the office sits under that tab instead (the same rule as onOpenTab,
+  // which counts the first view on the server).
   const openTab = open.filter(i => !awaitingOwner(i) && !isOffDayPassKey(i) && !waitingFor(i));
-  const urgent = openTab.filter(isUrgent).length;
+  const urgent = open.filter(isUrgent).length;
   const passKeys = openTab.filter(i => typeOf(i) === 'pass_key');
   const passKeysOn = (day: PassKeyDay): Issue[] => passKeys.filter(i => passKeyDay(i.dueOn ?? null, mytDay(1)) === day);
   const support = openTab.filter(needsSupport);
@@ -209,12 +219,12 @@ export default function MaintenancePage() {
   const historySpend = tab === 'history' ? rows.reduce((s, i) => s + (i.finalAmount ?? 0), 0) : 0;
 
   // Until the full list lands, the counts are the first view's (the same rules, counted on the server).
-  const counts = data ? { open: openTab.length, urgent, support: support.length, office: office.length, approval: approval.length, passKeys: passKeys.length, monthCost }
-    : early ? { ...early.summary, office: early.summary.office ?? early.summary.support, monthCost: early.summary.monthCost ?? 0 } : null;
+  const counts = data ? { open: open.length, toWork: openTab.length, urgent, support: support.length, office: office.length, approval: approval.length, passKeys: passKeys.length, monthCost }
+    : early ? { ...early.summary, toWork: early.summary.toWork ?? early.summary.open, office: early.summary.office ?? early.summary.support, monthCost: early.summary.monthCost ?? 0 } : null;
   const sub = counts
-    ? `${counts.open} open · ${counts.urgent} urgent${counts.office ? ` · ${counts.office} waiting for the office` : ''} · ${counts.approval} awaiting owner approval${money && !fromSnapshot && !first.fromSnapshot ? ` · this month ${rm(counts.monthCost)}` : ''}`
+    ? `${counts.open} open · ${counts.toWork} to work on${counts.office ? ` · ${counts.office} waiting for the office` : ''} · ${counts.approval} awaiting owner approval · ${counts.urgent} urgent${money && !fromSnapshot && !first.fromSnapshot ? ` · this month ${rm(counts.monthCost)}` : ''}`
     : 'Maintenance jobs on every unit';
-  // The first view only fills the Open tab with no search; any other view waits for the full list.
+  // The first view only fills the To work on tab with no search; any other view waits for the full list.
   const earlyRows = early && tab === 'open' && !ql ? early.data : null;
 
   async function createSku(input: CatalogInput) {
@@ -244,7 +254,7 @@ export default function MaintenancePage() {
         above={tab === 'history' && rows.length > 0 && money ? (
           <div className="text-copy text-muted-ink py-2 px-[22px] max-md:px-4 [border-bottom:1px_solid_var(--color-line-soft)]">{rows.length} {rows.length === 1 ? 'job' : 'jobs'} · {rm(historySpend)} spent{q ? ` matching "${q}"` : ''}</div>
         ) : undefined}
-        empty={{ title: tab === 'pass_key' ? `No pass key handovers ${passKeyDayShown}.` : tab === 'office' ? 'Nothing is waiting for the office.' : tab === 'approval' ? 'Nothing is waiting for an owner.' : tab === 'done' ? 'No job finished in the last 30 days.' : tab === 'history' ? 'No jobs yet.' : 'No open maintenance jobs.',
+        empty={{ title: tab === 'pass_key' ? `No pass key handovers ${passKeyDayShown}.` : tab === 'office' ? 'Nothing is waiting for the office.' : tab === 'approval' ? 'Nothing is waiting for an owner.' : tab === 'done' ? 'No job finished in the last 30 days.' : tab === 'history' ? 'No jobs yet.' : 'Nothing to work on.',
           action: tab === 'open' ? { label: 'Add maintenance job', onClick: () => setCreating(true) } : undefined }} />
     </>
   );
@@ -274,7 +284,7 @@ export default function MaintenancePage() {
           {/* The job tabs as one Segmented track with counts; search, Filters (with counts) and chips sit in the table's own toolbar. */}
           <div className="flex items-center gap-2 flex-wrap">
             <MetricSegmented<JobTab> label="Jobs" value={tab as JobTab} onChange={t => { setTab(t); setSelected(null); }} options={[
-              { key: 'open', label: 'Open', count: counts?.open },
+              { key: 'open', label: 'To work on', count: counts?.toWork },
               ...((data ?? early)?.jobTypes ? [{ key: 'pass_key' as const, label: 'Pass key', count: counts?.passKeys ?? 0 }] : []),
               { key: 'office', label: 'Waiting for office', short: 'For office', count: counts?.office, tone: counts?.office ? 'warning' as const : undefined },
               { key: 'approval', label: 'Awaiting owner approval', short: 'Owner approval', count: counts?.approval },
@@ -316,7 +326,6 @@ function moveSkip(i: Issue, move: Move): string | null {
 }
 const collectedText = (i: Issue) => (i.collectedAt ? `Collected ${dateShort(i.collectedAt)}` : COLLECT_FROM[i.chargeTo] && (i.finalAmount ?? i.quotedAmount) ? 'Not yet' : '');
 const paidText = (i: Issue) => (i.contractorPaidAt ? `Paid ${dateShort(i.contractorPaidAt)}` : i.contractorAmount != null ? 'Not yet' : '');
-const isOpenJob = (i: Issue): boolean => i.state !== 'resolved';
 const MOVE_DONE: Record<Move, string> = { start: 'started', end: 'marked repair finished', reopen: 'reopened', done: 'closed as done (no cost)' };
 const COST_SLIDER_START: RangeBounds = { lowest: 0, highest: 1000 };
 
@@ -376,10 +385,12 @@ function IssueTable({ tab, rows, loading, error, onRetry, selected, onSelect, mo
   }
 
   const technicians = useTechnicians();
+  const [given, setGiven] = useState<JustGiven<Issue, string> | null>(null);
   async function assignOne(issue: Issue, name: string) {
-    if (name === issue.vendorName) return;
+    if (name === shownFor(given, issue, issue.vendorName ?? '')) return;
+    setGiven({ row: issue, value: name });
     try { await api.patch(`/maintenance/issues/${issue.id}`, { assigneeName: name }); toast({ tone: 'success', title: `${jobLabel(issue)} assigned to ${name}.` }); onChanged(); }
-    catch (e) { toast({ tone: 'critical', title: 'Not assigned.', body: errorMessage(e, 'Try again in a moment.') }); }
+    catch (e) { setGiven(g => (g?.row === issue ? null : g)); toast({ tone: 'critical', title: 'Not assigned.', body: errorMessage(e, 'Try again in a moment.') }); }
   }
   const assigneeOptions = useMemo<FilterOption[]>(() => {
     const groupOf = (kind: string | null | undefined): string => (kind === 'in_house' ? 'In-house' : 'Contractors');
@@ -413,15 +424,18 @@ function IssueTable({ tab, rows, loading, error, onRetry, selected, onSelect, mo
       filter: { kind: 'select', options: Object.entries(CATEGORY).map(([value, label]) => ({ value, label, count: n(i => i.category === value) })) } },
     { key: 'assignee', label: 'Assigned to', value: i => i.vendorName ?? 'Unassigned', text: i => (i.vendorName ? `${i.vendorName} ${i.assigneeKind === 'in_house' ? '(in-house)' : '(contractor)'}` : 'Unassigned'), width: 160,
       filter: { kind: 'select', display: 'menu', options: assigneeOptions },
-      render: i => (canBulk && i.state !== 'resolved'
-        ? <span className="block" onClick={e => e.stopPropagation()}>
-            <SearchSelect label={`Assign ${jobLabel(i)}`} value={i.vendorName ?? ''} onChange={name => void assignOne(i, name)} allLabel={i.vendorName ?? 'Unassigned'}
-              placeholder="Search technicians and contractors" buttonClassName={cx('max-sm:h-11', !i.vendorName && '[&>span]:text-danger!')}
-              options={technicians.map(t => ({ value: t.name, label: t.name, group: t.kind === 'in_house' ? 'In-house' : 'Contractors' }))} />
-          </span>
-        : i.vendorName
-        ? <span className="block truncate">{i.vendorName}<span className="text-muted-ink"> {i.assigneeKind === 'in_house' ? '(in-house)' : '(contractor)'}</span></span>
-        : <span className="text-danger">Unassigned</span>) },
+      render: i => {
+        const who = shownFor(given, i, i.vendorName ?? '');
+        return canBulk && i.state !== 'resolved'
+          ? <span className="block" onClick={e => e.stopPropagation()}>
+              <SearchSelect label={`Assign ${jobLabel(i)}`} value={who} onChange={name => void assignOne(i, name)} allLabel={who || 'Unassigned'}
+                placeholder="Search technicians and contractors" buttonClassName={cx('max-sm:h-11', !who && '[&>span]:text-danger!')}
+                options={technicians.map(t => ({ value: t.name, label: t.name, group: t.kind === 'in_house' ? 'In-house' : 'Contractors' }))} />
+            </span>
+          : i.vendorName
+          ? <span className="block truncate">{i.vendorName}<span className="text-muted-ink"> {i.assigneeKind === 'in_house' ? '(in-house)' : '(contractor)'}</span></span>
+          : <span className="text-danger">Unassigned</span>;
+      } },
     { key: 'due', label: 'Due', type: 'date', value: i => i.dueOn ?? null, width: 110, hidden: true, filter: false },
     { key: 'approval', label: 'Owner approval', type: 'status', value: i => i.approvalStatus ?? 'not_needed',
       filter: { kind: 'select', options: Object.entries(APPROVAL).map(([value, { label }]) => ({ value, label, count: n(i => (i.approvalStatus ?? 'not_needed') === value) })) },
@@ -449,7 +463,7 @@ function IssueTable({ tab, rows, loading, error, onRetry, selected, onSelect, mo
           </button>
         </span>
       ) }] : []),
-  ], [showsMoney, buildingOptions, unitOptions, assigneeOptions, canBulk, technicians, rows]); // rows: the filter counts
+  ], [showsMoney, buildingOptions, unitOptions, assigneeOptions, canBulk, technicians, rows, given]); // rows: the filter counts
 
   return (
     <>
@@ -593,10 +607,10 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
     label: d.kind === 'purchase' || d.kind === 'pod' ? dateShort(d.uploadedAt) : `${DOC_KIND[d.kind] ?? 'File'} · ${dateShort(d.uploadedAt)}`,
     // A claim was also handed in to finance as a receipt: it is cancelled there, not here.
     onRemove: done || d.kind === 'purchase' ? undefined : () => void removeFile(d) });
-  const assignTo = (name: string) => void act('assign', () => api.patch(`/maintenance/issues/${i.id}`, { assigneeName: name }), `Assigned to ${name}.`);
+  const assignTo = (name: string) => act('assign', () => api.patch(`/maintenance/issues/${i.id}`, { assigneeName: name }), `Assigned to ${name}.`);
   function pickAssignee(name: string) {
     setAssignee(name);
-    if (name !== (i.vendorName ?? '') && techs.some(t => t.name === name)) assignTo(name);
+    if (name !== (i.vendorName ?? '') && techs.some(t => t.name === name)) void assignTo(name).then(ok => { if (!ok) setAssignee(i.vendorName ?? ''); });
   }
   async function act(key: string, fn: () => Promise<unknown>, ok: string, body?: string) {
     setBusy(key);
@@ -778,7 +792,7 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
           <h3 className="m-0 text-copy font-semibold">Assigned to</h3>
           <div className="max-sm:[&>div>span:last-child>button]:min-h-11"><AssigneePicker key={i.vendorName ?? ''} value={assignee} onChange={pickAssignee} techs={techs} /></div>
           {isTypedAssignee && <Button size="sm" variant="secondary" className="self-start" disabled={assignee.trim() === (i.vendorName ?? '')} disabledReason="Type a different name."
-            loading={busy === 'assign'} onClick={() => assignTo(assignee.trim())}>Save</Button>}
+            loading={busy === 'assign'} onClick={() => void assignTo(assignee.trim())}>Save</Button>}
         </section>
       )}
       {!isPassKey && <section className="flex flex-col gap-2 rounded-card border border-solid border-line p-3.5">
@@ -987,7 +1001,7 @@ function IssueDetail({ issue: i, billing, money, skus, onClose, onChanged }: { i
 
       {windowOpen && <WindowModal issue={i} onClose={() => setWindowOpen(false)} onDone={(n) => { setWindowOpen(false); toast({ tone: n ? 'warning' : 'success', title: 'Repair window added.', body: n ? `It overlaps ${n} ${n === 1 ? 'reservation' : 'reservations'}. Make sure the guest agreed.` : 'No guest is in the unit then.' }); refresh(); }} />}
       {blockOpen && <BlockModal issue={i} onClose={() => setBlockOpen(false)} onDone={() => { setBlockOpen(false); toast({ tone: 'success', title: 'Unit blocked.', body: 'The nights are blocked on the calendar until the repair is done.' }); refresh(); }} />}
-      {completeOpen && <CompleteModal issue={i} billing={billing} onClose={() => setCompleteOpen(false)} onDone={() => { setCompleteOpen(false); toast({ tone: 'success', title: 'Job done.', body: 'The cost is on the unit as an expense.' }); refresh(); }} />}
+      {completeOpen && <CompleteModal issue={i} billing={billing} onClose={() => setCompleteOpen(false)} onDone={(costSen) => { setCompleteOpen(false); toast({ tone: 'success', title: 'Job done.', body: costSen > 0 ? 'The cost is on the unit as an expense.' : 'No cost recorded.' }); refresh(); }} />}
       {exchange && <ExchangeModal jobLabel={`${jobLabel(i)} · ${i.title}`} skus={skus.filter(s => s.active)} onClose={() => setExchange(false)}
         onExchange={(s, qty) => { setExchange(false); void act('exchange', () => api.post(`/maintenance/issues/${i.id}/exchange`, { skuId: s.id, qty }), 'Drawn from stock.', `${qty} x ${s.name}.`); }} />}
     </div>
@@ -1166,7 +1180,7 @@ function BlockModal({ issue, onClose, onDone }: { issue: Issue; onClose: () => v
   );
 }
 
-function CompleteModal({ issue, billing, onClose, onDone }: { issue: Issue; billing: boolean; onClose: () => void; onDone: () => void }) {
+function CompleteModal({ issue, billing, onClose, onDone }: { issue: Issue; billing: boolean; onClose: () => void; onDone: (costSen: number) => void }) {
   const [amountSen, setAmountSen] = useState<number | null>(issue.quotedAmount);
   const [payer, setPayer] = useState<ChargeTo>(issue.chargeTo);
   const [billingDate, setBillingDate] = useState(issue.billingDate ?? mytDay(0));
@@ -1177,7 +1191,7 @@ function CompleteModal({ issue, billing, onClose, onDone }: { issue: Issue; bill
     if (amountSen == null || amountSen < 0) { setError('Enter the final cost. Type 0 if the job cost nothing.'); return; }
     const sen = amountSen;
     setBusy(true); setError(null);
-    try { await api.post(`/maintenance/issues/${issue.id}/complete`, { finalAmount: sen, chargeTo: payer, ...(billing && billingDate ? { billingDate } : {}) }); onDone(); }
+    try { await api.post(`/maintenance/issues/${issue.id}/complete`, { finalAmount: sen, chargeTo: payer, ...(billing && billingDate ? { billingDate } : {}) }); onDone(sen); }
     catch (e) { setError(errText(e)); setBusy(false); }
   }
   return (

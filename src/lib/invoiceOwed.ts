@@ -3,6 +3,7 @@
  * invoice, or paid on a quotation, listed for the person on My claims (Invoice owed) and the portal's Receipts, until
  * finance has checked the one sent. lib/claims.ts sendFormalInvoice sends it.
  */
+import { dayInMalaysia } from './format';
 import type { ClaimFile, ClaimLine, FormalInvoice, PaymentRequest, Receipt } from './claims';
 
 /** GET /claims/formal-invoices: the person's requests and receipts whose formal invoice is owed, or sent and waiting for
@@ -21,7 +22,7 @@ const what = (lines: ClaimLine[]) => lines.map(l => l.description).filter(Boolea
 export function owedItems(d: InvoicesOwed | null | undefined): OwedItem[] {
   if (!d) return [];
   const items: OwedItem[] = [
-    ...d.requests.flatMap(q => (q.formalInvoice ? [{ kind: 'request' as const, id: q.id, no: q.requestNo, on: q.createdAt.slice(0, 10), from: q.payeeName, what: what(q.lines),
+    ...d.requests.flatMap(q => (q.formalInvoice ? [{ kind: 'request' as const, id: q.id, no: q.requestNo, on: dayInMalaysia(q.createdAt), from: q.payeeName, what: what(q.lines),
       amountSen: q.amountSen, formalInvoice: q.formalInvoice, quotation: q.apInvoice?.provisional ? q.apInvoice.invoiceNumber : null, papers: papersOf(q.files) }] : [])),
     ...d.receipts.flatMap(r => (r.formalInvoice ? [{ kind: 'receipt' as const, id: r.id, no: r.receiptNo, on: r.spendDate, from: r.vendorName ?? '', what: what(r.lines),
       amountSen: r.amountSen, formalInvoice: r.formalInvoice, quotation: null, papers: papersOf(r.files) }] : [])),

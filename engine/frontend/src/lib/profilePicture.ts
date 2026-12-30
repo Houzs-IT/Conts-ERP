@@ -22,6 +22,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
 import { prepareImageForUpload } from "./imagePipeline";
+import { userErrorText } from "./error-sentences";
 
 /** Avatars render small; 1000px is generous. Shared by every upload surface. */
 export const PROFILE_PIC_MAX_DIMENSION = 1000;
@@ -74,7 +75,7 @@ export function useProfilePicUrl(
       .catch((e: unknown) => {
         if (cancelled) return;
         setSrc(null);
-        setError((e as { message?: string } | null)?.message || "Photo unavailable");
+        setError(userErrorText((e as { message?: string } | null)?.message, "Photo unavailable"));
       });
     return () => {
       cancelled = true;
@@ -122,7 +123,7 @@ export function useProfilePicture(onChanged: () => Promise<void> | void): Profil
         await onChanged();
         return null;
       } catch (e: unknown) {
-        return (e as { message?: string } | null)?.message || "Upload failed";
+        return userErrorText((e as { message?: string } | null)?.message, "Upload failed");
       } finally {
         setBusy(false);
       }
@@ -137,7 +138,7 @@ export function useProfilePicture(onChanged: () => Promise<void> | void): Profil
       await onChanged();
       return null;
     } catch (e: unknown) {
-      return (e as { message?: string } | null)?.message || "Something went wrong. Please try again.";
+      return userErrorText((e as { message?: string } | null)?.message, "Something went wrong. Please try again.");
     } finally {
       setBusy(false);
     }

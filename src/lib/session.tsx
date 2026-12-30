@@ -6,25 +6,31 @@ import type { SessionUser } from './types';
 import { go } from './go';
 import { confirmLeaving } from './useLeaveGuard';
 import { isFieldRole } from './fieldRoles';
-import { clearSnapshots, setSnapshotOwner, snapshotsReady } from './snapshots';
+import { clearSnapshots, setSnapshotOwner, snapshotOwner, snapshotsReady } from './snapshots';
+import { claimTabs } from './pageTabs';
 import { takeAiConnect } from './aiConnectReturn';
-import { forgetEngineSignIn } from './enginePlaces';
+import { screenClosed } from './navigation';
+import { clearEngineFrame, forgetEngineSignIn } from './enginePlaces';
+import { forgetNavCounts } from './navBadges';
 
 /** The password was right and the account has two-step sign-in on: the code is asked for next. */
 export interface TwoStep { challenge: string; backupOnly: boolean }
 type SignedIn = { home: string; twoStep?: undefined } | { home?: undefined; twoStep: TwoStep };
 
+export type PinHelp = { outcome: 'sent' };
+
 interface SessionCtx {
   user: SessionUser | null;
   loading: boolean;
   login: (email: string, password: string, remember: boolean) => Promise<SignedIn>;
-  loginPin: (employeeId: string, pin: string) => Promise<SignedIn>;
-  verifyCode: (challenge: string, code: string) => Promise<SignedIn>;
+  loginPin: (employeeId: string, pin: string, remember: boolean) => Promise<SignedIn>;
+  verifyCode: (challenge: string, code: string, remember: boolean) => Promise<SignedIn>;
   logout: () => Promise<void>;
   requestReset: (email: string) => Promise<void>;
   changePassword: (password: string) => Promise<void>;
   resetPassword: (token: string, password: string) => Promise<SignedIn>;
-  checkResetToken: (token: string) => Promise<void>;
+  checkResetToken: (token: string) => Promise<{ employeeId: string | null }>;
+  requestPin: (employeeId: string, toOffice?: boolean) => Promise<PinHelp>;
   can: (resource: string, action: string) => boolean;
   refresh: () => Promise<void>;
 }
@@ -48,8 +54,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUserState] = useState<SessionUser | null>(null);
   const [loading, setLoading] = useState(true);
   /** The saved snapshots follow the person (lib/snapshots.ts): set before the screens render, so the first one can
-   *  use them, and a different person, role, view-as or permission set drops the ones kept before. */
-  const setUser = (next: SessionUser | null) => { setSnapshotOwner(next); setUserState(next); };
+   *  use them, and a different person, role, view-as or permission set drops the ones kept before. The row of open
+   *  pages follows the person the same way (lib/pageTabs.ts claimTabs). */
+  const setUser = (next: SessionUser | null) => {
+    setSnapshotOwner(next);
+    if (next) claimTabs(snapshotOwner(next));
+    setUserState(next);
+  };
 
   const refresh = async () => {
     try {
@@ -73,16 +84,24 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     void refresh();
     const again = () => { void refresh(); };
+    // Signed out from elsewhere, or the time ran out: what was read for this person goes, then the session is re-read.
+    const gone = () => { invalidateCachePrefix(''); clearSnapshots(); forgetEngineSignIn(); void clearEngineFrame(); void refresh(); };
     window.addEventListener('conts:password-change-required', again);
-    return () => window.removeEventListener('conts:password-change-required', again);
+    window.addEventListener('conts:signed-out', gone);
+    return () => {
+      window.removeEventListener('conts:password-change-required', again);
+      window.removeEventListener('conts:signed-out', gone);
+    };
   }, []);
 
   type SignInAnswer = { user: SessionUser; home: string; twoStep?: undefined } | { twoStep: true; challenge: string; backupOnly: boolean };
   const finish = (res: SignInAnswer): SignedIn => {
     if (res.twoStep) return { twoStep: { challenge: res.challenge, backupOnly: res.backupOnly } };
+    forgetNavCounts();
     setUser(res.user);
     // Signed in from an AI app's "Allow?" screen: back to it, not the home screen.
-    go(takeAiConnect() ?? res.home);
+    // A landing screen closed to them goes to "/", which opens the first one they can (App.tsx).
+    go(takeAiConnect() ?? (screenClosed(res.home.split('?')[0], res.user.access) ? '/' : res.home));
     return { home: res.home };
   };
 
@@ -94,11 +113,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   };
 
   /** Cleaners and technicians given app access on HR > Employees: employee ID (EMP-001) and 6-digit PIN. */
-  const loginPin = async (employeeId: string, pin: string) => finish(await api.post<SignInAnswer>('/auth/login-pin', { employeeId, pin }));
+  const loginPin = async (employeeId: string, pin: string, remember: boolean) =>
+    finish(await api.post<SignInAnswer>('/auth/login-pin', { employeeId, pin, remember }));
 
   /** The second step: a code from the authenticator app or a backup code. */
-  const verifyCode = async (challenge: string, code: string) =>
-    finish(await api.post<SignInAnswer>('/auth/login-2fa', { challenge, code }));
+  const verifyCode = async (challenge: string, code: string, remember: boolean) =>
+    finish(await api.post<SignInAnswer>('/auth/login-2fa', { challenge, code, remember }));
 
   const logout = async () => {
     // Asked here, not on the move below: clearing the user removes the form that would ask.
@@ -106,6 +126,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     // Cleaners, technicians and Renovation staff go back to their own door (/portal opens the PIN sign-in), the office to /.
     const worker = isFieldRole(user?.role);
     try { await api.post('/auth/logout'); } catch (e) { if (!(e instanceof ApiFailure)) throw e; }
+    await clearEngineFrame();
     setUser(null);
     // Cached reads are kept per browser, not per person: the next person on a shared phone or desk must not see them.
     invalidateCachePrefix('');
@@ -133,9 +154,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   /** Checked the moment a reset link opens, before anyone types a password —
    *  an already-used or expired token otherwise renders an identical form and
    *  only reveals the problem after a submit. Throws (ApiFailure) when invalid. */
-  const checkResetToken = async (token: string) => {
-    await api.get('/auth/reset-password', { token });
-  };
+  const checkResetToken = (token: string) => api.get<{ employeeId: string | null }>('/auth/reset-password', { token });
+
+  const requestPin = (employeeId: string, toOffice?: boolean) => api.post<PinHelp>('/auth/forgot-pin', { employeeId, toOffice });
 
   /**
    * Permission strings arrive from the server as `resource:action` — built from
@@ -148,7 +169,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <Ctx.Provider value={{ user, loading, login, loginPin, verifyCode, logout, requestReset, changePassword, resetPassword, checkResetToken, can, refresh }}>
+    <Ctx.Provider value={{ user, loading, login, loginPin, verifyCode, logout, requestReset, changePassword, resetPassword, checkResetToken, requestPin, can, refresh }}>
       {children}
     </Ctx.Provider>
   );

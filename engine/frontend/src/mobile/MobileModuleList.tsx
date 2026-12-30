@@ -1,4 +1,5 @@
 import { CONTS_EMBEDDED } from "../conts/embed";
+import { FullPageButton } from "./FullPageButton";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { siCreditNotesSen, siDepositAppliedSen, siOutstandingSen } from "../vendor/scm/lib/si-outstanding";
 import { lineIdentity } from "@2990s/shared";
@@ -63,7 +64,9 @@ export type FieldDef = [accessor: (row: any) => string, label: string, confident
 export type ChipDef = { key: string; label: string; match: (row: any) => boolean };
 
 /** A sort option for the sort control. */
-export type SortDef = { key: string; label: string; cmp: (a: any, b: any) => number };
+/** `server` (e.g. "name:asc"): on a server-paged list the sort is sent as `sort=` and the server orders the whole
+ *  table; without it the loaded rows are sorted here. */
+export type SortDef = { key: string; label: string; cmp: (a: any, b: any) => number; server?: string };
 
 export type ModuleConfig = {
   /** Big title, e.g. "Suppliers". */
@@ -102,7 +105,7 @@ export type ModuleConfig = {
   /** Canonical document type for the shared status map (vendor/scm/lib/status-
    *  pill.ts). When set, the list card resolves the pill's TONE (and thus badge
    *  colour) from `resolveStatusPill(statusDocType, row.status)` so a document's
-   *  status colour matches its desktop scm-v2 list. The `pill` accessor should
+   *  status colour matches its desktop scm list. The `pill` accessor should
    *  return the matching canonical label via `scmStatusLabel(statusDocType, …)`
    *  so list + detail read identically. Leave unset for non-document pills
    *  (category / code / role) that have no canonical status map. */
@@ -113,6 +116,9 @@ export type ModuleConfig = {
   badgeText?: (row: any) => string;
   /** Primary chip filter row (status/level/category) with live counts. */
   chips?: ChipDef[];
+  /** On a server-paged list: the query parameter the chosen primary chip is sent as (its key is the value), so the
+   *  chip narrows the whole table and not only the rows loaded so far. */
+  chipParam?: string;
   /** Optional secondary chip filter (supplier / warehouse). */
   chips2?: ChipDef[];
   /** Sort options; the first is the default. */
@@ -126,9 +132,8 @@ export type ModuleConfig = {
    *   • "product"   — .ph thumbnail + name/SKU·category + right price/uom.
    *   • "inventory" — name + stock badge, SKU·warehouse sub-line, 3-KPI footer.
    *   • "warehouse" — name + code grey badge, address line, SKU/Units footer.
-   *   • "mrp"       — name + state badge, SKU sub-line, 4-col KPI grid.
    *   • "person"    — avatar initials + name/sub + status badge (row layout). */
-  variant?: "doc" | "product" | "inventory" | "warehouse" | "mrp" | "person";
+  variant?: "doc" | "product" | "inventory" | "warehouse" | "person";
   /** Muted `.tnum` sub-line under the card name (spec: "{{doc_no}} · {{date}}"). */
   subline?: (row: any) => string;
   /** Optional brand chip trailing the doc sub-line. Reuses the neutral status
@@ -143,7 +148,7 @@ export type ModuleConfig = {
   /** Footer-row right value. When `footMoney`, it's a *_sen total → RM x/100. */
   footR?: (row: any) => string;
   footMoney?: boolean;
-  /** KPI cells for the inventory / mrp footers: [label, value] pairs. */
+  /** KPI cells for the inventory footers: [label, value] pairs. */
   kpis?: (row: any) => Array<[string, string]>;
   /** Avatar seed for the "person" variant — initials come from this string. */
   avatar?: (row: any) => string;
@@ -231,7 +236,7 @@ const badgeClass = (label: string): string => {
 
 // Canonical status TONE (vendor/scm/lib/status-pill.ts) → mobile .b-* badge
 // class, so a document badge's colour is driven by the SAME tone the desktop
-// scm-v2 pill uses instead of a label-keyed guess. info/progress map to the
+// scm pill uses instead of a label-keyed guess. info/progress map to the
 // brand/amber accents; pending (draft) reads amber like the desktop gold pill.
 const TONE_BADGE_CLASS: Record<StatusTone, string> = {
   neutral: "b-grey",
@@ -281,16 +286,6 @@ const stockLevel = (qty: unknown): string => {
   const q = Number(qty ?? 0);
   if (!Number.isFinite(q) || q === 0) return "Zero";
   if (q < 0) return "Negative";
-  return "In stock";
-};
-
-/** MRP row state pill (design: In stock / Shortage / On PO), derived from the
- *  computed shortage / poOutstanding fields. Shortage wins, then incoming PO. */
-const mrpState = (r: any): string => {
-  const shortage = Number(pick(r, "shortage") ?? 0);
-  const incoming = Number(pick(r, "poOutstanding", "po_outstanding") ?? 0);
-  if (shortage > 0) return "Shortage";
-  if (incoming > 0) return "On PO";
   return "In stock";
 };
 
@@ -354,6 +349,8 @@ const SERVER_PAGINATED = new Set<string>([
   // Their list handlers answer ?page= with a total since audit batch 3 (20 Nov 2026), searched on the server.
   "/delivery-returns",
   "/purchase-returns",
+  // The SKU master (18,000 SKUs) answers ?page= with a total since 27 Dec 2026; the phone list held all of it before.
+  "/mfg-products",
 ]);
 
 /** Split an endpoint string into its base path + parsed query params. */
@@ -418,12 +415,17 @@ export function MobileModuleList({
      fold in the debounced search. Sort is left to the server default (each
      handler already orders newest-first) — the configs don't expose the server
      column name, so we omit `sort` rather than send a wrong one. */
+  /* A chip or a sort the server applies restarts the list at page 0, like the search. */
+  const serverChip = wantsPagination && config.chipParam && chip !== "all" ? chip : "";
+  const serverSort = wantsPagination ? config.sorts?.find((sdef) => sdef.key === sortKey)?.server ?? "" : "";
   const buildUrl = (page: number): string => {
     const p = new URLSearchParams(baseParams);
     p.delete("limit");
     p.set("page", String(page));
     p.set("pageSize", String(PAGE_SIZE));
     if (debouncedQ) p.set("q", debouncedQ);
+    if (serverChip) p.set(config.chipParam!, serverChip);
+    if (serverSort) p.set("sort", serverSort);
     const s = p.toString();
     return s ? `${base}?${s}` : base;
   };
@@ -436,7 +438,7 @@ export function MobileModuleList({
     // and the server re-searches the whole table. Un-paged lists keep the old
     // single-fetch key (search/chip/sort stay client-side).
     queryKey: wantsPagination
-      ? ["mobile-module-paged", base, debouncedQ]
+      ? ["mobile-module-paged", base, debouncedQ, serverChip, serverSort]
       : ["mobile-module", config.core ? "core" : "scm", config.endpoint],
     queryFn: ({ pageParam, signal }) =>
       wantsPagination
@@ -494,7 +496,7 @@ export function MobileModuleList({
   // a search the server already ran.
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
-    const chipDef = chip !== "all" ? config.chips?.find((c) => c.key === chip) : undefined;
+    const chipDef = chip !== "all" && !serverChip ? config.chips?.find((c) => c.key === chip) : undefined;
     const chip2Def = chip2 !== "all" ? config.chips2?.find((c) => c.key === chip2) : undefined;
     let out = all.filter((r) => {
       if (chipDef && !safeMatch(chipDef.match, r)) return false;
@@ -505,14 +507,14 @@ export function MobileModuleList({
       }
       return true;
     });
-    const sortDef = config.sorts?.find((s) => s.key === sortKey);
+    const sortDef = serverSort ? undefined : config.sorts?.find((s) => s.key === sortKey);
     if (sortDef) out = out.slice().sort((a, b) => { try { return sortDef.cmp(a, b); } catch { return 0; } });
     return out;
-  }, [all, q, chip, chip2, sortKey, config, serverPaginated]);
+  }, [all, q, chip, chip2, sortKey, config, serverPaginated, serverChip, serverSort]);
 
   // Record-count note: the server's real total for a paginated list (when no
   // client-only chip is narrowing it), otherwise the count actually shown.
-  const clientFilterActive = chip !== "all" || chip2 !== "all";
+  const clientFilterActive = (chip !== "all" && !serverChip) || chip2 !== "all";
   const recordCount = serverPaginated && !clientFilterActive ? (serverTotal ?? rows.length) : rows.length;
 
   /* Infinite-scroll trigger — an IntersectionObserver watches a 1px sentinel
@@ -553,6 +555,7 @@ export function MobileModuleList({
             {config.eyebrow && <div className="eyebrow">{config.eyebrow}</div>}
             <div className="scr-title">{config.title}</div>
           </div>
+          <span style={{ marginLeft: "auto", marginRight: 8 }}><FullPageButton /></span>
           {onNew && (
             // Render whenever the parent wires onNew — a module with a `form`
             // opens MobileModuleForm; a doc module (DO/SI/GRN/PO) opens the
@@ -593,9 +596,9 @@ export function MobileModuleList({
           className="mt-1 px-1"
         />
         {serverPaginated && (
-          (config.chips?.length ?? 0) > 0 ||
+          ((config.chips?.length ?? 0) > 0 && !config.chipParam) ||
           (config.chips2?.length ?? 0) > 0 ||
-          (config.sorts?.length ?? 0) > 0
+          (config.sorts ?? []).some((sdef) => !sdef.server)
         ) && (
           <div className="mt-1 px-1 text-[10px] text-ink-muted">
             Search uses all pages; chips and sorting use loaded rows.
@@ -609,7 +612,8 @@ export function MobileModuleList({
               const count = c.key === "all" ? all.length : all.filter((r) => safeMatch(c.match, r)).length;
               return (
                 <button key={c.key} onClick={() => setChip(c.key)} className={on ? "chip on" : "chip"}>
-                  {c.label} ({count} loaded)
+                  {/* A chip the server applies has no count: the rows loaded so far are one page of its answer. */}
+                  {wantsPagination && config.chipParam ? c.label : `${c.label} (${count} loaded)`}
                 </button>
               );
             })}
@@ -758,10 +762,9 @@ function ListCard({ config, row, onOpen }: { config: ModuleConfig; row: any; onO
     );
   }
 
-  // ── inventory / mrp / warehouse: name + badge, sub-line, KPI footer ──────────
-  if (config.variant === "inventory" || config.variant === "mrp" || config.variant === "warehouse") {
+  // ── inventory / warehouse: name + badge, sub-line, KPI footer ──────────
+  if (config.variant === "inventory" || config.variant === "warehouse") {
     const kpis = config.kpis ? config.kpis(row) : [];
-    const isGrid = config.variant === "mrp"; // 4-col centred grid vs inline row
     return (
       <div className="card" onClick={open} style={cardStyle}>
         <div className="card-b" style={{ padding: "12px 13px" }}>
@@ -772,23 +775,10 @@ function ListCard({ config, row, onOpen }: { config: ModuleConfig; row: any; onO
           {sub && <div className="tnum" style={{ fontSize: 11, color: "var(--mut)", marginTop: 3 }}>{sub}</div>}
           {noteLine && <div style={{ fontSize: 11.5, color: "var(--ink2)", marginTop: 6, lineHeight: 1.4 }}>{noteLine}</div>}
           {kpis.length > 0 && (
-            <div
-              style={
-                isGrid
-                  ? { display: "grid", gridTemplateColumns: `repeat(${kpis.length},1fr)`, gap: 6, marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--line2)", textAlign: "center" }
-                  : { display: "flex", gap: 14, marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--line2)", fontSize: 11 }
-              }
-            >
-              {kpis.map(([label, value], k) =>
-                isGrid ? (
-                  <div key={label}>
-                    <div style={{ color: "var(--mut2)", fontSize: 10.5 }}>{label}</div>
-                    <div className="tnum" style={{ fontWeight: 700, fontSize: 10.5, color: label === "Shortage" ? "var(--red)" : "var(--ink)" }}>{value}</div>
-                  </div>
-                ) : (
-                  <span key={label} style={{ color: "var(--mut)" }}>{label} <b className="tnum" style={{ color: k === kpis.length - 1 && config.variant === "inventory" ? "var(--brand-d)" : "var(--ink)" }}>{value}</b></span>
-                ),
-              )}
+            <div style={{ display: "flex", gap: 14, marginTop: 8, paddingTop: 8, borderTop: "1px solid var(--line2)", fontSize: 11 }}>
+              {kpis.map(([label, value], k) => (
+                <span key={label} style={{ color: "var(--mut)" }}>{label} <b className="tnum" style={{ color: k === kpis.length - 1 && config.variant === "inventory" ? "var(--brand-d)" : "var(--ink)" }}>{value}</b></span>
+              ))}
             </div>
           )}
         </div>
@@ -1284,7 +1274,7 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
     chips: [
       { key: "all", label: "All", match: () => true },
       { key: "pending", label: "Pending", match: (r) => r.progress?.statusLabel === "Pending" },
-      { key: "progress", label: "In Progress", match: (r) => r.progress?.bucket === "in_progress" },
+      { key: "progress", label: "In progress", match: (r) => r.progress?.bucket === "in_progress" },
       { key: "overdue", label: "Overdue", match: (r) => Boolean(r.progress?.overdue) },
       { key: "done", label: "Completed", match: (r) => r.progress?.statusLabel === "Completed" },
     ],
@@ -1317,7 +1307,7 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
     fields: [
       [(r) => pick(r, "poNumber", "po_number") ?? "—", "PO No"],
       [(r) => dm(pick(r, "poDate", "po_date")), "Date"],
-      [(r) => dm(pick(r, "expectedAt", "expected_at")), "Expected"],
+      [(r) => dm(pick(r, "expectedAt", "expected_at")), "Delivery date"],
       [(r) => rmField(pick(r, "totalSen", "total_sen")), "Value"],
     ],
     // Mirrors the desktop PO list (PurchaseOrders.tsx): the buyer's 95% view is
@@ -1330,7 +1320,7 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
       { key: "draft", label: "Draft", match: (r) => eq(pick(r, "status"), "draft") },
     ],
     sorts: [
-      { key: "exp", label: "Expected", cmp: (a, b) => byDate(pick(a, "expectedAt", "expected_at"), pick(b, "expectedAt", "expected_at")) },
+      { key: "exp", label: "Delivery date", cmp: (a, b) => byDate(pick(a, "expectedAt", "expected_at"), pick(b, "expectedAt", "expected_at")) },
       { key: "total", label: "Value", cmp: (a, b) => byNum(pick(a, "totalSen", "total_sen"), pick(b, "totalSen", "total_sen")) },
     ],
   },
@@ -1933,63 +1923,14 @@ export const MODULE_CONFIGS: Record<string, ModuleConfig> = {
         })),
       ];
     },
+    /* The server pages the SKU master 30 at a time, so the category chip, the search and the sort all go to it. */
+    chipParam: "category",
     sorts: [
-      { key: "name", label: "Name", cmp: (a, b) => byStr(a.name, b.name) },
-      { key: "price", label: "Price", cmp: (a, b) => byNum(pick(a, "basePriceSen", "base_price_sen"), pick(b, "basePriceSen", "base_price_sen")) },
+      { key: "name", label: "Name", cmp: (a, b) => byStr(a.name, b.name), server: "name:asc" },
+      { key: "price", label: "Price", cmp: (a, b) => byNum(pick(a, "basePriceSen", "base_price_sen"), pick(b, "basePriceSen", "base_price_sen")), server: "base_price_sen:desc" },
     ],
   },
 
-  // Design m-mrp: SKU/Required/On hand/Shortage/Incoming + state pill. MrpSku
-  // is a COMPUTED type (camelCase keys): itemCode, description, qtyNeeded,
-  // stock, shortage, poOutstanding, category, warehouseCode/Name. State pill
-  // (In stock / Shortage / On PO) is derived from shortage/poOutstanding.
-  mrp: {
-    title: "MRP · Stock Status",
-    eyebrow: "Planning",
-    placeholder: "Search product · SKU",
-    endpoint: "/mrp",
-    listKey: "skus",
-    primary: (r) =>
-      lineIdentity({
-        code: pick(r, "itemCode", "item_code"),
-        description: pick(r, "description"),
-      }).primary || "—",
-    secondary: (r) => join(pick(r, "itemCode", "item_code"), mfgCategoryLabel(pick(r, "category")), pick(r, "warehouseCode", "warehouse_code", "warehouseName", "warehouse_name")),
-    search: (r) => join(pick(r, "description"), pick(r, "itemCode", "item_code"), pick(r, "category")),
-    pill: (r) => mrpState(r),
-    // Spec #mrp: name + state badge, 4-col KPI grid (Demand / On hand /
-    // Incoming / Shortage). Maps to qtyNeeded / stock / poOutstanding /
-    // shortage on the computed MrpSku row.
-    // Description ONCE, code NOT displayed — the shared rule
-    // (vendor/shared/line-identity.ts). The sub-line was ONLY "SKU {{sku}}", the
-    // identity `primary` already names, so it now renders nothing rather than a
-    // duplicate; a row whose description is missing still shows its code,
-    // because `primary` falls back to it. The code still BINDS — `search` above
-    // still matches item_code.
-    variant: "mrp",
-    subline: () => "",
-    kpis: (r) => {
-      const g = (...k: string[]) => { const n = pick(r, ...k); return n == null ? "—" : String(n); };
-      return [["Demand", g("qtyNeeded", "qty_needed")], ["On hand", g("stock")], ["Incoming", g("poOutstanding", "po_outstanding")], ["Shortage", g("shortage")]];
-    },
-    fields: [
-      [(r) => pick(r, "itemCode", "item_code") ?? "—", "SKU"],
-      [(r) => { const n = pick(r, "qtyNeeded", "qty_needed"); return n == null ? "—" : String(n); }, "Required"],
-      [(r) => { const n = pick(r, "stock"); return n == null ? "—" : String(n); }, "On hand"],
-      [(r) => { const n = pick(r, "shortage"); return n == null ? "—" : String(n); }, "Shortage"],
-      [(r) => { const n = pick(r, "poOutstanding", "po_outstanding"); return n == null ? "—" : String(n); }, "Incoming"],
-    ],
-    chips: [
-      { key: "all", label: "All", match: () => true },
-      { key: "in", label: "In stock", match: (r) => mrpState(r) === "In stock" },
-      { key: "short", label: "Shortage", match: (r) => mrpState(r) === "Shortage" },
-      { key: "po", label: "On PO", match: (r) => mrpState(r) === "On PO" },
-    ],
-    sorts: [
-      { key: "short", label: "Shortage", cmp: (a, b) => byNum(pick(a, "shortage"), pick(b, "shortage")) },
-      { key: "name", label: "Name", cmp: (a, b) => byStr(pick(a, "description", "itemCode"), pick(b, "description", "itemCode")) },
-    ],
-  },
 
   // Design m-fleet: Type/Capacity/Driver/Region + status pill. Real cols: plate,
   // type, is_internal, capacity_m3, capacity_kg, active. Driver and Region have

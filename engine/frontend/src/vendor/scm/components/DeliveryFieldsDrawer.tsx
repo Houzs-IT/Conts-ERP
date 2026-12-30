@@ -17,12 +17,13 @@
 // never a naked alert/confirm.
 //
 // HOUZS VENDOR NOTE: Suppliers.module.css path rewired from '../pages/...' to
-// '../../../pages/scm-v2/Suppliers.module.css' (the vendored components dir is
+// '../../../pages/scm/Suppliers.module.css' (the vendored components dir is
 // two levels deeper than the 2990 source's `apps/backend/src/components/`).
 // ----------------------------------------------------------------------------
 
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
+import { GrowingTextarea } from './GrowingTextarea';
 import { X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import {
@@ -33,9 +34,10 @@ import {
 import { useCreateAmendment } from '../lib/so-amendment-queries';
 import { procLockActive } from '../lib/so-detail-gates';
 import { useNotify } from './NotifyDialog';
-import styles from '../../../pages/scm-v2/Suppliers.module.css';
+import styles from '../../../pages/scm/Suppliers.module.css';
 import { DateField } from "./DateField";
 import { DateTimeField } from "./DateTimeField";
+import { userErrorText } from '../../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 const HOUSE_TYPES = ['New House', 'Replacement'] as const;
@@ -171,13 +173,13 @@ export const DeliveryFieldsDrawer = ({
           onError: (err) =>
             notify({
               title: 'Disposal change NOT submitted',
-              body: `${err instanceof Error ? err.message : 'Something went wrong.'} The other fields were saved.`,
+              body: `${userErrorText(err, 'Refresh to check, then try again.')} The other fields were saved.`,
               tone: 'error',
             }),
         });
       },
       onError: (err) =>
-        notify({ title: 'Save failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' }),
+        notify({ title: 'Save failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
     });
   };
 
@@ -358,7 +360,7 @@ export const DeliveryFieldsDrawer = ({
             </label>
             <label style={fieldRow}>
               <div className={styles.eyebrow}>ESB Remarks</div>
-              <input className={styles.searchInput} style={inputStyle}
+              <GrowingTextarea className={styles.searchInput} style={inputStyle}
                 value={form.esbRemarks} placeholder="ESB remark"
                 onChange={(e) => set('esbRemarks', e.target.value)} />
             </label>
@@ -369,7 +371,7 @@ export const DeliveryFieldsDrawer = ({
             </label>
             <label style={fieldRow}>
               <div className={styles.eyebrow}>BS Remarks</div>
-              <input className={styles.searchInput} style={inputStyle}
+              <GrowingTextarea className={styles.searchInput} style={inputStyle}
                 value={form.bsRemarks} placeholder="BS remark"
                 onChange={(e) => set('bsRemarks', e.target.value)} />
             </label>

@@ -51,7 +51,7 @@ export type ReasonPrompt = {
 /** The words the phone shows before cancelling a Purchase Order.
  *
  *  Owner, 2026-09-09:「PO cancelled 不需要审批，只需要 remark 原因取消」. MUST stay
- *  the sentence the desktop shows (pages/scm-v2/use-po-cancel-action.ts
+ *  the sentence the desktop shows (pages/scm/use-po-cancel-action.ts
  *  `poCancelPrompt`): one document, one rule, and the buyer reads it on
  *  whichever screen is in their hand. */
 export const PO_CANCEL_PROMPT: ReasonPrompt = {
@@ -65,7 +65,7 @@ export const PO_CANCEL_PROMPT: ReasonPrompt = {
 /** The words the phone shows before cancelling a Delivery Order.
  *
  *  Owner, 2026-09-14:「DO cancel need pop out window for reason」. MUST stay the
- *  sentence the desktop shows (pages/scm-v2/use-do-cancel-action.ts
+ *  sentence the desktop shows (pages/scm/use-do-cancel-action.ts
  *  `doCancelPrompt`), for the same reason as the PO's copy above. */
 export const DO_CANCEL_PROMPT: ReasonPrompt = {
   title: "Cancel this delivery order?",

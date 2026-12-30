@@ -15,7 +15,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { Link } from "react-router-dom";
-import { ProductionOrderChips } from "../scm-v2/ProductionOrderChips";
+import { ProductionOrderChips } from "../scm/ProductionOrderChips";
 import { AlertTriangle, Camera, ChevronDown, ChevronRight, FileDown, GripVertical, Pencil } from "lucide-react";
 import { useAuth } from "../../auth/AuthContext";
 import { buildQueryKey, useQuery } from "../../hooks/useQuery";
@@ -44,10 +44,11 @@ import {
 import { buildVariantSummary } from "../../vendor/shared/variant-summary";
 import { RenovationVariantPicker, hasVariantPickers } from "../../vendor/scm/components/renovationVariantPicker";
 import { BetaLoading } from "./BetaLoading";
+import { GrowingTextarea } from "../../vendor/scm/components/GrowingTextarea";
 import { SoStockPill } from "../../components/SoSourceChips";
 import type { SoLineCoverage } from "../../vendor/scm/lib/sales-order-queries";
 import { useProjectLineStock } from "./renovationBetaStock";
-import { downloadSoPdfs } from "../scm-v2/soPdfDownload";
+import { downloadSoPdfs } from "../scm/soPdfDownload";
 import type { SoPrintRooms } from "../../vendor/scm/lib/so-print-rooms";
 import { applyHandOrder, bandParts, MIN_COLUMN_PCT, moveCategory, moveColumn, sortByDates, useHandOrder, usePoColumns, usePoColumnWidths, type PoColumn } from "./renovationPoColumns";
 
@@ -369,7 +370,7 @@ export function BetaPoTab(p: BetaTabProps): ReactElement {
     try {
       const dates = timetable ? Object.fromEntries(lines.map((l) => [l.id, { orderOn: l.plan.orderOn, deliverOn: l.plan.deliverOn }])) : undefined;
       const itemOrder = tree.flatMap((c) => c.subs.flatMap((sub) => sub.items.map((l) => l.id)));
-      await downloadSoPdfs(d.sos, { rooms: shownRooms(), itemOrder, timetable: dates });
+      await downloadSoPdfs(d.sos, { rooms: shownRooms(), roomsAreSections: view === "area", itemOrder, timetable: dates });
     } catch (e) { p.onError(refusalText(e)); } finally { setExporting(false); }
   };
 
@@ -750,23 +751,30 @@ function SkuCell(r: RowCtx): ReactElement {
   return <span title={r.l.itemCode} style={{ display: "block", fontFamily: "ui-monospace, monospace", fontSize: 12, ...ellipsis }}>{r.l.itemCode}</span>;
 }
 
-/** The remark as one line of text (click to edit), or "+ remark"; an input only while editing. */
-function RemarkControl(r: RowCtx): ReactElement | null {
+function RemarkControl(row: RowCtx): ReactElement | null {
   const [open, setOpen] = useState(false);
-  const value = r.edit?.remark ?? r.l.remark ?? "";
-  const moved = r.edit?.remark !== undefined && r.edit.remark.trim() !== (r.l.remark ?? "").trim();
-  if (!r.editable) return value ? <span title={value} style={{ ...metaStyle, ...ellipsis }}>{value}</span> : null;
+  const value = row.edit?.remark ?? row.l.remark ?? "";
+  const moved = row.edit?.remark !== undefined && row.edit.remark.trim() !== (row.l.remark ?? "").trim();
+  const wrapping: CSSProperties = { flex: "1 1 140px", minWidth: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
+  if (!row.editable) return value ? <span title={value} style={{ ...metaStyle, ...wrapping }}>{value}</span> : null;
   if (open) {
     return (
-      <input autoFocus aria-label={`Remark for ${r.l.itemCode}`} placeholder="Remark" style={{ ...editInput, height: 24, minHeight: 24, fontSize: 12, flex: "1 1 120px", minWidth: 0 }}
-        value={value} onChange={(ev) => r.setEdit({ remark: ev.target.value })} onBlur={() => setOpen(false)}
-        onKeyDown={(ev) => { if (ev.key === "Enter" || ev.key === "Escape") (ev.target as HTMLInputElement).blur(); }} />
+      <span style={{ flex: "1 1 120px", minWidth: 0 }}>
+        <GrowingTextarea autoFocus aria-label={`Remark for ${row.l.itemCode}`} placeholder="Remark" style={{ ...editInput, height: "auto", minHeight: 24, padding: "3px 6px", fontSize: 12 }}
+          value={value} onChange={(event) => row.setEdit({ remark: event.target.value })} onBlur={() => setOpen(false)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" || (event.key === "Enter" && !event.shiftKey)) {
+              event.preventDefault();
+              event.currentTarget.blur();
+            }
+          }} />
+      </span>
     );
   }
-  const link: CSSProperties = { border: 0, padding: 0, background: "transparent", font: "inherit", fontSize: 12, cursor: "pointer", textAlign: "left", ...ellipsis };
+  const link: CSSProperties = { border: 0, padding: 0, background: "transparent", font: "inherit", fontSize: 12, cursor: "pointer", textAlign: "left" };
   return value
-    ? <button type="button" title={`Remark: ${value} (click to edit)`} onClick={() => setOpen(true)} style={{ ...link, color: moved ? BETA.accentInk : WS.text2, fontWeight: moved ? 600 : 400, flex: "0 1 auto" }}>"{value}"</button>
-    : <button type="button" aria-label={`Add a remark to ${r.l.itemCode}`} onClick={() => setOpen(true)} style={{ ...link, color: BETA.accent, flex: "0 0 auto" }}>+ remark</button>;
+    ? <button type="button" title={`Remark: ${value} (click to edit)`} onClick={() => setOpen(true)} style={{ ...link, ...wrapping, color: moved ? BETA.accentInk : WS.text2, fontWeight: moved ? 600 : 400 }}>"{value}"</button>
+    : <button type="button" aria-label={`Add a remark to ${row.l.itemCode}`} onClick={() => setOpen(true)} style={{ ...link, ...ellipsis, color: BETA.accent, flex: "0 0 auto" }}>+ remark</button>;
 }
 
 function DescCell(r: RowCtx): ReactElement {
@@ -780,7 +788,7 @@ function DescCell(r: RowCtx): ReactElement {
         <span title={name} style={{ fontWeight: 600, fontSize: 13, ...ellipsis }}>{name}</span>
         {r.l.goesTo !== "po" && <span style={{ flexShrink: 0 }}><WsBadge tone={TONE_QUIET} size={10}>{r.l.goesTo === "client" ? "Client buys" : "Our works"}</WsBadge></span>}
       </div>
-      <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, minWidth: 0 }}>
         {meta && <span title={meta} style={{ ...metaStyle, flex: "0 1 auto", ...ellipsis }}>{meta}</span>}
         <RemarkControl {...r} />
       </div>

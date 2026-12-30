@@ -3,7 +3,7 @@
    amounts kept), else the bill's lines; the supplier matched for a payee typed in; a quotation ticked as one. */
 import { describe, expect, it } from "vitest";
 import { fillFromPapers } from "./requestBillRead";
-import type { ApFormValues } from "../pages/scm-v2/ApInvoiceForm";
+import type { ApFormValues } from "../pages/scm/ApInvoiceForm";
 import type { BillExtraction } from "../vendor/scm/lib/payment-voucher-queries";
 
 const base: ApFormValues = {

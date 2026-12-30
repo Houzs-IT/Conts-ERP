@@ -92,6 +92,7 @@ import { PAGE, paginateAll, paginateAhead, chunkIn, readIdRangesInParallel } fro
 import { pgrestInList } from '../lib/pgrest-in-list';
 import { categoryGroupOf, siteGroupOf } from '../shared/renovation-catalog';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
+import { codesLinkedByPoLines } from '../lib/mrp-linked-codes';
 import { mapBounded, eager } from '../lib/concurrency';
 import { createStepTimer, measureStep, serverTimingHeader, type StepTimer } from '../lib/step-timer';
 import type { Env, Variables } from '../env';
@@ -99,7 +100,7 @@ import { SO_TERMINAL_STATES } from '../shared/so-terminal-states';
 import { isDefaultMrpView, readMrpSnapshot, refreshMrpSnapshot } from '../lib/mrp-snapshot';
 import { allocSourceOf, allocSourceCoveringPo, type AllocSource } from '../shared/mrp-alloc-source';
 import { isHardBoundLine, HARD_BOUND_COMPANY_ID } from '../lib/so-stock-allocation';
-import { isUnitBoundCategory } from '../lib/unit-bound-sku';
+import { isDoneOnReceiptCategory, isUnitBoundCategory } from '../lib/unit-bound-sku';
 import { effectiveNoPo, isRenoSystemCode } from '../lib/in-house-service';
 import { customizedKey, isCustomizedLine } from '../lib/so-line-customized';
 import { isOnSiteWarehouse } from '../lib/non-selling-warehouse';
@@ -168,7 +169,7 @@ const MRP_READ_CONCURRENCY = 6;
    re-tuned: a bigger `.limit()` would have been the same bug with a bigger
    wrong number, and a guard that cannot detect the thing it is named after is
    worse than no guard, because it reads as protection. paginateAll's own
-   MAX_PAGES (50 pages = 50k rows) is the surviving runaway stop, and it is a
+   MAX_PAGES (200 pages = 200k rows, an error past it) is the surviving runaway stop, and it is a
    real one — it counts pages actually fetched.
 
    PostgREST filter notes, because the syntax is the trap: the status columns
@@ -259,6 +260,7 @@ type PoLineRow = {
   supplier_delivery_date_4: string | null;
   warehouse_id: string | null;        // per-line ship-to warehouse (overrides header)
   so_item_id: string | null;          // SO line this PO line was raised from (informational only now)
+  so_line?: { item_code: string | null } | null; // that SO line's own code; read only by a run limited to some codes
   production_material_id?: string | null; // the production order's raw material this PO line buys
   po: {
     po_number: string; status: string; expected_at: string | null;
@@ -295,6 +297,22 @@ const variantKeyOf = (itemGroup: string | null | undefined, variants: unknown): 
    their own delivery date. A draft, held or cancelled order orders nothing new. A material asks for what has not left stock
    yet; received units sit in stock and cover it there, so they are not taken off here as well (audit item 2). What Start
    issued past the pooled balance stays asked for until the balance recovers: see claimIssuedShortfalls. */
+/* Every category any product of the company has. Each read leaves out the categories already found, so it ends after a
+   few reads however long the catalogue is (walking all of it took one read per 1,000 SKUs), and a category only the
+   last products have is still found. */
+export async function catalogueCategories(sb: any, scoped: <Q>(q: Q) => Q): Promise<{ data: string[] | null; error: { message: string } | null }> { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const found = new Set<string>();
+  for (;;) {
+    let q = scoped(sb.from('mfg_products').select('category').not('category', 'is', null)) as any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    if (found.size > 0) q = q.not('category', 'in', pgrestInList([...found]));
+    const { data, error } = await q.order('id').range(0, PAGE - 1);
+    if (error) return { data: null, error };
+    const before = found.size;
+    for (const row of (data ?? []) as Array<{ category: string | null }>) if (row.category) found.add(row.category);
+    if (found.size === before) return { data: [...found], error: null };
+  }
+}
+
 async function productionMaterialDemand(sb: any, scoped: <Q>(q: Q) => Q): Promise<DemandRow[]> {
   type Row = {
     id: string; item_code: string; description: string | null; qty_needed: number; qty_issued: number; qty_issued_short: number; processing_date: string | null; delivery_date: string | null; created_at: string | null;
@@ -431,6 +449,8 @@ export type MrpLine = {
      supplier can't change). NULL for stock / shortage lines. */
   poSupplierId: string | null;
   poSupplierName: string | null;
+  /** Works or a bought service whose own purchase order is received in full: the work is done. Absent otherwise. */
+  done?: true;
 };
 
 export type MrpSku = {
@@ -680,9 +700,10 @@ export async function computeMrp(
        new caller cannot forget; pass NO_BUFFERS explicitly to opt out. */
     leadBuffers: LeadBuffers;
     /* Plan only these item codes (the PO-from-SO picker's page, 19 Nov 2026). Every allocation in this engine runs per
-       (warehouse, item code, variant) bucket and a bucket holds one item code, so a line's figures are the same as in
-       the whole-company run: the demand, stock and production materials of other codes never meet it. Omitted or null
-       plans every code. When set, the result's category list is left empty (a page does not need it). PO supply is
+       (warehouse, item code, variant) bucket and a bucket holds one item code. Codes meet in one place only: a PO line of
+       one code raised for a sales line of another, so codes joined by such a line are planned too
+       (lib/mrp-linked-codes.ts) and may be in the result. A line's figures are then the same as in the whole-company
+       run. Omitted or null plans every code. When set, the result's category list is left empty (a page does not need it). PO supply is
        still read whole: a dedicated PO line is keyed by its sales line, not by its code. */
     itemCodes?: readonly string[] | null;
     /* With itemCodes: the lines the caller needs figures for. A code with no stock and no live PO line is then planned
@@ -694,8 +715,7 @@ export async function computeMrp(
   },
 ): Promise<MrpResult> {
   const { catFilter, whFilter, includeUndated, companyId, leadBuffers } = opts;
-  const codeList = opts.itemCodes == null ? null : [...new Set(opts.itemCodes.filter((code) => !!code))];
-  const codeSet = codeList == null ? null : new Set(codeList);
+  const askedCodes = opts.itemCodes == null ? null : [...new Set(opts.itemCodes.filter((code) => !!code))];
 
   /* Multi-company isolation: every per-company read (demand SO lines, PO supply,
      inventory balances, warehouses, suppliers, bindings, product master) is
@@ -749,14 +769,14 @@ export async function computeMrp(
   /* The category walk (section 2), the two warehouse masters (section 2) and the
      stock + PO-supply reads (sections 3 and 4). Each is byte-identical to the
      query that stood at its own site; only the moment it is ISSUED moved. */
-  const catRowsProm = eager(codeList != null || !opts.withCategories
-    ? Promise.resolve({ data: [] as Array<{ category: string | null }>, error: null })
-    : paginateAll<{ category: string | null }>((from, to) =>
-      scoped(sb.from('mfg_products').select('category')).order('id').range(from, to)));
-  const balancesProm = eager(codeList != null
-    ? chunkIn<BalanceRow>(codeList, (batch, from, to) => scoped(sb.from('inventory_balances').select('item_code, warehouse_id, variant_key, qty'))
-      .filter('item_code', 'in', pgrestInList(batch))
-      .order('item_code').order('warehouse_id').order('variant_key').order('company_id').range(from, to))
+  const catRowsProm = eager(askedCodes != null || !opts.withCategories
+    ? Promise.resolve({ data: [] as string[], error: null })
+    : catalogueCategories(sb, scoped));
+  const balancesOf = (codes: string[]) => chunkIn<BalanceRow>(codes, (batch, from, to) => scoped(sb.from('inventory_balances').select('item_code, warehouse_id, variant_key, qty'))
+    .filter('item_code', 'in', pgrestInList(batch))
+    .order('item_code').order('warehouse_id').order('variant_key').order('company_id').range(from, to));
+  const askedBalancesProm = eager(askedCodes != null
+    ? balancesOf(askedCodes)
     : paginateAll<BalanceRow>((from, to) => {
       const q = scoped(sb.from('inventory_balances').select('item_code, warehouse_id, variant_key, qty'));
       return q.order('item_code').order('warehouse_id').order('variant_key').order('company_id').range(from, to);
@@ -767,7 +787,7 @@ export async function computeMrp(
     .select(`
       item_code, item_group, variants, qty, received_qty, delivery_date,
       supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4,
-      warehouse_id, so_item_id, production_material_id,
+      warehouse_id, so_item_id, production_material_id,${askedCodes == null ? '' : ' so_line:mfg_sales_order_items!so_item_id (item_code),'}
       po:purchase_orders!inner ( po_number, status, expected_at, supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4, purchase_location_id, supplier_id )
     `)
     .not('po.status', 'in', PO_DEAD_SQL))
@@ -836,6 +856,27 @@ export async function computeMrp(
       id, doc_no, item_code, description, item_group, variants, remark, qty, warehouse_id, line_delivery_date, line_delivery_date_overridden, line_no, created_at, cancelled, allocated_batch_no,
       so:mfg_sales_orders!inner ( debtor_name, status, on_hold, so_date, customer_delivery_date, amended_delivery_date, processing_date, customer_state, sales_location, project_id )
     `;
+  const demandOf = (narrow: (q: any) => any) => (batchFrom: number, batchTo: number) => narrow(scoped(sb // eslint-disable-line @typescript-eslint/no-explicit-any
+    .from('mfg_sales_order_items')
+    .select(DEMAND_SELECT)
+    .eq('cancelled', false)
+    .not('so.status', 'in', MRP_DEMAND_DONE_SQL)))
+    .order('id')
+    .range(batchFrom, batchTo);
+  const demandOfCodes = (codes: string[]) => chunkIn<DemandRow>(codes, (batch, from, to) => demandOf((query) => query.filter('item_code', 'in', pgrestInList(batch)))(from, to), undefined, paginateAhead);
+  /* With no focus every asked code is planned whole, so their lines are read while the PO lines are. */
+  const askedDemandProm = askedCodes != null && opts.focusLineIds == null ? eager(demandOfCodes(askedCodes)) : null;
+  /* A run limited to some codes also plans the codes a PO line joins to them. A failed PO read adds none here, and is
+     raised where it always was. */
+  const poLinks = askedCodes == null ? [] : ((await poRawProm)().data ?? []) as unknown as PoLineRow[];
+  const linkedCodes = codesLinkedByPoLines(askedCodes ?? [], poLinks.map((r) => ({ poCode: r.item_code, soCode: r.so_line?.item_code })));
+  const codeList = askedCodes == null ? null : [...askedCodes, ...linkedCodes];
+  const codeSet = codeList == null ? null : new Set(codeList);
+  const balancesProm = linkedCodes.length === 0 ? askedBalancesProm
+    : eager(Promise.all([askedBalancesProm, balancesOf(linkedCodes)]).then(([asked, linked]) => {
+      const own = asked();
+      return { data: [...(own.data ?? []), ...linked.data], error: own.error ?? linked.error };
+    }));
   /* FOCUS (PO-from-SO paging): a code with no stock row and no live PO line has nothing to allocate, so each of its lines
      is short by exactly what it still needs, whatever the other lines of that code do (a dedicated PO is keyed by the
      line itself). Such a code is planned from the focus lines alone; a code with any supply is planned whole. If either
@@ -848,28 +889,22 @@ export async function computeMrp(
     if (!bal.error && !po.error) {
       const supplied = new Set<string>();
       for (const b of bal.data ?? []) if (Number(b.qty ?? 0) !== 0) supplied.add(b.item_code);
-      for (const r of (po.data ?? []) as unknown as PoLineRow[]) if (r.item_code) supplied.add(r.item_code);
+      for (const r of poLinks) for (const code of [r.item_code, r.so_line?.item_code]) if (code) supplied.add(code);
       for (const code of codeList) if (!supplied.has(code)) unsuppliedCodes.add(code);
     }
   }
   const wholeCodes = codeList == null ? null : codeList.filter((code) => !unsuppliedCodes.has(code));
   const focusIds = unsuppliedCodes.size === 0 ? [] : [...new Set(opts.focusLineIds ?? [])];
-  const demandOf = (narrow: (q: any) => any) => (batchFrom: number, batchTo: number) => narrow(scoped(sb // eslint-disable-line @typescript-eslint/no-explicit-any
-    .from('mfg_sales_order_items')
-    .select(DEMAND_SELECT)
-    .eq('cancelled', false)
-    .not('so.status', 'in', MRP_DEMAND_DONE_SQL)))
-    .order('id')
-    .range(batchFrom, batchTo);
   const { data: demandRaw, error: demandErr } = wholeCodes != null
     /* Read per batch of codes (and of focus ids), then put back in id order, so same-day lines of one document tie in
        the date walk below the same way they do in the whole read. */
     ? await Promise.all([
-      chunkIn<DemandRow>(wholeCodes, (batch, from, to) => demandOf((query) => query.filter('item_code', 'in', pgrestInList(batch)))(from, to), undefined, paginateAhead),
+      demandOfCodes(askedDemandProm ? linkedCodes : wholeCodes),
+      askedDemandProm?.then((read) => read()),
       chunkIn<DemandRow>(focusIds, (batch, from, to) => demandOf((q) => q.in('id', batch))(from, to)),
-    ]).then(([whole, focus]) => ({
-      error: whole.error ?? focus.error,
-      data: [...whole.data, ...focus.data.filter((d) => unsuppliedCodes.has(d.item_code))]
+    ]).then(([whole, asked, focus]) => ({
+      error: asked?.error ?? whole.error ?? focus.error,
+      data: [...(asked?.data ?? []), ...whole.data, ...focus.data.filter((d) => unsuppliedCodes.has(d.item_code))]
         .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
     }))
     : (await readIdRangesInParallel<DemandRow>(DEMAND_READ_ID_SPLITS, (window) => {
@@ -1086,17 +1121,12 @@ export async function computeMrp(
     isHardBoundLine(group, code) || isUnitBoundCategory(prodByCode.get(code ?? '')?.category);
 
   // The category dropdown lists every catalog category (a handful of enum
-  // values), independent of current demand. The DISTINCT values are few, but
-  // the read that finds them walks the whole catalogue (2,293 rows in prod on
-  // 2026-08-16), so it must be paged — unpaged it saw the first 1000 products
-  // and a category owned only by later rows would be missing from the tab list.
+  // values), independent of current demand (catalogueCategories).
   const categorySet = new Set<string>();
   const { data: catRows, error: catErr } = (await catRowsProm)();
   if (catErr) throw new Error(`mrp_load_failed: ${catErr.message}`);
   opts.stepTimer?.lap('categories');
-  for (const c of catRows ?? []) {
-    if (c.category) categorySet.add(c.category);
-  }
+  for (const category of catRows ?? []) categorySet.add(category);
 
   const { data: warehouses } = await scoped(sb
     .from('warehouses')
@@ -1629,6 +1659,10 @@ export async function computeMrp(
         ? Math.min(need, dedicatedReceivedByLine.get(r.id) ?? 0)
         : drawBucketStock(bucketStock, batchClaims.qtyByLine.get(r.id) ?? 0, need);
       need -= fromStock;
+      /* Works and a bought service keep no stock, so their own purchase order received in full is the job finished, not
+         units held for the line (walk W3-16, 26 Dec 2026: RN-PLASTER_CEILING read "Stock 0" while its lines were chipped
+         "stock"). Such a line reads Done and leaves Qty Needed; `source` stays `stock` for every other reader. */
+      const done = bound && fromStock >= eff && isDoneOnReceiptCategory(prod?.category);
 
       let poNumber: string | null = null;
       let poEta: string | null = null;
@@ -1666,7 +1700,7 @@ export async function computeMrp(
         undatedShortageUnits += need;
         if (!includeUndated) continue;
       }
-      qtyNeeded += eff;
+      if (!done) qtyNeeded += eff;
 
       /* need>0 → still uncovered (SHORT). need==0 → covered by a pooled PO
          (poNumber set) or by stock. The rule is the shared module, because the
@@ -1692,6 +1726,7 @@ export async function computeMrp(
         poEta,
         shortageQty: need,
         stockQty: fromStock, // on-hand units this line consumed (assigned-stock signal)
+        ...(done ? { done: true as const } : {}),
         // Only covered-by-PO lines carry a read-only supplier; stock/shortage = null.
         poSupplierId: source === 'po' ? poSupplierId : null,
         poSupplierName: source === 'po' && poSupplierId ? (supplierNameById.get(poSupplierId) ?? null) : null,

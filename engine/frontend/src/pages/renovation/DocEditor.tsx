@@ -3,11 +3,12 @@
    drawer; phone: one card per line. Amounts come from the shared money module,
    so the screen and the server agree to the sen. */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, LayoutGrid, Plus, Search, Trash2 } from 'lucide-react';
 import { formatRm, lineAmounts, parseMeasureMilli, type RenoLineKind } from '../../vendor/shared/renovation-money';
 import { RENO_STAGES, STAGE_LABEL } from '../../vendor/shared/renovation-stages';
+import { cleanNumericText, hasFraction } from '../../vendor/scm/components/NumberInput';
 import { useSuppliers } from '../../vendor/scm/lib/suppliers-queries';
 import { useRenovationCatalog } from '../../vendor/scm/lib/renovation-catalog-queries';
 import { searchProducts, type DocLine, type DocSection, type ProductPick } from '../../lib/renovation/api';
@@ -243,13 +244,13 @@ function LineExtras({ line, disabled, showCost, onChange, suppliers }: Pick<Line
       )}
       {priced && (
         <label className="flex flex-col gap-0.5 text-[11px] text-ink-muted" title="Days after the project's Start project date">Processing (days after start)
-          <input className={inputCls} type="number" min={0} max={3650} inputMode="numeric" disabled={disabled} value={line.processingAfterDays ?? ''} placeholder="No SLA"
+          <input className={inputCls} type="number" min={0} max={3650} inputMode="numeric" disabled={disabled} value={line.processingAfterDays ?? ''} placeholder="Not set"
             onChange={(e) => onChange({ processingAfterDays: slaDays(e.target.value) })} />
         </label>
       )}
       {priced && (
         <label className="flex flex-col gap-0.5 text-[11px] text-ink-muted" title="Days after the project's Start project date">Delivery (days after start)
-          <input className={inputCls} type="number" min={0} max={3650} inputMode="numeric" disabled={disabled} value={line.deliveryAfterDays ?? ''} placeholder="No SLA"
+          <input className={inputCls} type="number" min={0} max={3650} inputMode="numeric" disabled={disabled} value={line.deliveryAfterDays ?? ''} placeholder="Not set"
             onChange={(e) => onChange({ deliveryAfterDays: slaDays(e.target.value) })} />
         </label>
       )}
@@ -306,13 +307,7 @@ function LineRow(p: LineProps) {
           </div>
         </td>
         <td className="w-[112px] py-1">{priced && <ProductPicker value={line.itemCode} onPick={pick} disabled={disabled} onPickPackage={p.onPickPackage} />}</td>
-        <td className="w-[52px] py-1">{priced && <input aria-label="Qty" inputMode="numeric" className={cn(cellInputCls, 'text-center tabular-nums')} disabled={disabled || Boolean(line.measure)} value={line.qty} onFocus={selectAllOnFocus}
-          onKeyDown={(e) => {
-            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-            e.preventDefault();
-            p.onChange({ qty: e.key === 'ArrowUp' ? line.qty + 1 : Math.max(1, line.qty - 1) });
-          }}
-          onChange={(e) => p.onChange({ qty: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })} />}</td>
+        <td className="w-[52px] py-1">{priced && <WholeQtyInput className={cn(cellInputCls, 'text-center tabular-nums')} disabled={disabled || Boolean(line.measure)} value={line.qty} onChange={(qty) => p.onChange({ qty })} arrows />}</td>
         <td className="w-[128px] py-1">{priced && <MeasureInput line={line} onChange={p.onChange} disabled={disabled} />}</td>
         <td className="w-[92px] py-1">{priced && !inLumpSum && <MoneyInput blankZero className={cellInputCls} ariaLabel="Unit price" value={line.unitPriceSen} disabled={disabled} onChange={(v) => p.onChange({ unitPriceSen: v ?? 0 })} />}</td>
         <td className="w-[56px] py-1">{priced && !inLumpSum && <PercentInput className={cellInputCls} ariaLabel="Discount %" value={line.discountBp} disabled={disabled} onChange={(bp) => p.onChange({ discountBp: bp })} />}</td>
@@ -364,11 +359,11 @@ function LineCard(p: LineProps) {
         <div className="mt-2 grid grid-cols-2 gap-2">
           <div className="col-span-2"><ProductPicker value={line.itemCode} onPick={pick} disabled={disabled} onPickPackage={p.onPickPackage} /></div>
           <label className="flex flex-col gap-0.5 text-[11px] text-ink-muted">Qty
-            <span className="flex items-stretch gap-1">
+            <span className="flex flex-wrap items-stretch gap-1">
               <button type="button" aria-label="Decrease qty" className="w-8 flex-none rounded border border-border text-base font-bold disabled:opacity-40"
                 disabled={disabled || Boolean(line.measure) || line.qty <= 1}
                 onClick={() => p.onChange({ qty: Math.max(1, line.qty - 1) })}>{'−'}</button>
-              <input aria-label="Qty" inputMode="numeric" className={cn(inputCls, 'min-w-0 flex-1 text-center')} disabled={disabled || Boolean(line.measure)} value={line.qty} onFocus={selectAllOnFocus} onChange={(e) => p.onChange({ qty: Math.max(0, Math.trunc(Number(e.target.value) || 0)) })} />
+              <WholeQtyInput className={cn(inputCls, 'min-w-0 flex-1 text-center')} disabled={disabled || Boolean(line.measure)} value={line.qty} onChange={(qty) => p.onChange({ qty })} />
               <button type="button" aria-label="Increase qty" className="w-8 flex-none rounded border border-border text-base font-bold disabled:opacity-40"
                 disabled={disabled || Boolean(line.measure)}
                 onClick={() => p.onChange({ qty: line.qty + 1 })}>{'+'}</button>
@@ -548,5 +543,40 @@ export function DocEditor({ sections, onChange, disabled, showCost: showCostAske
         </button>
       )}
     </div>
+  );
+}
+
+function WholeQtyInput(props: { value: number; onChange: (qty: number) => void; className: string; disabled?: boolean; arrows?: boolean }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const [qtyKeptFromDecimal, setQtyKeptFromDecimal] = useState<number | null>(null);
+  const wholeOnlyId = useId();
+  const shouldShowWholeOnly = qtyKeptFromDecimal === props.value;
+  return (
+    <>
+    <input aria-label="Qty" inputMode="numeric" className={props.className} style={shouldShowWholeOnly ? { borderColor: 'var(--c-festive-b)' } : undefined}
+      aria-invalid={shouldShowWholeOnly || undefined} aria-describedby={shouldShowWholeOnly ? wholeOnlyId : undefined} disabled={props.disabled}
+      value={draft ?? String(props.value)} onFocus={selectAllOnFocus}
+      onKeyDown={(e) => {
+        if (!props.arrows || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+        e.preventDefault();
+        setDraft(null);
+        setQtyKeptFromDecimal(null);
+        props.onChange(e.key === 'ArrowUp' ? props.value + 1 : Math.max(1, props.value - 1));
+      }}
+      onChange={(e) => {
+        const typedText = cleanNumericText(e.target.value, 'unsigned', true);
+        const wholeText = cleanNumericText(typedText, 'unsigned', false);
+        setDraft(typedText);
+        const wholeQty = wholeText === '' ? props.value : Number(wholeText);
+        setQtyKeptFromDecimal(hasFraction(typedText) ? wholeQty : null);
+        if (wholeText !== '') props.onChange(wholeQty);
+      }}
+      onBlur={() => setDraft(null)} />
+    {shouldShowWholeOnly && (
+      <span id={wholeOnlyId} role="alert" className="order-last block w-0 min-w-full text-left text-[11px] leading-tight text-err">
+        Whole numbers only. Using {props.value}.{!props.arrows && ' For a size like 2.5 FT, use Measure.'}
+      </span>
+    )}
+    </>
   );
 }

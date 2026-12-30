@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { sortByText } from '../lib/sort-options';
-import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
+import styles from '../../../pages/scm/SalesOrderDetail.module.css';
 
 type StaffOption = { id: string; name?: string | null; staffCode?: string | null };
 

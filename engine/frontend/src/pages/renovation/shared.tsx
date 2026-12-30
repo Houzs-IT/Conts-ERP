@@ -4,6 +4,7 @@ import { fmtDate as sharedFmtDate } from '../../vendor/shared/format';
 import { useState, type ReactNode } from 'react';
 import { formatRm } from '../../vendor/shared/renovation-money';
 import { STATUS_LABEL } from '../../lib/renovation/api';
+import { humaniseStatusKey } from '../../vendor/scm/lib/status-pill';
 import { cn } from '../../lib/utils';
 
 export const rm = (sen: number | null | undefined): string => (sen === null || sen === undefined ? '—' : `RM ${formatRm(sen)}`);
@@ -27,7 +28,7 @@ const TONE: Record<string, string> = {
 export function StatusPill({ status, className }: { status: string; className?: string }) {
   return (
     <span className={cn('inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold', TONE[status] ?? TONE.DRAFT, className)}>
-      {STATUS_LABEL[status] ?? status}
+      {STATUS_LABEL[status] ?? humaniseStatusKey(status)}
     </span>
   );
 }
@@ -77,14 +78,21 @@ export function selectAllOnFocus(e: { currentTarget: HTMLInputElement }) {
 }
 
 /** Money typed in ringgit, held in sen. Blank -> null when `nullable`. */
-export function MoneyInput({ value, onChange, disabled, nullable, className, placeholder, ariaLabel, blankZero }: {
+export function MoneyInput({ value, onChange, disabled, nullable, className, placeholder, ariaLabel, blankZero, commitWhileTyping }: {
+  commitWhileTyping?: boolean;
   value: number | null; onChange: (sen: number | null) => void; disabled?: boolean; nullable?: boolean; className?: string; placeholder?: string; ariaLabel?: string;
   /** RM 0 shows as a grey "0.00" placeholder, so typing a price does not start with deleting a 0. */
   blankZero?: boolean;
 }) {
-  const shown = value === null || (blankZero && value === 0) ? '' : (value / 100).toFixed(2).replace(/\.00$/, '');
+  const shown = value === null || (blankZero && value === 0) ? '' : commitWhileTyping ? formatRm(value) : (value / 100).toFixed(2).replace(/\.00$/, '');
   if (blankZero && placeholder === undefined) placeholder = '0.00';
   const [draft, setDraft] = useState<string | null>(null);
+  const commit = (typed: string) => {
+    const t = typed.replace(/,/g, '').trim();
+    if (t === '') { onChange(nullable ? null : 0); return; }
+    const n = Number(t);
+    if (Number.isFinite(n)) onChange(Math.round(n * 100));
+  };
   return (
     <input
       aria-label={ariaLabel}
@@ -94,23 +102,24 @@ export function MoneyInput({ value, onChange, disabled, nullable, className, pla
       placeholder={placeholder}
       value={draft ?? shown}
       onFocus={selectAllOnFocus}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => { setDraft(e.target.value); if (commitWhileTyping) commit(e.target.value); }}
       onBlur={() => {
         if (draft === null) return;
-        const t = draft.replace(/,/g, '').trim();
         setDraft(null);
-        if (t === '') { onChange(nullable ? null : 0); return; }
-        const n = Number(t);
-        if (Number.isFinite(n)) onChange(Math.round(n * 100));
+        commit(draft);
       }}
     />
   );
 }
 
 /** Percent typed as 40 or 12.5, held in basis points. */
-export function PercentInput({ value, onChange, disabled, className, ariaLabel }: { value: number; onChange: (bp: number) => void; disabled?: boolean; className?: string; ariaLabel?: string }) {
+export function PercentInput({ value, onChange, disabled, className, ariaLabel, commitWhileTyping }: { value: number; onChange: (bp: number) => void; disabled?: boolean; className?: string; ariaLabel?: string; commitWhileTyping?: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
   const shown = value ? String(value / 100) : '';
+  const commit = (typed: string) => {
+    const n = Number(typed.trim() || '0');
+    if (Number.isFinite(n) && n >= 0 && n <= 100) onChange(Math.round(n * 100));
+  };
   return (
     <input
       aria-label={ariaLabel}
@@ -120,12 +129,11 @@ export function PercentInput({ value, onChange, disabled, className, ariaLabel }
       value={draft ?? shown}
       placeholder="0"
       onFocus={selectAllOnFocus}
-      onChange={(e) => setDraft(e.target.value)}
+      onChange={(e) => { setDraft(e.target.value); if (commitWhileTyping) commit(e.target.value); }}
       onBlur={() => {
         if (draft === null) return;
-        const n = Number(draft.trim() || '0');
         setDraft(null);
-        if (Number.isFinite(n) && n >= 0 && n <= 100) onChange(Math.round(n * 100));
+        commit(draft);
       }}
     />
   );

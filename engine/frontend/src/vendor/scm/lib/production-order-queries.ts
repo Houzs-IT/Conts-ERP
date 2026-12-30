@@ -10,6 +10,16 @@ import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
 import type { Currency, MaterialKind, PoHeaderRow, PoItemRow, PoStatus } from './suppliers-queries';
 export type { PoHeaderRow, PoItemRow } from './suppliers-queries';
 
+type ItemProject = { id: number; code: string | null; name: string | null };
+/** A production order's item, with the project it is for and what says so. */
+export type ProductionItemRow = PoItemRow & {
+  source_po_item_id?: string | null; line_project?: ItemProject | null;
+  project_from?: 'sales order' | 'purchase order' | 'line' | 'order' | null;
+};
+export const SEVERAL_PROJECTS = 'Several projects';
+export const isForSeveralProjects = (items: readonly ProductionItemRow[]): boolean =>
+  new Set(items.map((item) => item.line_project?.id).filter((id) => id != null)).size > 1;
+
 export function useProductionOrders(opts?: { status?: PoStatus; supplierId?: string }) {
   return useQuery({
     queryKey: ['production-orders', opts?.status ?? 'all', opts?.supplierId ?? 'all'],
@@ -40,7 +50,7 @@ export function useProductionOrders(opts?: { status?: PoStatus; supplierId?: str
 //
 // `outstanding` is OPTIONAL on the wire: a worker deployed before the roll-up
 // bucket landed omits it, and Pages/Worker deploy independently. Callers derive
-// open + partial when it's absent (exact, not a guess) — see ProductionOrdersListV2.
+// open + partial when it's absent (exact, not a guess) - see ProductionOrdersList.
 export type PoStatusCounts = {
   all: number;
   draft: number;
@@ -105,7 +115,7 @@ export function useEnrichedPoListRows<T>(rows: T[], _enabled: boolean): T[] {
   return rows;
 }
 
-type ProductionOrderDetail = { purchaseOrder: PoHeaderRow; items: PoItemRow[] };
+type ProductionOrderDetail = { purchaseOrder: PoHeaderRow; items: ProductionItemRow[]; project?: ProductionProject | null };
 export const PRODUCTION_ORDER_REF: DocRefSpec<ProductionOrderDetail> = {
   detailKey: (recordId) => ['production-order-detail', recordId],
   refKey: (docNumber) => ['production-order-ref', docNumber],
@@ -122,6 +132,8 @@ export const fetchProductionOrderDetail = (id: string) =>
   authedFetch<{ purchaseOrder: PoHeaderRow; items: PoItemRow[] }>(`/production-orders/${id}`);
 
 export type NewPoItem = {
+  /** The project chosen on the item; null follows the order. */
+  projectId?: number | null;
   materialKind: MaterialKind;
   itemCode: string;
   materialName: string;
@@ -193,6 +205,7 @@ export type OutstandingSoItem = {
   soRef?: string | null;
   soCustomerSoNo?: string | null;
   /** The order's project (scm.mfg_sales_orders.project_id -> public.projects), as the PO picker reads it. */
+  projectId?: number | null;
   projectCode?: string | null;
   projectName?: string | null;
 };
@@ -442,6 +455,7 @@ export function useCreateProductionOrder() {
       productionTimeDays?: string;
       productionTimeHours?: string;
       planStart?: string;
+      projectId?: number;
       /** Over-convert override (owner 2026-07-24). SO-sourced lines are capped at
           the source SO line's remaining qty (409 qty_exceeds_remaining); set this
           after the operator confirms to raise a Production Order beyond what the SO still needs.
@@ -620,7 +634,7 @@ export function useConfirmProductionOrder() {
 /** Cancel a Production Order. The REASON is mandatory (owner 2026-09-09: 「Production Order cancelled 不需要
  *  审批，只需要 remark 原因取消」) — the server's cancel guard refuses a body
  *  without one (400 reason_required) and records it in the cancellation ledger,
- *  so every surface has to ask for it. Use usePoCancelAction (pages/scm-v2/
+ *  so every surface has to ask for it. Use usePoCancelAction (pages/scm/
  *  use-po-cancel-action.ts) rather than calling this with words of your own. */
 export function useCancelProductionOrder() {
   const qc = useQueryClient();
@@ -698,7 +712,7 @@ export type ProductionWorker = { id: string; person_key: string; name: string; t
 export type OrderChange = { source: string; text: string; at: string; href: string | null };
 export type ProductionProject = { id: number; code: string | null; name: string | null; state: string | null; building: string | null; unit_no: string | null };
 export type ProductionDetail = {
-  purchaseOrder: PoHeaderRow; items: PoItemRow[]; linkedSo: Record<string, unknown> | null; project: ProductionProject | null;
+  purchaseOrder: PoHeaderRow; items: ProductionItemRow[]; linkedSo: Record<string, unknown> | null; project: ProductionProject | null;
   progress: ProductionProgress; workers: ProductionWorker[]; changes: OrderChange[]; holidays: string[];
   completion: { grn: { id: string; grn_number: string } | null; deliveryOrder: { id: string; do_number: string } | null };
 };
@@ -706,6 +720,9 @@ const materialKeys = (id: string) => [['production-order-materials', id], ['prod
 const refreshOrder = (qc: ReturnType<typeof useQueryClient>, id: string) => {
   for (const k of materialKeys(id)) void qc.invalidateQueries({ queryKey: k });
   void qc.invalidateQueries({ queryKey: ['production-order-detail', id] });
+  /* Complete, hold and undoing Start stop whoever is on the clock: the worker hours are read again, or they kept
+     showing "Running" (experience walk W4-10). */
+  void qc.invalidateQueries({ queryKey: ['production-order-hours', id] });
   void qc.invalidateQueries({ queryKey: ['production-orders'] });
   void qc.invalidateQueries({ queryKey: ['production-orders-paged'] });
   // Start and Return stock move stock and the order's SO lines; on-hand screens read ['inventory'].
@@ -768,12 +785,16 @@ export function useSetProductionTime(id: string) {
     onSuccess: () => refreshOrder(qc, id),
   });
 }
-/** Complete is three requests, each small enough for the free Workers plan and each safe to repeat. */
-export async function completeProductionOrder(id: string, onStep?: (label: string) => void): Promise<void> {
+/** Complete is three requests, each small enough for the free Workers plan and each safe to repeat. Answers how many
+    clocks its steps stopped (an older server does not say: 0). */
+export async function completeProductionOrder(id: string, onStep?: (label: string) => void): Promise<{ stoppedClocks: number }> {
+  let stoppedClocks = 0;
   for (const [step, label] of [['grn', 'Receiving…'], ['do', 'Raising delivery…'], ['deliver', 'Delivering…']] as const) {
     onStep?.(label);
-    await authedFetch(`/production-orders/${id}/complete`, { method: 'POST', body: JSON.stringify({ step }) });
+    const r = await authedFetch<{ stoppedClocks?: number } | null>(`/production-orders/${id}/complete`, { method: 'POST', body: JSON.stringify({ step }) });
+    stoppedClocks += Number(r?.stoppedClocks) || 0;
   }
+  return { stoppedClocks };
 }
 
 export function useProductionMaterials(id: string) {
@@ -923,7 +944,9 @@ export function useProductionHoursAction(id: string) {
         case 'delete': return authedFetch<{ ok: true }>(`/production-orders/${id}/hours/${a.entryId}`, { method: 'DELETE' });
       }
     },
-    onSuccess: () => {
+    /* Settled, not only success: a refusal ("That person is not on the clock on this order") means the screen is out
+       of date, so it is read again too (experience walk W4-10). */
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: ['production-order-hours', id] });
       void qc.invalidateQueries({ queryKey: ['production-orders'] });
       void qc.invalidateQueries({ queryKey: ['production-orders-paged'] });

@@ -15,18 +15,19 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { FileDown, FilePlus2, Printer, ReceiptText } from 'lucide-react';
 import { PageHeader } from '../../components/Layout';
 import { Button } from '../../components/Button';
-import { ModalOverlay } from '../../components/scm-v2/DocumentRelationshipMapModal';
+import { ModalOverlay } from '../../components/scm/DocumentRelationshipMapModal';
 import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../hooks/useToast';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { useSuppliers } from '../../vendor/scm/lib/suppliers-queries';
 import { STAGE_LABEL, RENO_STAGES, type StageKey } from '../../vendor/shared/renovation-stages';
-import { qtyLabel } from '../../vendor/shared/renovation-money';
+import { instalmentVoNote, qtyLabel } from '../../vendor/shared/renovation-money';
 import {
   CONTRACT_NEXT_STATUS, contractPostingWarning, refusalOf, renoSend, useBrands, useContract, useContractPosting, usePoFlags, useRenoMutation,
   type BillingInstalment, type ContractPosting, type ContractView, type DocLine,
 } from '../../lib/renovation/api';
 import { ContractProjectCard } from './ContractProjectCard';
+import { BillHoldTick } from '../scm/BillHoldTick';
 import { DocAttachments, LineFilesButton } from '../../components/doc-attachments/DocAttachments';
 import { Card, ErrorBanner, Field, fmtDate, inputCls, MoneyInput, pctLabel, rm, Stat, StatusPill, todayIso } from './shared';
 import { cn } from '../../lib/utils';
@@ -34,6 +35,13 @@ import { cn } from '../../lib/utils';
 function lineQty(l: DocLine): string {
   const m = l.measureMilli ?? null;
   return qtyLabel({ qty: l.qty, measureMilli: m, measureUom: l.measureUom, uom: l.uom });
+}
+
+/* The small line under an instalment's amount saying how much of it is variation-order money (owner, 27 Dec 2026).
+   An instalment AutoCount billed before go-live shows no amount of ours, so it gets no line either. */
+function voNoteOf(i: BillingInstalment): string | null {
+  if (i.billedBeforeGoLive) return null;
+  return instalmentVoNote(i.voShareSen ?? 0, i.voNos ?? []);
 }
 
 function BillDialog({ c, inst, onClose }: { c: ContractView; inst: BillingInstalment | null; onClose: () => void }) {
@@ -389,7 +397,7 @@ export function ContractSections({ docNo, embedded = false }: { docNo: string | 
         <div className="hidden overflow-x-auto md:block">
           <table className="w-full min-w-[720px] text-left text-[12.5px]">
             <thead className="bg-surface-2 text-[10.5px] uppercase tracking-wide text-ink-muted">
-              <tr><th className="px-3 py-1.5">Instalment</th><th className="text-right">%</th><th>Stage</th><th className="text-right">Amount</th><th className="pl-4">Document</th><th className="text-right">Received</th><th className="px-3" /></tr>
+              <tr><th className="px-3 py-1.5">Payment schedule</th><th className="text-right">%</th><th>Stage</th><th className="text-right">Amount</th><th className="pl-4">Document</th><th className="text-right">Received</th><th className="px-3" /></tr>
             </thead>
             <tbody>
               {b.instalments.map((i) => (
@@ -397,7 +405,7 @@ export function ContractSections({ docNo, embedded = false }: { docNo: string | 
                   <td className="px-3 py-2"><div className="font-semibold">{i.label || `Instalment ${i.seq}`}</div><div className="max-w-[340px] text-[11.5px] text-ink-muted">{i.description}</div></td>
                   <td className="py-2 text-right tabular-nums">{pctLabel(i.pctBp)}<div className="text-[11px] text-ink-muted">cum. {pctLabel(i.cumBp)}</div></td>
                   <td className="py-2 pl-2 text-ink-secondary">{i.stageCode ? STAGE_LABEL[i.stageCode as StageKey] : '—'}</td>
-                  <td className={cn('py-2 text-right font-semibold tabular-nums', i.amountSen < 0 && 'text-err', !i.bill && !i.isNext && 'font-normal text-ink-muted')}>{i.billedBeforeGoLive ? <span className="text-[11px]">Billed before go-live</span> : <>{rm(i.amountSen)}{!i.bill && !i.isNext ? <div className="text-[10.5px] font-normal">projected</div> : null}</>}</td>
+                  <td className={cn('py-2 text-right font-semibold tabular-nums', i.amountSen < 0 && 'text-err', !i.bill && !i.isNext && 'font-normal text-ink-muted')}>{i.billedBeforeGoLive ? <span className="text-[11px]">Billed before go-live</span> : <>{rm(i.amountSen)}{!i.bill && !i.isNext ? <div className="text-[10.5px] font-normal">projected</div> : null}{voNoteOf(i) ? <div className="text-[10.5px] font-normal text-ink-muted">{voNoteOf(i)}</div> : null}</>}</td>
                   <td className="py-2 pl-4">
                     {i.bill?.invoiceNumber && <Link className="font-semibold text-primary" to={`/scm/sales-invoices/${i.bill.salesInvoiceId}`}>{i.bill.invoiceNumber}</Link>}
                     {i.bill?.noteNumber && <Link className="font-semibold text-primary" to="/scm/credit-notes">{i.bill.noteNumber}</Link>}
@@ -419,11 +427,13 @@ export function ContractSections({ docNo, embedded = false }: { docNo: string | 
                 <span className={cn('font-semibold tabular-nums', i.amountSen < 0 && 'text-err', !i.bill && !i.isNext && 'font-normal text-ink-muted')}>{i.billedBeforeGoLive ? 'Billed before go-live' : rm(i.amountSen)}</span>
               </div>
               <div className="text-[11.5px] text-ink-muted">{i.stageCode ? STAGE_LABEL[i.stageCode as StageKey] : 'No stage'} · cum. {pctLabel(i.cumBp)}{!i.bill && !i.isNext && !i.billedBeforeGoLive ? ' · projected' : ''}</div>
+              {voNoteOf(i) && <div className="text-[11.5px] text-ink-muted">{voNoteOf(i)}</div>}
               {i.bill && <div className="mt-0.5 text-[12px]">{i.bill.invoiceNumber ?? i.bill.noteNumber ?? 'Closed, nothing to bill'} · {fmtDate(i.bill.invoiceDate)}{i.bill.kind === 'INVOICE' ? ` · received ${rm(i.bill.paidSen)}` : ''}</div>}
               {i.isNext && live && (can('scm.renovation.bill') || can('scm.renovation.bill_own')) && <Button className="mt-2 h-8 w-full" onClick={() => setBilling(i)}>Bill this instalment</Button>}
             </li>
           ))}
         </ul>
+        {live && (can('scm.renovation.bill') || can('scm.renovation.bill_own')) && <div className="px-3 pt-2"><BillHoldTick docNo={k.docNo} /></div>}
         {creditList}
       </Card>}
       <Card title="Variation orders" actions={live && can('scm.renovation.quote') ? <span className="flex flex-wrap items-center gap-2"><FromPackageButton docNo={k.docNo} onError={setError} className="h-9 rounded-lg border border-border-default px-3 text-[13px] font-semibold text-ink" /><Button variant="secondary" icon={<FilePlus2 size={15} />} onClick={newVo}>New VO</Button></span> : null}>

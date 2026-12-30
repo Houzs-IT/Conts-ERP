@@ -46,6 +46,7 @@ import {
 } from "./MailCenter/mail-actions";
 import { AccessChangeLog, MailboxConnection } from "./mail-access-parts";
 import { AccessLevels } from "./mail-access-levels";
+import { userErrorText } from "../lib/error-sentences";
 
 /* Three subpages (owner 2026-11-21); the open one is in the URL (?mail=). */
 const SUBPAGES = [
@@ -326,7 +327,7 @@ function NewMailboxModal({
       onCreated();
     } catch (e: any) {
       const msg = String(e?.message || "").replace(/^\d+:\s*/, "");
-      toast.error(msg || "Couldn't create mailbox");
+      toast.error(userErrorText(msg, "Couldn't create mailbox"));
     } finally {
       setBusy(false);
     }
@@ -570,7 +571,7 @@ function EditMailboxPanel({
       onSaved();
     } catch (e: any) {
       const msg = String(e?.message || "").replace(/^\d+:\s*/, "");
-      toast.error(msg || "Save failed");
+      toast.error(userErrorText(msg, "Save failed"));
     } finally {
       setBusy(false);
     }
@@ -698,7 +699,7 @@ function EditMailboxPanel({
         </label>
         <div className="text-[10px] text-ink-muted">
           Inactive mailboxes stop receiving + sending and disappear from members'
-          scope. No hard delete.
+          lists. Nothing is deleted.
         </div>
       </PanelSection>
     </Panel>

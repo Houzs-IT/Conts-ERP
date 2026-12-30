@@ -77,7 +77,7 @@ export interface PersonRef { id: number | null; name: string | null }
 export interface Assignee { id: number; name: string }
 export interface AttendingPerson { id: number; name: string; active: boolean; phone: string | null; roles?: PersonRole[] }
 
-export type TaskViewV2 = TaskView & { category_code?: string | null; occurrence?: number; assignees?: Assignee[]; actual_start: string | null };
+export type RenovationTaskView = TaskView & { category_code?: string | null; occurrence?: number; assignees?: Assignee[]; actual_start: string | null };
 
 /** The current step against its SLA (owner, 16 Oct 2026; engine services/renovation/stepSla.ts). */
 export interface StepSlaStep { key: FlowStepKey; label: string; days: number | null; source: "default" | "project" | "maintenance"; defaultDays: number | null }
@@ -88,7 +88,7 @@ export interface StepSlaView {
 
 export type FinanceKind = "RENOVATION" | "INHOUSE_RENOVATION";
 
-export interface ProjectDetailV2 extends Omit<ProjectDetail, "tasks"> {
+export interface RenovationProjectDetail extends Omit<ProjectDetail, "tasks"> {
   flow: ProjectFlow;
   /** The stages' second layer (owner rules 19 Nov 2026). */
   stageLayers: StageLayers;
@@ -101,10 +101,10 @@ export interface ProjectDetailV2 extends Omit<ProjectDetail, "tasks"> {
   keyHolder: KeyHolder | null;
   vo: { count: number; approved: number } | null;
   people: { sales: PersonRef; designer: PersonRef; renoPic: PersonRef; pic: PersonRef; attending: AttendingPerson[] };
-  tasks: TaskViewV2[];
+  tasks: RenovationTaskView[];
 }
 
-export interface BoardRowV2 {
+export interface RenovationBoardRow {
   id: number;
   code: string | null;
   name: string;
@@ -212,8 +212,8 @@ export interface WorkTypeRow {
 }
 
 export const simpleApi = {
-  boardRows: (archived = false) => api.get<{ data: BoardRowV2[]; categories?: Array<{ code: string; label: string }> }>(`${R}/board-rows${archived ? "?archived=1" : ""}`),
-  detail: (id: number) => api.get<ProjectDetailV2>(`${R}/${id}`),
+  boardRows: (archived = false) => api.get<{ data: RenovationBoardRow[]; categories?: Array<{ code: string; label: string }> }>(`${R}/board-rows${archived ? "?archived=1" : ""}`),
+  detail: (id: number) => api.get<RenovationProjectDetail>(`${R}/${id}`),
   people: (q: { role?: PersonRole; active?: boolean } = {}) => {
     const p = new URLSearchParams();
     if (q.role) p.set("role", q.role);

@@ -60,7 +60,7 @@ deliveryFees.get('/', async (c) => {
   )
     .maybeSingle();
   if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
-  if (!data) return c.json({ error: 'not_configured', reason: 'no delivery_fee_config for this company' }, 404);
+  if (!data) return c.json({ error: 'not_configured', reason: 'Delivery fees are not set up for this company yet. Ask an admin to set them up.' }, 404);
   return c.json({
     baseFee:                  data.base_fee,
     crossCategoryFee:         data.cross_category_fee,
@@ -131,7 +131,7 @@ const deliveryTargetSchema = targetRefinementSchema
   });
 
 const specialRuleSchema = z.object({
-  id:                  z.string().uuid().optional(),
+  id:                  z.guid().optional(),
   target:              z.array(deliveryTargetSchema).min(1),
   standaloneFee:       z.number().int().min(0),
   crossCatFollowupFee: z.number().int().min(0),

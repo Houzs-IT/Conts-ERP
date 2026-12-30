@@ -66,7 +66,7 @@ describe("Save & post to VO", () => {
   it("shows the server's own sentence when the order refuses", () => {
     const err = Object.assign(new Error("That clashes"), { body: JSON.stringify({ error: "received_floor", reason: "PO-9 has 3 received; the qty cannot go below 3." }) });
     expect(refusalText(err)).toBe("PO-9 has 3 received; the qty cannot go below 3.");
-    expect(refusalText(new Error("plain"))).toBe("plain");
+    expect(refusalText(new Error("plain"))).toBe("The change could not be saved.");
   });
 });
 

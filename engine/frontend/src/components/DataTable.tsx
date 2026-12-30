@@ -103,7 +103,7 @@ import { DataTableConditionSection } from "./DataTableConditionSection";
 import { DataTableGroupBanner } from "./DataTableGroupBanner";
 import { gridLayoutToTableLayout, readLegacyGridLayout } from "./dataTableLegacyGridLayout";
 import { buildSearchBlob, conditionToken, isConditionToken, looksLikeDateColumn, parseCondition } from "./dataTableConditionFilters";
-import { MobileVirtualList } from "../mobile/MobileVirtualList";
+import { DataTablePhoneCards } from "./DataTablePhoneCards";
 import { reorderKeys } from "../lib/reorder";
 import { useDragAutoScroll } from "./useDragAutoScroll";
 import { Pagination } from "./Pagination";
@@ -123,6 +123,7 @@ import {
   sanitizeStringList,
   useViewportClampedPos,
 } from "./dataTableHelpers";
+import { userErrorText } from "../lib/error-sentences";
 
 // Under the 500ms platform default so the quick view never feels laggy; a slower
 // double click still opens the full page, the drawer just shows first.
@@ -192,6 +193,7 @@ function DataTableInner<T, L>({
   exportLines,
   exportXlsx,
   toolbarExtra,
+  toolbarFilters,
   onColFiltersChange,
   onImport,
   caption,
@@ -514,12 +516,11 @@ function DataTableInner<T, L>({
       // storage unavailable: nothing was persisted to erase
     }
   }, [idKey, legacyFilterKey]);
-  // The filter BUTTON's rect, not a click point: the positioner needs both edges.
-  const [filterMenu, setFilterMenu] = useState<{ left: number; top: number; bottom: number; colKey: string } | null>(null);
+  // The filter BUTTON's rect, not a click point: the positioner needs both
+  // edges. `anchor` is the button itself, measured again on every scroll.
+  const [filterMenu, setFilterMenu] = useState<{ left: number; top: number; bottom: number; colKey: string; anchor: HTMLElement } | null>(null);
   const [filterQuery, setFilterQuery] = useState("");
-  // Menu DOM nodes, for viewport clamping and (filter popover only) telling
-  // an inside-the-menu scroll apart from a page scroll in the close handler.
-  const filterMenuRef = useRef<HTMLDivElement | null>(null);
+  // Menu DOM nodes, for viewport clamping.
   const headerMenuRef = useRef<HTMLDivElement | null>(null);
   const rowMenuRef = useRef<HTMLDivElement | null>(null);
   /* Opens on whichever side of the button has more room, never taller than that
@@ -901,41 +902,6 @@ function DataTableInner<T, L>({
     () => allColumns.filter((c) => c.alwaysVisible || !effectiveHidden.has(c.key)),
     [allColumns, effectiveHidden]
   );
-
-  const mobileColumns = useMemo(() => {
-    const byKey = new Map(visibleColumns.map((column) => [column.key, column]));
-    let primary = visibleColumns[0];
-    if (mobileCard?.primary) primary = byKey.get(mobileCard.primary) ?? primary;
-    const badge = mobileCard?.badge ? byKey.get(mobileCard.badge) : undefined;
-    const subtitle = mobileCard?.subtitle ? byKey.get(mobileCard.subtitle) : undefined;
-    const notInCells = (column: Column<T>) =>
-      column.key !== badge?.key && column.key !== subtitle?.key;
-
-    const cells = mobileCard?.cells
-      ? mobileCard.cells
-          .map((key) => byKey.get(key))
-          .filter((column): column is Column<T> => !!column && notInCells(column))
-      : visibleColumns.filter((column) => column.key !== primary?.key && notInCells(column));
-
-    const layout = mobileCard?.layout ?? "stack";
-    const labelsTop = layout === "stack" && mobileCard?.labels === "top";
-    const head = subtitle ? 76 : 58;
-    return {
-      primary,
-      badge,
-      subtitle,
-      cells,
-      layout,
-      labelsTop,
-      hideLabels: mobileCard?.hideLabels ?? layout === "grid-2",
-      estimateHeight:
-        layout === "grid-2"
-          ? Math.max(88, head + Math.ceil(cells.length / 2) * 24)
-          : labelsTop
-            ? Math.max(88, head + Math.ceil(cells.length / 2) * 42)
-            : Math.max(88, head + cells.length * 24),
-    };
-  }, [mobileCard, visibleColumns]);
 
   // Render order with pinned columns hoisted to the front. alwaysVisible
   // columns keep their existing front position; pinned-but-not-always
@@ -1816,32 +1782,34 @@ function DataTableInner<T, L>({
     };
   }, [headerMenu]);
 
-  // Close the filter popover on outside click, Escape, or scroll — same
-  // pattern as the header menu. Clicks inside stop propagation so ticking
-  // checkboxes doesn't dismiss it. Scrolls are heard in the CAPTURE phase
-  // (scroll doesn't bubble), which also catches the popover's own value
-  // checklist — but scrolling INSIDE the popover must not dismiss it (owner
-  // 2026-07-29: the list past ~240px was unreachable, any wheel closed the
-  // menu), so scrolls originating within the menu are let through.
+  // Close the filter popover on outside click or Escape, like the header menu;
+  // clicks inside stop propagation so ticking checkboxes doesn't dismiss it.
+  // A scroll (heard in the CAPTURE phase: scroll doesn't bubble) never closes
+  // it, it measures the funnel again and the popover moves with it. Closing on
+  // scroll shut it after ONE tick: a tick shortens the table, the browser pulls
+  // a scrolled table box or page back inside the shorter rows and fires `scroll`
+  // for that, exactly as if a person had scrolled.
+  const filterAnchor = filterMenu?.anchor ?? null;
   useEffect(() => {
-    if (!filterMenu) return;
+    if (!filterAnchor) return;
     const close = () => setFilterMenu(null);
-    const onScroll = (e: Event) => {
-      if (e.target instanceof Node && filterMenuRef.current?.contains(e.target)) return;
-      close();
+    const follow = () => {
+      if (!filterAnchor.isConnected) return close();
+      const { left, top, bottom } = filterAnchor.getBoundingClientRect();
+      setFilterMenu((cur) => (cur && (cur.left !== left || cur.top !== top || cur.bottom !== bottom) ? { ...cur, left, top, bottom } : cur));
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
     };
     window.addEventListener("click", close);
-    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("scroll", follow, true);
     window.addEventListener("keydown", onKey);
     return () => {
       window.removeEventListener("click", close);
-      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("scroll", follow, true);
       window.removeEventListener("keydown", onKey);
     };
-  }, [filterMenu]);
+  }, [filterAnchor]);
 
   // Close the row context menu on outside click, Escape, or scroll — same
   // detach-from-anchor reasoning as the header menu (it's fixed-positioned).
@@ -2282,12 +2250,39 @@ function DataTableInner<T, L>({
   const heldRootStyle =
     effectiveLoading && loadedRootHeightRef.current > 0 ? { minHeight: loadedRootHeightRef.current } : undefined;
 
+  const rowCountSummary = (
+    <div className="flex items-center gap-2 text-[11px] font-medium text-ink-secondary">
+      {caption && (
+        <>
+          <span className="text-[10px] font-semibold uppercase tracking-brand text-ink-muted">
+            {caption}
+          </span>
+          <span className="text-ink-muted">·</span>
+        </>
+      )}
+      {rowActionsDisabled ? (
+        <span className="text-ink-muted">{error ? "Unavailable" : "Loading…"}</span>
+      ) : rows ? (
+        <span>
+          <span className="font-mono text-ink">{rowCount.toLocaleString()}</span>
+          <span className="ml-1 text-ink-muted">{rowCount === 1 ? "row" : "rows"}</span>
+          <span className="mx-2 text-ink-muted">·</span>
+          <span className="font-mono text-ink">{visibleColumns.length}</span>
+          <span className="ml-1 text-ink-muted">of {allColumns.length} cols</span>
+          {copiedNote && <span role="status" className="ml-2 text-primary">{copiedNote}</span>}
+        </span>
+      ) : (
+        <span className="text-ink-muted">Loading…</span>
+      )}
+    </div>
+  );
+
   return (
     <div ref={freezeRootRef} style={heldRootStyle}>
       {urlFilterParam && inRouter && <UrlFilterResync param={urlFilterParam} value={serializeUrlColFilters(colFilters)} />}
       {/* ── Toolbar (always rendered; an embedded grid has none) ── */}
-      <div className={cn("dt-bar mb-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between", embedded && "hidden")}>
-        <div className="flex flex-1 flex-wrap items-center gap-2 sm:gap-3">
+      <div className={cn("dt-bar mb-2.5 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-between", toolbarFilters ? "sm:items-start" : "sm:items-center", embedded && "hidden")}>
+        <div className={cn("flex flex-1 flex-wrap gap-2 sm:gap-3", toolbarFilters ? "items-start" : "items-center")}>
           {search && (
             <div className="w-full sm:w-72 sm:max-w-full">
               <div className="relative">
@@ -2328,37 +2323,16 @@ function DataTableInner<T, L>({
               />
             </div>
           )}
+          {toolbarFilters}
           <ResetFiltersButton
             active={colFiltersActive || (resetFilters?.active ?? false)}
             onReset={handleResetFilters}
             label={resetFilters?.label}
           />
-          <div className="flex items-center gap-2 text-[11px] font-medium text-ink-secondary">
-            {caption && (
-              <>
-                <span className="text-[10px] font-semibold uppercase tracking-brand text-ink-muted">
-                  {caption}
-                </span>
-                <span className="text-ink-muted">·</span>
-              </>
-            )}
-            {rowActionsDisabled ? (
-              <span className="text-ink-muted">{error ? "Unavailable" : "Loading…"}</span>
-            ) : rows ? (
-              <span>
-                <span className="font-mono text-ink">{rowCount.toLocaleString()}</span>
-                <span className="ml-1 text-ink-muted">{rowCount === 1 ? "row" : "rows"}</span>
-                <span className="mx-2 text-ink-muted">·</span>
-                <span className="font-mono text-ink">{visibleColumns.length}</span>
-                <span className="ml-1 text-ink-muted">of {allColumns.length} cols</span>
-                {copiedNote && <span role="status" className="ml-2 text-primary">{copiedNote}</span>}
-              </span>
-            ) : (
-              <span className="text-ink-muted">Loading…</span>
-            )}
-          </div>
+          {!toolbarFilters && rowCountSummary}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={cn("flex flex-wrap items-center gap-2", toolbarFilters ? "sm:-mt-0.5" : undefined)}>
+          {toolbarFilters && <div className="whitespace-nowrap max-sm:w-full">{rowCountSummary}</div>}
           {onImport && (
             <>
               <input
@@ -2747,12 +2721,13 @@ function DataTableInner<T, L>({
                                 aria-label={`Filter & sort ${c.label}`}
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                                  const anchor = e.currentTarget;
+                                  const rect = anchor.getBoundingClientRect();
                                   setFilterQuery("");
                                   setFilterMenu((cur) =>
                                     cur?.colKey === c.key
                                       ? null
-                                      : { left: rect.left, top: rect.top, bottom: rect.bottom, colKey: c.key }
+                                      : { left: rect.left, top: rect.top, bottom: rect.bottom, colKey: c.key, anchor }
                                   );
                                 }}
                                 className={cn(
@@ -2786,7 +2761,8 @@ function DataTableInner<T, L>({
                           e.stopPropagation();
                           autoFitColumn(c.key);
                         }}
-                        className="absolute right-0 top-0 z-10 h-full w-1.5 cursor-col-resize touch-none select-none opacity-0 transition-opacity hover:bg-primary/40 group-hover/th:opacity-100"
+                        title="Drag to change the width"
+                        className="absolute right-0 top-0 z-10 h-full w-2 cursor-col-resize touch-none select-none transition-colors after:absolute after:inset-y-[25%] after:right-0 after:w-px after:bg-border-strong hover:bg-primary/40"
                       />}
                       {/* Insertion bar — where the carried column will land.
                           Owner 2026-07-24 asked for a BOLD line ("加粗线条"),
@@ -2822,7 +2798,7 @@ function DataTableInner<T, L>({
                     className="px-3 py-14 text-center text-sm text-err"
                   >
                     <VisibleWidth scrollRef={scrollWrapRef}>
-                      <TableLoadError error={String(error)} />
+                      <TableLoadError error={userErrorText(error, "This list did not load. Try again.")} />
                     </VisibleWidth>
                   </td>
                 </tr>
@@ -3215,186 +3191,30 @@ function DataTableInner<T, L>({
         </div>
       )}
 
-      {/* ── Mobile card list (<sm) ─────────────────────────────
-          Same data, stacked-card layout. The first visible column
-          becomes the card title; subsequent columns render as
-          label/value rows. Skips the row entirely if the user
-          intentionally hid the first column. */}
       {showMobileCards && (
         <div className="space-y-2 sm:hidden">
-        {effectiveLoading && (
-          <>
-            {[0, 1, 2, 3, 4].map((i) => (
-              <div
-                key={i}
-                className="rounded-lg border border-border bg-surface p-3 shadow-stone"
-              >
-                <div className="mb-2 h-4 w-2/3 animate-pulse rounded bg-bg/80" />
-                <div className="space-y-1.5">
-                  <div className="h-3 w-full animate-pulse rounded bg-bg/60" />
-                  <div className="h-3 w-5/6 animate-pulse rounded bg-bg/60" />
-                </div>
-              </div>
-            ))}
-          </>
-        )}
-        {!effectiveLoading && error && (
-          <div className="rounded-lg border border-err/40 bg-err/5 p-4 text-center text-sm text-err">
-            <TableLoadError error={String(error)} />
-          </div>
-        )}
-        {!effectiveLoading && !error && sortedRows && sortedRows.length === 0 && (
-          <div className="rounded-lg border border-dashed border-border bg-surface px-4 py-12 text-center text-sm text-ink-muted">
-            {emptyLabel}
-          </div>
-        )}
-        {!effectiveLoading && !error && sortedRows && sortedRows.length > 0 && (
-          <MobileVirtualList
-            items={sortedRows}
-            getKey={getRowKey}
-            estimateHeight={mobileColumns.estimateHeight}
-            gap={8}
-            ariaLabel={`${sortedRows.length} loaded records. Only visible records are mounted; scroll to browse this loaded set.`}
-            renderItem={(row) => {
-              const customClass = getRowClassName?.(row);
-              const {
-                primary: primaryCol,
-                badge: badgeCol,
-                subtitle: subtitleCol,
-                cells: cellCols,
-                layout,
-                labelsTop,
-                hideLabels,
-              } = mobileColumns;
-              return (
-                <div
-                  key={getRowKey(row)}
-                  data-mobile-card=""
-                  style={{
-                    contentVisibility: "auto",
-                    containIntrinsicSize: `auto ${mobileColumns.estimateHeight}px`,
-                  }}
-                  onClick={onRowClick ? () => onRowClick(row) : undefined}
-                  role={onRowClick ? "button" : undefined}
-                  tabIndex={onRowClick ? 0 : undefined}
-                  onKeyDown={
-                    onRowClick
-                      ? (e) => {
-                          if (e.key === "Enter" || e.key === " ") {
-                            e.preventDefault();
-                            onRowClick(row);
-                          }
-                        }
-                      : undefined
-                  }
-                  className={cn(
-                    "relative overflow-hidden rounded-lg border border-border shadow-stone transition-colors",
-                    // Same rule as the table row: a card's own background replaces the default.
-                    !(customClass && /(^|\s)!?bg-/.test(customClass)) && "bg-surface",
-                    onRowClick &&
-                      "cursor-pointer active:bg-primary/15 [@media(hover:hover)]:hover:border-primary/40",
-                    customClass,
-                  )}
-                >
-                {/* Petrol accent rail — subtle anchor on the left edge of a
-                    clickable row card, matches the IdeaList card pattern. */}
-                <span className="pointer-events-none absolute left-0 top-0 h-full w-[2px] bg-gradient-to-b from-primary/0 via-primary/55 to-primary/0" />
-                <div className="p-3">
-                  {primaryCol && (
-                    <div className="mb-1.5 flex items-start gap-3">
-                      <div className="min-w-0 flex-1">
-                        <div className="font-display text-[14.5px] font-extrabold leading-snug tracking-tight text-ink">
-                          {primaryCol.render(row)}
-                        </div>
-                        {subtitleCol && (
-                          <div className="mt-0.5 text-[12px] text-ink-muted">{subtitleCol.render(row)}</div>
-                        )}
-                      </div>
-                      {badgeCol && <div className="shrink-0 text-[12px]">{badgeCol.render(row)}</div>}
-                      {onRowClick && (
-                        <ChevronRight
-                          size={14}
-                          className="mt-1 shrink-0 text-ink-muted"
-                          aria-hidden
-                        />
-                      )}
-                    </div>
-                  )}
-                  {cellCols.length > 0 && layout === "grid-2" && (
-                    <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[12px]">
-                      {cellCols.map((c) => (
-                        <dd
-                          key={c.key}
-                          className={cn(
-                            // Always left-align in card view so cells
-                            // don't zig-zag between the left and right
-                            // edges of their column. `tabular-nums`
-                            // still keeps numeric digits in lockstep.
-                            "min-w-0 break-words text-left text-ink-secondary",
-                            c.align === "right" && "tabular-nums font-semibold",
-                            c.className,
-                          )}
-                        >
-                          {c.render(row)}
-                        </dd>
-                      ))}
-                    </dl>
-                  )}
-                  {cellCols.length > 0 && layout === "stack" && labelsTop && (
-                    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 border-t border-border-subtle pt-2">
-                      {cellCols.map((c) => (
-                        <div key={c.key} className="min-w-0">
-                          <dt className="text-[11px] font-medium text-ink-muted">
-                            {c.label}
-                          </dt>
-                          <dd className={cn("mt-0.5 min-w-0 break-words text-left text-[13px] font-semibold text-ink", c.align === "right" && "tabular-nums", c.className)}>
-                            {c.render(row)}
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
-                  )}
-                  {cellCols.length > 0 && layout === "stack" && !labelsTop && (
-                    <dl
-                      className={cn(
-                        "grid gap-x-3 gap-y-1 border-t border-border-subtle pt-2 text-[12.5px]",
-                        hideLabels ? "grid-cols-1" : "grid-cols-[5.5rem_1fr]",
-                      )}
-                    >
-                      {cellCols.map((c) => (
-                        <Fragment key={c.key}>
-                          {!hideLabels && (
-                            <dt className="self-start pt-px font-mono text-[10.5px] font-semibold uppercase tracking-brand text-ink-muted sm:text-[9.5px]">
-                              {c.label}
-                            </dt>
-                          )}
-                          <dd
-                            className={cn(
-                              // Always left-align in card view. The
-                              // desktop column's `align: "right"` only
-                              // gets us tabular-nums + a heavier weight
-                              // here — flipping the entire cell to the
-                              // right edge creates a jagged value
-                              // column when stacked with left-aligned
-                              // siblings.
-                              "min-w-0 break-words text-left font-medium text-ink",
-                              c.align === "right" &&
-                                "tabular-nums font-semibold",
-                              c.className,
-                            )}
-                          >
-                            {c.render(row)}
-                          </dd>
-                        </Fragment>
-                      ))}
-                    </dl>
-                  )}
-                </div>
-                </div>
-              );
-            }}
+          <DataTablePhoneCards
+            rows={sortedRows}
+            columns={visibleColumns}
+            allColumns={allColumns}
+            mobileCard={mobileCard}
+            getRowKey={getRowKey}
+            getRowClassName={getRowClassName}
+            getRowStyle={getRowStyle}
+            loading={effectiveLoading}
+            error={error}
+            emptyContent={emptyLabel}
+            onRowClick={onRowClick}
+            onRowDoubleClick={onRowDoubleClick}
+            selection={selection}
+            contextMenu={contextMenu}
+            onMenu={setRowMenu}
+            expandable={expandable}
+            expansionId={expansionId}
+            expandedIds={expandedRowsEffective}
+            onToggleExpand={toggleExpand}
+            footerTotals={footerTotals}
           />
-        )}
         </div>
       )}
 
@@ -3446,7 +3266,6 @@ function DataTableInner<T, L>({
           if (!filterMenuPos) return null;
           return createPortal(
             <div
-              ref={filterMenuRef}
               className="fixed z-[120] flex w-[236px] flex-col overflow-hidden rounded-md border border-border bg-surface shadow-slab"
               style={{ top: filterMenuPos.top, bottom: filterMenuPos.bottom, left: filterMenuPos.left, maxHeight: filterMenuPos.maxHeight }}
               onClick={(e) => e.stopPropagation()}
@@ -3754,7 +3573,7 @@ function DataTableInner<T, L>({
                   key={`item-${i}-${it.label}`}
                   type="button"
                   className={cn(
-                    "flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12.5px] transition-colors",
+                    "flex w-full items-center gap-2 px-3 py-1.5 text-left text-[12.5px] transition-colors max-sm:min-h-[44px]",
                     it.danger
                       ? "text-err hover:bg-err/10"
                       : "text-ink hover:bg-surface-dim"

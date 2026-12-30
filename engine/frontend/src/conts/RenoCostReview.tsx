@@ -7,12 +7,14 @@ import { DataTable, type Column } from "../components/DataTable";
 import { Modal } from "../vendor/scm/components/Modal";
 import { DateField } from "../vendor/scm/components/DateField";
 import { useAuth } from "../auth/AuthContext";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 import {
   belowSpent, CHANGE_KEY, mytDay, pctFromBp, senFromRm, useAlertSettings, useChangeExpectedCost, useCostAlerts, useCostLog, useKeepAlert,
   useSaveAlertSettings, type CostAlert, type CostLogRow,
 } from "./renoCostReviewQueries";
 import type { RenoProjectRow } from "./renoProjectsQueries";
+import { fmtDate } from "../vendor/shared/format";
+import { userErrorText } from "../lib/error-sentences";
 
 const BAD = "var(--c-error, #b3261e)";
 const MUTED = "var(--fg-muted)";
@@ -21,7 +23,7 @@ const rm = (sen: number): string => {
   const s = new Intl.NumberFormat("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Math.abs(sen) / 100);
   return sen < 0 ? `(${s})` : s;
 };
-const errText = (e: unknown): string => (e instanceof Error ? e.message : "Not saved.");
+const errText = (e: unknown): string => (userErrorText(e, "Not saved."));
 
 /** Change a contract's expected total cost (from today; earlier months stay as they were). */
 export function ExpectedCostDialog({ row, onClose }: { row: Pick<RenoProjectRow, "soDocNo" | "projectName" | "expectedCostSen" | "costSpentSen" | "orderedNotBilledSen">; onClose: () => void }) {
@@ -156,7 +158,7 @@ export function NeedsReview({ rows }: { rows: RenoProjectRow[] }) {
 }
 
 const LOG_COLUMNS: Column<CostLogRow>[] = [
-  { key: "date", label: "Date", render: (r) => r.date, getValue: (r) => r.date },
+  { key: "date", label: "Date", render: (r) => fmtDate(r.date), getValue: (r) => r.date },
   { key: "project", label: "Project", render: (r) => <span style={{ fontWeight: 600 }}>{r.projectName}</span>, getValue: (r) => `${r.projectName} ${r.soDocNo}` },
   { key: "outcome", label: "Outcome", render: (r) => r.outcome, getValue: (r) => r.outcome },
   money<CostLogRow>("old", "Old (RM)", (r) => r.oldSen),

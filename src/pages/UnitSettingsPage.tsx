@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import { Card } from '../components/Card';
 import { Button } from '../components/Button';
@@ -35,10 +35,10 @@ const isTab = (v: string | null): v is TabKey => TABS.some(t => t.key === v);
 const byName = (a: Building, b: Building): number => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 
 export default function UnitSettingsPage() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const asked = params.get('tab');
   const tab: TabKey = isTab(asked) ? asked : 'buildings';
-  const setTab = (t: TabKey) => setParams(p => { const n = new URLSearchParams(p); n.set('tab', t); return n; }, { replace: true });
+  const setTab = (nextTab: TabKey) => nextTab !== tab && setParams(current => { const next = new URLSearchParams(current); next.set('tab', nextTab); return next; });
   const { user } = useSession();
   const canEdit = mayRun(user, 'unitSettings');
 
@@ -158,7 +158,7 @@ function NameListTab({ list: types, path, noun, addLabel, placeholder, intro, ad
   return (
     <>
       <p className="m-0 mb-3 text-copy text-muted-ink">{intro}</p>
-      {types.data && !types.data.ready && <p className="m-0 mb-3 text-meta text-warning">The {noun} list cannot be changed on this database yet.</p>}
+      {types.data && !types.data.ready && <p className="m-0 mb-3 text-meta text-warning">The {noun} list cannot be changed on this system yet.</p>}
       {types.error && <StaleBanner message={types.data ? `Showing the last list we have. ${types.error}` : types.error} onRetry={types.reload} />}
       {types.loading && !types.data ? <SkeletonRows rows={6} /> : !types.data ? null : (
         <Card>
@@ -229,7 +229,7 @@ function ContractTypesTab() {
         <p className="m-0 text-copy text-muted-ink flex-1 basis-[240px]">The contract types a unit can take. Each one is worked out by one of the six income models. A hidden type stays on the contracts that have it. Each type also has options (owner fixed amount, agent share, no operator share, rent-out grid), so a new package is one income model plus the options ticked.</p>
         {canEdit && <Button size="sm" variant="primary" className="max-md:min-h-11" icon={<Icon name="Plus" size="sm" />} onClick={() => setModal({})}>Add contract type</Button>}
       </div>
-      {ct.data && !ct.data.ready && <p className="m-0 mb-3 text-meta text-warning">The contract types cannot be changed on this database yet.</p>}
+      {ct.data && !ct.data.ready && <p className="m-0 mb-3 text-meta text-warning">The contract types cannot be changed on this system yet.</p>}
       {ct.error && <StaleBanner message={ct.data ? `Showing the last list we have. ${ct.error}` : ct.error} onRetry={ct.reload} />}
       {ct.loading && !ct.data ? <SkeletonRows rows={6} /> : !ct.data ? null : (
         <Card>
@@ -328,7 +328,7 @@ function ContractTypeModal({ initial, canSetOptions, onClose, onSaved }: { initi
               </span>
             </label>
           ))}
-          {optionsLocked && <span className="text-caption text-muted-ink">{used > 0 ? `${plural(used, 'contract')} use this type, so its options are fixed. Add a new type for other options.` : 'The options cannot be changed on this database yet.'}</span>}
+          {optionsLocked && <span className="text-caption text-muted-ink">{used > 0 ? `${plural(used, 'contract')} use this type, so its options are fixed. Add a new type for other options.` : 'The options cannot be changed on this system yet.'}</span>}
         </fieldset>
       )}
       <Field label="What it means" placeholder="One line staff can read" value={blurb} maxLength={200} error={fields.blurb} style={{ minHeight: 44 }} onChange={e => setBlurb(e.target.value)} />

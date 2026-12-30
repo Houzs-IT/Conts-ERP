@@ -20,7 +20,7 @@ const world = () => publicTablesOnly(fakeSb({
   conts_units: [{ id: 'U1', building: 'Skyline', unit_number: 'C15-13' }, { id: 'U2', building: 'Agile', unit_number: 'C37-13A' }],
 }), ['conts_units']);
 
-const bucket = () => { const m = new Map<string, ArrayBuffer>(); return { m, put: async (k: string, v: ArrayBuffer) => { m.set(k, v); }, get: async (k: string) => (m.has(k) ? { body: m.get(k) } : null) }; };
+const bucket = () => { const m = new Map<string, ArrayBuffer>(); return { m, put: async (k: string, v: ArrayBuffer) => { m.set(k, v); }, get: async (k: string) => (m.has(k) ? { body: m.get(k) } : null), delete: async (k: string) => { m.delete(k); } }; };
 const appFor = (sb: ReturnType<typeof world>, staff: Staff) => {
   const a = new Hono<{ Variables: Record<string, unknown> }>();
   a.use('*', async (c, next) => { c.set('supabase', sb); c.set('companyId', CO); c.set('staff', staff); await next(); });
@@ -169,6 +169,65 @@ describe('a withdrawn or rejected utility request is sent again with its bills a
     expect(sb.tables.payment_requests[0]).toMatchObject({ status: 'WITHDRAWN', amount_sen: 17_628 });
     expect(sb.tables.payment_request_lines).toHaveLength(2);
   });
+
+  describe("a changed bill's new page goes with it (owner, 30 Dec 2026)", () => {
+    const NEW = { ...PNG, name: 'new.png', dataBase64: btoa('new-bytes') };
+    /* A bill sent with its page on 1 Nov 2026, which finance rejected. */
+    const rejected = async () => {
+      const sb = world(), box = bucket();
+      const first = await (await post(appFor(sb, FIN), '/utility-bills/payment-request', { provider: 'TNB', scanBatchId: 'B1', bills: [BILLS[0]], files: [PNG] }, { SLIPS: box })).json() as { id: string; requestNo: string };
+      Object.assign(sb.tables.payment_requests[0], { status: 'REJECTED', reason: 'New update', decided_by: 'Mei' });
+      sb.tables.payment_request_files[0].created_at = '2026-11-01T02:00:00.000Z';
+      const send = (over: Record<string, unknown>, db: unknown = sb) => post(appFor(db as typeof sb, FIN), `/utility-bills/payment-request/${first.id}/resubmit`, { bills: [{ ...BILLS[0], amountSen: 15_200, dueDate: '2026-12-28' }], ...over }, { SLIPS: box });
+      return { sb, box, first, send, names: () => sb.tables.payment_request_files.map((f: any) => f.file_name), keys: () => sb.tables.payment_request_files.map((f: any) => f.r2_key) };
+    };
+
+    test('the new page takes the place of the old one, on the request and in the store; the amount and the due date are the new ones', async () => {
+      const w = await rejected();
+      const r = await w.send({ files: [NEW] });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ id: w.first.id, requestNo: w.first.requestNo, amountSen: 15_200 });
+      expect(w.names()).toEqual(['new.png']);
+      expect([...w.box.m.keys()]).toEqual(w.keys());
+      expect(w.sb.tables.payment_requests[0]).toMatchObject({ status: 'SUBMITTED', amount_sen: 15_200, wanted_on: '2026-12-28' });
+    });
+    test('sent with no page, it keeps the one it has', async () => {
+      const w = await rejected();
+      expect((await w.send({})).status).toBe(200);
+      expect(w.names()).toEqual(['p.png']);
+      expect(w.box.m.size).toBe(1);
+    });
+    test('a page sent along just in case: taken when it was uploaded after the one it has, left out when it was not', async () => {
+      const newer = await rejected();
+      expect((await newer.send({ files: [NEW], filesAt: '2026-12-30T03:00:00.000Z' })).status).toBe(200);
+      expect(newer.names()).toEqual(['new.png']);
+      const older = await rejected();
+      expect((await older.send({ files: [NEW], filesAt: '2026-10-31T03:00:00.000Z' })).status).toBe(200);
+      expect(older.names()).toEqual(['p.png']);
+      expect(older.box.m.size).toBe(1);
+    });
+    test('a send that stops halfway leaves the request as it came back, with the page it had', async () => {
+      const w = await rejected();
+      const down = { ...w.sb, from: (t: string) => (t === 'payment_request_lines' ? { ...w.sb.from(t), insert: async () => ({ error: { message: 'down' } }) } : w.sb.from(t)) };
+      expect((await w.send({ files: [NEW] }, down)).status).toBe(500);
+      expect(w.sb.tables.payment_requests[0]).toMatchObject({ status: 'REJECTED' });
+      expect(w.names()).toEqual(['p.png']);
+      expect([...w.box.m.keys()]).toEqual(w.keys());
+    });
+    test('the old page is thrown away only once it is off the request', async () => {
+      const w = await rejected();
+      const stuck = { ...w.sb, from: (t: string) => (t === 'payment_request_files' ? { ...w.sb.from(t), delete: () => ({ in: async () => ({ error: { message: 'down' } }) }) } : w.sb.from(t)) };
+      expect((await w.send({ files: [NEW] }, stuck)).status).toBe(200);
+      expect(w.names()).toEqual(['p.png', 'new.png']);
+      expect([...w.box.m.keys()]).toEqual(w.keys());
+    });
+    test('a file that is no photo or PDF is refused before anything changes', async () => {
+      const w = await rejected();
+      expect((await w.send({ files: [{ name: 'a.txt', mime: 'text/plain', dataBase64: btoa('x') }] })).status).toBe(400);
+      expect(w.sb.tables.payment_requests[0]).toMatchObject({ status: 'REJECTED' });
+      expect(w.names()).toEqual(['p.png']);
+    });
+  });
 });
 
 import { earliestDue } from './utility-bill-routes';
@@ -245,5 +304,28 @@ describe('a waiting utility request taken back by the office when the owner paid
     sb.tables.payment_requests[0].status = 'PART_PAID';
     expect((await post(appFor(sb, FIN), `/utility-bills/payment-request/${first.id}/withdraw`, {})).status).toBe(409);
     expect(sb.tables.payment_requests[0].status).toBe('PART_PAID');
+  });
+});
+
+describe("a bill's cost from the day it is sent (chew: 水电费的月份就跟回正确的月份，付款就跟回付款的月份)", () => {
+  const books = () => {
+    const sb = world();
+    sb.tables.accounts = ['420-0010', '650-0020'].map(code => ({ company_id: CO, account_code: code, account_name: code, account_type: 'X', parent_code: null, is_active: true }));
+    sb.tables.acc_company_settings = [{ company_id: CO, ledger_start_date: null, fiscal_year_end_month: 8 }];
+    return sb;
+  };
+  const live = (sb: ReturnType<typeof world>) => sb.tables.journal_entries.filter(j => j.source_type === 'UTA' && !j.reversed).map(j => [j.source_doc_no, j.entry_date]);
+  test("sent: booked against the accrual in the bill's month; taken back: reversed on its own day", async () => {
+    const sb = books();
+    const r = await ask(appFor(sb, FIN), { bills: [{ ...BILLS[0], billDate: '2026-10-31' }, { ...BILLS[1], billDate: '2026-11-14' }] });
+    expect(r.status).toBe(201);
+    const { id, requestNo } = await r.json() as { id: string; requestNo: string };
+    expect(live(sb)).toEqual([[`${requestNo}/2026-10-31`, '2026-10-31']]);
+    expect(sb.tables.journal_entry_lines.map(l => [l.account_code, l.debit_sen, l.credit_sen, l.unit_id])).toEqual([
+      ['650-0020', 13_118, 0, 'U1'], ['420-0010', 0, 13_118, 'U1'], ['650-0020', 4_510, 0, 'U2'], ['420-0010', 0, 4_510, 'U2'],
+    ]);
+    expect((await post(appFor(sb, FIN), `/utility-bills/payment-request/${id}/withdraw`, {})).status).toBe(200);
+    expect(live(sb)).toEqual([]);
+    expect(sb.tables.journal_entries.filter(j => j.source_type === 'UTA_REVERSAL').map(j => j.entry_date)).toEqual(['2026-10-31']);
   });
 });

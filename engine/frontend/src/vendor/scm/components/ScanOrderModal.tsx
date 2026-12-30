@@ -64,7 +64,7 @@
 // ----------------------------------------------------------------------------
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { AlertTriangle, Camera, CheckCircle2, Loader2, Plus, Receipt, Upload, X } from 'lucide-react';
 import { Button } from '@2990s/design-system';
@@ -85,6 +85,7 @@ import {
 import { useScanJobDriver, isStalledScanJob } from '../lib/scan-job-driver';
 import { ScanJobRetry } from './ScanJobRetry';
 import styles from './ScanOrderModal.module.css';
+import { userErrorText } from '../../../lib/error-sentences';
 
 const ICON = { size: 14, strokeWidth: 1.75 } as const;
 
@@ -467,7 +468,7 @@ export const ScanOrderModal = ({ onClose }: Props) => {
       if (r?.job_id) setEnqueuedJobIds((prev) => [...prev, r.job_id]);
     } catch {
       setForcingId(null);
-      setError('The order still could not be queued. Please try again.');
+      setError('The order still could not be sent. Please try again.');
       return;
     }
     setForcingId(null);
@@ -542,7 +543,7 @@ export const ScanOrderModal = ({ onClose }: Props) => {
         setError("Couldn't read the slip — try again.");
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Something went wrong. Please try again.');
+      setError(userErrorText(e, 'Something went wrong. Please try again.'));
     } finally {
       setSubmitting(false);
     }

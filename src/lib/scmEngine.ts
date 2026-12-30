@@ -8,13 +8,11 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'journal-entries', label: 'Journal entries', enginePath: '/scm/accounting?tab=je' },
   { slug: 'general-ledger', label: 'General ledger', enginePath: '/scm/accounting?tab=gl' },
   { slug: 'trial-balance', label: 'Trial balance', enginePath: '/scm/accounting?tab=tb' },
-  // Profit and loss by department (finance, 18 Dec 2026): Overall, Airbnb's three departments, Renovation. The menu draws
-  // them as one Profit and loss list (navigation.ts PNL_TREE); the old address opens Overall.
-  { slug: 'profit-and-loss', label: 'Profit and loss · Overall', enginePath: '/scm/pnl?view=overall' },
-  { slug: 'profit-and-loss-rental', label: 'Profit and loss · Rental', enginePath: '/scm/pnl?view=rental' },
-  { slug: 'profit-and-loss-cleaning', label: 'Profit and loss · Cleaning', enginePath: '/scm/pnl?view=cleaning' },
-  { slug: 'profit-and-loss-maintenance', label: 'Profit and loss · Maintenance', enginePath: '/scm/pnl?view=maintenance' },
-  { slug: 'profit-and-loss-renovation', label: 'Profit and loss · Renovation', enginePath: '/scm/pnl?view=renovation' },
+  // The department is picked on the page, which opens on the whole company (owner, 29 Dec 2026). Each had a menu entry
+  // of its own before (PNL_MOVED).
+  { slug: 'profit-and-loss', label: 'Profit and loss', enginePath: '/scm/pnl' },
+  // The money that came in, less the money that went out (owner, 28 Dec 2026); its department is picked the same way.
+  { slug: 'receipts-and-payments', label: 'Receipts and payments', enginePath: '/scm/receipts-and-payments' },
   { slug: 'balance-sheet', label: 'Balance sheet', enginePath: '/scm/accounting?tab=bs' },
   { slug: 'debtor-ageing', label: 'Debtor ageing', enginePath: '/scm/accounting?tab=ar' },
   { slug: 'creditor-ageing', label: 'Creditor ageing', enginePath: '/scm/accounting?tab=ap' },
@@ -22,6 +20,9 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'item-group-accounts', label: 'Item group accounts', enginePath: '/scm/accounting?tab=groups' },
   // The day the books start and the fiscal year end (finance phase 1, PR 6).
   { slug: 'ledger-setup', label: 'Ledger setup', enginePath: '/scm/ledger-setup' },
+  // Each bank's voucher letter: a voucher or a receipt on a bank without one is refused and sends finance here
+  // (owner, 26 Dec 2026: the refusal named a page no menu had).
+  { slug: 'bank-and-voucher-numbering', label: 'Bank and voucher numbering', enginePath: '/scm/settlement-setup' },
   // The letterhead and the customer payment details every invoice prints (chew, 21 Nov 2026: so finance keeps them itself).
   { slug: 'branding', label: 'Branding & payment details', enginePath: '/settings?tab=branding' },
   // Every other finance screen in the engine (chew, 2 Nov 2026: Payment requests could not be found; the menu lacked them).
@@ -34,23 +35,21 @@ export const LEDGER_SCREENS: readonly LedgerScreen[] = [
   { slug: 'staff-emails', label: 'Staff emails', enginePath: '/scm/staff-emails' },
   { slug: 'limit-requests', label: 'Limit requests', enginePath: '/scm/limit-requests' },
   { slug: 'petty-cash', label: 'Petty cash', enginePath: '/scm/petty-cash' },
-  { slug: 'ap-invoices', label: 'AP invoices', enginePath: '/scm/ap-invoices' },
+  { slug: 'ap-invoices', label: 'Supplier bills', enginePath: '/scm/ap-invoices' },
   { slug: 'supplier-ledger', label: 'Supplier ledger', enginePath: '/scm/party-ledger?kind=creditor' },
   { slug: 'deposit-invoices', label: 'Deposit invoices', enginePath: '/scm/deposit-invoices' },
   { slug: 'other-debtors', label: 'Other debtors', enginePath: '/scm/other-debtors' },
   { slug: 'credit-debit-notes', label: 'Credit / debit notes', enginePath: '/scm/credit-notes' },
-  { slug: 'not-yet-billed', label: 'Not yet billed', enginePath: '/scm/unbilled-deliveries' },
+  { slug: 'not-yet-billed', label: 'Delivered, not yet billed', enginePath: '/scm/unbilled-deliveries' },
   { slug: 'e-invoice', label: 'E-invoice', enginePath: '/scm/einvoice' },
   { slug: 'official-receipts', label: 'Official receipts', enginePath: '/scm/official-receipts' },
   { slug: 'debtors', label: 'Debtors', enginePath: '/scm/debtors' },
   { slug: 'customer-ledger', label: 'Customer ledger', enginePath: '/scm/party-ledger?kind=debtor' },
   { slug: 'outstanding', label: 'Outstanding', enginePath: '/scm/outstanding' },
   { slug: 'daily-bank', label: 'Daily bank', enginePath: '/scm/daily-bank' },
-  { slug: 'merchant-recon', label: 'Merchant recon', enginePath: '/scm/merchant-recon' },
+  { slug: 'merchant-recon', label: 'Merchant reconciliation', enginePath: '/scm/merchant-recon' },
   { slug: 'rental-unit-costs', label: 'Rental unit costs', enginePath: '/scm/rental-unit-costs' },
   { slug: 'department-spend', label: 'Spending by department', enginePath: '/scm/department-spend' },
-  // A month's cleaning jobs less the Cleaning team's costs (chew, 2 Dec 2026: the report belongs in Finance).
-  { slug: 'cleaning-pnl', label: 'Cleaning P&L', enginePath: '/scm/cleaning-pnl' },
   // What staff spent on maintenance in a month, receipt line by receipt line (chew, 4 Dec 2026).
   { slug: 'maintenance-spend', label: 'Maintenance spend', enginePath: '/scm/maintenance-spend' },
   { slug: 'renovation-projects', label: 'Renovation projects', enginePath: '/scm/reno-projects' },
@@ -216,3 +215,10 @@ export function engineAddress(menu: string, enginePath: string): string {
   if (ENGINE_PATH[menu] === enginePath) return menu;
   return recordAddress(menu, enginePath) ?? `${menu}?engine=${encodeURIComponent(enginePath)}`;
 }
+
+/** The addresses a department's Profit and loss had of its own, and the Cleaning P&L's before them, each with where it
+ *  opens now: the one page, on that department (owner, 29 Dec 2026). Bookmarks and links sent before still work. */
+export const PNL_MOVED: ReadonlyArray<readonly [from: string, to: string]> = ['/finance', '/supply/finance'].flatMap(side => [
+  ...['rental', 'cleaning', 'maintenance', 'renovation', 'company'].map(view => [`profit-and-loss-${view}`, view]),
+  ['cleaning-pnl', 'cleaning'],
+].map(([slug, view]) => [`${side}/${slug}`, engineAddress(`${side}/profit-and-loss`, `/scm/pnl?view=${view}`)] as const));

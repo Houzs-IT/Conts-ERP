@@ -1,4 +1,4 @@
-/* Phone twin of pages/scm-v2/stock-new-next-step.test.tsx. After a transfer
+/* Phone twin of pages/scm/stock-new-next-step.test.tsx. After a transfer
    is created the phone offers "New stock transfer" beside "Done", and "New"
    must REMOUNT the screen so the next transfer gets its own idempotency key —
    resetting the fields by hand would leave the first transfer's key in place
@@ -56,7 +56,7 @@ const fillAndCreate = () => {
   fireEvent.click(screen.getByText('+ Add item'));
   fireEvent.click(screen.getByText('pick CH-1'));
   fireEvent.change(selects()[2]!, { target: { value: '' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Create transfer' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Move stock' }));
 };
 
 describe('MobileStockTransferNew — the next step after Create', () => {
@@ -92,10 +92,10 @@ describe('MobileStockTransferNew — the next step after Create', () => {
     fireEvent.click(screen.getByText('+ Add item'));
     fireEvent.click(screen.getByText('pick CH-1'));
     fireEvent.change(selects()[2]!, { target: { value: '' } });
-    fireEvent.change(screen.getByPlaceholderText('Remarks (optional) — shown as Description 2'), {
+    fireEvent.change(screen.getByPlaceholderText('Remarks (optional), shown as Description 2'), {
       target: { value: 'DO-4596 ART0496' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Create transfer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Move stock' }));
     expect((calls[0]! as unknown as { items: Array<{ notes?: string }> }).items[0]!.notes).toBe('DO-4596 ART0496');
   });
 });

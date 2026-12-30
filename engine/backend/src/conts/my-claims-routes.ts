@@ -23,13 +23,18 @@
 //   POST /utility-bills/*          scanned utility bills from Property OS (utility-bill-routes.ts; office staff)
 //   /cleaning-invoices/*           outside cleaning jobs billed and paid, from Property OS (cleaning-billing.ts; office staff)
 //   /airbnb-journals               an Airbnb payout's journal entry, from Property OS (airbnb-journal.ts; office staff)
+//   /owner-ledger/*                what owners are owed: the bills they paid for us, and each month's Make final, from
+//                                  Property OS (owner-ledger-routes.ts; office staff)
 //   GET  /finance-waiting          how many payment requests and claims wait for finance to pay (office staff; Property
 //                                  OS shows it on the Payment requests menu entry only to those who open the Ledger)
 //   GET  /formal-invoices          my requests and receipts whose formal invoice finance asked for, or that wait for
 //                                  finance to accept the one I sent (formal-invoice-routes.ts; chew, 18 Dec 2026)
 //   POST /requests/:id/formal-invoice, /receipts/:id/formal-invoice   { files } send it
+import { auditWrites } from '../middleware/auditWrites';
 import { cleaningBillingRoutes } from './cleaning-billing';
 import { airbnbJournalRoutes } from './airbnb-journal';
+import { ownerLedgerRoutes } from './owner-ledger-routes';
+import { stayMonthRoutes } from './stay-months-routes';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { Hono } from 'hono';
 import { requireActiveCompanyId } from '../scm/lib/companyScope';
@@ -202,7 +207,7 @@ export const handInHandler = async (c: Ctx): Promise<Response> => {
   if (askedId) {
     const { data: seen } = await sb.from('staff_receipts').select('id, receipt_no, float_id, submitter_user_id, status').eq('id', askedId).maybeSingle();
     if (seen) {
-      if (seen.submitter_user_id !== staff.userId) return c.json({ error: 'conflict', message: 'That receipt id is taken.' }, 409);
+      if (seen.submitter_user_id !== staff.userId) return c.json({ error: 'conflict', message: 'That receipt was already sent. Refresh the list.' }, 409);
       return c.json({ id: seen.id, receiptNo: seen.receipt_no, route: seen.float_id ? 'float' : 'finance' }, 200);
     }
   }
@@ -533,6 +538,8 @@ export const alreadyBookedHandler = async (c: Ctx): Promise<Response> => {
 export function myClaimsRouter(source: 'session' | 'forward') {
   const r = new Hono<{ Variables: Record<string, unknown> }>();
   r.use('*', async (c, next) => { c.set('claimsSource', source); await next(); });
+  // eslint-disable-next-line no-restricted-syntax -- this router's variables are untyped; the middleware reads them by name
+  r.use('*', auditWrites('claims') as never);
   r.get('/me', meHandler);
   r.get('/my-bank', myBankHandler);
   r.get('/payees', payeesHandler);
@@ -560,5 +567,7 @@ export function myClaimsRouter(source: 'session' | 'forward') {
   if (source === 'forward') renoReviewRoutes(r);
   if (source === 'forward') cleaningBillingRoutes(r);
   if (source === 'forward') airbnbJournalRoutes(r);
+  if (source === 'forward') ownerLedgerRoutes(r);
+  if (source === 'forward') stayMonthRoutes(r);
   return r;
 }

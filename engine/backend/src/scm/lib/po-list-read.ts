@@ -19,9 +19,10 @@ import { escapeForOr } from './postgrest-search';
 import { scopeToCompany, type CompanyScopeCtx } from './companyScope';
 import { inArm } from './so-ref-search';
 import { chunkIn } from './paginate-all';
+import { eager } from './concurrency';
 
 export const PO_HEADER_COLS =
-  'id, po_number, linked_ac_docno, supplier_id, status, po_date, expected_at, currency, ' +
+  'id, po_number, linked_ac_docno, supplier_id, status, po_date, expected_at, expected_asap, currency, ' +
   'subtotal_sen, tax_sen, total_sen, notes, submitted_at, received_at, ' +
   'cancelled_at, created_at, created_by, updated_at, ' +
   /* SO-amendment / revision workflow (2026-07-03) — bumped in place when a
@@ -51,7 +52,7 @@ export const PO_LIST_SELECT = `${PO_HEADER_COLS}, supplier:suppliers(id, code, n
  *  `creditorNames`/`creditorCodes`/`currencies` are the SERVER-FILTERABLE column
  *  funnels the Purchase Orders grid pushes down so pagination runs over the
  *  filtered set (owner 2026-09-16). Line-level and MRP-derived funnels are not
- *  here — they stay client-side on the loaded page (see PurchaseOrdersListV2). */
+ *  here - they stay client-side on the loaded page (see PurchaseOrdersList). */
 export type PoListFilters = {
   status: string | null;
   supplierId: string | null;
@@ -260,6 +261,36 @@ export function mergePoGrnLinks(
   return { childIds, grnsByPo };
 }
 
+type LineReceipts = { error: string } | { error: null; itemToPo: Map<string, string>; grnItemRows: GrnItemRow[] };
+
+async function readLineReceipts(sb: unknown, poIds: string[]): Promise<LineReceipts> {
+  // Every line of these POs → which PO it belongs to.
+  const { data: itemRows, error: iErr } = await chunkIn<PoItemRow>(poIds, (batch, from, to) =>
+    (sb as PlainInReader<PoItemRow>)
+      .from('purchase_order_items')
+      .select('id, purchase_order_id')
+      .in('purchase_order_id', batch)
+      .order('id', { ascending: true })
+      .range(from, to));
+  if (iErr) return { error: iErr.message };
+  const itemToPo = new Map<string, string>();
+  for (const it of itemRows) if (it.purchase_order_id) itemToPo.set(it.id, it.purchase_order_id);
+  const itemIds = [...itemToPo.keys()];
+
+  // Which GRN received each of those lines.
+  const { data: grnItemRows, error: giErr } = itemIds.length
+    ? await chunkIn<GrnItemRow>(itemIds, (batch, from, to) =>
+        (sb as PlainInReader<GrnItemRow>)
+          .from('grn_items')
+          .select('purchase_order_item_id, grn_id')
+          .in('purchase_order_item_id', batch)
+          .order('grn_id', { ascending: true })
+          .range(from, to))
+    : { data: [] as GrnItemRow[], error: null };
+  if (giErr) return { error: giErr.message };
+  return { error: null, itemToPo, grnItemRows };
+}
+
 /* Tier 2 downstream-lock (mirror computeGrnFlags in lib/grn-consumption-flags):
    the non-cancelled GRNs each PO was received into. Powers both `has_children`
    (the list hides Edit / Cancel on a downstream-locked PO) and the "GRN No"
@@ -291,7 +322,7 @@ export async function stampPoListGrns<R extends { id: string }>(
   const poIds = rows.map((r) => r.id);
 
   // Header FK: the non-cancelled GRNs raised against each PO.
-  const { data: headerRows, error: hErr } = await chunkIn<GrnRow>(poIds, (batch, from, to) =>
+  const headerRead = eager(chunkIn<GrnRow>(poIds, (batch, from, to) =>
     (sb as GrnReader)
       .from('grns')
       .select('id, purchase_order_id, grn_number, received_at')
@@ -299,7 +330,9 @@ export async function stampPoListGrns<R extends { id: string }>(
       .neq('status', 'CANCELLED')
       .order('grn_number', { ascending: true })
       .order('id', { ascending: true })
-      .range(from, to));
+      .range(from, to)));
+  const lineReceipts = includeLineLinked ? eager(readLineReceipts(sb, poIds)) : null;
+  const { data: headerRows, error: hErr } = (await headerRead)();
   /* A failed read is REPORTED, never served as "no GRNs": has_children is the
      downstream lock, and reading it as false would offer Edit / Cancel on a
      received order. */
@@ -309,31 +342,10 @@ export async function stampPoListGrns<R extends { id: string }>(
     .map((g) => ({ poId: g.purchase_order_id as string, grnId: g.id, grnNumber: g.grn_number, receivedAt: g.received_at }));
 
   let lineLinks: Array<{ poId: string; grnId: string; grnNumber: string | null; receivedAt: string | null; cancelled: boolean }> = [];
-  if (includeLineLinked) {
-    // Every line of these POs → which PO it belongs to.
-    const { data: itemRows, error: iErr } = await chunkIn<PoItemRow>(poIds, (batch, from, to) =>
-      (sb as PlainInReader<PoItemRow>)
-        .from('purchase_order_items')
-        .select('id, purchase_order_id')
-        .in('purchase_order_id', batch)
-        .order('id', { ascending: true })
-        .range(from, to));
-    if (iErr) return { error: iErr.message, rows: [] };
-    const itemToPo = new Map<string, string>();
-    for (const it of itemRows) if (it.purchase_order_id) itemToPo.set(it.id, it.purchase_order_id);
-    const itemIds = [...itemToPo.keys()];
-
-    // Which GRN received each of those lines.
-    const { data: grnItemRows, error: giErr } = itemIds.length
-      ? await chunkIn<GrnItemRow>(itemIds, (batch, from, to) =>
-          (sb as PlainInReader<GrnItemRow>)
-            .from('grn_items')
-            .select('purchase_order_item_id, grn_id')
-            .in('purchase_order_item_id', batch)
-            .order('grn_id', { ascending: true })
-            .range(from, to))
-      : { data: [] as GrnItemRow[], error: null };
-    if (giErr) return { error: giErr.message, rows: [] };
+  if (lineReceipts) {
+    const receipts = (await lineReceipts)();
+    if (receipts.error !== null) return { error: receipts.error, rows: [] };
+    const { itemToPo, grnItemRows } = receipts;
 
     /* Number + status for the line-linked GRNs the header pass did NOT already
        resolve (those it did are known non-cancelled with a number in hand). */

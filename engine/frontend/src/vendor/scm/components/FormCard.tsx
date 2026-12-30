@@ -20,7 +20,7 @@
 
 import type * as React from 'react';
 import type { ReactNode } from 'react';
-import styles from '../../../pages/scm-v2/SalesOrderNew.module.css';
+import styles from '../../../pages/scm/SalesOrderNew.module.css';
 
 export const FormCard = ({ title, actions, children }: {
   title: string;

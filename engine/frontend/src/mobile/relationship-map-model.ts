@@ -94,7 +94,7 @@ export type MobileMapModel = {
 
 /* Which mobile document-detail anchors offer a map. SI/DR/PR and consignment
    documents stay map-less for now, matching the shipped desktop anchor set
-   (vendor RelationshipMapButton on PO/GRN/PI + the scm-v2 SO/PO/DO modals). */
+   (vendor RelationshipMapButton on PO/GRN/PI + the scm SO/PO/DO modals). */
 export const flowAnchorForModule = (moduleKey: string): FlowNodeType | null => {
   switch (moduleKey) {
     case "mfg-purchase-orders": return "po";

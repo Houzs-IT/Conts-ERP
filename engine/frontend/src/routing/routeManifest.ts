@@ -109,8 +109,8 @@ export const STAFF_ROUTE_PATTERNS = [
   "/scm/ap-invoices/scan",
   "/scm/credit-notes",
   "/scm/department-spend",
-  "/scm/cleaning-pnl",
   "/scm/pnl",
+  "/scm/receipts-and-payments",
   "/scm/maintenance-spend",
   "/scm/ai-usage",
   "/scm/deposit-invoices",
@@ -230,6 +230,7 @@ export const STAFF_ROUTE_PATTERNS = [
 /** Live compatibility route, not a page of its own. */
 export const STAFF_LEGACY_REDIRECT_PATTERNS = [
   "/roles",
+  "/scm/cleaning-pnl",
   "/beta/home",
   "/beta/projects",
   "/beta/calendar",

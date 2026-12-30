@@ -45,6 +45,16 @@ export function billLabel(q: Q): string | null {
   return quote ? bill.invoiceNumber + ' (quotation)' : bill.invoiceNumber;
 }
 
-/** Changed by its bill: what was first asked differs from what it asks now. */
-export const updatedFromBill = (q: { amountSen: number; askedAmountSen?: number | null; askedLines?: unknown[] | null }): boolean =>
-  Array.isArray(q.askedLines) && q.askedLines.length > 0;
+type AskedLine = { amountSen?: number; description?: string | null };
+const lineKey = (l: AskedLine) => `${Number(l.amountSen ?? 0)}|${String(l.description ?? '').trim()}`;
+
+/** Changed by its bill or voucher: what was first asked differs from what it asks now. A voucher keeps the first ask
+ *  the moment it is made, so a copy that matches what is asked now is not a change (staff, 24 Dec 2026: "Updated from
+ *  the invoice" showed on a request nobody changed). Without the lines to compare, a kept copy reads as changed. */
+export const updatedFromBill = (q: { amountSen: number; askedAmountSen?: number | null; askedLines?: unknown[] | null; lines?: AskedLine[] }): boolean => {
+  if (!Array.isArray(q.askedLines) || q.askedLines.length === 0) return false;
+  if (q.askedAmountSen != null && Number(q.askedAmountSen) !== q.amountSen) return true;
+  if (!q.lines) return true;
+  const asked = (q.askedLines as AskedLine[]).map(lineKey).sort().join('/');
+  return asked !== q.lines.map(lineKey).sort().join('/');
+};

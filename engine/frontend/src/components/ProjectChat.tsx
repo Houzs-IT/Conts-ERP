@@ -6,6 +6,10 @@ import { useNotifications } from "../hooks/useNotifications";
 import type { useToast } from "../hooks/useToast";
 import { cn, relativeTime } from "../lib/utils";
 import { Avatar } from "./Avatar";
+import { userErrorText } from "../lib/error-sentences";
+import { useDialog } from "../hooks/useDialog";
+import { agreedToPostingRules } from "../lib/postingRules";
+import { ReportMessage } from "./ReportMessage";
 
 // ── Types ────────────────────────────────────────────────────
 // Mirrors the ActivityRow shape that /api/projects/:id/activity
@@ -54,6 +58,7 @@ export function ProjectChat({
   height = "440px",
 }: ProjectChatProps) {
   const { user: me } = useAuth();
+  const dialog = useDialog();
   const notifs = useNotifications();
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
@@ -208,6 +213,7 @@ export function ProjectChat({
   async function send() {
     const note = draft.trim();
     if (!note || sending) return;
+    if (me && !(await agreedToPostingRules(me.id, dialog.confirm))) return;
     setSending(true);
     try {
       await api.post(`/api/projects/${projectId}/notes`, { note });
@@ -217,7 +223,7 @@ export function ProjectChat({
       api.post(`/api/projects/${projectId}/read`, {}).catch(() => {});
       refreshRef.current();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to send");
+      toast.error(userErrorText(e, "Failed to send"));
     } finally {
       setSending(false);
     }
@@ -323,7 +329,14 @@ export function ProjectChat({
               5 * 60 * 1000;
           const grouped = !!(samePerson && withinWindow);
           return (
-            <ChatBubble key={a.id} a={a} isMine={isMine} grouped={grouped} />
+            <div key={a.id}>
+              <ChatBubble a={a} isMine={isMine} grouped={grouped} />
+              {!isMine && (
+                <div className="pl-10">
+                  <ReportMessage projectId={projectId} activityId={a.id} />
+                </div>
+              )}
+            </div>
           );
         })}
       </div>

@@ -486,7 +486,7 @@ so, and a swallowed read error is indistinguishable from an empty one.
 
 Either REWRITE the string to say what was searched and what would explain a
 false empty — the owner-approved model is the from-PO picker,
-frontend/src/pages/scm-v2/GrnFromPo.tsx — or add it to
+frontend/src/pages/scm/GrnFromPo.tsx - or add it to
 backend/scripts/data/empty-state-claim-allowlist.json with a one-line reason.
 Run with --suggest for paste-ready entries.`);
 

@@ -22,6 +22,7 @@
 //
 // Mounted at '/consignment-notes' in apps/api/src/index.ts. Numbering CN-YYMM-NNN.
 
+import { yymmFor } from '../../services/documentRefs';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { normalizePhone } from '../shared/phone';
@@ -165,8 +166,7 @@ function gateCnFinance(
 const SHIPPED_STATES: string[] = [...DO_SHIPPED_STATES];
 
 const nextNum = async (sb: any, c: any): Promise<string> => {
-  const d = new Date();
-  const yymm = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const yymm = yymmFor();
   const p = companyDocPrefix(c);
   return mintMonthlyDocNo(sb, 'consignment_delivery_orders', 'do_number', `${p}${CONSIGNMENT_NOTE_SERIES}-${yymm}`);
 };
@@ -1107,7 +1107,7 @@ const paymentCreateSchema = z.object({
   approvalCode:       z.string().optional().nullable(),
   amountSen:        z.number().int().nonnegative(),
   accountSheet:       z.string().optional().nullable(),
-  collectedBy:        z.string().uuid().optional().nullable(),
+  collectedBy:        z.guid().optional().nullable(),
   note:               z.string().optional().nullable(),
 });
 
@@ -1189,7 +1189,7 @@ export const patchConsignmentNoteStatusHandler = async (c: any) => {
      'cancelled' slipped past the `status === 'CANCELLED'` gate and skipped the
      revenue reversal") reproduced on this document with stock instead of
      revenue. No live caller sends lowercase HERE today — but
-     SalesOrderDetailV2 sends `"cancelled"` and SalesInvoicesListV2 sends
+     SalesOrderDetail sends `"cancelled"` and SalesInvoicesList sends
      `"paid"`, so the assumption that callers send canonical case has already
      been broken twice on sibling documents.
 

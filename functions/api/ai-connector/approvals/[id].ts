@@ -3,6 +3,7 @@ import { actorOf, connectorGate, refuseConnectorSession } from '../../../_lib/ai
 import { dispatchRequest } from '../../../_lib/mcpDispatch';
 import { approveChange, rejectChange, type ApprovalDeps } from '../../../_lib/mcpChange';
 import { runApprovedNamed, type Runner } from '../../../_lib/mcpActionTools';
+import { dryRun } from '../../../_lib/mcpPreview';
 import { actionsEnabled, approvePendingHigh, catalogSwitches, changeReady, finishPendingAction, rejectPendingHigh } from '../../../_lib/mcpStore';
 
 /**
@@ -20,23 +21,27 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, 
   const gate = await connectorGate(request, env, false);
   if (gate.response) return gate.response;
   const { session } = gate;
-  const body = await request.json<{ decision?: unknown }>().catch(() => null);
+  const body = await request.json<{ decision?: unknown; secret?: unknown }>().catch(() => null);
   const decision = body?.decision;
+  // The password, PIN or door code the person typed on the card itself (owner, 22 Dec 2026): used for the one write and
+  // dropped. It never reaches the pending row, the audit trail or the AI app.
+  const typed = typeof body?.secret === 'string' ? body.secret : undefined;
   if (decision !== 'approve' && decision !== 'reject') return fail('VALIDATION', 'Choose Approve or Reject.', 422);
-  if (!(await changeReady(env))) return fail('NOT_CONFIGURED', 'AI write actions are not set up on this system yet (migration 0475).', 503);
+  if (!(await changeReady(env))) return fail('NOT_CONFIGURED', 'Changes by the AI are not set up on this system yet. Tell IT.', 503);
   const id = String(params.id ?? '');
   if (!/^mcpx_[A-Za-z0-9_-]{16,40}$/.test(id)) return fail('NOT_FOUND', 'That AI action does not exist.', 404);
 
   const origin = new URL(request.url).origin;
   // The signed-in person's own session, never the connector's token: the same cookie their browser sent.
-  const asPerson = (method: string, path: string, b?: unknown, key = `mcp-approve-${id}`) => dispatchRequest(new Request(origin + path, {
+  // `tx`: a previewed action's run (mcpPreview.ts): its transaction, and no work kept for after the answer.
+  const asPerson = (method: string, path: string, b?: unknown, key = `mcp-approve-${id}`, tx?: Env) => dispatchRequest(new Request(origin + path, {
     method,
     headers: {
       cookie: request.headers.get('cookie') ?? '', accept: 'application/json', 'user-agent': request.headers.get('user-agent') ?? 'ERP',
       ...(b !== undefined ? { 'content-type': 'application/json' } : {}), ...(method !== 'GET' ? { 'idempotency-key': key } : {}),
     },
     body: b === undefined ? undefined : JSON.stringify(b),
-  }), env, waitUntil);
+  }), tx ?? env, tx ? () => {} : waitUntil);
   const readAs = async (path: string, q?: Record<string, unknown>) => {
     const qs = q && Object.keys(q).length ? `?${new URLSearchParams(Object.entries(q).map(([k, v]) => [k, String(v)]))}` : '';
     const res = await asPerson('GET', path + qs);
@@ -62,8 +67,9 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, 
     reject: cid => rejectPendingHigh(env, cid, session.userId),
     finishPending: (cid, outcome, result) => finishPendingAction(env, cid, outcome, result),
     runNamed: (kind, cid, payload) => runApprovedNamed(runner, { label: session.fullName || session.email }, kind, cid, payload),
+    preview: (req, commitKey) => dryRun(env, tx => asPerson(req.method, req.path, req.body, commitKey ? `mcp-approve-${id}` : `mcp-preview-${crypto.randomUUID()}`, tx), commitKey),
   };
-  const o = decision === 'approve' ? await approveChange(d, id) : await rejectChange(d, id);
-  if (!o.ok) return fail(o.status === 429 ? 'LIMIT' : o.status === 404 ? 'NOT_FOUND' : o.status === 409 ? 'CONFLICT' : o.status === 403 ? 'FORBIDDEN' : 'FAILED', o.message ?? 'Not done.', o.status >= 400 ? o.status : 400);
-  return json({ ok: true, message: String(o.body?.message ?? 'Done.') });
+  const o = decision === 'approve' ? await approveChange(d, id, typed) : await rejectChange(d, id);
+  if (!o.ok) return fail(o.status === 404 ? 'NOT_FOUND' : o.status === 409 ? 'CONFLICT' : o.status === 403 ? 'FORBIDDEN' : 'FAILED', o.message ?? 'Not done.', o.status >= 400 ? o.status : 400);
+  return json({ ok: true, partly: o.body?.partly === true, message: String(o.body?.message ?? 'Done.') });
 };

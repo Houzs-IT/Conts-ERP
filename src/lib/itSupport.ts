@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from './api';
+import { afterPageReads } from './navBadges';
 
 /**
  * The IT Support count on the menu: how many of the person's IT requests IT has answered since they last opened
@@ -36,6 +37,7 @@ export function pageBeforeItSupport() {
 export function refreshItUnread() { void load(true); }
 
 let timer: number | undefined;
+let cancelFirstRead: (() => void) | null = null;
 const onVisible = () => { if (document.visibilityState === 'visible') void load(); };
 export function useItUnread(): number {
   const [n, setN] = useState(unread);
@@ -44,9 +46,16 @@ export function useItUnread(): number {
     if (listeners.size === 1) {
       timer = window.setInterval(() => { if (document.visibilityState === 'visible') void load(true); }, 60_000);
       document.addEventListener('visibilitychange', onVisible);
-    }
-    void load();
-    return () => { listeners.delete(setN); if (listeners.size === 0) { window.clearInterval(timer); document.removeEventListener('visibilitychange', onVisible); } };
+      cancelFirstRead = afterPageReads(() => { cancelFirstRead = null; void load(); });
+    } else if (!cancelFirstRead) void load();
+    return () => {
+      listeners.delete(setN);
+      if (listeners.size > 0) return;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+      cancelFirstRead?.();
+      cancelFirstRead = null;
+    };
   }, []);
   return n;
 }

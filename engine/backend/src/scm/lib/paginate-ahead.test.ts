@@ -39,6 +39,15 @@ describe('paginateAhead', () => {
     expect(result).toEqual({ data: null, error: { message: 'timeout' } });
   });
 
+  test('a read with no end is refused, never handed over short', async () => {
+    const endless = (from: number, to: number) => Promise.resolve({ data: rowsOf(to - from + 1), error: null });
+    for (const read of [paginateAll, paginateAhead]) {
+      const result = await read(endless);
+      expect(result.data).toBeNull();
+      expect(result.error?.message).toMatch(/more than 200000 rows/);
+    }
+  });
+
   test('chunkIn can page each batch ahead', async () => {
     const rows = rowsOf(2500);
     const result = await chunkIn(['RN-ELECTRICAL'], (_batch, from, to) => Promise.resolve({ data: rows.slice(from, to + 1), error: null }), undefined, paginateAhead);

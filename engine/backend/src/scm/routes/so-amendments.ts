@@ -36,7 +36,7 @@ import { DESK, judgeLaneHandover, judgeLaneMove } from '../lib/amendment-lane-ha
 import { countCancelRequestsAwaitingSigner } from '../lib/cancel-pending-count';
 import { approveKeysFor } from '../shared/document-cancel';
 import { CANCEL_REQUESTS_TABLE } from './document-cancel-routes';
-import { hasHouzsPerm, holdsHouzsPermLiterally, canViewAllSales, canViewScmFinance, canWriteScmConfig } from '../lib/houzs-perms';
+import { hasHouzsPerm, holdsHouzsPermLiterally, canViewAllSales, canWriteScmConfig } from '../lib/houzs-perms';
 import { resolveSalesScopeIds, applySoScope, soDocOutOfScope, resolveCallerStaffId, resolveUserIdByStaffId } from '../lib/salesScope';
 import {
   notifySoAmendmentResolved,
@@ -402,10 +402,14 @@ soAmendments.get('/', async (c) => {
   } catch (e) {
     console.warn('[so-amendments] project names skipped', e instanceof Error ? e.message : e);
   }
-  /* What each renovation VO changed (owner, 6 Nov 2026). Never blocks the queue: a row with no `vo` shows dashes. */
+  /* What each renovation VO changed (owner, 6 Nov 2026), with its amounts on every VO listed: the net, the contract
+     before and after and the line prices are selling prices, never cost, and whoever this list answers has Sales access
+     (the area guard on /so-amendments). Finance and purchasing included, whatever their Project finances level (owner,
+     26 Dec 2026). Never blocks the queue: a row with no `vo` shows dashes. */
   let voById = new Map<string, VoListDetail>();
   try {
-    voById = await voListDetails(sb, (rows as Array<{ id: string; resolution?: string | null }>).filter((r) => r.resolution === 'RENOVATION_VO').map((r) => r.id), canViewScmFinance(c));
+    const voRows = (rows as Array<{ id: string; resolution?: string | null }>).filter((r) => r.resolution === 'RENOVATION_VO');
+    voById = await voListDetails(sb, voRows.map((r) => r.id));
   } catch (e) {
     console.warn('[so-amendments] VO detail skipped', e instanceof Error ? e.message : e);
   }
@@ -1005,7 +1009,7 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
     if (e instanceof Error && e.message.includes('so_line_over_delivered')) {
       return c.json({
         error: 'qty_below_delivered',
-        message: 'A Delivery Order has just shipped this Sales Order line. Its qty can no longer be cut below what was delivered. Refresh and check the order.',
+        message: 'A delivery order has just shipped this item, so the quantity cannot go below what was delivered. Refresh and check the order.',
         reason: e.message,
       }, 409);
     }

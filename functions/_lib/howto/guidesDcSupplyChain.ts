@@ -4,11 +4,11 @@
  * ENGINE_PATH maps each menu address to the engine screen). Written from the engine's real screens:
  *   engine/frontend/src/pages/renovation-beta/* (Projects: All projects, the project workspace, Defects, Hand over)
  *   engine/frontend/src/pages/projects/renovation/CreateRenovationPanel.tsx (New renovation project)
- *   engine/frontend/src/pages/renovation/QuotationsList.tsx + scm-v2/SalesOrderNew.tsx (asQuotation) +
- *     scm-v2/renovationQuotationChrome.tsx (Mark sent / Accepted / Convert to sales order)
+ *   engine/frontend/src/pages/renovation/QuotationsList.tsx + scm/SalesOrderNew.tsx (asQuotation) +
+ *     scm/renovationQuotationChrome.tsx (Mark sent / Accepted / Convert to sales order)
  *   engine/frontend/src/pages/renovation/RenovationSalesOrder.tsx (Progress billing, Bill, New VO) +
  *     renovation/VariationOrderEditor.tsx (VO)
- *   engine/frontend/src/pages/scm-v2/{Suppliers,PurchaseOrderNew,PurchaseOrdersListV2,PurchaseInvoicesListV2,
+ *   engine/frontend/src/pages/scm/{Suppliers,PurchaseOrderNew,PurchaseOrdersList,PurchaseInvoicesList,
  *     PaymentVouchers,PaymentVoucherNew,SalesOrderDetail}.tsx, vendor/scm/components/PaymentsTable.tsx
  *   engine/frontend/src/conts/Commission.tsx (Commission, My commission)
  * and the engine's rules (engine/backend/src/services/renovation/flow.ts stages, projectBrand.ts brands,
@@ -141,6 +141,7 @@ export const GUIDES: HowToGuide[] = [
     prerequisites: [
       // scm/lib/renovation-so.ts:163,168,173 — accepted, payment terms, every priced line has a product
       'The quotation is "Accepted", has payment terms, and every priced line has a product.',
+      'The unit and the full delivery address: address line 1, address line 2, state, city and postcode. They can be on the quotation, on its project, or typed when converting.',
     ],
     who: 'Sales.',
     // engine/backend/src/scm/routes/renovation.ts:170 POST /quotations/:id/convert — PERM.quote (Sales order at edit)
@@ -149,7 +150,7 @@ export const GUIDES: HowToGuide[] = [
     sidebar: 'SUPPLY CHAIN > Sales order > Quotations',
     steps: [
       { do: 'Open SUPPLY CHAIN > Sales order > Quotations and open the accepted quotation.' },
-      { do: 'Click "Convert to sales order".', highlight: 'Convert to sales order', then: 'The sales order is created from the accepted revision; the quotation is locked and shows the sales order number. Finance\'s journal for the contract is posted after it.' },
+      { do: 'Click "Convert to sales order".', highlight: 'Convert to sales order', then: 'If anything else is missing, a list shows all of it. If only the customer name, phone, unit or delivery address is missing, one box asks for what is missing. The sales order is then created from the accepted revision; the quotation is locked and shows the sales order number. Finance\'s journal for the contract is posted after it.' },
       { do: 'Open the sales order: it lists "Progress billing" (the instalments from the payment terms) and "Variation orders".', page: '/sales/orders' },
     ],
     checkBefore: ['It is the revision the customer signed.', 'The contract total equals the quotation total.'],
@@ -335,7 +336,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'dc-collect-payment',
     title: "Record a customer's payment on a renovation sales order",
-    keywords: ['collect payment', 'customer payment', 'deposit', 'payment received', 'official receipt', '收款', '收订金', '客户付款', 'terima bayaran', 'deposit pelanggan'],
+    keywords: ['collect payment', 'customer payment', 'deposit', 'payment received', 'official receipt', '收款', '收订金', '客户付款', 'terima bayaran', 'deposit pelanggan', 'pelanggan bayar'],
     module: 'Sales',
     companies: ['dream_crafter'],
     purpose: 'Record money the customer paid against the contract; the first payment moves the project from Signed to Design and payments release commission.',
@@ -372,7 +373,7 @@ export const GUIDES: HowToGuide[] = [
   {
     id: 'dc-add-supplier',
     title: 'Add a supplier or contractor',
-    keywords: ['new supplier', 'add supplier', 'contractor', 'subcontractor', 'vendor', '新供应商', '加供应商', '承包商', '师傅', 'pembekal baru', 'kontraktor'],
+    keywords: ['new supplier', 'add supplier', 'contractor', 'subcontractor', 'vendor', '新供应商', '加供应商', '承包商', '师傅', 'pembekal baru', 'kontraktor', '新增供应商', 'tambah pembekal'],
     module: 'Procurement',
     companies: ['dream_crafter'],
     purpose: 'Create the supplier or contractor record that purchase orders, purchase invoices and payment vouchers are made out to.',

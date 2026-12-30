@@ -24,15 +24,16 @@
 //     bank finance chose (the receipt's channel account, else BANK_DEFAULT).
 // ----------------------------------------------------------------------------
 
-import { postJournal, reverseJournal, validateJournal, type ReverseJournalResult } from './engine';
-import { resolveRoles, customerPaymentLines, orderMoneyTransferLines, settlementDepartments, type RuleLine } from './rules';
+import { postJournal, reverseJournal, rewriteDraftJournal, validateJournal, type PostJournalInput, type PostJournalResult, type ReverseJournalResult } from './engine';
+import { resolveRoles, customerPaymentLines, orderMoneyTransferLines, settlementDepartments, type Department, type RuleLine } from './rules';
 import { debtorControl, noCustomerAccountReason, resolveDebtorRoles } from '../conts/parties';
-import { salesDepartment } from '../conts/sub-departments';
+import { CLEANING_DEBTOR, salesDepartment } from '../conts/sub-departments';
+import { autocountDebits } from './autocount-journals';
 import { accMastersCompanyId } from './masters-company';
 import { paymentEntryDrift, type EntryFact, type PaymentDrift, type PaymentFact } from './payment-drift';
 import { mytDateOf } from '../scm/lib/my-time';
 import { isBeforeLedgerStart, loadLedgerSettings } from './ledger-settings';
-import { awaitsConfirmation, confirmedPaymentIds, receiptConfirmation } from './receipts';
+import { awaitsConfirmation, confirmedPaymentIds, discardDraftEntry, receiptConfirmation } from './receipts';
 
 /** A customer with no account of its own: refused for finance to set it, unless the payment is dated before the books
     start, which the opening balances already carry and which is skipped as it always was. */
@@ -57,6 +58,41 @@ export type SoPaymentRow = {
   created_at?: string | null;
 };
 
+/* Money in, drafted first (finance, 21 Dec 2026: "draft the journal entries when record money in first, then when we do
+   bank reconciliation, the system auto confirm the payment"). A cash or transfer payment waiting for finance gets the
+   entry it WILL post as a DRAFT (posted = false, so no report, ledger or balance reads it), on the default bank, under
+   a source of its own: the payment's own SOPAY / SIPAY key stays free for the posting, which the engine allows only one
+   of. The draft goes when the receipt turns formal (acc/receipts formaliseReceipt) and the real entry posts on the
+   bank the money landed in. Card money is not drafted: merchant reconciliation confirms it. */
+export const DRAFT_SOURCE = { SOPAY: 'SOPAY_DRAFT', SIPAY: 'SIPAY_DRAFT' } as const;
+const CARD_METHODS = new Set(['merchant', 'installment']);
+/** Is a draft entry made for this payment while it waits? */
+export const draftsWhileWaiting = (method: string | null | undefined, amountSen: unknown): boolean =>
+  awaitsConfirmation(method, amountSen) && !CARD_METHODS.has(String(method ?? ''));
+
+/** Write a payment's entry, its draft first in mind (finance, 21 Dec 2026). `input` carries the payment's own source
+    (SOPAY / SIPAY). Drafting: the payment's draft is written again in place if it has one, else a new draft. Posting:
+    its draft posts IN PLACE, keeping its number, so the entry finance saw waiting is the one that posts; with no draft
+    it posts as it always did. A draft that cannot be reused (another month) is discarded first. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the untyped PostgREST client, as every poster here takes it
+async function writePaymentEntry(sb: any, source: 'SOPAY' | 'SIPAY', input: PostJournalInput, draft: boolean): Promise<PostJournalResult> {
+  const sourceType = draft ? DRAFT_SOURCE[source] : source;
+  const paymentId = String(input.sourceDocNo ?? '');
+  let q = sb.from('journal_entries').select('id').eq('source_type', DRAFT_SOURCE[source]).eq('source_doc_no', paymentId).eq('posted', false);
+  if (input.companyId != null) q = q.eq('company_id', input.companyId);
+  const { data, error } = await q;
+  if (error) return { ok: false, status: 'idempotency_read_failed', reason: error.message };
+  const held = ((data ?? []) as Array<{ id: string }>)[0] as { id: string } | undefined;
+  if (held) {
+    const r = await rewriteDraftJournal(sb, held.id, { ...input, sourceType, postNow: !draft });
+    if (r && !(r.ok && r.status === 'already_posted')) return r;
+    /* Not reusable, or the payment posted elsewhere meanwhile: the draft goes. */
+    await discardDraftEntry(sb, source, paymentId);
+    if (r) return r;
+  }
+  return postJournal(sb, { ...input, sourceType, postNow: !draft });
+}
+
 /** The method of a row that moved money from a cancelled order (docs/bugs/0927). */
 export const CONVERTED_METHOD = 'converted';
 /** The transfer's own source type — one entry per converted row, keyed on the row's id like SOPAY. */
@@ -64,6 +100,10 @@ export const CONVERT_SOURCE = 'SOCONV';
 
 export type PostPaymentResult =
   | { ok: true; status: 'posted' | 'already_posted'; jeNo: string; jeId: string }
+  /** The DRAFT entry of money still waiting for the bank (draft: true): written, booking nothing. */
+  | { ok: true; status: 'drafted'; jeNo: string; jeId: string }
+  /** draft: true on money no draft is made for (card money, a credit applied, an amount of nothing). */
+  | { ok: true; status: 'skipped_no_draft' }
   /** skipped_before_ledger_start: dated before the books start (Conts) — in the opening balances. */
   | { ok: true; status: 'skipped_imported' | 'skipped_zero' | 'skipped_before_ledger_start' }
   /** Finance has not confirmed the money yet (its receipt is not FORMAL): nothing written, a normal wait. */
@@ -147,7 +187,8 @@ async function confirmedMoney(
 const moneyAccountOf = (money: { bank: string | null; legacy: boolean }, bankDefault: string): string | null =>
   money.legacy ? null : (money.bank || bankDefault);
 
-export async function postSoPayment(sb: any, p: SoPaymentRow, opts: { dryRun?: boolean; wasPosted?: boolean } = {}): Promise<PostPaymentResult> {
+export async function postSoPayment(sb: any, p: SoPaymentRow, opts: { dryRun?: boolean; wasPosted?: boolean; draft?: boolean } = {}): Promise<PostPaymentResult> {
+  if (opts.draft && !draftsWhileWaiting(p.method, p.amount_sen)) return { ok: true, status: 'skipped_no_draft' };
   if (p.method === 'imported') return { ok: true, status: 'skipped_imported' };
   /* Money moved from a cancelled order is not money received: it books the
      transfer between the two customers' AR, never a bank (docs/bugs/0927). */
@@ -156,7 +197,9 @@ export async function postSoPayment(sb: any, p: SoPaymentRow, opts: { dryRun?: b
   if (!Number.isInteger(amountSen) || amountSen <= 0) return { ok: true, status: 'skipped_zero' };
   const entryDate = paymentDate(p.paid_at);
   if (!entryDate) return { ok: false, status: 'bad_paid_at', reason: `payment ${p.id} has no usable paid_at` };
-  const money = await confirmedMoney(sb, 'SOPAY', p, p.company_id ?? null, opts.wasPosted === true);
+  const money = opts.draft
+    ? { ok: true as const, bank: null, legacy: false }
+    : await confirmedMoney(sb, 'SOPAY', p, p.company_id ?? null, opts.wasPosted === true);
   if (!money.ok) return { ok: false, status: money.status, reason: money.reason };
   if ('waiting' in money) return { ok: true, status: 'waiting_confirmation' };
 
@@ -193,7 +236,7 @@ export async function postSoPayment(sb: any, p: SoPaymentRow, opts: { dryRun?: b
     entryDate,
     sourceType: 'SOPAY',
     sourceDocNo: p.id,
-    narration: `Payment ${p.method} on ${p.so_doc_no}${customerName ? ` — ${customerName}` : ''}`,
+    narration: `${opts.draft ? 'Waiting for the bank — ' : ''}Payment ${p.method} on ${p.so_doc_no}${customerName ? ` — ${customerName}` : ''}`,
     lines: customerPaymentLines(roles, {
       method: p.method,
       docNo: p.so_doc_no,
@@ -211,8 +254,9 @@ export async function postSoPayment(sb: any, p: SoPaymentRow, opts: { dryRun?: b
     if (!v.ok) return { ok: false, status: v.status, reason: v.reason };
     return { ok: true, status: 'would_post', entryDate, lines: input.lines };
   }
-  const r = await postJournal(sb, input);
+  const r = await writePaymentEntry(sb, 'SOPAY', input, opts.draft === true);
   if (r.ok) {
+    if (opts.draft) return { ok: true, status: 'drafted', jeNo: r.jeNo, jeId: r.jeId };
     if (r.status === 'already_posted') return { ok: true, status: 'already_posted', jeNo: r.jeNo, jeId: r.jeId };
     return { ok: true, status: 'posted', jeNo: r.jeNo, jeId: r.jeId };
   }
@@ -314,7 +358,8 @@ export type SiPaymentRow = {
   company_id: number | null;
 };
 
-export async function postSiPayment(sb: any, p: SiPaymentRow): Promise<PostPaymentResult> {
+export async function postSiPayment(sb: any, p: SiPaymentRow, opts: { draft?: boolean } = {}): Promise<PostPaymentResult> {
+  if (opts.draft && !draftsWhileWaiting(p.method, p.amount_sen)) return { ok: true, status: 'skipped_no_draft' };
   if (p.method === 'imported') return { ok: true, status: 'skipped_imported' };
   const amountSen = Number(p.amount_sen);
   if (!Number.isInteger(amountSen) || amountSen <= 0) return { ok: true, status: 'skipped_zero' };
@@ -323,16 +368,18 @@ export async function postSiPayment(sb: any, p: SiPaymentRow): Promise<PostPayme
 
   const { data: si, error: siErr } = await sb
     .from('sales_invoices')
-    .select('invoice_number, company_id, debtor_code, debtor_name, migrated_no_stock, so_doc_no')
+    .select('invoice_number, company_id, debtor_code, debtor_name, migrated_no_stock, opening_balance, so_doc_no')
     .eq('id', p.sales_invoice_id)
     .maybeSingle();
   if (siErr) return { ok: false, status: 'si_read_failed', reason: siErr.message };
-  const inv = si as { invoice_number?: string; company_id?: number | null; debtor_code?: string | null; debtor_name?: string | null; migrated_no_stock?: boolean | null; so_doc_no?: string | null } | null;
+  const inv = si as { invoice_number?: string; company_id?: number | null; debtor_code?: string | null; debtor_name?: string | null; migrated_no_stock?: boolean | null; opening_balance?: boolean | null; so_doc_no?: string | null } | null;
   if (!inv) return { ok: false, status: 'si_not_found', reason: p.sales_invoice_id };
   /* A migrated invoice booked NO receivable here (AutoCount carries it), so
      its payment must not relieve an AR this ledger never recorded. */
   if (inv.migrated_no_stock === true) return { ok: true, status: 'skipped_imported' };
-  const money = await confirmedMoney(sb, 'SIPAY', p, inv.company_id ?? p.company_id ?? null, false);
+  const money = opts.draft
+    ? { ok: true as const, bank: null, legacy: false }
+    : await confirmedMoney(sb, 'SIPAY', p, inv.company_id ?? p.company_id ?? null, false);
   if (!money.ok) return { ok: false, status: money.status, reason: money.reason };
   if ('waiting' in money) return { ok: true, status: 'waiting_confirmation' };
 
@@ -355,17 +402,27 @@ export async function postSiPayment(sb: any, p: SiPaymentRow): Promise<PostPayme
      balance of one department net out as it is paid: cleaning billed to an outside client is Rental's. */
   const { data: items, error: itemsErr } = await sb.from('sales_invoice_items').select('item_group, line_total_sen').eq('sales_invoice_id', p.sales_invoice_id);
   if (itemsErr) return { ok: false, status: 'si_read_failed', reason: `lines: ${itemsErr.message}` };
-  const departments = settlementDepartments(amountSen, [{
-    sen: amountSen,
-    lines: ((items ?? []) as Array<{ item_group: string | null; line_total_sen: number | null }>).map((i) => ({ department: salesDepartment(i.item_group), sen: Number(i.line_total_sen ?? 0) })),
-  }]);
+  let billed: Array<{ department: Department | null; sen: number }> = ((items ?? []) as Array<{ item_group: string | null; line_total_sen: number | null }>)
+    .map((i) => ({ department: salesDepartment(i.item_group), sen: Number(i.line_total_sen ?? 0) }));
+  /* An invoice brought in from AutoCount has no lines here (acc/opening), so its payment read as Supply chain's. An
+     outside cleaning client's is Rental's, as AutoCount's own receipts from them are; any other comes off the departments
+     AutoCount's entry debited, or off Supply chain, where the opening balance is, when these books do not have the entry. */
+  if (billed.length === 0 && inv.opening_balance === true && companyId != null) {
+    if (customerCode === CLEANING_DEBTOR) billed = [{ department: 'rental', sen: amountSen }];
+    else {
+      const debits = await autocountDebits(sb, companyId, String(inv.invoice_number ?? ''));
+      if (!debits.ok) return { ok: false, status: 'si_read_failed', reason: `AutoCount entry: ${debits.error}` };
+      billed = debits.lines;
+    }
+  }
+  const departments = settlementDepartments(amountSen, [{ sen: amountSen, lines: billed }]);
 
-  const r = await postJournal(sb, {
+  const r = await writePaymentEntry(sb, 'SIPAY', {
     companyId,
     entryDate,
     sourceType: 'SIPAY',
     sourceDocNo: p.id,
-    narration: `Payment ${p.method} on ${inv.invoice_number ?? p.sales_invoice_id}${inv.debtor_name ? ` — ${inv.debtor_name}` : ''}`,
+    narration: `${opts.draft ? 'Waiting for the bank — ' : ''}Payment ${p.method} on ${inv.invoice_number ?? p.sales_invoice_id}${inv.debtor_name ? ` — ${inv.debtor_name}` : ''}`,
     lines: customerPaymentLines(roles, {
       method: p.method,
       docNo: inv.invoice_number ?? p.sales_invoice_id,
@@ -375,8 +432,9 @@ export async function postSiPayment(sb: any, p: SiPaymentRow): Promise<PostPayme
       customerName: inv.debtor_name ?? null,
       departments,
     }, amountSen),
-  });
+  }, opts.draft === true);
   if (r.ok) {
+    if (opts.draft) return { ok: true, status: 'drafted', jeNo: r.jeNo, jeId: r.jeId };
     if (r.status === 'already_posted') return { ok: true, status: 'already_posted', jeNo: r.jeNo, jeId: r.jeId };
     return { ok: true, status: 'posted', jeNo: r.jeNo, jeId: r.jeId };
   }

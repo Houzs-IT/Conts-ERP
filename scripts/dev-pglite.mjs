@@ -29,10 +29,15 @@ const DEMO_BEFORE = "do $$ begin if to_regproc('demo.drop_views') is not null th
 const DEMO_AFTER = "do $$ begin if to_regproc('demo.sync') is not null then perform demo.sync(); end if; end $$";
 const failed = [];
 for (const f of readdirSync(join(root, 'migrations-pg')).filter((x) => x.endsWith('.sql')).sort()) {
-  // Wrapped as scripts/migrate-pg.mjs wraps each migration: Demo mode's views dropped before, rebuilt after (0203).
-  try { await pg.exec(`begin;\n${DEMO_BEFORE};\n${readFileSync(join(root, 'migrations-pg', f), 'utf8')}\n;${DEMO_AFTER};\ncommit;`); }
-  catch (e) { await pg.exec('rollback').catch(() => {}); failed.push(`${f}: ${e.message}`); }
+  // As scripts/migrate-pg.mjs runs each one: its body alone. Rebuilding Demo mode's views around every file was about
+  // 170 of the 210 seconds the migrations took on a Mac (measured 26 Dec 2026), so they are dropped and rebuilt around a
+  // file only when it does not apply without that, and once at the end.
+  const body = readFileSync(join(root, 'migrations-pg', f), 'utf8');
+  const apply = (sql) => pg.exec(`begin;\n${sql}\n;commit;`).then(() => null, async (e) => { await pg.exec('rollback').catch(() => {}); return e; });
+  const e = (await apply(body)) && (await apply(`${DEMO_BEFORE};\n${body}\n;${DEMO_AFTER};`));
+  if (e) failed.push(`${f}: ${e.message}`);
 }
+await pg.exec(`begin;\n${DEMO_AFTER};\ncommit;`);
 console.log(failed.length ? `migrations that did not apply on PGlite:\n  ${failed.join('\n  ')}` : 'all migrations applied');
 await pg.exec('set search_path = pos, public');
 

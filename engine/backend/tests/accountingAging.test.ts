@@ -7,8 +7,9 @@
          is the debtor carrying that id; the rows add up to every customer control (SDC);
      Conts  the OPENING journal is replaced by the opening invoices and credits it stands for, and what they do not
          explain stays one unsplit line; a renovation contract and its change belong to the contract's order; a note
-         joins the order its header names; a line no paper names pays its party's other unnamed lines; one control,
-         trade / other, one department;
+         joins the order its header names; a line no paper names pays its party's other unnamed lines; a customer merged
+         into another is the one kept, on every date, and the merge's own journal cancels out; one control, trade /
+         other, one department;
      AP  a voucher's ticks knock off the bills they name; an advance applied later counts from that day; a supplier
          credit note joins the bill it names; a voucher applied to nothing is 未冲; a foreign bill's tick turns into
          ringgit at its rate; an opening bill and an opening advance stand in for the OPENING line; the rows add up
@@ -176,6 +177,73 @@ describe('AR aging', () => {
     const jul = await (await app(t).request('/ar-aging?asOf=2026-07-31')).json() as Body;
     expect((rowOf(jul, 'ALI').unapplied as Row[] | undefined ?? []).some((u) => u.docNo === 'OR-0701') || items(rowOf(jul, 'ALI')).some(([d]) => d === 'I-2606-001')).toBe(true);
     expect(jul.differenceSen).toBe(0);
+  });
+
+  describe('one customer filed under two codes, merged into one (chew, 21 Dec 2026)', () => {
+    /* CHIN's invoice of 9,000 was brought over at the 6,500 AutoCount had left to collect; the receipt of 2,500 is on the old
+       code. The merge moved the 2,500 to the kept code, where the invoice already counts it. */
+    const merged = (over: Row = {}): Record<string, Row[]> => {
+      const t = AR();
+      t.acc_company_settings = [{ company_id: CO, documents_cutover_date: '2026-08-31' }];
+      t.debtors!.push(
+        { id: 'dc-3', company_id: CO, code: '301-C003', name: 'CHIN', customer_id: null, control_account: '301-0000' },
+        { id: 'dc-4', company_id: CO, code: '301-C004', name: 'CHIN (OLD CODE)', customer_id: 'cust-4', control_account: '301-0000' },
+      );
+      t.mfg_sales_orders!.push({ doc_no: 'SO-M', company_id: CO, debtor_code: '301-C003', debtor_name: 'CHIN', customer_id: null });
+      t.mfg_sales_order_payments!.push({ id: 'pay-m1', company_id: CO, so_doc_no: 'SO-M' });
+      t.sales_invoices!.push({ id: 'si-ob3', company_id: CO, invoice_number: 'I-2606-003', so_doc_no: null, invoice_date: '2026-06-15', due_date: '2026-06-15',
+        debtor_code: '301-C003', debtor_name: 'CHIN', status: 'SENT', total_sen: 6_500, paid_sen: 0, opening_balance: true });
+      t.v_gl_entries!.push(
+        gl('301-0000', 'OPENING', 'OPENING', '2026-05-31', 9_000, 0, null),
+        gl('301-0000', 'ACJ', 'OR-0702', '2026-07-02', 0, 2_500, '301-C004'),
+        gl('301-0000', 'SOPAY', 'pay-m1', '2026-09-05', 0, 1_000, '301-C003'),
+        gl('301-0000', 'DMERGE', '301-C004>301-C003', '2026-09-10', 2_500, 0, '301-C004', { je_no: 'JE-M1', department: 'shared', ...over }),
+        gl('301-0000', 'DMERGE', '301-C004>301-C003', '2026-09-10', 0, 2_500, '301-C003', { je_no: 'JE-M1', department: 'shared', ...over }),
+      );
+      t.journal_entries = [{ id: 'je-m1', je_no: 'JE-M1', company_id: CO, source_type: 'DMERGE', source_doc_no: '301-C004>301-C003', posted: true, reversed: false, reversed_by_je: null,
+        created_at: '2026-09-10T03:00:00Z', ...over }];
+      return t;
+    };
+    const read = async (t: Record<string, Row[]>, query: string) => (await (await app(t).request(`/ar-aging?${query}`)).json()) as Body;
+    const other = (b: Body) => b.rows.filter((r) => !String(r.name).startsWith('CHIN'));
+
+    test('it reads as the code kept, owing what it owes; the old code is not there and nobody else moves', async () => {
+      const b = await read(merged(), 'asOf=2026-09-30');
+      expect(rowOf(b, 'CHIN')).toMatchObject({ key: '301-C003', code: '301-C003', balanceSen: 5_500, unappliedSen: -1_000, cells: [0, 0, 0, 6_500, 0] });
+      expect(items(rowOf(b, 'CHIN'))).toEqual([['I-2606-003', 6_500]]);
+      expect((rowOf(b, 'CHIN').unapplied as Row[]).map((u) => [u.docNo, u.amountSen])).toEqual([['SO-M', -1_000]]);
+      expect(b.rows.some((r) => r.name === 'CHIN (OLD CODE)')).toBe(false);
+      expect(other(b)).toEqual((await read(AR(), 'asOf=2026-09-30')).rows);
+      expect(b.opening).toEqual({ splitSen: 6_500, unsplitSen: 0 });
+      expect(b.controls.find((k) => k.code === '301-0000')).toMatchObject({ balanceSen: 6_100 });
+      expect(b.differenceSen).toBe(0);
+    });
+
+    test('so it does on a day before the merge, on lines coded with its customer id, and in one department', async () => {
+      const before = await read(merged(), 'asOf=2026-09-08');
+      expect(rowOf(before, 'CHIN')).toMatchObject({ balanceSen: 5_500 });
+      expect(before.rows.some((r) => r.name === 'CHIN (OLD CODE)')).toBe(false);
+      /* Before the cut-over AutoCount's receipt is aged as it came, as the kept customer's money. */
+      const july = await read(merged(), 'asOf=2026-07-31');
+      expect((rowOf(july, 'CHIN').unapplied as Row[]).map((u) => [u.docNo, u.amountSen])).toEqual([['OR-0702', -2_500]]);
+      expect(july.rows.some((r) => r.name === 'CHIN (OLD CODE)')).toBe(false);
+      const t = merged();
+      t.v_gl_entries!.push(gl('301-0000', 'CN', 'CN-M9', '2026-09-20', 0, 100, 'cust-4'));
+      const noted = await read(t, 'asOf=2026-09-30');
+      expect(rowOf(noted, 'CHIN')).toMatchObject({ balanceSen: 5_400, unappliedSen: -1_100 });
+      expect(rowOf(await read(merged(), 'asOf=2026-09-30&department=supply'), 'CHIN')).toMatchObject({ balanceSen: 5_500 });
+      expect((await read(merged(), 'asOf=2026-09-30&department=shared')).rows).toEqual([]);
+      for (const b of [before, july, noted]) expect(b.differenceSen).toBe(0);
+    });
+
+    test('a merge that was reversed is none: each code keeps its own', async () => {
+      const t = merged({ reversed: true, reversed_by_je: 'je-m2' });
+      t.v_gl_entries!.push(gl('301-0000', 'ODD', 'X-1', '2026-09-12', 70, 0, '301-C004'));
+      const b = await read(t, 'asOf=2026-09-30');
+      expect(rowOf(b, 'CHIN')).toMatchObject({ code: '301-C003', balanceSen: 5_500 });
+      expect(rowOf(b, 'CHIN (OLD CODE)')).toMatchObject({ code: '301-C004', balanceSen: 70 });
+      expect(b.differenceSen).toBe(0);
+    });
   });
 
   test('a renovation contract and its change belong to the contract order, with its payments', async () => {

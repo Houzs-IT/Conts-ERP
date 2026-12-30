@@ -35,6 +35,7 @@ import type {
   AcOutboxResponse,
   AcRequeueNote,
 } from "./autocountOutbox";
+import { userErrorText } from "./error-sentences";
 
 /**
  * What the two endpoints answer with.
@@ -126,7 +127,7 @@ export function acShelfFailedNote(text: string, e: unknown): AcRequeueNote {
     tone: "bad",
     text,
     todo: null,
-    quote: e instanceof Error ? e.message : String(e),
+    quote: userErrorText(e, "") || null,
     quoteTechnical: null,
     ancestors: [],
     clearsReason: false,

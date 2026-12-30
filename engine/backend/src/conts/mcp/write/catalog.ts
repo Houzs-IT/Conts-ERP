@@ -2,6 +2,7 @@
 // holds the catalog to the routes the app really registers. No system-specific code (see ./types.ts).
 import type { CatalogEntry, WriteMethod } from "./types";
 import { WRITE_METHODS } from "./types";
+import { fieldLabel } from "./words";
 
 export type PatternSeg = { kind: "static"; text: string } | { kind: "param"; name: string; re: RegExp | null };
 
@@ -56,9 +57,9 @@ export function fillPattern(pattern: string, target: unknown): FillResult {
     }
     const raw = byName[s.name];
     const v = typeof raw === "number" && Number.isFinite(raw) ? String(raw) : typeof raw === "string" ? raw.trim() : "";
-    if (!v) return { ok: false, error: `Say which record: target needs "${s.name}" (${names.map((n) => `"${n}"`).join(", ")}).` };
-    if (!SAFE_VALUE.test(v) || v === "." || v === "..") return { ok: false, error: `"${s.name}" is not a valid value.` };
-    if (s.re && !s.re.test(v)) return { ok: false, error: `"${s.name}" must match ${s.re.source.slice(4, -2)}.` };
+    if (!v) return { ok: false, error: `Say which record this is for: ${names.map(fieldLabel).join(", ")}.` };
+    if (!SAFE_VALUE.test(v) || v === "." || v === "..") return { ok: false, error: `${fieldLabel(s.name)}: that is not a record this can use. Look the record up and try again.` };
+    if (s.re && !s.re.test(v)) return { ok: false, error: `${fieldLabel(s.name)}: that is not a record this can use. Look the record up and try again.` };
     out.push(encodeURIComponent(v));
     params.push(v);
   }
@@ -151,16 +152,16 @@ export function forbiddenKeyIn(v: unknown, depth = 0): string | null {
 
 export function checkBody(entry: CatalogEntry, changes: unknown): { ok: true; body: Record<string, unknown> | null } | { ok: false; error: string } {
   if (changes === undefined || changes === null) return { ok: true, body: entry.method === "DELETE" ? null : {} };
-  if (typeof changes !== "object" || Array.isArray(changes)) return { ok: false, error: "changes must be an object of field: new value." };
+  if (typeof changes !== "object" || Array.isArray(changes)) return { ok: false, error: "Say what to change and its new value." };
   const body = changes as Record<string, unknown>;
   const keys = Object.keys(body);
   if (entry.method === "DELETE" && keys.length === 0) return { ok: true, body: null };
   const bad = forbiddenKeyIn(body);
-  if (bad) return { ok: false, error: `"${bad}" cannot be set through the AI connector.` };
+  if (bad) return { ok: false, error: `${fieldLabel(bad)} cannot be set through the AI. Change it in the app.` };
   if (entry.body.strict) {
     const extra = keys.filter((k) => !entry.body.keys.includes(k));
-    if (extra.length) return { ok: false, error: `This action takes only ${entry.body.keys.join(", ") || "no fields"}; not ${extra.join(", ")}.` };
+    if (extra.length) return { ok: false, error: `This change only takes: ${entry.body.keys.map(fieldLabel).join(", ") || "nothing"}. It cannot take: ${extra.map(fieldLabel).join(", ")}.` };
   }
-  if (JSON.stringify(body).length > MAX_BODY_CHARS) return { ok: false, error: `The changes are too big (over ${MAX_BODY_CHARS} characters).` };
+  if (JSON.stringify(body).length > MAX_BODY_CHARS) return { ok: false, error: `That is too much to change at once. Split it into smaller changes.` };
   return { ok: true, body };
 }

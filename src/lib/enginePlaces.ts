@@ -31,6 +31,17 @@ export function rememberEnginePath(menu: string, path: string): void {
   } catch { /* storage blocked: a page tab or a refresh opens the menu's list */ }
 }
 
+/** The frame said the record at `path` was not found: a menu left on it goes back to its list next time, instead of
+ *  reopening the missing record (experience walk W8-42). A menu since left elsewhere keeps its place. */
+export function forgetEnginePath(menu: string, path: string): void {
+  const places = readPlaces();
+  if (places[menu] !== path) return;
+  delete places[menu];
+  try {
+    sessionStorage.setItem(ENGINE_PLACES_KEY, JSON.stringify(places));
+  } catch { /* storage blocked: nothing was kept */ }
+}
+
 const ENGINE_SIGN_IN_KEY = 'conts.engineSignIn.v1';
 
 export type EngineSession = { site: string; token: string; sessionPass: string | null; userId?: string };
@@ -60,4 +71,25 @@ export function keepEngineSignIn(owner: string, kept: KeptEngineSignIn): void {
 
 export function forgetEngineSignIn(): void {
   try { sessionStorage.removeItem(ENGINE_SIGN_IN_KEY); } catch { /* storage blocked: nothing was kept */ }
+}
+
+/** On sign-out: asks the supply chain screens in the frame to drop their own sign-in and kept copies, and waits a
+ *  moment for the answer, so the next person on a shared phone or desk starts clean. */
+export function clearEngineFrame(
+  frame: HTMLIFrameElement | null = document.querySelector<HTMLIFrameElement>('iframe[title="Supply chain"]'),
+  waitMs = 800,
+): Promise<void> {
+  const target = frame?.contentWindow;
+  let origin = '';
+  try { origin = new URL(frame?.src ?? '').origin; } catch { /* no frame, or nothing loaded in it */ }
+  if (!target || !origin || origin === 'null') return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => { window.removeEventListener('message', heard); clearTimeout(timer); resolve(); };
+    const heard = (e: MessageEvent) => {
+      if (e.source === target && e.origin === origin && (e.data as { type?: string } | null)?.type === 'conts:cleared') done();
+    };
+    const timer = setTimeout(done, waitMs);
+    window.addEventListener('message', heard);
+    target.postMessage({ type: 'conts:sign-out' }, origin);
+  });
 }

@@ -17,6 +17,8 @@ export interface ClaimPo {
 /** As the engine takes them (conts/po-claims.ts MAX_CLAIM_POS, claims-files.ts MAX_CLAIM_FILES). */
 export const MAX_CLAIM_POS = 50;
 export const MAX_CLAIM_FILES = 20;
+export const MAX_REQUEST_FILES = 8;
+export const MAX_READ_FILES = 8;
 
 const PO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The POs ticked on the purchase order list, from the address's ?po=<id>,<id>. */

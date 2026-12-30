@@ -15,6 +15,7 @@
    link / unlink / project from SO, site tasks by category, crew and fulfilment.
    Every read and write is scoped to the active company. */
 
+import { isConnFailure } from "../db/retryingSql";
 import { MEDIA_TYPES, MEDIA_VIDEO_SINGLE_MAX_BYTES } from "../services/renovation/betaMedia";
 import { Hono, type Context } from "hono";
 import type { Env } from "../types";
@@ -43,6 +44,7 @@ import { SUPPLY_CONDITION_LABEL } from "../services/renovation/conditions";
 import { projectPicViewReady, staffViewReady, syncPeopleFromUsers } from "../services/renovation/peopleSync";
 import { brandVisibleSql, loadBrandSide } from "../services/projectBrandScope";
 import { hasPermission } from "../services/permissions";
+import { createStepTimer, serverTimingHeader, type StepTimer } from "../scm/lib/step-timer";
 import { DESIGN_OVERRIDE_PERMISSION, amendmentNeedsApproval, amendmentState } from "../services/renovation/designAmendments";
 
 type Ctx = Context<{ Bindings: Env }>;
@@ -65,7 +67,8 @@ function failClosed(handler: (c: Ctx) => Promise<Response>) {
       return await handler(c);
     } catch (e) {
       console.error("[renovation] request failed", e);
-      return c.json({ error: "renovation_read_failed", message: "Project facts could not be read, so nothing was changed. Try again." }, 409);
+      /* 503 when only the connection failed: the screens ask a read again by themselves. */
+      return c.json({ error: "renovation_read_failed", message: "Project facts could not be read, so nothing was changed. Try again." }, isConnFailure(e) ? 503 : 409);
     }
   };
 }
@@ -85,9 +88,11 @@ async function peopleRefusal(c: Ctx, companyId: number, ids: Array<number | null
   return Number(r?.n ?? 0) === list.length ? null : "person_not_found";
 }
 
-async function loadViews(c: Ctx, opts: { projectId?: number; includeArchived?: boolean }) {
+async function loadViews(c: Ctx, opts: { projectId?: number; includeArchived?: boolean }, stepTimer?: StepTimer) {
   const rows = await loadProjectRows(db(c), coSql(c, "p.company_id") + (opts.projectId == null ? brandVisibleSql(await loadBrandSide(db(c), c.get("user"))) : ""), opts);
-  const facts = await loadRenovationFacts(db(c), rows, { checklistKeys: BOARD_CHECKLIST_KEYS });
+  stepTimer?.lap("projects");
+  const facts = await loadRenovationFacts(db(c), rows, { checklistKeys: BOARD_CHECKLIST_KEYS, stepTimer });
+  stepTimer?.lap("facts-rest");
   const today = todayMyt();
   const list = rows.map((p) => {
     const f = facts.get(p.id)!;
@@ -95,7 +100,9 @@ async function loadViews(c: Ctx, opts: { projectId?: number; includeArchived?: b
   });
   /* The step is computed here, so this is where a project reaching (or leaving) Closed gets its end date written. */
   for (const { f, v } of list) await syncProjectDates(db(c), f, v, today);
+  stepTimer?.lap("steps");
   await syncStepSla(db(c), list, today);
+  stepTimer?.lap("sla");
   return list;
 }
 
@@ -108,7 +115,9 @@ async function resyncDates(c: Ctx, id: number): Promise<void> {
 
 app.get("/board-rows", requirePageAccess("projects.list"), failClosed(async (c) => {
   const hideMoney = financeHiddenForUser(c.get("user"));
-  const list = await loadViews(c, { includeArchived: c.req.query("archived") === "1" });
+  const stepTimer = createStepTimer("board");
+  const list = await loadViews(c, { includeArchived: c.req.query("archived") === "1" }, stepTimer);
+  c.header("Server-Timing", serverTimingHeader(stepTimer));
   // Every catalog category in catalog order, for the list's Renovation layer; each view carries the full catalog.
   const categories = (list[0]?.v.stageLayers.renovation.categories ?? []).map((k) => ({ code: k.code, label: k.label }));
   return c.json({ data: list.map(({ f, v }) => boardRowOf(f, v, { hideMoney })), arrivalLabels: SUPPLY_CONDITION_LABEL, categories });
@@ -1151,6 +1160,20 @@ async function taskOf(c: Ctx, taskId: number) {
        FROM project_trade_tasks t JOIN projects p ON p.id = t.project_id WHERE t.id = ?${coSql(c, "p.company_id")}`,
   ).bind(taskId).first<{ id: number; project_id: number; company_id: number; trade_code: string; fulfilment_kind: string; state: string; label: string; po_received: boolean }>();
 }
+
+/* One trade task as it is now (AI connector gap brief, 16 Dec 2026: shown before a change such as "in-house or PO" and
+   checked again at approval). The project board's page access, this company only (taskOf). */
+app.get("/trade-tasks/:taskId", requirePageAccess("projects.list"), async (c) => {
+  const taskId = parseId(c.req.param("taskId"));
+  if (!taskId) return c.json({ error: "invalid_id" }, 400);
+  const t = await taskOf(c, taskId);
+  if (!t) return c.json({ error: "not_found" }, 404);
+  const more = await db(c).prepare(
+    `SELECT purchase_order_id::text AS purchase_order_id, supplier_id::text AS supplier_id, updated_at::text AS updated_at
+       FROM project_trade_tasks WHERE id = ?`,
+  ).bind(taskId).first();
+  return c.json({ task: { ...t, ...(more ?? {}) } });
+});
 
 app.put("/trade-tasks/:taskId/assignees", requirePermission("projects.write"), async (c) => {
   const taskId = parseId(c.req.param("taskId"));

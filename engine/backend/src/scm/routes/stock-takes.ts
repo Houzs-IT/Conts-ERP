@@ -41,6 +41,7 @@
 //   DELETE /stock-takes/:id            — OPEN only
 // ----------------------------------------------------------------------------
 
+import { yymmFor } from '../../services/documentRefs';
 import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
@@ -110,8 +111,7 @@ async function notOpenOrNotOurs(
 }
 
 const nextTakeNo = async (sb: any, c: any): Promise<string> => {
-  const d = new Date();
-  const yymm = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const yymm = yymmFor();
   const p = companyDocPrefix(c);
   return mintMonthlyDocNo(sb, 'stock_takes', 'take_no', `${p}STK-${yymm}`);
 };
@@ -1197,6 +1197,18 @@ stockTakes.delete('/:id', async (c) => {
   return c.json({ ok: true });
 });
 
+/* The screen drops a refusal of 200 characters or more (authed-fetch.ts isPlain) and shows a general one, so a long count
+   never said which items had no cost. Names two items, then one, then one cut short; itemCodes keeps them all. */
+const costRequiredBody = (costlessSkus: string[]) => {
+  const skus = [...new Set(costlessSkus)];
+  const say = (list: string) => `No cost on record for ${list}. Give them a cost first (a costed stock adjustment or a GRN), then post again.`;
+  const more = (n: number) => (n > 0 ? ` and ${n} more` : '');
+  let message = say(skus.slice(0, 2).join(', ') + more(Math.max(0, skus.length - 2)));
+  if (message.length >= 200) message = say(skus[0] + more(skus.length - 1));
+  if (message.length >= 200) message = say(`${(skus[0] ?? '').slice(0, 60)}…${more(skus.length - 1)}`);
+  return { error: 'cost_required', message, itemCodes: skus };
+};
+
 // ── Post OPEN → POSTED ────────────────────────────────────────────────
 // For every line where counted_qty IS NOT NULL and variance != 0, insert
 // a single ADJUSTMENT movement with SIGNED qty (mirrors what POST
@@ -1383,13 +1395,7 @@ export const postStockTakeHandler = async (c: any) => {
       sb.from('stock_takes').update({ status: 'OPEN', posted_at: null }).eq('id', id),
       co.companyId,
     ).eq('status', 'POSTED');
-    const skus = [...new Set(costlessSkus)];
-    return c.json({
-      error: 'cost_required',
-      message: `These items have no known cost yet, so they can't be added at RM0: ${skus.join(', ')}. Enter an initial unit cost (a costed stock adjustment or a GRN) for them, then post the count again.`,
-      itemCodes: skus,
-      postReverted: !revErr,
-    }, 422);
+    return c.json({ ...costRequiredBody(costlessSkus), postReverted: !revErr }, 422);
   }
 
   /* ── VARIANCE THRESHOLD GATE (phase 1). A variance big enough in units or

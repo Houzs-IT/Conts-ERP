@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TimelineEntry } from "../projects/renovation/renovationTimelineModel";
-import type { DesignFile, SiteMeasure, TaskViewV2 } from "../projects/renovation/simpleApi";
+import type { DesignFile, SiteMeasure, RenovationTaskView } from "../projects/renovation/simpleApi";
 import { buildModel } from "./renovationBetaBoard";
 import type { BetaBoard, BetaBoardProject } from "./renovationBetaBoardApi";
 import type { BetaDefect, BetaReview, BetaWorkspace } from "./renovationBetaApi";
@@ -199,8 +199,8 @@ describe("todoList", () => {
 });
 
 describe("site progress", () => {
-  const task = (id: number, status: TaskViewV2["status"], planned_start: string | null = null): TaskViewV2 =>
-    ({ id, status, planned_start, label: `t${id}` }) as TaskViewV2;
+  const task = (id: number, status: RenovationTaskView["status"], planned_start: string | null = null): RenovationTaskView =>
+    ({ id, status, planned_start, label: `t${id}` }) as RenovationTaskView;
   it("handles no tasks", () => {
     expect(siteProgress([])).toEqual({ total: 0, done: 0, pct: 0, late: 0, open: [] });
   });
@@ -317,14 +317,20 @@ describe("paymentCard", () => {
   });
   it("the payment Design waits on, recorded but not confirmed, says finance is to confirm it (chew, 18 Dec 2026)", () => {
     expect(paymentCard({ ...row("billed", "design"), waitingSen: 300000 }, "design", null))
-      .toEqual({ look: "alert", badge: "Not confirmed", note: "RM 3,000.00 recorded, finance to confirm" });
+      .toEqual({ look: "alert", badge: "Pending confirmation", note: "RM 3,000.00 recorded, finance to confirm", isWaitingForFinance: true });
     // Nothing recorded yet: the project still waits on it in Sales order.
     expect(paymentCard({ ...row("not_billed", "design"), waitingSen: 0 }, "design", null).note).toBe("Needed before Design");
-    // Only Design opens on recorded money: any other payment still waits on finance before its step.
+    // Part of a payment recorded does not open its step.
     expect(paymentCard({ status: "billed", stageCode: "hardware", unlocks: "Hardware works", waitingSen: 100000 }, "hardware", null).note)
       .toBe("Needed before Hardware works");
     expect(paymentCard({ status: "not_billed", stageCode: "key_permit", unlocks: "Key collection & permit", waitingSen: 300000 }, "design", null).note)
       .toBe("Needed before Key collection & permit");
+  });
+  it("a payment recorded in full holds nothing up: grey, finance to confirm", () => {
+    expect(paymentCard({ ...row("billed", "hardware"), waitingSen: 2420449, stepMoney: "recorded" }, "hardware", null))
+      .toEqual({ look: "quiet", badge: "Pending confirmation", note: "RM 24,204.49 recorded, finance to confirm", isWaitingForFinance: true });
+    expect(paymentCard({ ...row("billed", "design"), stepMoney: "received" }, "design", null))
+      .toEqual({ look: "quiet", badge: "Part paid", note: "Does not hold Design" });
   });
   it("a later step is the grey card, and the handover one says so", () => {
     expect(paymentCard({ status: "not_billed", stageCode: "handover", unlocks: "Cleaning & handover" }, "design", "2026-11-15")).toEqual({
@@ -348,8 +354,8 @@ describe("nextStep", () => {
 });
 
 describe("site timeline", () => {
-  const task = (id: number, status: TaskViewV2["status"], d: Partial<TaskViewV2> = {}): TaskViewV2 =>
-    ({ id, seq: id, status, label: `t${id}`, planned_start: null, planned_end: null, actual_start: null, actual_end: null, ...d }) as TaskViewV2;
+  const task = (id: number, status: RenovationTaskView["status"], d: Partial<RenovationTaskView> = {}): RenovationTaskView =>
+    ({ id, seq: id, status, label: `t${id}`, planned_start: null, planned_end: null, actual_start: null, actual_end: null, ...d }) as RenovationTaskView;
   const tasks = [
     task(1, "done", { planned_start: "2026-10-12", planned_end: "2026-10-14", actual_end: "2026-10-15" }),
     task(2, "in_progress", { planned_start: "2026-10-20", planned_end: "2026-10-25", actual_start: "2026-10-20" }),
@@ -385,7 +391,7 @@ describe("site timeline", () => {
 
 describe("stepperItems", () => {
   const steps = [{ key: "design", label: "Design" }, { key: "signed", label: "Signed" }, { key: "ordering", label: "Ordering" }, { key: "renovation", label: "Renovation" }, { key: "handover", label: "Handover" }, { key: "closed", label: "Closed" }];
-  const tasks = [{ status: "in_progress", planned_start: "2026-10-12", planned_end: "2026-11-05", actual_start: null, actual_end: null }] as unknown as TaskViewV2[];
+  const tasks = [{ status: "in_progress", planned_start: "2026-10-12", planned_end: "2026-11-05", actual_start: null, actual_end: null }] as unknown as RenovationTaskView[];
   const at = (currentKey: string, over: Partial<Parameters<typeof stepperItems>[0]> = {}) =>
     stepperItems({ steps, currentKey, currentIndex: steps.findIndex((s) => s.key === currentKey), soDate: "2026-08-10", handoverOn: "2026-11-15", tasks, today: TODAY, ...over });
   it("draws the mockup's order and words each step as the mockup does", () => {
@@ -399,7 +405,7 @@ describe("stepperItems", () => {
     const sla = { stepKey: "renovation", enteredOn: TODAY, daysIn: 0, days: 45, overdueBy: null };
     expect(at("renovation", { sla })[3]?.sub).toBe("Day 1 of 45");
     expect(slaDayText(sla, TODAY)).toBe("Day 1 of 45");
-    expect(slaDayText({ ...sla, daysIn: 48, overdueBy: 3 }, TODAY)).toBe("3d over SLA");
+    expect(slaDayText({ ...sla, daysIn: 48, overdueBy: 3 }, TODAY)).toBe("3d late");
     expect(slaDayText({ ...sla, enteredOn: "2026-11-02", daysIn: 0 }, TODAY)).toBe("Starts 02/11");
     expect(slaDayText({ ...sla, days: null }, TODAY)).toBe("Day 1");
     expect(slaDayText(null, TODAY)).toBeNull();

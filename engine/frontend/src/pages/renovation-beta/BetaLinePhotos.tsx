@@ -5,8 +5,8 @@
    photos are plain links (PlainPhotoStrip). */
 
 import { useState, type ReactElement } from "react";
-import { SoLinePhotoStrip } from "../../components/scm-v2/SoLinePhotoStrip";
-import { resolveApiAssetUrl } from "../../components/scm-v2/PhotoGallery";
+import { SoLinePhotoStrip } from "../../components/scm/SoLinePhotoStrip";
+import { resolveApiAssetUrl } from "../../components/scm/PhotoGallery";
 import { PlainPhotoStrip, type PlainPhoto } from "./BetaClientPhotos";
 import { WsDialog } from "./BetaWsUi";
 import { metaStyle } from "./BetaVoPoUi";

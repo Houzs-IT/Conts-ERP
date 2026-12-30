@@ -46,6 +46,9 @@ export type HoldRouteConfig = {
   responseKey: string;
   /** Extra columns to return beside the marker, e.g. `doc_no, status`. */
   echoColumns: string;
+  /** What must follow a hold or a release, or `null`. REQUIRED, so a document whose hold feeds another engine cannot forget it. */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Hono context and PostgREST client are untyped through this module
+  afterWrite: ((c: any, sb: any, key: string) => void) | null;
 };
 
 /**
@@ -89,6 +92,7 @@ export function makeHoldHandler(cfg: HoldRouteConfig) {
     if (error) return c.json({ error: 'hold_update_failed', reason: error.message }, 500);
     if (!data) return c.json(NOT_THIS_COMPANY, 404);
 
+    cfg.afterWrite?.(c, sb, key);
     return c.json({ [cfg.responseKey]: data });
   };
 }

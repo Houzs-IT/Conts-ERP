@@ -1,4 +1,5 @@
 import { maySeeCleanerPay } from '../../_lib/cleaningPowers';
+import { sideKey } from '../../_lib/reviewSide';
 import { type Env, all, one, json, fail, nowIso, afterResponse } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { MYT_DATE, SHEET_CLEANER } from '../../_lib/ops';
@@ -8,6 +9,7 @@ import { CLEAN_KINDS_SQL, LIVE_STAY_SQL, standardItems, windowsOnDay, mytToday, 
 import { hasCleanPrices, priceBook, layoutKey } from '../../_lib/cleaningPrices';
 import { nextCheckIn } from '../../../src/lib/cleanOverdue';
 import { cleaningCheckoutSql } from '../../_lib/lateCheckout';
+import { STAY_NAME_SQL } from '../../_lib/ownStay';
 
 /** GET /api/housekeeping/board?date=YYYY-MM-DD — the Cleaning screen for one day, one row per clean.
  *  Each row carries the guest leaving (check-out time, name, whether they have left) and the guest arriving
@@ -42,6 +44,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
   const stdOut = pick('operations.checkOut', 'ops.check_out', '11:00');
 
   const money = priced ? 't.amount, t.cleaner_pay,' : 'NULL::int AS amount, NULL::int AS cleaner_pay,';
+  // An overdue job finished today stays on today's board as done, so Done counts it instead of it vanishing (walk W7-27).
+  const finishedToday = `${MYT_DATE('t.completed_at')} = ?`;
   // The day's cleans, the external cleans and the guests leaving with no clean go to the database as ONE statement
   // (performance, 12 Nov 2026): a statement that carries a value costs two waits on the request's connection and holds
   // back the ones after it, and these three used to go one after another. Each list comes back as JSON text; every
@@ -53,11 +57,11 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
            COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, u.readiness, u.bedrooms, u.bathrooms, ${layoutSql} AS layout_type, ${mattressSql} AS mattresses, p.id AS property_id, p.name AS property_name,
            COALESCE(cl.full_name, a.full_name) AS assignee_name, ${SHEET_CLEANER('t')} AS sheet_cleaner, ${cleanerListSql(ready)} AS cleaner_list, ${rosterIdSql()} AS roster_id,
            prev.id AS prev_id, prev.state AS prev_state, ${prevOut.time} AS prev_time, ${prevOut.requested} AS prev_late_requested, prev.channel AS prev_channel,
-           COALESCE(NULLIF(pg.full_name, ''), CASE WHEN prev.id IS NOT NULL THEN 'Guest' END) AS prev_guest,
+           CASE WHEN prev.id IS NOT NULL THEN ${STAY_NAME_SQL('prev', 'pg')} END AS prev_guest,
            (SELECT l.occurred_at FROM audit_log l WHERE prev.state = 'checked_out' AND l.entity_table = 'reservations' AND l.entity_id = prev.id
               AND l.action = 'reservation.status' AND l.after_state LIKE '%"checked_out"%' ORDER BY l.occurred_at DESC LIMIT 1) AS prev_out_at,
            nxt.id AS next_id, nxt.check_in_time AS next_time, nxt.guests_count AS next_guests, nxt.channel AS next_channel,
-           COALESCE(NULLIF(ng.full_name, ''), CASE WHEN nxt.id IS NOT NULL THEN 'Guest' END) AS next_guest,
+           CASE WHEN nxt.id IS NOT NULL THEN ${STAY_NAME_SQL('nxt', 'ng')} END AS next_guest,
            later.check_in AS later_day, later.check_in_time AS later_time,
            (SELECT COUNT(*)::int FROM documents d WHERE d.task_id = t.id AND d.kind = 'photo') AS photos,
            (SELECT COUNT(*)::int FROM documents d WHERE d.task_id = t.id AND d.kind = 'video') AS videos,
@@ -83,7 +87,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
     LEFT JOIN guests ng ON ng.id = nxt.guest_id
     LEFT JOIN LATERAL (${LATER_ARRIVAL_SQL('t.unit_id', when)}) later ON nxt.id IS NULL
     WHERE t.kind IN ${CLEAN_KINDS_SQL}
-      AND (${when} = ? OR (? = ? AND ${when} < ? AND t.state != 'resolved'))`;
+      AND (${when} = ? OR (? = ? AND ${when} < ? AND (t.state != 'resolved' OR ${finishedToday})))`;
 
   // External cleans (an address, no unit): their own group on the board, never a unit's cost.
   const externalSql = `
@@ -95,22 +99,23 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
            row_number() OVER (ORDER BY COALESCE(t.scheduled_for, t.due_at, t.created_at)) AS ord
     FROM tasks t LEFT JOIN users a ON a.id = t.assignee_id LEFT JOIN cleaners cl ON cl.id = t.cleaner_id
     WHERE t.unit_id IS NULL AND t.kind IN ${CLEAN_KINDS_SQL}
-      AND (${when} = ? OR (? = ? AND ${when} < ? AND t.state != 'resolved'))`;
+      AND (${when} = ? OR (? = ? AND ${when} < ? AND (t.state != 'resolved' OR ${finishedToday})))`;
 
   // Guests leaving that day with no clean on the unit: the gap the board must not hide. A checkout whose turnover job
   // is not made yet shows here too (it is planned after the answer, below), since this list comes from the bookings.
+  // The owner's own stay is one of them from today on; on an earlier day it had no job of its own (ensureTurnovers).
   const departuresSql = `
     SELECT r.id, r.state, ${depOut.time} AS check_out_time, ${depOut.requested} AS late_requested, r.channel, u.id AS unit_id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS unit_number, u.bedrooms, u.bathrooms, ${layoutSql} AS layout_type, ${mattressSql} AS mattresses, p.id AS property_id, p.name AS property_name,
-           COALESCE(NULLIF(g.full_name, ''), 'Guest') AS guest_name,
+           ${STAY_NAME_SQL('r', 'g')} AS guest_name,
            (SELECT n.check_in_time FROM reservations n WHERE n.unit_id = r.unit_id AND n.check_in = r.check_out AND n.id != r.id AND ${LIVE_STAY_SQL('n')} LIMIT 1) AS next_time,
            (SELECT n.id FROM reservations n WHERE n.unit_id = r.unit_id AND n.check_in = r.check_out AND n.id != r.id AND ${LIVE_STAY_SQL('n')} LIMIT 1) AS next_id,
-           (SELECT COALESCE(NULLIF(ng.full_name, ''), 'Guest') FROM reservations n LEFT JOIN guests ng ON ng.id = n.guest_id
+           (SELECT ${STAY_NAME_SQL('n', 'ng')} FROM reservations n LEFT JOIN guests ng ON ng.id = n.guest_id
               WHERE n.unit_id = r.unit_id AND n.check_in = r.check_out AND n.id != r.id AND ${LIVE_STAY_SQL('n')} LIMIT 1) AS next_guest,
            (SELECT x.check_in FROM (${LATER_ARRIVAL_SQL('r.unit_id', 'r.check_out')}) x) AS later_day,
            (SELECT x.check_in_time FROM (${LATER_ARRIVAL_SQL('r.unit_id', 'r.check_out')}) x) AS later_time,
            row_number() OVER (ORDER BY p.name, u.unit_number) AS ord
     FROM reservations r JOIN units u ON u.id = r.unit_id JOIN properties p ON p.id = u.property_id LEFT JOIN guests g ON g.id = r.guest_id
-    WHERE r.check_out = ? AND ${LIVE_STAY_SQL('r')} AND r.channel != 'owner_stay'
+    WHERE r.check_out = ? AND ${LIVE_STAY_SQL('r')}${date >= today ? '' : ` AND r.channel != 'owner_stay'`}
       AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.kind IN ${CLEAN_KINDS_SQL} AND (t.reservation_id = r.id OR (t.unit_id = r.unit_id AND ${when} = r.check_out)))
       -- A cleaning job management cancelled (housekeeping/overdue.ts) is not a gap to plan again.
       AND NOT EXISTS (SELECT 1 FROM audit_log l WHERE l.entity_table = 'reservations' AND l.entity_id = r.id AND l.action = 'cleaning.cancel')`;
@@ -120,7 +125,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
   const [lists, repairs] = await Promise.all([
     one<{ rows: string | null; external: string | null; departures: string | null }>(env,
       `SELECT ${list(rowsSql)} AS rows, ${priced ? list(externalSql) : 'NULL::text'} AS external, ${list(departuresSql)} AS departures`,
-      date, date, today, date, ...(priced ? [date, date, today, date] : []), date),
+      date, date, today, date, today, ...(priced ? [date, date, today, date, today] : []), date),
     windowsOnDay(env, date),
   ]);
   const rows = JSON.parse(lists?.rows ?? '[]') as any[];
@@ -132,16 +137,16 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, waitUntil
   // time, idempotent, never for a past day, at most 50 jobs. It runs after the answer is ready, no longer before the
   // reads (performance, 12 Nov 2026: with the Pass key sync inside it, it was several writes on every load, and nearly
   // always made nothing, since every booking write plans its own job). A checkout it has not made a job for yet is on
-  // the board all the same, under `departures` above (the same bookings: live, not an owner stay, no clean on the unit
-  // that day), and shows as a job from the next refresh.
+  // the board all the same, under `departures` above (the same bookings: live, no clean on the unit that day), and shows
+  // as a job from the next refresh.
   // The next 60 days too, so a backlog clears, at most every few minutes (performance, 12 Nov 2026: sweeping 60 days
   // before every board read, the 30-second refresh included, was most of its 1.2 s). One after the other on one client,
   // as before: two plans running at once could each make the same job.
-  const sweep = sweepDue();
+  const sweep = sweepDue(sideKey(env));
   if (date >= today || sweep) {
     afterResponse(waitUntil, async () => {
       if (date >= today) await ensureTurnovers(env, { from: date, to: date }, 50);
-      if (sweep) await ensureTurnovers(env, { from: today, to: plusDays(today, 60) }, 50).catch(() => { lastSweep = 0; });
+      if (sweep) await ensureTurnovers(env, { from: today, to: plusDays(today, 60) }, 50).catch(() => { lastSweep[sideKey(env)] = 0; });
     });
   }
 
@@ -219,13 +224,13 @@ const LATER_ARRIVAL_SQL = (unit: string, day: string) => `SELECT r.check_in, r.c
   WHERE r.unit_id = ${unit} AND r.check_in > ${day} AND ${LIVE_STAY_SQL('r')} AND r.state NOT IN ('checked_in','checked_out')
   ORDER BY r.check_in, r.check_in_time LIMIT 1`;
 
-let lastSweep = 0;
+const lastSweep = { real: 0, review: 0 };
 /** Whether the 60-day turnover sweep the board used to run before every read is due: at most every 5 minutes per
  *  Worker instance, after the response, as closePastStaysSometimes does (lib/autoCheckout.ts). */
-function sweepDue(): boolean {
+function sweepDue(side: keyof typeof lastSweep): boolean {
   const now = Date.now();
-  if (now - lastSweep < 5 * 60_000) return false;
-  lastSweep = now;
+  if (now - lastSweep[side] < 5 * 60_000) return false;
+  lastSweep[side] = now;
   return true;
 }
 

@@ -180,14 +180,20 @@ export const FULL_SCREENS: ScreenEntry[] = [
     path: '/performance/reviews', title: 'Reviews', company: 'conts', detail: 'full',
     purpose: 'Guest reviews by unit and cleaner, bad reviews, and The Conts\' own reviews of Airbnb guests (with templates and auto rules).',
     sidebar: 'GROWTH > Reviews',
-    sections: ['Overview', 'All reviews', 'Bad reviews', 'Review guests', 'Unit health', 'Cleaners'],
+    sections: ['Overview', 'All reviews', 'Bad reviews', 'Review guests', 'Unit health', 'Cleaners', 'No review yet'],
     keywords: ['ratings', '评价', 'ulasan'],
     actions: [
       { label: 'Write a review', kind: 'button', does: 'Writes the review of an Airbnb guest within the review window.', permission: 'POST /api/reviews/guest-reviews' },
       { label: 'Approve and send', kind: 'button', does: 'Sends a review an auto rule wrote.', permission: 'POST /api/reviews/guest-reviews/x/approve', sideEffects: 'Published on Airbnb.' },
-      { label: 'Bad guest', kind: 'button', does: "Holds the guest's review and sends it late.", permission: 'POST /api/reviews/guest-reviews/bad-guest' },
+      { label: 'Mark as Bad guest', kind: 'button', does: "On an opened guest row: holds the guest's review and sends it late; Remove Bad guest undoes it.", permission: 'POST /api/reviews/guest-reviews/bad-guest' },
+      { label: 'Drop review', kind: 'button', does: 'On an opened guest row: throws away a review that has not been sent.', permission: 'POST /api/reviews/guest-reviews/x/discard' },
+      { label: 'Mark handled', kind: 'button', does: 'On an opened bad review: records that it was dealt with; Undo takes it back.', permission: 'POST /api/reviews/x/handled' },
       { label: 'Templates', kind: 'button', does: 'Guest review templates.' },
       { label: 'Auto rules', kind: 'button', does: 'Rules that write reviews by themselves.' },
+      { label: 'Upload Airbnb reviews', kind: 'button', does: "At the top of every Reviews tab: reads Airbnb's reviews file, adds the reviews to the office lists and matches each one to the cleaner who did the clean before check-in.", permission: 'POST /api/reviews/cleaner-kpi/import' },
+      { label: 'Pick cleaner', kind: 'button', does: 'On Cleaners: assigns a review to one or more cleaners.', permission: 'PATCH /api/reviews/cleaner-kpi/x' },
+      { label: 'Leave out', kind: 'button', does: "On Cleaners: stops a review counting when it was not the cleaner's fault, with a reason.", permission: 'PATCH /api/reviews/cleaner-kpi/x' },
+      { label: 'Approve month', kind: 'button', does: "On Cleaners: freezes the month's cleaner KPI after it has ended; Reopen undoes it.", permission: 'POST /api/reviews/cleaner-kpi/approve' },
     ],
   },
   {
@@ -198,7 +204,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
     sections: ['Hand in', 'Mine', 'Petty cash I keep', 'To review'],
     keywords: ['claim', 'reimbursement', '报销', 'tuntutan'],
     actions: [
-      { label: 'Hand in', kind: 'tab', does: 'The claim / direct pay form.', permission: 'POST /api/claims/receipts' },
+      { label: 'Hand in', kind: 'tab', does: 'The claim / request payment form.', permission: 'POST /api/claims/receipts' },
       { label: 'Withdraw', kind: 'button', does: 'Takes back a claim finance has not acted on.', permission: 'POST /api/claims/requests/x/withdraw' },
       { label: 'Edit and resubmit', kind: 'button', does: 'Changes a rejected or withdrawn claim and sends it again.' },
     ],
@@ -230,7 +236,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // engine/frontend/src/pages/renovation/QuotationsList.tsx, scm-v2/renovationQuotationChrome.tsx
+    // engine/frontend/src/pages/renovation/QuotationsList.tsx, scm/renovationQuotationChrome.tsx
     path: '/sales/quotations', title: 'Quotations', company: 'dream_crafter', detail: 'full',
     purpose: 'Renovation quotations and their revisions: draft, sent, accepted, converted to the sales order.',
     sidebar: 'SUPPLY CHAIN > Sales order > Quotations',
@@ -246,7 +252,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // engine/frontend/src/pages/scm-v2/SalesOrderDetail.tsx + renovation/RenovationSalesOrder.tsx
+    // engine/frontend/src/pages/scm/SalesOrderDetail.tsx + renovation/RenovationSalesOrder.tsx
     path: '/sales/orders', title: 'Sales orders', company: 'dream_crafter', detail: 'full',
     purpose: 'Sales orders, including renovation contracts with their progress billing, variation orders and payments.',
     sidebar: 'SUPPLY CHAIN > Sales order > Sales orders',
@@ -260,7 +266,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
     ],
   },
   {
-    // engine/frontend/src/pages/scm-v2/Suppliers.tsx
+    // engine/frontend/src/pages/scm/Suppliers.tsx
     path: '/procurement/suppliers', title: 'Suppliers', company: 'dream_crafter', detail: 'full',
     purpose: 'Suppliers and contractors with their contacts, tax numbers and bound items.',
     sidebar: 'SUPPLY CHAIN > Procurement > Suppliers',
@@ -269,7 +275,7 @@ export const FULL_SCREENS: ScreenEntry[] = [
     actions: [{ label: 'New Supplier', kind: 'button', does: 'Opens the New supplier panel.', permission: 'area:scProcurement:edit' }],
   },
   {
-    // engine/frontend/src/pages/scm-v2/PurchaseOrdersListV2.tsx
+    // engine/frontend/src/pages/scm/PurchaseOrdersList.tsx
     path: '/procurement/purchase-orders', title: 'Purchase orders', company: 'dream_crafter', detail: 'full',
     purpose: 'Purchase orders to suppliers and contractors, their delivery and receipt status.',
     sidebar: 'SUPPLY CHAIN > Procurement > Purchase orders',

@@ -54,6 +54,7 @@ import { openLoadedTab } from "../lib/openLoadedTab";
 import { Paperclip } from "lucide-react";
 import { isImageAttachment, useAttachmentPreviewUrl } from "../pages/MailCenter/mail-attach-preview";
 import type { ThreadFilePreview } from "../pages/MailCenter/ThreadFileChips";
+import { userErrorText } from "../lib/error-sentences";
 
 // Mobile Mail Center — the email client, wired to /api/mail-center. Kept at
 // desktop feature parity (MailCenter/Inbox.tsx + Thread.tsx) minus the desktop-
@@ -370,7 +371,7 @@ export function MobileMailCenter({ onBack }: { onBack?: () => void }) {
         setThreadsQuery(listQuery);
         setListTotal(0);
         setHasMore(false);
-        setError(reason instanceof Error ? reason.message : "Couldn't load mail.");
+        setError(userErrorText(reason, "Couldn't load mail."));
       })
       .finally(() => {
         if (!ctrl.signal.aborted && generation === listGenerationRef.current) {
@@ -409,7 +410,7 @@ export function MobileMailCenter({ onBack }: { onBack?: () => void }) {
       setHasMore(!!data.hasMore);
     } catch (reason) {
       if (ctrl.signal.aborted || generation !== listGenerationRef.current) return;
-      setLoadMoreError(reason instanceof Error ? reason.message : "Couldn't load more mail.");
+      setLoadMoreError(userErrorText(reason, "Couldn't load more mail."));
     } finally {
       if (loadMoreAbortRef.current === ctrl) {
         loadMoreAbortRef.current = null;
@@ -780,7 +781,7 @@ function MailThread({
       toast.success(ok);
       reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : err);
+      toast.error(userErrorText(e, "The email thread was not updated. Refresh to check, then try again."));
     } finally {
       setBusy(false);
     }
@@ -860,7 +861,7 @@ function MailThread({
       await api.patch(`/api/mail-center/threads/${thread.id}`, { labels: [...chips, clean] });
       reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't add label.");
+      toast.error(userErrorText(e, "Couldn't add label."));
     } finally {
       setBusy(false);
       setLabelOpen(false);
@@ -875,7 +876,7 @@ function MailThread({
       });
       reload();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't remove label.");
+      toast.error(userErrorText(e, "Couldn't remove label."));
     } finally {
       setBusy(false);
     }
@@ -1033,7 +1034,7 @@ function LabelPicker({
   const appliedLc = new Set(applied.map((l) => l.toLowerCase()));
   const available = catalog.filter((l) => !appliedLc.has((l.name ?? "").toLowerCase()));
   return (
-    <div
+    <div role="dialog"
       onClick={onClose}
       style={{ position: "fixed", inset: 0, zIndex: 2000, background: "rgba(0,0,0,0.32)", display: "flex", alignItems: "flex-end" }}
     >
@@ -1201,7 +1202,7 @@ function AttachmentChip({ a }: { a: Attachment }) {
       // Attachments are served through an authed stream route, not a public URL.
       await openLoadedTab(() => api.fetchBlobUrl(a.url), 60_000);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't open attachment.");
+      toast.error(userErrorText(e, "Couldn't open attachment."));
     }
   };
   return (
@@ -1295,7 +1296,7 @@ function MailReply({
         setClash(hit);
         return;
       }
-      toast.error(e instanceof Error ? e.message : "Couldn't send reply.");
+      toast.error(userErrorText(e, "Couldn't send reply."));
     } finally {
       setSending(false);
     }
@@ -1564,7 +1565,7 @@ function MailCompose({
       toast.success(sentToast(res.queued, "Email sent."));
       onSent();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't send email.");
+      toast.error(userErrorText(e, "Couldn't send email."));
     } finally {
       setSending(false);
     }
@@ -1753,7 +1754,7 @@ function OutboxList({ q }: { q: string }) {
         if (!live) return;
         setItems([]);
         setHasMore(false);
-        setError(reason instanceof Error ? reason.message : "Couldn't load the auto-sent log.");
+        setError(userErrorText(reason, "Couldn't load the auto-sent log."));
       })
       .finally(() => {
         if (live) setLoading(false);
@@ -1775,7 +1776,7 @@ function OutboxList({ q }: { q: string }) {
       setHasMore(!!data.hasMore);
     } catch (reason) {
       if (generation !== outboxGenerationRef.current) return;
-      setLoadMoreError(reason instanceof Error ? reason.message : "Couldn't load more.");
+      setLoadMoreError(userErrorText(reason, "Couldn't load more."));
     } finally {
       if (generation === outboxGenerationRef.current) setLoadingMore(false);
     }
@@ -1875,7 +1876,7 @@ function OutboxSheet({ id, onClose }: { id: string; onClose: () => void }) {
         if (live) setData(detail);
       })
       .catch((reason) => {
-        if (live) setError(reason instanceof Error ? reason.message : "Couldn't open this email.");
+        if (live) setError(userErrorText(reason, "Couldn't open this email."));
       })
       .finally(() => {
         if (live) setLoading(false);
@@ -1887,7 +1888,7 @@ function OutboxSheet({ id, onClose }: { id: string; onClose: () => void }) {
 
   const [bg, fg] = outboxTone(data?.status ?? "PENDING");
   return (
-    <div
+    <div role="dialog"
       onClick={onClose}
       style={{ position: "fixed", inset: 0, zIndex: 2000, background: "rgba(0,0,0,0.32)", display: "flex", alignItems: "flex-end" }}
     >

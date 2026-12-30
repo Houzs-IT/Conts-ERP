@@ -99,7 +99,7 @@ import { useNotifications } from "../hooks/useNotifications";
 import { api, buildQuery } from "../api/client";
 import { formatPhone } from "../vendor/shared/phone";
 import { MediaLightbox } from "../components/MediaLightbox";
-import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPreviewModal";
+import { PrintPreviewModal, usePrintPreview } from "../components/scm/PrintPreviewModal";
 import { formatDate, formatDateTime, formatCurrency, cn, relativeTime, todayInAppTz } from "../lib/utils";
 import { DateField } from "../vendor/scm/components/DateField";
 import type {
@@ -134,11 +134,13 @@ import { ByProjectsMode, RenovationProjectRoute } from "./projects/renovation/Re
 import { CreateRenovationPanel } from "./projects/renovation/CreateRenovationPanel";
 import { RenovationListAside, RenovationProjectCard, RenovationStepTiles, renovationColumns, useRenovationBoard } from "./projects/renovation/renovationListParts";
 import { RenovationStepBoard } from "./projects/renovation/RenovationStepBoard";
+import { fmtDate } from "../vendor/shared/format";
 
 /** The board loads every filtered project in one page: the list endpoint's largest page. */
 const BOARD_MAX = 200;
 import { toggleStep } from "./projects/renovation/renovationListModel";
 export { buildCalendarWindow, buildProjectsCalendarModel } from "./projects/calendarModel";
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 import { SPEC_INPUT_CLASS, QuickRentalField, SpecTextField, SpecCell, SpecValue } from "./projects/specFields";
 import { LogisticsDateTimeField, GrabHelperBox, type CrewMember } from "./projects/logisticsParts";
 import { type PhasePhoto, PhasePhotosSection, PhotoGroup } from "./projects/phasePhotos";
@@ -159,6 +161,7 @@ import {
   type FinanceByProjectResponse,
   FINANCE_STAGE_OPTIONS,
 } from "./projects/financeViewModel";
+import { userErrorText } from "../lib/error-sentences";
 
 interface ProjectDetail {
   project: ProjectRow & {
@@ -326,7 +329,7 @@ function ContractorPicker({
       onChange(name);
       toast.success(`Added ${name}`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Failed to add");
+      toast.error(userErrorText(err, "Failed to add"));
     }
   }
 
@@ -489,7 +492,7 @@ export function Projects() {
         { key: "list", label: "Project List", description: "All projects — status, brand, dates, PIC, budget.", icon: ClipboardList, v: "list" },
         { key: "calendar", label: "Calendar", description: "Projects & tasks on a month timeline.", icon: Calendar, v: "calendar" },
         { key: "finances", label: "Finances", description: "Revenue, spend and margin across projects.", icon: DollarSign, v: "finances" },
-        { key: "maintenance", label: "Project Maintenance", description: "Templates, checklists and defaults.", icon: Wrench, v: "maintenance" },
+        { key: "maintenance", label: "Project settings", description: "Templates, checklists and defaults.", icon: Wrench, v: "maintenance" },
       ] as const
     ).filter(
       (c) =>
@@ -881,7 +884,7 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
       const date = todayMyt();
       downloadCSV(`projects-${date}.csv`, toCSV(all, csvCols));
     } catch (e: any) {
-      toast.error(e?.message || "Export failed");
+      toast.error(userErrorText(e, "Export failed"));
     } finally {
       setExporting(false);
     }
@@ -1688,6 +1691,7 @@ function ProjectsListView({ renovation = false }: { renovation?: boolean }) {
             },
           }}
           columns={columns}
+          mobileCard={{ primary: "name", state: "stage", sub: "pic_name", cells: ["start_date", "end_date", "state", "booth_no"] }}
           rows={rows}
           loading={list.loading || searchTransition.isSearching}
           error={list.error}
@@ -2580,7 +2584,7 @@ function ProjectsAnalyticsView() {
         </span>
         {d && (
           <span className="ml-auto text-[10px] font-medium text-ink-muted">
-            {d.totals.projects.toLocaleString()} projects in scope
+            {d.totals.projects.toLocaleString()} projects shown here
           </span>
         )}
       </div>
@@ -3381,7 +3385,7 @@ function ProjectDetailContent({
     try {
       await api.openHtml(`/api/projects-print/${id}`);
     } catch (e: any) {
-      toast.error(e?.message || "Failed to open print view");
+      toast.error(userErrorText(e, "Failed to open print view"));
     }
   });
   const detail = useQuery<ProjectDetail>("/api/projects/:", () => api.get(`/api/projects/${id}`), [id]);
@@ -3497,7 +3501,7 @@ function ProjectDetailContent({
     try {
       await patch({ stage });
     } catch (e: any) {
-      toast.error(e?.message || "Transition failed");
+      toast.error(userErrorText(e, "Transition failed"));
     } finally {
       setTransitioning(false);
     }
@@ -3523,7 +3527,7 @@ function ProjectDetailContent({
       detail.reload();
       onUpdated();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -3533,7 +3537,7 @@ function ProjectDetailContent({
       await api.del(`/api/projects/checklist/${item.id}`);
       detail.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -3580,7 +3584,7 @@ function ProjectDetailContent({
                           detail.reload();
                           onUpdated();
                         } catch (e: any) {
-                          toast.error(e?.message || "Something went wrong. Please try again.");
+                          toast.error(userErrorText(e, "Something went wrong. Please try again."));
                         }
                       }}
                     >
@@ -3598,7 +3602,7 @@ function ProjectDetailContent({
                           detail.reload();
                           onUpdated();
                         } catch (e: any) {
-                          toast.error(e?.message || "Something went wrong. Please try again.");
+                          toast.error(userErrorText(e, "Something went wrong. Please try again."));
                         }
                       }}
                     >
@@ -3638,7 +3642,7 @@ function ProjectDetailContent({
                   try {
                     await patch({ status: next });
                   } catch (e: any) {
-                    toast.error(e?.message || "Failed to update status");
+                    toast.error(userErrorText(e, "Failed to update status"));
                   } finally {
                     setTransitioning(false);
                   }
@@ -3914,7 +3918,7 @@ function ProjectTeamSection({
       setSearch("");
       onChanged();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to add");
+      toast.error(userErrorText(e, "Failed to add"));
     } finally {
       setBusy(false);
     }
@@ -3935,7 +3939,7 @@ function ProjectTeamSection({
       );
       onChanged();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to remove");
+      toast.error(userErrorText(e, "Failed to remove"));
     }
   }
 
@@ -3960,7 +3964,7 @@ function ProjectTeamSection({
               {p.pic_id != null && p.pic_name &&
                 !picUsers.some((u) => u.id === p.pic_id) && (
                   <option value={p.pic_id}>
-                    {p.pic_name} (out of scope)
+                    {p.pic_name} (not included)
                   </option>
                 )}
               {picUsers.map((u) => (
@@ -4148,7 +4152,7 @@ function DetectSizeButton({
             toast?.error("Couldn't find a size on that floorplan — please type it in.");
           }
         } catch (e: any) {
-          toast?.error(e?.message || "Couldn't read the floorplan.");
+          toast?.error(userErrorText(e, "Couldn't read the floorplan."));
         } finally {
           setBusy(false);
         }
@@ -4353,7 +4357,7 @@ function ProjectSpecStrip({
               className={SPEC_INPUT_CLASS}
             />
           ) : (
-            <SpecValue mono>{p.start_date ?? "—"}</SpecValue>
+            <SpecValue mono>{fmtDate(p.start_date)}</SpecValue>
           )}
         </SpecCell>
         <SpecCell label="End">
@@ -4377,7 +4381,7 @@ function ProjectSpecStrip({
               className={SPEC_INPUT_CLASS}
             />
           ) : (
-            <SpecValue mono>{p.end_date ?? "—"}</SpecValue>
+            <SpecValue mono>{fmtDate(p.end_date)}</SpecValue>
           )}
         </SpecCell>
         {editing && (<>
@@ -4605,7 +4609,7 @@ function TaskAttachmentRow({
       setActionRemark("");
       defectCtx?.reload();
     } catch (e: any) {
-      toast?.error(e?.message || "Failed to save");
+      toast?.error(userErrorText(e, "Failed to save"));
     } finally {
       setSavingAction(false);
     }
@@ -4632,7 +4636,7 @@ function TaskAttachmentRow({
       await api.patch(`/api/projects/checklist/attachments/${attachment.id}`, { caption: v });
       setLastSavedCaption(v);
     } catch (e: any) {
-      toast?.error(e?.message || "Failed to save remark");
+      toast?.error(userErrorText(e, "Failed to save remark"));
     } finally {
       setSavingCaption(false);
     }
@@ -4674,7 +4678,7 @@ function TaskAttachmentRow({
         attachment.file_name
       );
     } catch (e: any) {
-      toast?.error(e?.message || "Download failed");
+      toast?.error(userErrorText(e, "Download failed"));
     }
   }
 
@@ -4686,7 +4690,7 @@ function TaskAttachmentRow({
       );
       window.open(url, "_blank", "noopener");
     } catch (e: any) {
-      toast?.error(e?.message || "Failed to open");
+      toast?.error(userErrorText(e, "Failed to open"));
     }
   }
 
@@ -5231,7 +5235,7 @@ function TasklistSections({
       setAddSectionOpen(false);
       onReload();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -5245,7 +5249,7 @@ function TasklistSections({
       setEditingSectionName("");
       onReload();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -5265,7 +5269,7 @@ function TasklistSections({
       toast.success("Section removed");
       onReload();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -5285,7 +5289,7 @@ function TasklistSections({
       });
       onReload();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to reorder");
+      toast.error(userErrorText(e, "Failed to reorder"));
     }
   }
 
@@ -5564,7 +5568,7 @@ function TasklistSections({
                       });
                       onReload();
                     } catch (e: any) {
-                      toast.error(e?.message || "Something went wrong. Please try again.");
+                      toast.error(userErrorText(e, "Something went wrong. Please try again."));
                     }
                   }}
                   onReload={onReload}
@@ -5620,7 +5624,7 @@ function TasklistSections({
                         });
                         onReload();
                       } catch (e: any) {
-                        toast.error(e?.message || "Something went wrong. Please try again.");
+                        toast.error(userErrorText(e, "Something went wrong. Please try again."));
                       }
                     }}
                     onReview={async (action, payload) => {
@@ -5631,7 +5635,7 @@ function TasklistSections({
                         });
                         onReload();
                       } catch (e: any) {
-                        toast.error(e?.message || "Something went wrong. Please try again.");
+                        toast.error(userErrorText(e, "Something went wrong. Please try again."));
                       }
                     }}
                     onAttachmentsChanged={onReload}
@@ -5857,7 +5861,7 @@ function DocRow({
       toast?.success("Uploaded");
       onReload();
     } catch (e: any) {
-      toast?.error(e?.message || "Upload failed");
+      toast?.error(userErrorText(e, "Upload failed"));
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -5877,7 +5881,7 @@ function DocRow({
       await api.del(`/api/projects/checklist/attachments/${attId}`);
       onReload();
     } catch (e: any) {
-      toast?.error(e?.message || "Something went wrong. Please try again.");
+      toast?.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -5890,7 +5894,7 @@ function DocRow({
       setRemark("");
       setRemarkOpen(false);
     } catch (e: any) {
-      toast?.error(e?.message || "Something went wrong. Please try again.");
+      toast?.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setPostingRemark(false);
     }
@@ -6287,7 +6291,7 @@ function ThreeDApprovalBlock({
       toast?.success("Uploaded");
       onReload();
     } catch (e: any) {
-      toast?.error(e?.message || "Upload failed");
+      toast?.error(userErrorText(e, "Upload failed"));
     } finally {
       setUploading(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -6507,7 +6511,7 @@ function ChecklistRow({
       await api.del(`/api/projects/checklist/attachments/${att.id}`);
       onAttachmentsChanged?.();
     } catch (e: any) {
-      toast?.error(e?.message || "Something went wrong. Please try again.");
+      toast?.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -6524,7 +6528,7 @@ function ChecklistRow({
       window.open(url, "_blank", "noopener");
       setTimeout(() => URL.revokeObjectURL(url), 30_000);
     } catch (e: any) {
-      toast?.error(e?.message || "Failed to open");
+      toast?.error(userErrorText(e, "Failed to open"));
     }
   }
 
@@ -6569,7 +6573,7 @@ function ChecklistRow({
       }
       onAttachmentsChanged?.();
     } catch (e: any) {
-      toast?.error(e?.message || "Upload failed");
+      toast?.error(userErrorText(e, "Upload failed"));
     } finally {
       setUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -6590,7 +6594,7 @@ function ChecklistRow({
       toast?.success("Attachment removed");
       onAttachmentsChanged?.();
     } catch (e: any) {
-      toast?.error(e?.message || "Something went wrong. Please try again.");
+      toast?.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -6623,7 +6627,7 @@ function ChecklistRow({
         await api.patch(`/api/projects/checklist/${item.id}`, { pill_value: v });
         onAttachmentsChanged?.();
       } catch (e: any) {
-        toast?.error(e?.message || "Something went wrong. Please try again.");
+        toast?.error(userErrorText(e, "Something went wrong. Please try again."));
       }
     };
     return (
@@ -6945,12 +6949,14 @@ function ChecklistRow({
         ? canApprove
         : reviewable && awaitingReview && canApprove) && (
           <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border pt-2">
-            <input
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              placeholder="Management remark (required to reject)…"
-              className="min-w-[160px] flex-1 rounded-md border border-border bg-surface px-2 py-1 text-[11px] outline-none focus:border-primary/40"
-            />
+            <div className="min-w-[160px] flex-1">
+              <GrowingTextarea
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+                placeholder="Management remark (required to reject)…"
+                className="rounded-md border border-border bg-surface px-2 py-1 text-[11px] outline-none focus:border-primary/40"
+              />
+            </div>
             {item.review_status !== "approved" && (
               <button
                 onClick={async () => {
@@ -7725,9 +7731,7 @@ function LogisticsCrewSection({
     const fail = (e: unknown) => {
       if (!live) return;
       setRefError(
-        e instanceof Error && e.message
-          ? e.message
-          : "We couldn't load the crew and lorry lists. Please try again.",
+        userErrorText(e, "We couldn't load the crew and lorry lists. Please try again."),
       );
     };
     api
@@ -7885,7 +7889,7 @@ function ScheduleRef({
       });
       photos.reload();
     } catch (e) {
-      toast?.error(e instanceof Error ? e.message : "Upload failed. Please try again.");
+      toast?.error(userErrorText(e, "Upload failed. Please try again."));
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -8046,7 +8050,7 @@ function ServicePhotos({ projectId, readOnly = false }: { projectId: number; rea
       });
       photos.reload();
     } catch (e) {
-      toast?.error(e instanceof Error ? e.message : "Upload failed. Please try again.");
+      toast?.error(userErrorText(e, "Upload failed. Please try again."));
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -8149,7 +8153,7 @@ function ProjectSalesEntriesSection({
       setQuickTotalOpen(false);
       onTotalSaved();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setQtSaving(false);
     }
@@ -8181,7 +8185,7 @@ function ProjectSalesEntriesSection({
       setQlDate(todayInAppTz());
       list.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setQlSaving(false);
     }
@@ -8208,7 +8212,7 @@ function ProjectSalesEntriesSection({
       toast.success(`Submitted — ${e.customer_name}`);
       list.reload();
     } catch (err: any) {
-      toast.error(err?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(err, "Something went wrong. Please try again."));
     }
   }
   async function voidEntry(e: SalesEntry) {
@@ -8218,7 +8222,7 @@ function ProjectSalesEntriesSection({
       toast.success("Voided");
       list.reload();
     } catch (err: any) {
-      toast.error(err?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(err, "Something went wrong. Please try again."));
     }
   }
   async function deleteEntry(e: SalesEntry) {
@@ -8228,7 +8232,7 @@ function ProjectSalesEntriesSection({
       toast.success("Deleted");
       list.reload();
     } catch (err: any) {
-      toast.error(err?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(err, "Something went wrong. Please try again."));
     }
   }
 
@@ -8297,7 +8301,7 @@ function ProjectSalesEntriesSection({
                   `sales_${project.code || projectId}.csv`
                 );
               } catch (e: any) {
-                toast.error(e?.message || "Export failed");
+                toast.error(userErrorText(e, "Export failed"));
               }
             }}
             className="inline-flex h-6 items-center gap-1 whitespace-nowrap rounded-md border border-border bg-surface px-2 text-[10.5px] font-semibold text-ink-secondary hover:border-accent/40 hover:text-accent"
@@ -8628,7 +8632,7 @@ function FinanceLedgerSection({
       }
       onChange();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setSavingCat(null);
     }

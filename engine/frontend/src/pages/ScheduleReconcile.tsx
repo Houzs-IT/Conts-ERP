@@ -8,6 +8,7 @@
 
 import { useState } from "react";
 import { api } from "../api/client";
+import { userErrorText } from "../lib/error-sentences";
 
 type Project = { id: number; code: string; name: string; venue: string; startDate: string | null; endDate: string | null; stage: string };
 type Row = {
@@ -42,7 +43,7 @@ export function ScheduleReconcile() {
       const res = await api.uploadFile<ScanResult>("/projects/schedule-reconcile/scan", file, "file");
       setResult(res);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not read the schedule.");
+      setError(userErrorText(e, "Could not read the schedule."));
     } finally { setBusy(false); }
   }
 

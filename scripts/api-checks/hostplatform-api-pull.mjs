@@ -130,6 +130,31 @@ await M.importReservations(db, M.mapApiReservations([
 ], '2026-10-27'), now, { source: 'api' });
 check('renamed building: booking lands on its unit', (await get('hp-res-RENAME001'))?.unit_id, 'u-ren');
 
+// A phone staff type on HostPlatform after the booking reached us is filled in, only where the guest has none.
+await db.run(`insert into guests (id, full_name, phone, created_at) values ('g-none', 'Late Phone', null, '${t}'), ('g-has', 'Has Phone', '0111111111', '${t}'),
+    ('g-same', 'Same Name', null, '${t}'), ('g-back', 'Back Again', '', '${t}'), ('g-text', 'Text Only', null, '${t}');
+  insert into reservations (id, unit_id, guest_id, channel, external_ref, state, check_in, check_out, guests_count, gross_booking_value, channel_fee, collected_revenue, currency, notes, created_at, updated_at) values
+    ${[['PHNONE001', 'g-none', '2027-01-02'], ['PHHAS0001', 'g-has', '2027-01-04'], ['PHSAME001', 'g-same', '2027-01-06'], ['PHSAME002', 'g-same', '2027-01-08'],
+    ['PHBACK001', 'g-back', '2027-01-10'], ['PHBACK000', 'g-back', '2026-08-10'], ['PHTEXT001', 'g-text', '2027-01-12']]
+    .map(([c, gid, d]) => `('hp-res-${c}', 'u2', '${gid}', 'airbnb', '${c}', 'confirmed', '${d}', '${d.slice(0, 8)}${String(+d.slice(8) + 1).padStart(2, '0')}', 1, 10000, 0, 0, 'MYR', 'x', '${t}', '${t}')`).join(', ')}`);
+const late = (code, day, contact_no) => row(code, { source_id: code, unit: 'B56-06(A) 1B1B', property: 'Trion KL (2) The Conts', check_in_date: `2027-01-${day}`,
+  check_out_date: `2027-01-${String(+day + 1).padStart(2, '0')}`, guest_details: { ...g, number_of_pax: 1, contact_no } });
+const pullPhones = list => M.importReservations(db, M.mapApiReservations(list, '2026-10-27'), now, { source: 'api' });
+const phoneOf = async id => (await db.all('SELECT full_name, phone FROM guests WHERE id = ?', id))[0];
+const filled = await pullPhones([late('PHNONE001', '02', '+60 12-345 6789'), late('PHHAS0001', '04', '0122222222'), late('PHSAME001', '06', '0123334444'),
+  late('PHBACK001', '10', '0125556666'), late('PHTEXT001', '12', 'No Contact from Airbnb')]);
+check('late phone: filled where the guest had none, name kept', await phoneOf('g-none'), { full_name: 'Late Phone', phone: '+60 12-345 6789' });
+check('late phone: a phone already here is never replaced', (await phoneOf('g-has')).phone, '0111111111');
+check('late phone: not put on a guest who shares the record with another coming stay', (await phoneOf('g-same')).phone, null);
+check('late phone: a past stay does not stop it', (await phoneOf('g-back')).phone, '0125556666');
+check('late phone: text without a number is not a phone', (await phoneOf('g-text')).phone, null);
+check('late phone: counted', [filled.stats?.phonesFilled, filled.updated, filled.tables.guests], [2, 0, { created: 0, updated: 2 }]);
+await pullPhones([late('PHSAME001', '06', '0123334444'), late('PHSAME002', '08', '0127778888')]);
+check('late phone: two different phones for one record are left out', (await phoneOf('g-same')).phone, null);
+await pullPhones([late('PHSAME001', '06', '012-333 4444'), late('PHSAME002', '08', '0123334444')]);
+check('late phone: both stays with the same phone fill it', (await phoneOf('g-same')).phone?.replace(/[^0-9]/g, ''), '0123334444');
+check('late phone: a repeat pull fills nothing', (await pullPhones([late('PHNONE001', '02', '0999999999')])).stats?.phonesFilled, 0);
+
 await wire.end();
 await server.stop();
 console.log(fails ? `\n${fails} FAILED` : '\nall ok'); process.exit(fails ? 1 : 0);

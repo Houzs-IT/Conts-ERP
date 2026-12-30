@@ -3,7 +3,8 @@
 Every message the system sends, who receives it, what triggers it and which
 data it needs. The frontend surfaces these as Automations (`/communication/automations`);
 the backend owns delivery. Channels: transactional email, WhatsApp Business
-(already in use operationally), in-app notification, push for the field app.
+(already in use operationally) and in-app notification. There is no phone push: the field app shows its notices
+when the person opens it.
 
 Rules that apply to all of them:
 
@@ -53,13 +54,33 @@ Rules that apply to all of them:
 | `finance.statements_unsent` | Finalised statements unsent 3 days after period close | In-app + email | Owner statements, filtered to Not sent |
 | `finance.payout_failed` | `payout.state → failed` | In-app + email | Payouts |
 
+### Who is told
+
+Never the person who did it, never an account that is switched off, one notice per person per event.
+
+| What happened | Who gets the notice on the bell |
+| --- | --- |
+| New, cancelled, moved or no-show reservation | Whoever is on that stay's open cleaning or repair jobs. Operations as well only when the check-in or check-out is today or tomorrow. Further away: nobody, it is on the calendar and in the morning brief |
+| Guest checked out | The assigned cleaners. Operations only when no cleaner can be told |
+| Cleaning job picked up | Nobody: the board shows it |
+| Cleaning job done | Operations only when another guest checks in to that unit that day |
+| Repair assigned | The technician |
+| Repair picked up | Nobody |
+| Repair dropped | Operations leads |
+| Repair finished, waiting for the office to close it | Operations leads and the person who reported it |
+| Repair done | The person who reported it |
+| Visit scheduled, owner's decision | The technician and the person who reported it; operations when there is no technician to tell |
+| Pass key today | The technician of the visit; operations leads when there is none |
+| System health: booking channels | Management |
+| System health: any other check, timed job or report | Whoever holds Full on System health by name; management when nobody does |
+
 ## 4. Field app notifications
 
 | Key | Trigger | Channel | Notes |
 | --- | --- | --- | --- |
-| `field.task_assigned` | `task.assignee_id` set | Push | Unit, due time, address. No financials |
-| `field.task_reassigned` | Assignee changed away | Push | Removes it from their list |
-| `field.schedule_changed` | `task.due_at` moved | Push | Old and new time stated |
+| `field.task_assigned` | `task.assignee_id` set | In-app | Unit, due time, address. No financials |
+| `field.task_reassigned` | Assignee changed away | In-app | Removes it from their list |
+| `field.schedule_changed` | `task.due_at` moved | In-app | Old and new time stated |
 | `field.sync_failed` | Offline mutation rejected | In-app, persistent | Stays visible as Failed to sync until resolved |
 
 ## 5. Authentication and account
@@ -67,7 +88,7 @@ Rules that apply to all of them:
 | Key | Trigger | Channel | Needs |
 | --- | --- | --- | --- |
 | `account.invited` | User created | Email | Temporary password, sign-in link, `must_change_password` is true |
-| `account.password_reset` | Forgot-password request | Email | Reset link, 60-minute expiry stated |
+| `account.password_reset` | Forgot-password request or forgotten PIN | Email | Reset link, 60-minute expiry stated |
 | `account.password_changed` | Password change succeeds | Email | Time and device, plus a route if it was not them |
 | `account.locked` | 5 failed attempts | Email | Unlock time, administrator route |
 | `account.new_device` | Sign-in from an unrecognised device | Email | Time, approximate location, device |

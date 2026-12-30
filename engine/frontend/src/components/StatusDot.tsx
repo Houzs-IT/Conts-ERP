@@ -1,4 +1,5 @@
 import { cn } from "../lib/utils";
+import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
 
 type Variant = "synced" | "error" | "open" | "in-progress" | "closed" | "neutral";
 
@@ -82,7 +83,7 @@ export function stageVariant(stage: string): Variant {
 }
 
 export function stageLabel(stage: string): string {
-  return STAGE_LABEL[stage] ?? stage;
+  return STAGE_LABEL[stage] ?? humaniseStatusKey(stage);
 }
 
 const PRIORITY_COLORS: Record<string, string> = {

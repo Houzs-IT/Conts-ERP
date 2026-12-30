@@ -14,6 +14,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 }`));
 const C = await import('../../functions/_lib/mcpCatalog.ts');
 const X = await import('../../functions/_lib/mcpChange.ts');
+const O = await import('../../functions/_lib/mcpOpenActions.ts');
 
 const NOW = Date.parse('2026-12-16T02:00:00Z');
 const ALL_ON = { main: true, modules: Object.fromEntries(C.WRITE_MODULES.map(m => [m, true])), high: true };
@@ -55,7 +56,6 @@ function erp({ switches = ALL_ON, can = true, routeRefuses = false } = {}) {
     arm: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.armed || p.tier !== 'high') return null; p.armed = true; p.expiresAt = NOW + C.APPROVAL_TTL_MS; return new Date(p.expiresAt).toISOString(); },
     consumePending: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.tier === 'high') return null; p.used = true; return { id, kind: p.kind, payload: p.payload, summary: p.summary }; },
     finishPending: async (id, outcome) => { st.pending.get(id).outcome = outcome; },
-    confirmedToday: async () => ({ normal: 0, high: [...st.pending.values()].filter(p => p.used).length }),
     write: async (cid, req) => {
       st.writes.push({ cid, ...req });
       if (routeRefuses) return { status: 403, body: { error: { code: 'FORBIDDEN', message: 'Your access does not include this.' } } };
@@ -174,13 +174,39 @@ test('opened entries: the route\'s own refusal stands, and a record changed sinc
   }
 });
 
-test('closed on purpose stays closed: deletes, outside sends, channel providers, whole-set replaces', () => {
-  for (const id of ['housekeeping_cancel', 'housekeeping_overdue', 'statements_send', 'reviews_guest_reviews_run', 'reviews_guest_reviews_create',
-    'integrations_update', 'integrations_provider_connect', 'integrations_provider_sync', 'integrations_channex_full_sync', 'integrations_sync',
-    'finance_unit_pnl_limits_set', 'payroll_rules_set', 'attendance_delete', 'payroll_advances_delete']) {
+test('owner 22 Dec 2026: outside sends, channel syncs, whole-set replaces and removals are open, each high', () => {
+  // Owner, 23 Dec 2026: the three sync runs are SHUT again. Their handlers delete rows (the channel outbox, a unit's
+  // planned jobs) and no card says which, so nobody could approve them with their eyes open
+  // (src/lib/mcpRecheck.test.mjs test 11 holds the rule; docs/AI-CONNECTOR.md lists every route it shut).
+  for (const id of ['integrations_provider_sync', 'integrations_channex_full_sync', 'integrations_sync']) {
+    assert.equal(C.catalogEntry(id).tier, 'excluded', id);
+  }
+  // 24 Dec 2026: payroll_rules_set was in the list below until it was called and found to take ANY field. A PUT of the
+  // whole rule set means every rule the message leaves out goes back to its schema default, so a card showing one line
+  // changing would have been a lie; its own review had written it excluded and the open rule was lifting that.
+  assert.equal(C.catalogEntry('payroll_rules_set').tier, 'excluded');
+  assert.equal(C.catalogEntry('payroll_rules_set').body, 'any');
+  for (const id of ['statements_send', 'reviews_guest_reviews_run', 'reviews_guest_reviews_create', 'integrations_update',
+    'finance_unit_pnl_limits_set', 'attendance_delete', 'payroll_advances_delete']) {
+    const e = C.catalogEntry(id);
+    assert.ok(e, id);
+    assert.equal(e.tier, 'high', id);
+    assert.equal(e.open, true, id);
+    assert.ok(e.why && e.why.length > 20, `${id}: why it was opened`);
+  }
+});
+
+test('closed on purpose stays closed: no row to show first, and the red line', () => {
+  // These cancel or sweep whole runs of jobs with nothing a person could be shown beforehand.
+  for (const id of ['housekeeping_cancel', 'housekeeping_overdue']) {
     const e = C.catalogEntry(id);
     assert.ok(e, id);
     assert.equal(e.tier, 'excluded', id);
     assert.ok(e.reason && e.reason.length > 20, id);
   }
+  // Pairing a unit to a channel provider hands out a token: on the red line, which no rule can lift.
+  const connect = C.catalogEntry('integrations_provider_connect');
+  assert.equal(connect.tier, 'excluded');
+  assert.ok(O.mustNeverOpen(connect.path), connect.path);
+  assert.equal(C.fenceAdmits(connect), false);
 });

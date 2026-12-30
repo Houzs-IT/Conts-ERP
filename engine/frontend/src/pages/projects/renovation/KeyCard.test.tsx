@@ -23,10 +23,10 @@ vi.mock("../../../hooks/useQuery", async () => {
 });
 
 import { KeyCard } from "./ProjectRecords";
-import type { ProjectDetailV2 } from "./simpleApi";
+import type { RenovationProjectDetail } from "./simpleApi";
 import { keyDraftRefusal } from "./keyLog";
 
-const detail = { project: { id: 7 }, keyHolder: null } as unknown as ProjectDetailV2;
+const detail = { project: { id: 7 }, keyHolder: null } as unknown as RenovationProjectDetail;
 const people = [{ id: 1, name: "Alex", roles: ["reno_pic"], active: true }, { id: 2, name: "ZAINAL", roles: ["site_crew"], active: true }];
 
 beforeEach(() => {
@@ -83,7 +83,7 @@ describe("unit key card", () => {
 
 describe("record key pass form", () => {
   it("opens from the button with Passed by prefilled with the current holder, and closes on Cancel", async () => {
-    const withHolder = { project: { id: 7 }, keyHolder: { personId: 1, name: "Alex", movedOn: "2026-10-01" } } as unknown as ProjectDetailV2;
+    const withHolder = { project: { id: 7 }, keyHolder: { personId: 1, name: "Alex", movedOn: "2026-10-01" } } as unknown as RenovationProjectDetail;
     render(<KeyCard d={withHolder} canWrite onDone={() => {}} />);
     expect(screen.queryByLabelText("New key pass date")).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "Record key pass" }));

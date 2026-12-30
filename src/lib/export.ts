@@ -1,4 +1,5 @@
 import { csvSafe } from '../../engine/frontend/src/vendor/shared/format';
+import { dayInMalaysia } from './format';
 /**
  * Table exports: CSV and Excel (.xlsx) written in the browser, no library. The .xlsx is the smallest file
  * Excel, Numbers and Google Sheets all open: one sheet, a bold frozen header with filter arrows, money as
@@ -20,7 +21,7 @@ function csvCell(kind: ExportKind, v: ExportCell): string {
   if (v === null || v === undefined || v === '') return '';
   if (kind === 'money') return typeof v === 'number' ? (v / 100).toFixed(2) : String(v);
   if (kind === 'number') return String(v);
-  if (kind === 'date') return String(v).slice(0, 10);
+  if (kind === 'date') return dayInMalaysia(String(v));
   if (kind === 'datetime') return isoToMyt(String(v));
   return csvSafe(String(v));
 }
@@ -59,7 +60,7 @@ const EPOCH = Date.UTC(1899, 11, 30);
 /** Excel's day number for a calendar date (and the fraction of the day for a time), Malaysian time. */
 function serial(kind: 'date' | 'datetime', v: string): number | null {
   if (kind === 'date') {
-    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(dayInMalaysia(v));
     return m ? (Date.UTC(+m[1], +m[2] - 1, +m[3]) - EPOCH) / 864e5 : null;
   }
   const t = Date.parse(v);

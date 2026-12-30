@@ -10,6 +10,7 @@ import {
 } from "react";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { afterTheScreen } from "../lib/sideRequests";
 
 // ── Types ────────────────────────────────────────────────────
 
@@ -156,9 +157,9 @@ export function NotificationsProvider({ children }: { children: ReactNode }) {
       // Bell shows unread-only. /notifications page fetches its own
       // unfiltered feed separately; the unread_by_project map returned
       // here is the same either way and still drives the list dots.
-      const r = await api.get<NotificationsPayload>(
+      const r = await afterTheScreen(() => api.get<NotificationsPayload>(
         "/api/notifications?unread=1&limit=20"
-      );
+      ));
       /* Only push state when the payload ACTUALLY changed (2026-07-19 perf).
          `setFeed(r.feed)` stored a brand-new array every 30 seconds even when
          the server returned byte-identical rows, and a new array identity is a

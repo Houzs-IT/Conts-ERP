@@ -7,6 +7,7 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api/client";
 import { REOPEN_STAGE_OPTIONS } from "../vendor/scm/lib/assr/reopen";
+import { userErrorText } from "../lib/error-sentences";
 
 const INK = "#11140f";
 const MUTED = "#767b6e";
@@ -46,7 +47,7 @@ export function MobileReopenControl({
       setComplaint("");
       onReopened();
     } catch (e: unknown) {
-      await notify({ title: "Couldn't reopen the case", body: e instanceof Error ? e.message : "Please try again.", tone: "error" });
+      await notify({ title: "Couldn't reopen the case", body: userErrorText(e, "Please try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -63,7 +64,7 @@ export function MobileReopenControl({
       </button>
       {open
         ? createPortal(
-            <div
+            <div role="dialog"
               style={{ position: "fixed", inset: 0, zIndex: 60, background: "rgba(0,0,0,0.4)", display: "flex", alignItems: "flex-end" }}
               onClick={() => !busy && setOpen(false)}
             >

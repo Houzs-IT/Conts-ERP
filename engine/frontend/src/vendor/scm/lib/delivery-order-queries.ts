@@ -26,6 +26,7 @@ import { afterOnsiteConfirm } from './onsite-twin-queries';
 import { invalidateSoLists } from './sales-order-queries';
 import { retryUnlessClientError } from '../../../lib/retryPolicy';
 import { useDocByRef, type DocRefSpec } from '../../../lib/docRef';
+import { userErrorText } from '../../../lib/error-sentences';
 
 // Re-export the SO-side prefill hooks the New-DO page pulls from this module in
 // the source (they live in the vendored SO slice — single source of truth).
@@ -292,7 +293,7 @@ export function useMfgDeliveryOrdersPaged(params: { from?: string; to?: string; 
   return useQuery({
     enabled,
     queryKey: ['mfg-delivery-orders-paged', page, pageSize, status ?? '', type ?? '', q ?? '', sort ?? '', JSON.stringify(debtorNames ?? []), JSON.stringify(currencies ?? []), from ?? '', to ?? ''],
-    queryFn: ({ signal }) => authedFetch<{ deliveryOrders: any[]; total: number; page: number; pageSize: number; statusCounts: { all: number; open: number; in_transit: number; delivered: number; cancelled: number }; typeCounts?: Record<string, number> }>(`/delivery-orders-mfg?${usp.toString()}`, { signal }),
+    queryFn: ({ signal }) => authedFetch<{ deliveryOrders: any[]; total: number; page: number; pageSize: number; statusCounts: { all: number; open: number; in_transit: number; delivered: number; cancelled: number }; typeCounts?: Record<string, number>; ownOnly?: boolean }>(`/delivery-orders-mfg?${usp.toString()}`, { signal }),
     placeholderData: (prev: any) => prev,
     staleTime: 30_000,
     retry: retryUnlessClientError,
@@ -395,7 +396,7 @@ export const useUpdateMfgDeliveryOrderStatus = () => {
       }
     },
     onError: (err) => {
-      serviceNotify({ title: 'Status update failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      serviceNotify({ title: 'Status update failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
   });
 };
@@ -416,7 +417,7 @@ function refreshAfterDoStatus(qc: ReturnType<typeof useQueryClient>, id: string)
    backend/src/scm/routes/document-cancel-routes.ts). Its own hook so `reason`
    is REQUIRED by the type rather than an optional field on the status hook a
    caller could forget. No onError: the one caller
-   (pages/scm-v2/use-do-cancel-action.ts) reports the refusal itself, and a
+   (pages/scm/use-do-cancel-action.ts) reports the refusal itself, and a
    second notice here would say it twice. */
 export const useCancelMfgDeliveryOrder = () => {
   const qc = useQueryClient();
@@ -453,7 +454,7 @@ export const useRevertMfgDeliveryOrder = () => {
       releaseSoSideQueries(qc);
     },
     onError: (err) => {
-      void serviceNotify({ title: 'Revert failed', body: err instanceof Error ? err.message : 'Something went wrong.', tone: 'error' });
+      void serviceNotify({ title: 'Revert failed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' });
     },
   });
 };

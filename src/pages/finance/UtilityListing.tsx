@@ -1,4 +1,5 @@
-import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react';
+import { Suspense, useMemo, useState, type ReactNode } from 'react';
+import { lazyPage } from '../../lib/lazyPage';
 import Icon from '../../components/Icon';
 import PageHeader from '../../components/PageHeader';
 import { Button } from '../../components/Button';
@@ -26,13 +27,14 @@ import {
 import { api, errorMessage } from '../../lib/api';
 import { useToast } from '../../components/Toast';
 import { billEdit, partNow } from '../../lib/utilityBillEdit';
+import { paidAlready } from '../../lib/utilityReplace';
 import { OwnerPaidTick } from '../owners/ExpenseEntry';
 import { UnitPicker } from '../../components/UnitPicker';
 import { useUnitRoster } from '../../lib/useUnitRoster';
 
-const UtilitiesModal = lazy(() => import('../owners/ExpenseEntry').then(m => ({ default: m.UtilitiesModal })));
-const AddUtilityBill = lazy(() => import('../../components/AddUtilityBill').then(m => ({ default: m.AddUtilityBill })));
-const ScanBills = lazy(() => import('./ScanBills'));
+const UtilitiesModal = lazyPage(() => import('../owners/ExpenseEntry').then(m => ({ default: m.UtilitiesModal })));
+const AddUtilityBill = lazyPage(() => import('../../components/AddUtilityBill').then(m => ({ default: m.AddUtilityBill })));
+const ScanBills = lazyPage(() => import('./ScanBills'));
 
 /** Finance > Utility bills (plan docs/superpowers/plans/2026-10-28-utility-listing.md): every unit's electricity, water,
  *  internet and Indah Water bills month by month, newest month first, coloured by whether the owner has been charged;
@@ -61,15 +63,15 @@ const notAddedText = (c: Cell | undefined, mode: Mode) => {
   return n ? `${n === 1 ? '1 record-only bill' : `${n} record-only bills`} not added` : '';
 };
 /** A by-bill-month cell's parts (cellParts) in words, for its hint and the export: "RM 42.13 Charged to owner, RM 15.32
- *  Not charged yet (a late bill, on the Nov 2026 statement)". */
+ *  Not charged yet (on the Nov 2026 statement)". */
 const partsText = (parts: CellPart[]) => parts.map(p => {
   const state = statusLabel(ENTITY.bill, p.state);
-  const on = p.deductMonth ? ` (${p.late ? 'a late bill, ' : ''}on the ${monthLabel(p.deductMonth)} statement)` : '';
+  const on = p.deductMonth ? ` (on the ${monthLabel(p.deductMonth)} statement)` : '';
   return `${rm(p.amount)} ${state}${on}`;
 }).join(', ');
 
-/** A cell whose bills are told apart (chew, 4 Dec 2026): each part on its own line in its own colour, a late part with
- *  the month whose statement deducts it ("→ Nov"); with `labels`, each part's state under its amount. */
+/** A cell whose bills are told apart (chew, 4 Dec 2026): each part on its own line in its own colour, one deducted later
+ *  than its own month with that month ("→ Nov"); with `labels`, each part's state under its amount. */
 function CellParts({ parts, labels = false }: { parts: CellPart[]; labels?: boolean }) {
   return (
     <span className="flex flex-col items-end gap-0.5">
@@ -297,7 +299,7 @@ function AllBills({ units, months, kinds, cells, nights, loading, filtered, mode
         </table>
       </div>
       <p className="m-0 text-meta text-muted-ink">{byBill
-        ? 'Amounts in RM. A bill sits in the month it is for; its colour follows the owner statement that deducts it. A month whose bills are not all charged the same way shows each part, a late bill with the month whose statement deducts it (→ Nov). Average per night leaves out months with no nights booked.'
+        ? 'Amounts in RM. A bill sits in the month it is for; its colour follows the owner statement that deducts it. A month whose bills are not all charged the same way shows each part, one deducted on a later statement with that month (→ Nov). Average per night leaves out months with no nights booked.'
         : 'Amounts in RM, as asked for on the payment request (a bill split at the contract start goes at its whole bill). A bill sits in the month its payment request was made; its colour follows that request. Bills with no payment request are not shown here.'}</p>
     </div>
   );
@@ -473,7 +475,7 @@ function MoveUnit({ bill, onSaved }: { bill: GridBill; onSaved: () => void }) {
       toast({ tone: 'success', title: `Bill moved to ${u ? u.unitCode || u.unitNumber : 'the other unit'}.`, body: [
         r.ownerLines ? 'Its owner lines went with it, to that unit\'s owner.' : '',
         r.request ? `${r.request} now names that unit.` : '',
-        r.rolled ? `Deducted on the ${monthLabel(r.deductMonth)} statement (late bill).` : '',
+        r.rolled ? `Deducted on the ${monthLabel(r.deductMonth)} statement.` : '',
         r.notice ?? ''].filter(Boolean).join(' ') || undefined });
       onSaved();
     } catch (e) {
@@ -593,9 +595,13 @@ function BillPanel({ unit, month, kind, cell, mode = 'bill', onClose, onSaved }:
             {left.has(b.id) && <span className="text-meta text-muted-ink">Not added to {monthLabel(b.billMonth)}: kept for the record only, as this month already has another {KIND_LABEL[b.kind]} bill.</span>}
             {b.request && <Row label="Payment request">{b.request.no ?? 'Sent'} · {monthLabel(b.request.month)}{returnedLabel(b.request) ? ` · ${returnedLabel(b.request)}` : ''}</Row>}
             {b.request?.reason && returnedLabel(b.request) && <Row label="Why">{b.request.reason}</Row>}
+            {b.request && paidAlready(b.request)
+              ? <span className="text-meta text-muted-ink">Finance says it is paid already, so there is nothing to send again.</span>
+              : b.request && returnedLabel(b.request) && editable(b) && !b.splitOf && !(b.parts ?? 0)
+                && <span className="text-meta text-muted-ink">If the bill itself changed, scan the new one with Scan bills: it takes this one's place and the same request goes out again.</span>}
             {mode === 'request' && b.request?.amount != null && b.request.amount !== b.amount && <Row label="On the owner statement">{rm(b.amount)} (days inside the contract)</Row>}
             <Row label="Bill month">{monthLabel(b.billMonth)}</Row>
-            <Row label="Deducted on">{monthLabel(b.deductMonth)} statement{b.rolled ? ' (late bill)' : ''}</Row>
+            <Row label="Deducted on">{monthLabel(b.deductMonth)} statement{b.waits ? ", the month the unit's contract starts" : b.rolled ? ' (late bill)' : ''}</Row>
             <Row label="Who pays">{PAYER_LABEL[b.chargeTo] ?? b.chargeTo}</Row>
             {/* What an owner-paid bill comes to (chew, 4 Dec 2026): deducted, then the whole bill given back, so the owner
                 pays nothing for it on the statement. */}
@@ -628,11 +634,15 @@ function returnedLabel(r: { status: string; decidedBy?: string | null }): string
 
 /** Payment requests finance sent back, or that were withdrawn (chew, 13 Nov 2026; SOP 3.10): why, their bills, and Send
  *  again, which sends the same request and number with its bills as they are now. A bill is fixed first on "Enter this
- *  month's bills", where a bill on a request that came back can be changed and keeps the request. */
+ *  month's bills", where a bill on a request that came back can be changed and keeps the request. A bill the provider
+ *  changed is scanned again instead: the new page takes its place and sends the request itself (owner, 30 Dec 2026).
+ *  Those finance rejected as paid already are only counted: sent again they would be paid twice (owner, 30 Dec 2026). */
 function SentBack({ requests, units, onSent }: { requests: SentBackRequest[]; units: Unit[]; onSent: () => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
-  if (!requests.length) return null;
+  const toFix = requests.filter(r => !paidAlready(r));
+  const paid = requests.length - toFix.length;
+  if (!toFix.length) return null;
   const unitOf = new Map(units.map(u => [u.id, u]));
   const send = async (r: SentBackRequest) => {
     setBusy(r.id);
@@ -648,9 +658,9 @@ function SentBack({ requests, units, onSent }: { requests: SentBackRequest[]; un
     <section aria-label="Payment requests sent back" className="flex flex-col gap-2 p-3 rounded-card border border-solid border-warning-line bg-warning-bg">
       <div className="flex flex-col gap-0.5">
         <h2 className="text-copy font-semibold">Sent back to fix</h2>
-        <p className="text-meta text-muted-ink">Fix a bill on "Enter this month's bills" first. Send again sends the same request with its bills as they are now.</p>
+        <p className="text-meta text-muted-ink">If the bill itself changed, scan the new one with Scan bills: it takes the old one's place and the same request goes out again. If only the amount was entered wrong, fix it on "Enter this month's bills", then press Send again.</p>
       </div>
-      {requests.map(r => (
+      {toFix.map(r => (
         <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 py-2 [border-top:1px_solid_var(--color-line)]">
           <div className="flex flex-col gap-0.5 min-w-0">
             <span className="text-copy font-semibold">{r.no ?? 'Payment request'} · <span className="text-warning">{returnedLabel(r)}</span> · <span className="tabular-nums">{rm(r.amount)}</span></span>
@@ -662,6 +672,11 @@ function SentBack({ requests, units, onSent }: { requests: SentBackRequest[]; un
           <Button size="sm" variant="primary" loading={busy === r.id} disabled={!!busy && busy !== r.id} onClick={() => void send(r)}>Send again</Button>
         </div>
       ))}
+      {paid > 0 && (
+        <p className="m-0 pt-2 text-meta text-muted-ink [border-top:1px_solid_var(--color-line)]">
+          Not listed: {paid} {paid === 1 ? 'request' : 'requests'} finance rejected as already paid. {paid === 1 ? 'Its bill is' : 'Their bills are'} still under By bill month.
+        </p>
+      )}
     </section>
   );
 }

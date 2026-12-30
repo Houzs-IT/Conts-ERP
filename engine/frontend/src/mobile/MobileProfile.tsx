@@ -50,6 +50,7 @@ import {
   useT,
 } from "./mobileI18n";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 /* ------------------------------------------------------------------ *
  * Mobile Profile — the whole account experience with internal
@@ -456,6 +457,7 @@ const ORG_ROW_ICONS: Record<string, keyof typeof ROW_ICONS> = {
   "/titles": "badge",
   "/roles": "shield",
   "/team?tab=departments": "building",
+  "/ai-actions": "shield",
 };
 const orgIconOf = (to: string): keyof typeof ROW_ICONS => ORG_ROW_ICONS[to] ?? "list";
 
@@ -527,7 +529,7 @@ function PersonalScreen({ onBack, myRow }: { onBack: () => void; myRow: MemberRo
       await reload();
       qc.invalidateQueries({ queryKey: ["mobile-profile-users"] });
     },
-    onError: (e: any) => setErr(e?.message || "Couldn't save. Try again."),
+    onError: (error: unknown) => setErr(userErrorText(error, "Couldn't save. Try again.")),
   });
 
   const name = user?.name || myRow?.name || "—";
@@ -659,7 +661,7 @@ function SecurityScreen({ onBack }: { onBack: () => void }) {
       toast.success("Password updated — other sessions signed out");
       onBack();
     } catch (e: any) {
-      setErr(e?.message || "Something went wrong. Please try again.");
+      setErr(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setSubmitting(false);
     }
@@ -894,7 +896,7 @@ function HelpScreen({ onBack }: { onBack: () => void }) {
 
       <div style={sectionLabel}>Guides</div>
       <div style={{ background: "#fff", border: "1px solid var(--line)", borderRadius: 14, overflow: "hidden" }}>
-        {["Creating a Sales Order", "Scanning order slips (OCR)", "Logging a service case"].map((g, i) => (
+        {["Creating a Sales Order", "Scanning order slips", "Logging a service case"].map((g, i) => (
           <div
             key={g}
             style={{ display: "flex", alignItems: "center", gap: 11, width: "100%", padding: "12px 13px", borderTop: i === 0 ? "none" : "1px solid #e3e6e0" }}

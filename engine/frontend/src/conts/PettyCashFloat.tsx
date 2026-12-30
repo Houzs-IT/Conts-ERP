@@ -14,15 +14,17 @@ import { usePrompt } from "../vendor/scm/components/PromptDialog";
 import { useChoice } from "../vendor/scm/components/ChoiceDialog";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useAuth } from "../auth/AuthContext";
-import { fmtSenPlain } from "../vendor/shared/format";
+import { fmtSenPlain, fmtDate } from "../vendor/shared/format";
 import { RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, useFinanceAction, useFloatReceipts, type ClaimLine, type Receipt } from "./claimsQueries";
 import { FileButtons, Money, thisMonth, useChooseBank, usePettyOptions } from "./ClaimsParts";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
 import { exportPettyCash } from "./pettyCashExport";
 import { FormalInvoiceControl, formalInvoiceLine } from "./FormalInvoiceControl";
 import { projectLabel } from "./Pickers";
+import { SplitClaimDialog } from "./SplitClaimDialog";
 import { useProjectOptions } from "./projectLimitQueries";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
+import { userErrorText } from "../lib/error-sentences";
 
 const ringgitToSen = (v: string): number | null => {
   const n = Number(v.replace(/[,\s]/g, "").replace(/^RM/i, ""));
@@ -49,6 +51,9 @@ export function PettyCashFloat() {
   const chooseBank = useChooseBank();
   const navigate = useNavigate();
   const [note, setNote] = useState<string | null>(null);
+  /* The claim open in Split: several receipts handed in as one (finance, 29 Dec 2026). */
+  const [splitting, setSplitting] = useState<Receipt | null>(null);
+  /* A claim with a split saved half done is checked through its split, never with the lines it was handed in with. */
   const run = async (path: string, body: unknown, method: "POST" | "PATCH" = "POST") => {
     setNote(null);
     try {
@@ -56,7 +61,7 @@ export function PettyCashFloat() {
       const failed = (res.results as Array<{ ok: boolean; message?: string }> | undefined)?.filter((x) => !x.ok) ?? [];
       if (failed.length) setNote(failed.map((x) => x.message ?? "Not checked.").join(" "));
       return res;
-    } catch (e) { setNote(e instanceof Error ? e.message : "Not saved."); return null; }
+    } catch (e) { setNote(userErrorText(e, "Not saved.")); return null; }
   };
 
   const f = q.data?.float;
@@ -105,6 +110,23 @@ export function PettyCashFloat() {
     const lines = await linesWithAccounts(r);
     if (lines) await run(`${pettyPath}/receipts/check`, { items: [{ id: r.id, lines }] });
   };
+  /** Split: the claim checked with a line per receipt; the reason when it was not. */
+  const checkSplit = async (r: Receipt, lines: unknown[]): Promise<string | null> => {
+    try {
+      const res = await act.mutateAsync({ path: `${pettyPath}/receipts/check`, body: { items: [{ id: r.id, lines }] } });
+      const failed = (res.results as Array<{ ok: boolean; message?: string }> | undefined)?.find((x) => !x.ok);
+      return failed ? failed.message ?? "Not checked." : null;
+    } catch (e) { return userErrorText(e, "Not checked."); }
+  };
+  /** Split saved half done: nothing is booked; the reason when it was not saved. */
+  const saveDraft = async (r: Receipt, draft: unknown): Promise<string | null> => {
+    try { await act.mutateAsync({ path: `${pettyPath}/receipts/${r.id}/split-draft`, body: draft, method: "PUT" }); return null; }
+    catch (e) { return userErrorText(e, "The draft was not saved."); }
+  };
+  /** Checked by mistake (finance, 29 Dec 2026): the claim waits for a check again. */
+  const undoCheck = async (r: Receipt) => {
+    if (await confirm({ title: `Undo the check of ${r.receiptNo}?`, body: `RM ${fmtSenPlain(r.amountSen)} is taken back out of the ledger on the same date, and the claim waits for a check again. Its lines and accounts stay.`, confirmLabel: "Undo check" })) await run(`${pettyPath}/receipts/${r.id}/undo-check`, {});
+  };
   const correct = async (r: Receipt) => {
     if (r.lines.length !== 1) { setNote("This receipt has several lines; check it as handed in, or reject it."); return; }
     const v = await prompt({ title: `The right amount on ${r.receiptNo}?`, defaultValue: fmtSenPlain(r.amountSen).replace(/,/g, ""), confirmLabel: "Use this amount",
@@ -114,9 +136,10 @@ export function PettyCashFloat() {
     if (lines) await run(`${pettyPath}/receipts/check`, { items: [{ id: r.id, lines: [{ ...lines[0], amountSen: ringgitToSen(v) }] }] });
   };
   const checkAll = async () => {
-    const ready = waiting.filter((r) => r.lines.every((l) => l.accountCode));
-    const ask = waiting.length - ready.length;
-    if (!(await confirm({ title: `Check ${ready.length} receipt${ready.length === 1 ? "" : "s"}?`, body: ask ? `${ask} more need an account chosen first; check those one by one.` : "Each is booked on the account it names.", confirmLabel: "Check" }))) return;
+    const drafts = waiting.filter((r) => r.splitDraft).length;
+    const ready = waiting.filter((r) => !r.splitDraft && r.lines.every((l) => l.accountCode));
+    const ask = waiting.length - ready.length - drafts;
+    if (!(await confirm({ title: `Check ${ready.length} receipt${ready.length === 1 ? "" : "s"}?`, body: [ask ? `${ask} more need an account chosen first; check those one by one.` : "Each is booked on the account it names.", drafts ? `${drafts} with a split draft ${drafts === 1 ? "is" : "are"} left out.` : ""].filter(Boolean).join(" "), confirmLabel: "Check" }))) return;
     if (ready.length) await run(`${pettyPath}/receipts/check`, { items: ready.map((r) => ({ id: r.id })) });
   };
   /** Finance changes a line's account after it was first saved (finance, 9 Dec 2026): before the check, or after it,
@@ -197,7 +220,7 @@ export function PettyCashFloat() {
   };
 
   const columns = useMemo<Column<Receipt>[]>(() => [
-    { key: "date", label: "Date", render: (r) => r.spendDate, getValue: (r) => r.spendDate },
+    { key: "date", label: "Date", render: (r) => fmtDate(r.spendDate), getValue: (r) => r.spendDate },
     { key: "no", label: "Receipt", render: (r) => r.receiptNo, getValue: (r) => r.receiptNo },
     { key: "by", label: "Handed in by", render: (r) => r.submitterName, getValue: (r) => r.submitterName },
     {
@@ -229,6 +252,7 @@ export function PettyCashFloat() {
       render: (r) => (
         <span>
           {RECEIPT_STATUS[r.status]}
+          {r.status === "HANDED_IN" && r.splitDraft && <span className="block text-xs text-warning-text">Draft saved {fmtDate(r.splitDraft.savedAt)}</span>}
           {r.rejectReason && <span className="block text-xs text-ink-muted">{r.rejectReason}</span>}
           {r.overLimit && <span className="block text-xs text-err">Project over its limit</span>}
           {r.poNumber && <span className="block text-xs text-ink-muted">PO {r.poNumber}</span>}
@@ -241,10 +265,12 @@ export function PettyCashFloat() {
       key: "act", label: "", getValue: () => "",
       render: (r) => (
         <span style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }}>
-          {edit && r.status === "HANDED_IN" && <Button className="h-8" disabled={act.isPending} onClick={() => void check(r)}>Check</Button>}
-          {edit && r.status === "HANDED_IN" && r.lines.length === 1 && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void correct(r)}>Correct amount</Button>}
+          {edit && r.status === "HANDED_IN" && !r.splitDraft && <Button className="h-8" disabled={act.isPending} onClick={() => void check(r)}>Check</Button>}
+          {edit && r.status === "HANDED_IN" && <Button className="h-8" variant="secondary" disabled={act.isPending || !opts.data} title="Several receipts in one claim: a line for each" onClick={() => setSplitting(r)}>{r.splitDraft ? "Continue split" : "Split"}</Button>}
+          {edit && r.status === "HANDED_IN" && !r.splitDraft && r.lines.length === 1 && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void correct(r)}>Correct amount</Button>}
           {edit && r.status === "HANDED_IN" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void reject(r)}>Reject</Button>}
           {edit && r.status === "CHECKED" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void changeAccount(r)}>Change account</Button>}
+          {edit && r.status === "CHECKED" && !r.topUpPvId && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void undoCheck(r)}>Undo check</Button>}
           {edit && r.status === "REJECTED" && <Button className="h-8" variant="secondary" disabled={act.isPending} onClick={() => void repaid(r)}>Repaid</Button>}
           {full && r.status === "REJECTED" && <Button className="h-8" variant="ghost" disabled={act.isPending} onClick={() => void writeOff(r)}>Write off</Button>}
           {edit && f?.canIssuePo && r.status !== "REJECTED" && !r.poNumber && <Button className="h-8" variant="secondary" onClick={() => issuePo(r)}>Issue PO</Button>}
@@ -271,7 +297,7 @@ export function PettyCashFloat() {
         } />
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 16 }}>
         <StatCard label="Float" value={f ? <Money sen={f.floatSen} /> : null} pending={!f} failed={q.isError} onRetry={() => void q.refetch()}
-          subtitle={f?.openingSen ?  `Started with RM ${fmtSenPlain(f.openingSen)}${f.openingOn ? ` on ${f.openingOn}` : ""}` : undefined} />
+          subtitle={f?.openingSen ?  `Started with RM ${fmtSenPlain(f.openingSen)}${f.openingOn ? ` on ${fmtDate(f.openingOn)}` : ""}` : undefined} />
         <StatCard label="Balance (cash the keeper should hold)" value={f ? <Money sen={f.balanceSen} strong /> : null} pending={!f} failed={q.isError}
           tone={f && f.balanceSen < 0 ? "error" : f?.low ? "warning" : "default"}
           subtitle={f ? (f.balanceSen < 0 ? "Below zero: the keeper's own money is in it" : f.low ? "Running low" : `Top-up now: RM ${fmtSenPlain(Math.max(0, f.floatSen - f.balanceSen))}`) : undefined} />
@@ -289,6 +315,7 @@ export function PettyCashFloat() {
       {note && <div role="alert" className="text-err">{note}</div>}
       <DataTable<Receipt> tableId="conts-petty-float" columns={columns} rows={q.data ? receipts : null} loading={q.isLoading}
         error={q.isError ? "The receipts did not load." : null} emptyLabel="No receipts this month." getRowKey={(r) => r.id} />
+      {splitting && <SplitClaimDialog key={splitting.id} receipt={splitting} accounts={opts.data?.expenseAccounts ?? []} onCheck={(lines) => checkSplit(splitting, lines)} onSaveDraft={(draft) => saveDraft(splitting, draft)} onClose={() => setSplitting(null)} />}
     </div>
   );
 }

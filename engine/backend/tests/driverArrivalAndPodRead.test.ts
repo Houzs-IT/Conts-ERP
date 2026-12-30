@@ -155,6 +155,7 @@ describe('GET /delivery-orders-mfg/:id/pod-photo — the POD photo on the DO pag
     a.use('*', async (c, next) => {
       c.set('supabase' as never, { from: (t: string) => new FakeQuery((tables[t] ||= [])) } as never);
       c.set('allowedCompanyIds' as never, [1] as never);
+      c.set('houzsUser' as never, { id: 1, permissions_set: new Set(['scm.so.view_all']) } as never);
       (c.env as Row) = { POD_BUCKET: { get: async (k: string) => (stored && k === podKey ? { body: 'JPEG', httpMetadata: { contentType: 'image/jpeg' } } : null) } };
       await next();
     });

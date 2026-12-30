@@ -97,7 +97,8 @@ export function lineAmounts(l: MoneyLine): LineAmounts {
   let overridden = false;
   if (l.isFoc) netSen = 0;
   else if (l.amountOverrideSen !== null && l.amountOverrideSen !== undefined) {
-    overridden = l.amountOverrideSen !== netSen;
+    /* An amount that only settles the percent's rounding (a discount typed in RM) is not a typed amount of its own. */
+    overridden = Math.abs(l.amountOverrideSen - netSen) > Math.ceil(baseSen / 20000);
     netSen = l.amountOverrideSen;
   }
   return { baseSen, netSen, discountSen: baseSen - netSen, overridden, priced: true };
@@ -188,6 +189,7 @@ export function docTotals(sections: TotalsSection[], docDiscountSen = 0): DocTot
 export interface InstalmentPct {
   seq: number;
   pctBp: number;
+  amountSen?: number | null;
 }
 
 /** A payment schedule must add up to exactly 100%. */
@@ -210,6 +212,7 @@ export interface NextInstalmentInput {
   revisedContractSen: number;
   /** Sum of everything already billed on this contract (credit notes negative). */
   billedSen: number;
+  creditedSen?: number;
 }
 
 export interface NextInstalmentResult {
@@ -221,6 +224,14 @@ export interface NextInstalmentResult {
   isLast: boolean;
 }
 
+export function hasAgreedAmounts(rows: readonly InstalmentPct[]): boolean {
+  return rows.some((row) => row.amountSen != null);
+}
+
+function agreedSen(rows: readonly InstalmentPct[], revisedContractSen: number): number {
+  return rows.reduce((sum, row) => sum + (row.amountSen ?? roundDiv(revisedContractSen * row.pctBp, BP_SCALE)), 0);
+}
+
 /** Instalment amount = cumulative % x revised contract sum - already billed.
     The last instalment bills the exact remainder, so rounding never leaves a
     sen behind. 100k on 15/50/30/5 with VO +10k after #2: #3 = 39,500, #4 = 5,500. */
@@ -230,7 +241,11 @@ export function nextInstalmentAmount(p: NextInstalmentInput): NextInstalmentResu
   if (idx < 0) throw new Error(`instalment ${p.seq} is not on this schedule`);
   const cumBp = rows.slice(0, idx + 1).reduce((s, r) => s + r.pctBp, 0);
   const isLast = idx === rows.length - 1;
-  const targetSen = isLast ? p.revisedContractSen : roundDiv(p.revisedContractSen * cumBp, BP_SCALE);
+  const upToHere = rows.slice(0, idx + 1);
+  const targetSen = isLast ? p.revisedContractSen
+    : hasAgreedAmounts(upToHere)
+      ? Math.min(p.revisedContractSen, agreedSen(upToHere, p.revisedContractSen) - (p.creditedSen ?? 0))
+      : roundDiv(p.revisedContractSen * cumBp, BP_SCALE);
   const raw = targetSen - p.billedSen;
   /* Billed ahead of the schedule (chew, 24 Nov 2026: 20% on the first, 45% on the second, so long as the running total
      never falls below the schedule's): an instalment the earlier bills already reach has nothing to bill. Only billing
@@ -263,8 +278,9 @@ export function instalmentPreview(
       out.push({ seq: r.seq, amountSen: done, billed: true, beforeGoLive: false });
       continue;
     }
-    const n = nextInstalmentAmount({ instalments: rows, seq: r.seq, revisedContractSen, billedSen });
-    if (instalmentBeforeGoLive(n.targetSen, billedBeforeGoLiveSen)) {
+    const n = nextInstalmentAmount({ instalments: rows, seq: r.seq, revisedContractSen, billedSen, creditedSen });
+    const invoicedTargetSen = hasAgreedAmounts(rows) ? n.targetSen + creditedSen : n.targetSen;
+    if (instalmentBeforeGoLive(invoicedTargetSen, billedBeforeGoLiveSen)) {
       out.push({ seq: r.seq, amountSen: 0, billed: false, beforeGoLive: true });
       continue;
     }
@@ -278,6 +294,133 @@ export function instalmentPreview(
     no more than that amount. */
 export function instalmentBeforeGoLive(targetSen: number, billedBeforeGoLiveSen: number): boolean {
   return billedBeforeGoLiveSen > 0 && targetSen <= billedBeforeGoLiveSen;
+}
+
+/** An approved variation order as the instalments see it: what it moved the contract sum by, and when. */
+export interface VoMoney {
+  voNo: string;
+  netSen: number;
+  /** Milliseconds; null when no approval time was kept, read as approved from the start. */
+  approvedAt: number | null;
+}
+
+export interface InstalmentVoShare {
+  seq: number;
+  /** The part of this instalment's amount that is variation-order money. */
+  voShareSen: number;
+  /** The variation orders that part comes from, in the order given. */
+  voNos: string[];
+}
+
+/** How much of each instalment is variation-order money. An instalment bills up to its cumulative percentage of the
+    contract sum (nextInstalmentAmount), so it takes in each VO up to the same percentage: one already billed only the
+    VOs approved by then, the next one the VO money the earlier bills could not have had, and the last the remainder.
+    100k on 15/50/30/5 with VO +10k after #2: nothing on #1 and #2, 9,500 of #3's 39,500, 500 of #4's 5,500.
+    `billedAt`: when each billed instalment was billed, in milliseconds; an instalment not in it is not billed yet. */
+export function instalmentVoShares(instalments: InstalmentPct[], vos: readonly VoMoney[], billedAt: ReadonlyMap<number, number>): InstalmentVoShare[] {
+  const rows = [...instalments].sort((a, b) => a.seq - b.seq);
+  if (hasAgreedAmounts(rows)) {
+    const sharedVoSen = vos.reduce((sum, vo) => sum + vo.netSen, 0);
+    return rows.map((row, i) => (i === rows.length - 1
+      ? { seq: row.seq, voShareSen: sharedVoSen, voNos: vos.filter((vo) => vo.netSen !== 0).map((vo) => vo.voNo) }
+      : { seq: row.seq, voShareSen: 0, voNos: [] }));
+  }
+  const takenIn = vos.map(() => 0);
+  let cumBp = 0;
+  return rows.map((r, i) => {
+    cumBp += r.pctBp;
+    const billed = billedAt.get(r.seq);
+    const parts = vos.map((v, k) => {
+      const known = billed === undefined || v.approvedAt === null || v.approvedAt <= billed;
+      const upTo = !known ? 0 : i === rows.length - 1 ? v.netSen : roundDiv(v.netSen * cumBp, BP_SCALE);
+      const part = upTo - takenIn[k]!;
+      takenIn[k] = upTo;
+      return part;
+    });
+    return { seq: r.seq, voShareSen: parts.reduce((s, p) => s + p, 0), voNos: vos.filter((_, k) => parts[k] !== 0).map((v) => v.voNo) };
+  });
+}
+
+export interface AgreedPaymentRow {
+  seq: number;
+  pctBp: number;
+  amountSen: number;
+  isLocked: boolean;
+}
+
+export interface ScheduledPayment {
+  seq: number;
+  pctBp: number;
+  amountSen: number;
+  bill: { amountSen: number } | null;
+  billedBeforeGoLive?: boolean;
+  beforeGoLiveSen?: number;
+}
+
+export function agreedPaymentRow(payment: ScheduledPayment): AgreedPaymentRow {
+  const beforeGoLiveSen = Math.max(0, payment.beforeGoLiveSen ?? 0);
+  const isCovered = !payment.bill && payment.billedBeforeGoLive === true;
+  const ownSen = payment.bill ? payment.bill.amountSen : isCovered ? 0 : payment.amountSen;
+  return {
+    seq: payment.seq, pctBp: payment.pctBp, amountSen: ownSen + beforeGoLiveSen,
+    isLocked: payment.bill !== null || isCovered || beforeGoLiveSen > 0,
+  };
+}
+
+function openTotals(rows: readonly AgreedPaymentRow[], totalSen: number): { openSen: number; openBp: number } {
+  const locked = rows.filter((row) => row.isLocked);
+  return {
+    openSen: totalSen - locked.reduce((sum, row) => sum + row.amountSen, 0),
+    openBp: Math.max(0, BP_SCALE - locked.reduce((sum, row) => sum + row.pctBp, 0)),
+  };
+}
+
+export function unplacedSen(rows: readonly AgreedPaymentRow[], totalSen: number): number {
+  return totalSen - rows.reduce((sum, row) => sum + row.amountSen, 0);
+}
+
+export function setAgreedAmount(rows: readonly AgreedPaymentRow[], seq: number, amountSen: number, totalSen: number): AgreedPaymentRow[] {
+  const { openSen, openBp } = openTotals(rows, totalSen);
+  const pctBp = openSen > 0 ? roundDiv(openBp * amountSen, openSen) : 0;
+  return rows.map((row) => (row.seq === seq && !row.isLocked ? { ...row, amountSen, pctBp } : row));
+}
+
+export function setAgreedPercent(rows: readonly AgreedPaymentRow[], seq: number, pctBp: number, totalSen: number): AgreedPaymentRow[] {
+  const { openSen, openBp } = openTotals(rows, totalSen);
+  if (openBp === 0) return [...rows];
+  const changed = rows.map((row) => (row.seq === seq && !row.isLocked ? { ...row, pctBp, amountSen: roundDiv(openSen * pctBp, openBp) } : row));
+  const open = changed.filter((row) => !row.isLocked);
+  const roundingSen = unplacedSen(changed, totalSen);
+  const isWhole = open.reduce((sum, row) => sum + row.pctBp, 0) === openBp;
+  const mostRoundingSen = open.length * Math.ceil(Math.abs(openSen) / openBp);
+  if (!isWhole || Math.abs(roundingSen) > mostRoundingSen) return changed;
+  return changed.map((row) => (row.seq === seq && !row.isLocked ? { ...row, amountSen: row.amountSen + roundingSen } : row));
+}
+
+export function percentsOfAgreedAmounts(rows: readonly AgreedPaymentRow[], totalSen: number): Map<number, number> {
+  const { openSen, openBp } = openTotals(rows, totalSen);
+  const percents = new Map(rows.map((row) => [row.seq, row.pctBp]));
+  const open = rows.filter((row) => !row.isLocked).sort((a, b) => a.seq - b.seq);
+  let placedSen = 0;
+  let placedBp = 0;
+  open.forEach((row, i) => {
+    placedSen += row.amountSen;
+    const nearestBp = openSen > 0 ? roundDiv(openBp * placedSen, openSen) : 0;
+    /* Commission waits for the money a percentage stands for, so it is never rounded past the agreed amount. */
+    const isPastAmount = openBp > 0 && roundDiv(openSen * nearestBp, openBp) > placedSen;
+    const upToBp = i === open.length - 1 ? openBp : Math.max(placedBp, isPastAmount ? nearestBp - 1 : nearestBp);
+    percents.set(row.seq, upToBp - placedBp);
+    placedBp = upToBp;
+  });
+  return percents;
+}
+
+/** The line under an instalment's amount saying how much of it came from variation orders: one wording for every
+    screen that shows the schedule. Null when nothing came from a VO, so the screens print no line at all. */
+export function instalmentVoNote(voShareSen: number, voNos: readonly string[]): string | null {
+  if (voShareSen === 0 || voNos.length === 0) return null;
+  const from = voNos.length === 1 ? voNos[0] : `${voNos.length} variation orders`;
+  return voShareSen > 0 ? `Includes RM ${formatRm(voShareSen)} from ${from}.` : `RM ${formatRm(-voShareSen)} less because of ${from}.`;
 }
 
 /** A PO instalment's amount: percentage of the PO total, the last one taking the remainder. */

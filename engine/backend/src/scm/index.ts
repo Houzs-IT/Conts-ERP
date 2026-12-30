@@ -23,6 +23,7 @@ import { fabricLibrary } from "./routes/fabric-library";
 import { mfgProducts, skuWriteBypass } from "./routes/mfg-products";
 import { renovationCatalogSettings } from "./routes/renovation-catalog-settings";
 import { renovationCommission } from "./routes/renovation-commission";
+import { commissionPayoutRead } from "./routes/commission-payout-read";
 import { productModels } from "./routes/product-models";
 import { sofaCompartmentPhotos } from "./routes/sofa-compartment-photos";
 import { maintenanceConfig } from "./routes/maintenance-config";
@@ -95,6 +96,8 @@ import { warehouse } from "./routes/warehouse";
 import { stockTransfers } from "./routes/stock-transfers";
 import { stockTakes } from "./routes/stock-takes";
 import { accounting } from "./routes/accounting";
+import { auditWrites } from "../middleware/auditWrites";
+import { accountingRecordReads } from "./routes/accounting-record-reads";
 import { mrp } from "./routes/mrp";
 import { hinlimStock } from "./routes/hinlim-stock";
 import { mrpLeadTimes } from "./routes/mrp-lead-times";
@@ -147,6 +150,9 @@ import { scmAreaGuard } from "./middleware/area-guard";
 import { hasPositionCapability } from "../services/positionCapabilities";
 import { scmWriteFreeze } from "./lib/write-freeze";
 import { venturePortalKick } from "./lib/venture-portal-kick";
+import { pickerScope, soSourceScope } from "./middleware/convert-source-scope";
+import { lineStatusScope, ownRecordWrites } from "./middleware/own-record-scope";
+import { unknownStatusInWords } from "./lib/unknown-status";
 import { migratedSoReadonly, migratedSoAmendmentReadonly } from "./lib/migrated-so-readonly";
 import { writeFreezeStatus } from "./routes/write-freeze-status";
 
@@ -176,6 +182,8 @@ scm.use('/*', scmWriteFreeze());
    are the zero-loss guarantee and this is only the accelerator. Cost of an idle
    kick, and what it cannot see: lib/venture-portal-kick.ts. */
 scm.use('/*', venturePortalKick());
+scm.use('/*', unknownStatusInWords());
+scm.use('/*', irCrmKick()); // Conts: a changed SKU or price reaches the IR CRM at once (mig 0530)
 
 /* Read-only view of that value for the operator making the go/no-go call —
    GET, so the freeze never blocks it, and no area guard because it is not an
@@ -270,6 +278,7 @@ scm.route("/mfg-products", mfgProducts);
 scm.use("/renovation-catalog/*", scmAreaGuard("scm.procurement.products", { openRead: true }));
 scm.route("/renovation-catalog", renovationCatalogSettings);
 // Sales commission on renovation contracts (Conts, owner 25 Nov 2026): management only, gated in the route.
+scm.route("/commission", commissionPayoutRead); // one payout, for the AI connector (gap brief)
 scm.route("/commission", renovationCommission);
 scm.use("/product-models/*", scmAreaGuard("scm.procurement.products", { openRead: true }));
 scm.route("/product-models", productModels);
@@ -385,6 +394,7 @@ scm.use("/onsite-twin/do/*", scmAreaGuard("scm.sales.delivery", {
     return c.req.method === "POST" && (hasPositionCapability(u, "scm.do.load") || hasPositionCapability(u, "scm.do.dispatch"));
   },
 }));
+scm.use("/onsite-twin/do/:id", ownRecordWrites("delivery_order"));
 scm.route("/onsite-twin/grn", onsiteTwinGrn);
 scm.route("/onsite-twin/do", onsiteTwinDo);
 scm.use("/grns/*", scmAreaGuard("scm.procurement.grn"));
@@ -440,6 +450,7 @@ scm.use("/mfg-sales-orders/*", migratedSoReadonly());
 // computes on its critical path (READY source-PO chips + readiness/planning
 // verdicts). Mounted BEFORE the main router so its static `/list-mrp-enrichment`
 // path resolves ahead of `/:docNo`. Shares the guard above via the path prefix.
+scm.route("/mfg-sales-orders/ir-quote", irQuoteOrders); // Conts: a quotation from the IR CRM (mig 0529), before /:docNo
 scm.route("/mfg-sales-orders", salesOrderAttachments); // photos and documents (mig 0119)
 scm.route("/mfg-sales-orders", mfgSalesOrdersListEnrichment);
 // The list's line export (every page the filters match) — a static /export/...
@@ -535,7 +546,11 @@ scm.use(
    (routes/document-cancel-routes.ts). Mounted AFTER the area guard, unlike the PO
    and SO guards: no approver has to be admitted past it, so a caller is asked
    who they are before they are asked why. The DO router itself is not edited. */
+/* A change by id follows the own-records rule; ahead of the cancel guard, which records as it passes. */
+scm.use("/delivery-orders-mfg/:id/*", ownRecordWrites("delivery_order"));
 scm.use("/delivery-orders-mfg/:id/status", cancelApprovalGuard("DO"));
+scm.use("/delivery-orders-mfg/so-source/:docNo", soSourceScope("scm.sales.delivery"));
+scm.use("/delivery-orders-mfg/deliverable-so-lines", pickerScope("scm.sales.delivery"));
 /* Two routers on one prefix, like /grns and /purchase-invoices above. The
    scan-token mint is a NEW FILE because delivery-orders-mfg.ts is already past
    its file-size ceiling and a ceiling may only fall. Mounted FIRST so its one
@@ -561,12 +576,16 @@ scm.route("/delivery-orders-mfg", deliveryOrdersMfg);
 // invoice). Row-scoped own+downline; cost/margin stripped for non-finance.
 // Writes still require edit on scm.sales.invoices.
 scm.use("/sales-invoices/*", scmAreaGuard("scm.sales.invoices", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/sales-invoices/invoiceable-do-lines", pickerScope("scm.sales.invoices"));
+scm.use("/sales-invoices/:id/*", ownRecordWrites("sales_invoice"));
 // The list's two exports — static /export/... paths, BEFORE the main router.
 scm.route("/sales-invoices", salesInvoiceExports);
 scm.route("/sales-invoices", salesInvoiceAttachments); // photos and documents (mig 0119)
 scm.route("/sales-invoices", renovationSiInfo); // renovation mode (mig 0116): GET /:id/renovation-info
 scm.route("/sales-invoices", salesInvoices);
 scm.use("/delivery-returns/*", scmAreaGuard("scm.sales.returns"));
+scm.use("/delivery-returns/returnable-do-lines", pickerScope("scm.sales.returns"));
+scm.use("/delivery-returns/:id/*", ownRecordWrites("delivery_return"));
 // The list's ONE export (every return the filters match) — a static
 // /export/rows path, so BEFORE the main router's `/:id`; same area guard.
 scm.route("/delivery-returns", deliveryReturnAttachments); // photos and documents (mig 0119)
@@ -639,7 +658,9 @@ scm.route("/stock-takes", stockTakes);
 // ── SCM Finance (scm.finance.accounting) ────────────────────────────────────
 scm.use("/accounting/*", scmAreaGuard("scm.finance.accounting"));
 scm.use("/accounting/*", requireLedgerAccess({ except: ACCOUNTING_OPEN_PATHS })); // Conts: the Ledger area
+scm.use("/accounting/*", auditWrites("accounting"));
 scm.route("/accounting", officialReceiptAttachments); // photos and documents (mig 0119)
+scm.route("/accounting", accountingRecordReads); // one movement, settlement line or credit, for the AI connector (gap brief)
 scm.route("/accounting", aiUsageRoutes); // AI usage: what the bill reader costs (mig 0298)
 scm.route("/accounting", accounting);
 // Payment Vouchers — standalone AP cash-out doc (port of 2990 0189/0202, Phase
@@ -715,6 +736,25 @@ scm.use("/payment-audit-log/*", scmAreaGuard("scm.finance.accounting"));
 // detail — is an OWNER call, not one to settle by guessing an area key here.
 // Narrowing later is safe; nothing consumes this endpoint yet (backend-only, no
 // UI in this PR).
+//
+// Conts: two records are narrowed. An AP invoice's history and a journal's are read by whoever can open the record
+// itself; the journal's asks for the Ledger too, inside the route.
+scm.use("/entity-audit-log/AP_INVOICE/*", scmAreaGuard("scm.finance.accounting"));
+scm.use("/entity-audit-log/JOURNAL_ENTRY/*", scmAreaGuard("scm.finance.accounting"));
+/* Every other document's history reads under its own page's area (owner, 29 Dec 2026); the two sales ones also
+   follow the salesperson scope inside the route. */
+scm.use("/entity-audit-log/SALES_INVOICE/*", scmAreaGuard("scm.sales.invoices", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/entity-audit-log/DELIVERY_ORDER/*", scmAreaGuard("scm.sales.delivery", { readInheritsFrom: "scm.sales.orders" }));
+scm.use("/entity-audit-log/PURCHASE_ORDER/*", scmAreaGuard("scm.procurement.po"));
+scm.use("/entity-audit-log/PURCHASE_INVOICE/*", scmAreaGuard("scm.procurement.pi"));
+scm.use("/entity-audit-log/GRN/*", scmAreaGuard("scm.procurement.grn"));
+scm.use("/entity-audit-log/PURCHASE_RETURN/*", scmAreaGuard("scm.procurement.pr"));
+scm.use("/entity-audit-log/PRODUCTION_ORDER/*", scmAreaGuard("scm.procurement.production"));
+scm.use("/entity-audit-log/PAYMENT_VOUCHER/*", scmAreaGuard("scm.finance.accounting"));
+scm.use("/entity-audit-log/CREDIT_NOTE/*", scmAreaGuard("scm.finance.accounting"));
+scm.use("/entity-audit-log/STOCK_TAKE/*", scmAreaGuard("scm.warehouse.stock_take"));
+scm.use("/entity-audit-log/STOCK_TRANSFER/*", scmAreaGuard("scm.warehouse.transfers"));
+scm.use("/entity-audit-log/INVENTORY_ADJUSTMENT/*", scmAreaGuard("scm.warehouse.adjustments"));
 scm.route("/entity-audit-log", entityAuditLog);
 // Go-live CHANGE LOG (2026-09-08): the same two audit tables, read ACROSS
 // documents instead of one at a time, and split into what a PERSON changed and
@@ -1070,6 +1110,8 @@ import {
   paymentVoucherAttachments, apInvoiceAttachments,
 } from "./routes/doc-attachments";
 import { renovationDoInfo, renovationGrInfo, renovationPoInfo, renovationSiInfo } from "./routes/renovation-doc-flow";
+import { irQuoteOrders } from "./routes/ir-quote-orders"; // Conts
+import { irCrmKick } from "../conts/ir-crm/push";
 import { ACCOUNTING_OPEN_PATHS, PAYMENT_VOUCHER_OPEN_PATHS, requireLedgerAccess } from "../conts/ledger-access";
 // Import document files (mig 0119): the check that turns document numbers into documents. Reads only; each upload
 // then goes through its document's own prefix and guard.
@@ -1087,6 +1129,7 @@ import { productionOrderItemPhotos } from "./routes/production-order-item-photos
 import { productionOrderAttachments } from "./routes/doc-attachments";
 import { renovationProductionInfo } from "./routes/renovation-doc-flow";
 import { renovationDocTrail } from "./routes/renovation-doc-trail";
+scm.use("/renovation-doc-trail/lines", lineStatusScope);
 scm.route("/renovation-doc-trail", renovationDocTrail);
 scm.use("/production-orders/*", scmAreaGuard("scm.procurement.production"));
 scm.route("/production-orders/draft-deliveries", draftDeliveries);

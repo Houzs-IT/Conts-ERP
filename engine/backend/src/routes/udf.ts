@@ -209,7 +209,7 @@ app.put("/:table/values/:rowKey", requirePermission("udf.manage"), async (c) => 
 
   const body = await c.req.json<Record<string, string | null>>();
   if (!body || typeof body !== "object") {
-    return c.json({ error: "Body must be an object of field_key → value" }, 400);
+    return c.json({ error: "The request must list each custom field with its value." }, 400);
   }
 
   // Validate all keys against the table's known fields

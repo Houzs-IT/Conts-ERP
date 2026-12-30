@@ -2,6 +2,7 @@
    A asks RM 3,000 → 4,000 left; B asks RM 2,500 → 1,500 left; C asks RM 2,000 → over by RM 500, refused; B is
    rejected → 4,000 left; C asks again → 2,000 left. And:
      · a customer project's limit is 70% (the company's share, or the project's own) of what the customer paid;
+     · what a customer pays past an invoice counts once, when the next invoice takes it too (owner, 29 Dec 2026);
      · an approved extra amount adds to it; an internal project spends against its budget;
      · lines on an everyday-expense account (rent, utilities) do not count;
      · a voucher paying one project's bills names that project; one paying bills of two projects names none and is
@@ -9,7 +10,7 @@
 import { describe, expect, test } from 'vitest';
 import { withPoLineProjects } from '../scm/lib/fake-po-line-projects';
 import { fakeSb, publicTablesOnly, type Row } from '../scm/lib/fake-postgrest';
-import { billProjectLines, checkVoucherLimit, projectLimit, projectOfBills, projectsOfPurchaseInvoice, settlementProjects } from './project-limit';
+import { billProjectLines, checkVoucherLimit, projectLimit, projectOfBills, projectsOfPurchaseInvoice, projectsOverLimit, settlementProjects } from './project-limit';
 
 const CO = 1;
 const pv = (id: string, sen: number, over: Row = {}): Row[] => [
@@ -102,6 +103,28 @@ describe('a project’s limit', () => {
       { id: 3, company_id: CO, payment_source: 'SIPAY', payment_id: 'sp1', status: 'FORMAL', channel_account_code: '310-0010' },
     );
     expect(await projectLimit(sb, CO, 7)).toMatchObject({ receivedSen: 1_900_000, limitSen: 1_330_000 });
+  });
+
+  /* RM 10,500 paid on an invoice of RM 10,000; the next invoice takes the RM 500 over as a payment (scm/lib/credit-once). */
+  test('what a customer paid past an invoice counts once, and only once finance confirms it', async () => {
+    const si = (id: string, over: Row = {}): Row => ({ id, company_id: CO, so_doc_no: 'SO-1', debtor_code: '301-T001', status: 'SENT', total_sen: 1_000_000, ...over });
+    const sip = (id: string, on: string, sen: number, method: string): Row => ({ id, company_id: CO, sales_invoice_id: on, paid_at: '2026-12-05', amount_sen: sen, method });
+    const sb = world({
+      mfg_sales_order_payments: [],
+      sales_invoices: [si('i1'), si('i2')],
+      sales_invoice_payments: [sip('p1', 'i1', 1_050_000, 'transfer'), sip('c1', 'i2', 50_000, 'credit')],
+      customer_credits: [
+        { id: 'k1', company_id: CO, debtor_code: '301-T001', source_type: 'OVERPAY', amount_sen: 50_000, entry_date: '2026-12-05' },
+        { id: 'k2', company_id: CO, debtor_code: '301-T001', source_type: 'APPLIED_TO_SI', amount_sen: -50_000, entry_date: '2026-12-05' },
+      ],
+    });
+    expect(await projectLimit(sb, CO, 7)).toMatchObject({ receivedSen: 0, limitSen: 0 });
+    sb.tables.acc_official_receipts.push({ id: 2, company_id: CO, payment_source: 'SIPAY', payment_id: 'p1', status: 'FORMAL' });
+    expect(await projectLimit(sb, CO, 7)).toMatchObject({ receivedSen: 1_050_000, limitSen: 735_000 });
+    /* The second invoice cancelled, the RM 500 is the customer's credit again: still RM 10,500. */
+    Object.assign(sb.tables.sales_invoices[1]!, { status: 'CANCELLED' });
+    sb.tables.customer_credits.push({ id: 'k3', company_id: CO, debtor_code: '301-T001', source_type: 'SI_CANCEL_REFUND', amount_sen: 50_000, entry_date: '2026-12-06' });
+    expect(await projectLimit(sb, CO, 7)).toMatchObject({ receivedSen: 1_050_000 });
   });
 
   test('a project’s own share replaces the company’s', async () => {
@@ -280,5 +303,34 @@ describe('receipts and requests', () => {
       payment_voucher_lines: [line('PQ', 4000)],
     });
     expect(await projectLimit(sb, CO, 7)).toMatchObject({ usedSen: 4000, reservedSen: 6000 });
+  });
+});
+
+describe('the projects past their limit, for a list', () => {
+  const over = { payment_vouchers: pv('P', 900_000, { status: 'POSTED' }), payment_voucher_lines: [line('P', 900_000)] };
+  /* Every table read, in order. */
+  const watched = (sb: ReturnType<typeof world>) => {
+    const reads: string[] = [];
+    const from = sb.from.bind(sb);
+    sb.from = ((table: string) => { reads.push(table); return from(table); }) as typeof sb.from;
+    return reads;
+  };
+
+  test('flags the one past it, not the one within it nor one that is not found', async () => {
+    expect([...await projectsOverLimit(world(over), CO, [7, 8, 7, 99])]).toEqual([7]);
+  });
+
+  test('with the check switched off nothing is flagged and no project is read', async () => {
+    const sb = world({ ...over, acc_company_settings: [{ company_id: CO, project_limit_pct_bp: 7000, project_limit_check: false }] });
+    const reads = watched(sb);
+    expect([...await projectsOverLimit(sb, CO, [7, 8])]).toEqual([]);
+    expect(reads).toEqual(['acc_company_settings']);
+  });
+
+  test('a list naming no project reads nothing', async () => {
+    const sb = world(over);
+    const reads = watched(sb);
+    expect([...await projectsOverLimit(sb, CO, [])]).toEqual([]);
+    expect(reads).toEqual([]);
   });
 });

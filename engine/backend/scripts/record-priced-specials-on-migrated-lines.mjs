@@ -48,7 +48,7 @@
 //   · PURCHASE ORDERS have NO server recompute at all: PATCH
 //     /:id/items/:itemId (`mfg-purchase-orders.ts:3131`) persists whatever the
 //     client sends (`:3164-3172`, `:3204-3208`). The re-pricing is in the ERP UI
-//     — `PurchaseOrderDetail.tsx:415` re-prices any line whose `priceTouched` is
+//     - `PurchaseOrderEdit.tsx:415` re-prices any line whose `priceTouched` is
 //     false and `:621-629` clears that flag when the operator edits a variant —
 //     and it reads the SUPPLIER MAINTENANCE CONFIG's specials pool
 //     (`computeMfgPoUnitCost` -> `computeMfgLineCost`), NOT scm.special_addons.
@@ -71,8 +71,8 @@
 // pricing engine to skip it — was measured and rejected. TEN call sites across
 // NINE files feed that array into a price or a cost: the SO server recompute,
 // the SO line-editor preview, `poVariantPricingInput` and its three callers, and
-// the five frontend inline builders in PurchaseOrderNew / PurchaseOrderDetail /
-// PurchaseInvoiceDetail / PurchaseConsignmentOrderNew /
+// the five frontend inline builders in PurchaseOrderNew / PurchaseOrderEdit /
+// PurchaseInvoiceEdit / PurchaseConsignmentOrderNew /
 // PurchaseConsignmentOrderDetail. Enumerated in the PR body; re-run it with
 //
 //   git grep -nE "poVariantPricingInput\(category|Array\.isArray\(v\.specials\)|buildSpecialsPoolFromAddons\(special" -- backend/src frontend/src

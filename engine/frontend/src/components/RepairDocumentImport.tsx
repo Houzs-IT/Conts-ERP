@@ -32,6 +32,7 @@ import { api } from "../api/client";
 import { cn } from "../lib/utils";
 import { DateField } from "../vendor/scm/components/DateField";
 import { NumberInput } from "../vendor/scm/components/NumberInput";
+import { userErrorText } from "../lib/error-sentences";
 
 const FIELD = "w-full rounded-md border border-border bg-surface px-2.5 py-1.5 text-[12px] text-ink focus:border-primary focus:outline-none";
 const LABEL = "mb-1 block text-[10px] font-semibold uppercase tracking-brand text-ink-muted";
@@ -75,7 +76,9 @@ type Workshop = { id: string; code: string; name: string; registrationNo: string
 const money = (centi: number | null | undefined): string =>
   centi == null ? "—" : `RM${(centi / 100).toLocaleString("en-MY", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-const errText = (e: unknown): string => (e instanceof Error ? e.message : "Something went wrong.");
+const WORKSHOP_NOT_ADDED = "The workshop was not added. Refresh to check, then try again.";
+const errText = (e: unknown, fallback = "The file was not imported. Refresh to check, then try again."): string =>
+  userErrorText(e, fallback);
 
 /** Editable row state — every extracted value is a starting point, not a fact. */
 export type RowState = ExtractedLine & { drop: boolean };
@@ -187,7 +190,7 @@ export function RepairDocumentImport({ vehicleId, plate, onDone, onCancel }: {
         || null;
       setWorkshopId(hit ? hit.id : "");
     } catch (e) {
-      setErr(errText(e));
+      setErr(errText(e, "The document was not read. Try again."));
     } finally {
       setReading(false);
       if (fileRef.current) fileRef.current.value = "";
@@ -226,7 +229,7 @@ export function RepairDocumentImport({ vehicleId, plate, onDone, onCancel }: {
       });
       await loadWorkshops();
       setWorkshopId(made.id);
-    } catch (e) { setErr(errText(e)); } finally { setCreatingWorkshop(false); }
+    } catch (e) { setErr(errText(e, WORKSHOP_NOT_ADDED)); } finally { setCreatingWorkshop(false); }
   };
 
   const createNamedWorkshop = async () => {
@@ -238,7 +241,7 @@ export function RepairDocumentImport({ vehicleId, plate, onDone, onCancel }: {
       await loadWorkshops();
       setWorkshopId(made.id);
       setNewWorkshopName("");
-    } catch (e) { setErr(errText(e)); } finally { setCreatingWorkshop(false); }
+    } catch (e) { setErr(errText(e, WORKSHOP_NOT_ADDED)); } finally { setCreatingWorkshop(false); }
   };
 
   const confirm = async () => {

@@ -88,6 +88,9 @@ that case.
   `screens`, which check the target before sending anything; by hand, run the same steps. Staging follows
   `staging` and `main` the same way ("Deploy engine to staging"). So a migration the engine reads goes to
   the production database before the merge, never after.
+- **Hold staging while you test a branch on it.** `gh variable set STAGING_HOLD --body on` stops merges to `main`
+  from replacing the staging engine. When you are done, run `gh variable set STAGING_HOLD --body off`, then
+  `gh workflow run deploy-engine-staging.yml -f part=both` to bring staging level with `main`.
 - **A third-party sync (Channex) must never fail the main action.** Wrap the whole operation and record
   failures in `audit_log`.
 - **Access.** Every handler starts with `requireSession`. What a role may do comes from the Permissions

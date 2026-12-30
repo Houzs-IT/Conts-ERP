@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
+import { afterTheScreen } from "../lib/sideRequests";
 import {
   announcementFeedKey,
   type BannerResponse,
@@ -17,7 +18,7 @@ function useScopeUnread(scope: BannerScope): number {
   const { data } = useQuery({
     queryKey: announcementFeedKey(scope),
     queryFn: () =>
-      api.get<BannerResponse>(`/api/announcements/banner?scope=${scope}`),
+      afterTheScreen(() => api.get<BannerResponse>(`/api/announcements/banner?scope=${scope}`)),
     // 3 min, not 30s: mobile bell/unread is not real-time chat, and the backend
     // caches the banner per-user for 5 min, so this lands mostly on hits.
     staleTime: 180_000,

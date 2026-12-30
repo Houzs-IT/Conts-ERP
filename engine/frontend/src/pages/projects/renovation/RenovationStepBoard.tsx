@@ -14,17 +14,17 @@ import { Button } from "../../../components/Button";
 import { cn, formatDate } from "../../../lib/utils";
 import type { FlowStepKey } from "../../../vendor/shared/renovation-stages";
 import type { ProjectRow } from "../types";
-import { simpleApi, type BoardRowV2 } from "./simpleApi";
+import { simpleApi, type RenovationBoardRow } from "./simpleApi";
 import { listFlags, projectHref, type StepDef } from "./renovationListModel";
 import { errorText } from "./renovationModel";
 import { Dialog, Field, inputClass } from "./renovationUi";
 
 export const CLOSED_RECENT_DAYS = 30;
 
-export interface BoardCardData { row: ProjectRow; board: BoardRowV2 }
+export interface BoardCardData { row: ProjectRow; board: RenovationBoardRow }
 
 /** Cards per column, in list order; a project the board rows do not know (no step) is left out. Pure. */
-export function boardColumns(rows: readonly ProjectRow[], byId: ReadonlyMap<number, BoardRowV2>, steps: readonly StepDef[]): Map<FlowStepKey, BoardCardData[]> {
+export function boardColumns(rows: readonly ProjectRow[], byId: ReadonlyMap<number, RenovationBoardRow>, steps: readonly StepDef[]): Map<FlowStepKey, BoardCardData[]> {
   const out = new Map<FlowStepKey, BoardCardData[]>(steps.map((s) => [s.key, []]));
   for (const row of rows) {
     const board = byId.get(row.id);
@@ -119,7 +119,7 @@ function Tag({ children, title, icon }: { children: React.ReactNode; title: stri
 
 export function RenovationStepBoard({ rows, byId, steps, today, canWrite, onOpen, onMoved, truncatedAt }: {
   rows: readonly ProjectRow[];
-  byId: ReadonlyMap<number, BoardRowV2>;
+  byId: ReadonlyMap<number, RenovationBoardRow>;
   steps: readonly StepDef[];
   today: string;
   canWrite: boolean;

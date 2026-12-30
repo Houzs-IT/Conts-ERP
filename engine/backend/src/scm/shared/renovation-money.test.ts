@@ -1,19 +1,26 @@
 import { describe, expect, test } from 'vitest';
 import {
+  agreedPaymentRow,
   docTotals,
   formatMeasure,
   formatRm,
   instalmentBillRange,
   instalmentPctError,
   instalmentPreview,
+  instalmentVoNote,
+  instalmentVoShares,
   lineAmounts,
   lineCostSen,
   nextInstalmentAmount,
   parseMeasureMilli,
+  percentsOfAgreedAmounts,
   poInstalmentAmounts,
   qtyLabel,
   roundDiv,
+  setAgreedAmount,
+  setAgreedPercent,
   soMirrorRow,
+  unplacedSen,
   type MoneyLine,
 } from './renovation-money';
 
@@ -217,10 +224,115 @@ describe('progress billing', () => {
   });
 });
 
+describe('the variation-order part of an instalment', () => {
+  const sched = [{ seq: 1, pctBp: 1500 }, { seq: 2, pctBp: 5000 }, { seq: 3, pctBp: 3000 }, { seq: 4, pctBp: 500 }];
+  const vo = (voNo: string, rm: number, approvedAt: number | null = 100) => ({ voNo, netSen: RM(rm), approvedAt });
+  const shares = (r: ReturnType<typeof instalmentVoShares>) => r.map((x) => x.voShareSen);
+
+  test('nothing billed yet: each instalment takes its own percentage', () => {
+    expect(shares(instalmentVoShares(sched, [vo('A', 10000)], new Map()))).toEqual([RM(1500), RM(5000), RM(3000), RM(500)]);
+  });
+
+  test('a VO approved after #2 was billed: the billed ones had none of it, #3 catches up', () => {
+    const got = instalmentVoShares(sched, [vo('A', 10000, 100)], new Map([[1, 10], [2, 50]]));
+    expect(shares(got)).toEqual([0, 0, RM(9500), RM(500)]);
+    expect(got.map((x) => x.voNos)).toEqual([[], [], ['A'], ['A']]);
+    // The same as what the VO really added: the instalment with it, less the instalment without it.
+    const at = (sum: number) => nextInstalmentAmount({ instalments: sched, seq: 3, revisedContractSen: RM(sum), billedSen: RM(65000) }).amountSen;
+    expect(at(110000) - at(100000)).toBe(RM(9500));
+  });
+
+  test('two VOs, one before and one after a bill: each instalment names only the ones in it', () => {
+    const got = instalmentVoShares(sched, [vo('A', 5000, 5), vo('B', 5000, 100)], new Map([[1, 10], [2, 50]]));
+    expect(shares(got)).toEqual([RM(750), RM(2500), RM(6250), RM(500)]);
+    expect(got.map((x) => x.voNos)).toEqual([['A'], ['A'], ['A', 'B'], ['A', 'B']]);
+  });
+
+  test('the shares add back to the VO money to the sen, in any order given', () => {
+    const thirds = [{ seq: 3, pctBp: 3334 }, { seq: 1, pctBp: 3333 }, { seq: 2, pctBp: 3333 }];
+    const got = instalmentVoShares(thirds, [{ voNo: 'A', netSen: 100001, approvedAt: null }], new Map());
+    expect(got.map((x) => x.seq)).toEqual([1, 2, 3]);
+    expect(shares(got).reduce((a, b) => a + b, 0)).toBe(100001);
+  });
+
+  test('a VO that gave work back makes the share negative, and no VO makes none', () => {
+    expect(shares(instalmentVoShares(sched, [vo('A', -10000)], new Map()))).toEqual([RM(-1500), RM(-5000), RM(-3000), RM(-500)]);
+    expect(shares(instalmentVoShares(sched, [], new Map()))).toEqual([0, 0, 0, 0]);
+  });
+
+  test('the sentence names one variation order and counts several', () => {
+    expect(instalmentVoNote(RM(1200), ['VO-2612-003'])).toBe('Includes RM 1,200.00 from VO-2612-003.');
+    expect(instalmentVoNote(RM(3400), ['VO-1', 'VO-2', 'VO-3'])).toBe('Includes RM 3,400.00 from 3 variation orders.');
+    expect(instalmentVoNote(RM(-1500), ['VO-1'])).toBe('RM 1,500.00 less because of VO-1.');
+    expect(instalmentVoNote(0, ['VO-1'])).toBeNull();
+    expect(instalmentVoNote(RM(1200), [])).toBeNull();
+  });
+});
+
 describe('PO instalments', () => {
   test('30/65/5 of 1,000.01 adds back to the total', () => {
     const a = poInstalmentAmounts([3000, 6500, 500], 100001);
     expect(a).toEqual([30000, 65001, 5000]);
     expect(a.reduce((x, y) => x + y, 0)).toBe(100001);
+  });
+});
+
+describe('agreed RM per payment', () => {
+  const agreed = [
+    { seq: 1, pctBp: 1500, amountSen: RM(6000) },
+    { seq: 2, pctBp: 4500, amountSen: RM(18000) },
+    { seq: 3, pctBp: 3000, amountSen: RM(12000) },
+    { seq: 4, pctBp: 1000, amountSen: RM(4000) },
+  ];
+  const amountsOf = (preview: ReturnType<typeof instalmentPreview>) => preview.map((payment) => payment.amountSen);
+
+  test('each payment bills its agreed amount', () => {
+    expect(amountsOf(instalmentPreview(agreed, RM(40000), new Map()))).toEqual([RM(6000), RM(18000), RM(12000), RM(4000)]);
+  });
+
+  test('a later variation order lands on the last payment', () => {
+    expect(amountsOf(instalmentPreview(agreed, RM(43000), new Map([[1, RM(6000)]])))).toEqual([RM(6000), RM(18000), RM(12000), RM(7000)]);
+  });
+
+  test('a contract credit after the terms were agreed leaves the next payments alone', () => {
+    expect(amountsOf(instalmentPreview(agreed, RM(39500), new Map([[1, RM(6000)]]), RM(500)))).toEqual([RM(6000), RM(18000), RM(12000), RM(4000)]);
+  });
+
+  test('what AutoCount invoiced still covers the first payment only', () => {
+    const preview = instalmentPreview(agreed, RM(40000), new Map(), 0, RM(6000));
+    expect(preview.map((payment) => payment.beforeGoLive)).toEqual([true, false, false, false]);
+    expect(amountsOf(preview)).toEqual([0, RM(18000), RM(12000), RM(4000)]);
+  });
+
+  test('typing a percent or an amount moves the other, and locked payments stay', () => {
+    const rows = agreed.map((row) => ({ ...row, isLocked: row.seq === 1 }));
+    const byAmount = setAgreedAmount(rows, 2, RM(17000), RM(40000));
+    expect(byAmount[1]).toMatchObject({ amountSen: RM(17000), pctBp: 4250 });
+    expect(unplacedSen(byAmount, RM(40000))).toBe(RM(1000));
+    expect(unplacedSen(setAgreedPercent(byAmount, 2, 4500, RM(40000)), RM(40000))).toBe(0);
+    expect(setAgreedPercent(rows, 1, 9000, RM(40000))[0]).toEqual(rows[0]);
+  });
+
+  test('the percent that completes 100% takes what is left, and typed amounts stay', () => {
+    const rows = [
+      { seq: 1, pctBp: 3000, amountSen: RM(4116), isLocked: true },
+      { seq: 2, pctBp: 3000, amountSen: RM(4116), isLocked: false },
+      { seq: 3, pctBp: 3500, amountSen: RM(4802), isLocked: false },
+      { seq: 4, pctBp: 500, amountSen: RM(686), isLocked: false },
+    ];
+    const completed = setAgreedPercent(setAgreedAmount(rows, 2, RM(5000), RM(13720)), 3, 2856, RM(13720));
+    expect(completed.map((row) => row.amountSen)).toEqual([RM(4116), RM(5000), RM(3918), RM(686)]);
+  });
+
+  test('stored percentages add up to 100% and never ask for more than the agreed amount', () => {
+    const rows = [RM(6000), RM(18000.07), RM(11999.95), RM(3999.98)].map((amountSen, i) => ({ seq: i + 1, pctBp: 2500, amountSen, isLocked: false }));
+    const percents = percentsOfAgreedAmounts(rows, RM(40000));
+    expect([...percents.values()].reduce((sum, pctBp) => sum + pctBp, 0)).toBe(10000);
+    expect((RM(40000) * ((percents.get(1) ?? 0) + (percents.get(2) ?? 0))) / 10000).toBeLessThanOrEqual(RM(24000.07));
+  });
+
+  test('a payment partly invoiced before go-live is locked at its full amount', () => {
+    expect(agreedPaymentRow({ seq: 2, pctBp: 5000, amountSen: RM(300), bill: null, billedBeforeGoLive: false, beforeGoLiveSen: RM(200) }))
+      .toEqual({ seq: 2, pctBp: 5000, amountSen: RM(500), isLocked: true });
   });
 });

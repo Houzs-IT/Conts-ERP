@@ -7,7 +7,8 @@ import { PageHeader } from "../components/Layout";
 import { Button } from "../components/Button";
 import { DataTable, type Column } from "../components/DataTable";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
-import styles from "../pages/scm-v2/SalesOrderDetail.module.css";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
+import { userErrorText } from "../lib/error-sentences";
 
 type Bank = { bankName: string; accountNo: string; accountName: string | null };
 export type StaffBank = { userId: string; name: string; department: string | null; bank: Bank | null; source: "finance" | "hr" | null };
@@ -25,7 +26,7 @@ export function StaffBanks() {
     mutationFn: (v: { userId: string } & typeof form) =>
       authedFetch(`/accounting/staff-bank/${encodeURIComponent(v.userId)}`, { method: "PUT", body: JSON.stringify({ bankName: v.bankName, accountNo: v.accountNo, accountName: v.accountName }) }),
     onSuccess: () => { setEditing(null); void qc.invalidateQueries({ queryKey: KEY }); },
-    onError: (e) => setNote(e instanceof Error ? e.message : "Not saved."),
+    onError: (error) => setNote(userErrorText(error, "Not saved.")),
   });
   const open = (s: StaffBank) => {
     setNote(null);

@@ -103,8 +103,8 @@ describe('the labels every OTHER stage had, byte for byte as before', () => {
     });
   }
 
-  test('an unknown value and a null still fall back exactly as they did', () => {
-    expect(customerStatusFor('who_knows')).toEqual({ label: 'who_knows', color: 'grey' });
+  test('an unknown value reads as words (no raw code, 26 Dec 2026); a null still falls back as it did', () => {
+    expect(customerStatusFor('who_knows')).toEqual({ label: 'Who knows', color: 'grey' });
     expect(customerStatusFor(null)).toEqual({ label: 'Unknown', color: 'grey' });
     expect(customerStatusFor(undefined)).toEqual({ label: 'Unknown', color: 'grey' });
     expect(customerStatusFor('')).toEqual({ label: 'Unknown', color: 'grey' });
@@ -137,8 +137,8 @@ describe('the app + document wording, unchanged from assr_print.ts', () => {
     });
   }
 
-  test('an unrecognised value comes back untouched, as `X || cs.stage` did', () => {
-    expect(assrStageLabel('who_knows')).toBe('who_knows');
+  test('an unrecognised value reads as words, never as the stored slug (no raw code on a screen, 26 Dec 2026)', () => {
+    expect(assrStageLabel('who_knows')).toBe('Who knows');
     expect(assrStageLabel('')).toBe('');
     expect(assrStageLabel(null)).toBe('');
   });

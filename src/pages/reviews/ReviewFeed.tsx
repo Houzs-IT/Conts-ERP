@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Card } from '../../components/Card';
 import { Button } from '../../components/Button';
+import { Eyebrow, Segmented } from '../../components/Metric';
 import { EmptyState } from '../../components/States';
 import { StaleBanner, TableSkeleton } from '../../components/DataState';
 import { DateField } from '../../components/inputs/DateField';
@@ -8,24 +8,28 @@ import { api, errorMessage } from '../../lib/api';
 import { count, date, plural, buildingName } from '../../lib/format';
 import { useUrlState, FilterSelect, BusyBar } from '../finance/listKit';
 import { ListToolbar } from '../../components/ListToolbar';
-import { ReviewCard, type Review } from './ReviewCard';
+import { type Review } from './ReviewCard';
+import { ReviewRow } from './ReviewRow';
+import { ReviewSurface } from './reviewUi';
 import { BAD_REVIEW_MAX, tagInfo } from '../../lib/reviewRules';
 
 interface Page {
-  data: Review[]; total: number; channexConnected: boolean;
+  data: Review[]; total: number; channexConnected: boolean; canMarkHandled: boolean;
   units: { id: string; label: string; propertyId: string | null }[]; buildings: { id: string; label: string }[];
 }
 const PAGE = 50;
+const HANDLED_OPTIONS: { key: '' | 'no' | 'yes'; label: string }[] = [{ key: '', label: 'All' }, { key: 'no', label: 'Not handled' }, { key: 'yes', label: 'Handled' }];
 const CHANNELS = [{ value: 'airbnb', label: 'Airbnb' }, { value: 'booking_com', label: 'Booking.com' }, { value: 'agoda', label: 'Agoda' }, { value: 'direct', label: 'Direct' }];
 
 /** All reviews and Bad reviews: newest first, every filter in the address. Pages of 50 load as the list is scrolled
  *  to its end (or with Show more), so nothing is cut off: the count above always says how many match. */
 export function ReviewFeed({ bad, canReply, fixed }: { bad: boolean; canReply: boolean; fixed?: Record<string, string> }) {
   const url = useUrlState();
+  const handledFilter = (bad && HANDLED_OPTIONS.find(option => option.key === url.get('handled'))?.key) || '';
   const f = {
     q: url.get('q'), channel: url.get('channel'), propertyId: url.get('propertyId'), unitId: url.get('unitId'),
     rating: bad ? '' : url.get('rating'), reply: url.get('reply'), from: url.get('from'), to: url.get('to'), matched: url.get('matched'),
-    hidden: url.get('hidden'), tag: url.get('tag'), lowClean: url.get('lowClean'),
+    hidden: url.get('hidden'), tag: url.get('tag'), lowClean: url.get('lowClean'), handled: handledFilter,
   };
   const key = JSON.stringify({ ...f, bad, ...fixed });
   const [rows, setRows] = useState<Review[] | null>(null);
@@ -34,22 +38,47 @@ export function ReviewFeed({ bad, canReply, fixed }: { bad: boolean; canReply: b
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const live = useRef(key);
+  const [openReviewId, setOpenReviewId] = useState<string | null>(null);
+  const shownPageCount = useRef(page);
+  shownPageCount.current = page;
+  const latestRequestId = useRef(0);
+
+  const fetchPage = (pageNumber: number) => api.get<Page>('/reviews', { ...f, ...fixed, bad: bad ? '1' : '', page: pageNumber, pageSize: PAGE });
+  const toMeta = ({ total, channexConnected, canMarkHandled, units, buildings }: Page) => ({ total, channexConnected, canMarkHandled, units, buildings });
 
   async function load(p: number) {
     setBusy(true);
-    const at = key;
+    const requestId = ++latestRequestId.current;
     try {
-      const res = await api.get<Page>('/reviews', { ...f, ...fixed, bad: bad ? '1' : '', page: p, pageSize: PAGE });
-      if (live.current !== at) return;
+      const res = await fetchPage(p);
+      if (latestRequestId.current !== requestId) return;
       setRows(prev => (p === 1 ? res.data : [...(prev ?? []), ...res.data]));
-      setMeta({ total: res.total, channexConnected: res.channexConnected, units: res.units, buildings: res.buildings });
+      setMeta(toMeta(res));
       setPage(p);
       setError(null);
     } catch (e) {
-      if (live.current === at) setError(errorMessage(e, 'Reviews could not be loaded.'));
-    } finally { if (live.current === at) setBusy(false); }
+      if (latestRequestId.current === requestId) setError(errorMessage(e, 'Reviews could not be loaded.'));
+    } finally { if (latestRequestId.current === requestId) setBusy(false); }
   }
-  useEffect(() => { live.current = key; void load(1); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  async function refreshShownPages() {
+    if (live.current !== key) return;
+    const requestId = ++latestRequestId.current;
+    const pageCount = shownPageCount.current;
+    setBusy(true);
+    try {
+      const responses = await Promise.all(Array.from({ length: pageCount }, (_, index) => fetchPage(index + 1)));
+      if (latestRequestId.current !== requestId) return;
+      setRows(responses.flatMap(response => response.data));
+      setMeta(toMeta(responses[0]));
+      setPage(pageCount);
+      setError(null);
+    } catch (refreshError) {
+      if (latestRequestId.current === requestId) setError(errorMessage(refreshError, 'Reviews could not be loaded.'));
+    } finally { if (latestRequestId.current === requestId) setBusy(false); }
+  }
+  const latestRefresh = useRef(refreshShownPages);
+  useEffect(() => { latestRefresh.current = refreshShownPages; });
+  useEffect(() => { live.current = key; setOpenReviewId(null); void load(1); }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const more = (rows?.length ?? 0) < (meta?.total ?? 0);
   // Loads the next page when the end of the list comes into view.
@@ -62,6 +91,28 @@ export function ReviewFeed({ bad, canReply, fixed }: { bad: boolean; canReply: b
     return () => io.disconnect();
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const listRef = useRef<HTMLUListElement>(null);
+  const handledSwitchRef = useRef<HTMLDivElement>(null);
+  const leavingRow = useRef<{ reviewId: string; neighbourId: string | undefined } | null>(null);
+  useEffect(() => {
+    const leaving = leavingRow.current;
+    if (!leaving || rows?.some(review => review.id === leaving.reviewId)) return;
+    leavingRow.current = null;
+    if (document.activeElement !== document.body) return;
+    const neighbour = listRef.current?.querySelector<HTMLButtonElement>(`[data-review-id="${leaving.neighbourId}"] > button`);
+    (neighbour ?? handledSwitchRef.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]'))?.focus();
+  }, [rows]);
+  const applyHandled = (reviewId: string, handled: Review['handled']) => {
+    const isLeavingList = handledFilter !== '' && (handledFilter === 'yes') !== Boolean(handled);
+    if (isLeavingList && rows) {
+      const position = rows.findIndex(review => review.id === reviewId);
+      leavingRow.current = { reviewId, neighbourId: (rows[position + 1] ?? rows[position - 1])?.id };
+    }
+    setRows(previous => previous?.map(review => (review.id === reviewId ? { ...review, handled } : review)) ?? null);
+    void latestRefresh.current();
+  };
+  const canMarkHandled = bad && meta?.canMarkHandled === true;
+
   const filtered = Object.entries(f).some(([, v]) => v);
   const set = (patch: Record<string, string | null>) => url.set(patch);
   const units = (meta?.units ?? []);
@@ -69,7 +120,12 @@ export function ReviewFeed({ bad, canReply, fixed }: { bad: boolean; canReply: b
 
   return (
     <>
-      {bad && <p className="m-0 text-copy text-muted-ink">Every review of {BAD_REVIEW_MAX} stars or fewer, newest first.</p>}
+      {bad && (
+        <div ref={handledSwitchRef} className="flex flex-wrap items-center gap-3">
+          {canMarkHandled && <Segmented label="Handled" options={HANDLED_OPTIONS} value={handledFilter} onChange={choice => set({ handled: choice || null })} />}
+          <p className="m-0 text-copy text-muted-ink">{BAD_REVIEW_MAX} stars or fewer</p>
+        </div>
+      )}
       <ListToolbar
         search={{ value: f.q, onChange: v => set({ q: v.trim() || null }), placeholder: 'Search guest, unit, reservation or words in the review', label: 'Search reviews' }}
         leading={<FilterSelect className="flex-[0_1_190px] min-w-[150px]" label="Unit" all="All units" value={f.unitId} onChange={v => set({ unitId: v || null })}
@@ -89,7 +145,7 @@ export function ReviewFeed({ bad, canReply, fixed }: { bad: boolean; canReply: b
             options: [{ value: 'no', label: 'No reservation matched' }] },
         ]}
         panelExtra={<>
-          <h5 className="m-0 mb-1.5 text-caption font-semibold uppercase tracking-[0.08em] text-muted-ink">Reviewed</h5>
+          <h3 className="m-0 mb-1.5 text-caption"><Eyebrow>Reviewed</Eyebrow></h3>
           <div className="grid grid-cols-2 gap-1.5">
             <DateField aria-label="Reviewed from" value={f.from} onChange={v => set({ from: v || null })} max={f.to || undefined} />
             <DateField aria-label="Reviewed to" value={f.to} onChange={v => set({ to: v || null })} min={f.from || undefined} />
@@ -100,14 +156,14 @@ export function ReviewFeed({ bad, canReply, fixed }: { bad: boolean; canReply: b
           ...(f.from || f.to ? [{ key: 'dates', label: `Reviewed: ${f.from ? date(f.from) : 'any'} to ${f.to ? date(f.to) : 'any'}`, onRemove: () => set({ from: null, to: null }) }] : []),
           ...(f.tag ? [{ key: 'tag', label: `Tag: ${tagInfo(f.tag).label}`, onRemove: () => set({ tag: null }) }] : []),
         ]}
-        count={<span className="tabular-nums">{meta ? (rows && rows.length < meta.total ? `Showing ${count(rows.length)} of ${plural(meta.total, bad ? 'bad review' : 'review')}` : plural(meta.total, bad ? 'bad review' : 'review')) : 'Loading reviews'}</span>}
+        right={<span className="text-meta text-muted-ink tabular-nums">{meta ? (rows && rows.length < meta.total ? `Showing ${count(rows.length)} of ${plural(meta.total, bad ? 'bad review' : 'review')}` : plural(meta.total, bad ? 'bad review' : 'review')) : 'Loading reviews'}</span>}
       />
       {error && <StaleBanner message={`Showing the last reviews we have. ${error}`} onRetry={() => load(1)} />}
       {rows === null ? (
-        <Card><TableSkeleton rows={4} cols={3} /></Card>
+        <ReviewSurface><TableSkeleton rows={4} cols={3} /></ReviewSurface>
       ) : rows.length === 0 ? (
         filtered
-          ? <EmptyState kind="filtered" title={bad ? 'No bad reviews match these filters.' : 'No reviews match these filters.'} action={{ label: 'Clear filters', onClick: () => set({ q: null, channel: null, propertyId: null, unitId: null, rating: null, reply: null, from: null, to: null, matched: null, hidden: null, tag: null, lowClean: null }) }} />
+          ? <EmptyState kind="filtered" title={bad ? 'No bad reviews match these filters.' : 'No reviews match these filters.'} action={{ label: 'Clear filters', onClick: () => set({ q: null, channel: null, propertyId: null, unitId: null, rating: null, reply: null, from: null, to: null, matched: null, hidden: null, tag: null, lowClean: null, handled: null }) }} />
           : bad
             ? <EmptyState icon="Star" title="No bad reviews" body={`No guest has given ${BAD_REVIEW_MAX} stars or fewer.`} />
             : <EmptyState icon="Star" title="No reviews yet"
@@ -115,7 +171,15 @@ export function ReviewFeed({ bad, canReply, fixed }: { bad: boolean; canReply: b
       ) : (
         <div className="relative flex flex-col gap-3">
           <BusyBar on={busy} />
-          {rows.map(r => <Card key={r.id}><ReviewCard review={r} canReply={canReply} onChanged={() => void load(1)} /></Card>)}
+          <ReviewSurface>
+            <ul ref={listRef} className="@container list-none m-0 p-0">
+              {rows.map(review => (
+                <ReviewRow key={review.id} review={review} canReply={canReply} isOpen={openReviewId === review.id}
+                  onToggle={() => setOpenReviewId(openReviewId === review.id ? null : review.id)} onChanged={() => void refreshShownPages()}
+                  isBadList={bad} onHandledChange={canMarkHandled ? handled => applyHandled(review.id, handled) : undefined} />
+              ))}
+            </ul>
+          </ReviewSurface>
           <div ref={end} />
           {more && <Button variant="secondary" className="self-center" loading={busy} onClick={() => load(page + 1)}>Show more ({count((meta?.total ?? 0) - rows.length)} left)</Button>}
         </div>

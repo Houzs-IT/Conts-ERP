@@ -1,8 +1,8 @@
 // ----------------------------------------------------------------------------
 // ResizableDetailDrawer — the shared CHROME for the SCM record detail drawers
 // (the right slide-over with "Open full page" that opens from a row on the SO /
-// PO / GRN / PI / DO / DR / PR / SI ListV2 pages). It used to be a FIXED
-// 520px slide-over DUPLICATED inside every ListV2 page; this shell owns the
+// PO / GRN / PI / DO / DR / PR / SI List pages). It used to be a FIXED
+// 520px slide-over DUPLICATED inside every List page; this shell owns the
 // scrim + the fixed panel + a left-edge drag handle so the width is RESIZABLE
 // on desktop and PERSISTED (one shared localStorage key, so the width the user
 // picks on any one detail drawer carries across all of them).

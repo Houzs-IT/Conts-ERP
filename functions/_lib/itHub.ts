@@ -1,5 +1,6 @@
 import { type Env, json, fail, audit } from './db';
 import type { Session } from './auth';
+import { reviewItHub } from './reviewItHub';
 
 /**
  * IT Support. Staff report a problem with the system, follow it and reply. The requests are not kept in Conts:
@@ -24,10 +25,11 @@ const ROLE_NAME: Record<string, string> = {
   management: 'Management', operations_staff: 'Operations staff',
 };
 
-export interface Hub { base: string; key: string; reporterId: string }
+export interface Hub { base: string; key: string; reporterId: string; review?: Env }
 
 /** The hub settings for this person, or the refusal to send when IT Support is not connected here. */
 export function hubFor(env: Env, session: Session): { hub: Hub; refusal: null } | { hub: null; refusal: Response } {
+  if (env.REVIEW) return { hub: { base: '', key: '', reporterId: session.userId, review: env }, refusal: null };
   const base = (env.IT_HUB_URL ?? '').trim().replace(/\/+$/, '');
   const key = (env.IT_HUB_API_KEY ?? '').trim();
   if (!base || !key) {
@@ -40,6 +42,7 @@ export function hubFetch(hub: Hub, path: string, init: RequestInit = {}): Promis
   const headers = new Headers(init.headers);
   headers.set('Authorization', `Bearer ${hub.key}`);
   headers.set('X-Reporter-Id', hub.reporterId);
+  if (hub.review) return reviewItHub(hub.review, hub.reporterId, path, init);
   return fetch(`${hub.base}/api/v1/sys${path}`, { ...init, headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
 }
 

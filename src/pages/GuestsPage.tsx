@@ -2,7 +2,8 @@ import { mayWork } from '../lib/areaAccess';
 import { readDevice } from '../lib/deviceClass';
 import { useMedia } from '../lib/useMedia';
 import { useFillHeight } from '../lib/useFillHeight';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { channel } from '../theme';
 import PageHeader from '../components/PageHeader';
@@ -18,6 +19,7 @@ import { runEach, skippedNote } from '../lib/bulk';
 import Icon from '../components/Icon';
 import ChannelMark from '../components/ChannelMark';
 import { CentreModal, ModalActions } from '../components/booking/BookingDrawer';
+import { ConnectTemplatePanel } from '../components/ConnectTemplatePanel';
 import { cx } from '../lib/design-tokens';
 import { useApi } from '../lib/useApi';
 import { guestsListPath } from '../lib/screenQueries';
@@ -154,9 +156,9 @@ export default function GuestsPage() {
   const navigate = useNavigate();
   const toast = useToast();
 
-  const [params, setParams] = useSearchParams();
-  function updateParams(mut: (p: URLSearchParams) => void) {
-    setParams(prev => { const next = new URLSearchParams(prev); mut(next); return next; }, { replace: true });
+  const [params, setParams] = useStepParams();
+  function updateParams(mut: (p: URLSearchParams) => void, options?: { replace: boolean }) {
+    setParams(prev => { const next = new URLSearchParams(prev); mut(next); return next; }, options);
   }
   const rawFilter = params.get('filter');
   const filter: Filter = FILTERS.some(f => f.key === rawFilter) ? rawFilter as Filter : 'all';
@@ -175,17 +177,27 @@ export default function GuestsPage() {
   const selectedId = pickedId ?? rows[0]?.id ?? null;
   const detail = useApi<Guest>(selectedId ? `/guests/${selectedId}` : null);
   // A merged duplicate opens as the guest it was merged into.
-  useEffect(() => { if (detail.data?.redirectTo) updateParams(p => p.set('g', detail.data!.redirectTo!)); }, [detail.data?.redirectTo]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (detail.data?.redirectTo) updateParams(params => params.set('g', detail.data!.redirectTo!), { replace: true }); }, [detail.data?.redirectTo]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const [draft, setDraft] = useState(params.get('q') ?? '');
+  const searchInAddress = params.get('q') ?? '';
+  const [draft, setDraft] = useState(searchInAddress);
+  const lastSentSearch = useRef(searchInAddress);
+  useEffect(() => {
+    if (searchInAddress === lastSentSearch.current) return;
+    lastSentSearch.current = searchInAddress;
+    setDraft(searchInAddress);
+  }, [searchInAddress]);
   const timer = useRef<number | undefined>(undefined);
   function setSearch(value: string) {
     setDraft(value);
     window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => updateParams(p => {
-      if (value.trim()) p.set('q', value); else p.delete('q');
-      p.delete('page'); p.delete('g');
-    }), 300);
+    timer.current = window.setTimeout(() => {
+      lastSentSearch.current = value.trim() ? value : '';
+      updateParams(next => {
+        if (value.trim()) next.set('q', value); else next.delete('q');
+        next.delete('page'); next.delete('g');
+      });
+    }, 300);
   }
   useEffect(() => () => window.clearTimeout(timer.current), []);
 
@@ -204,7 +216,8 @@ export default function GuestsPage() {
 
   function reloadAll() { list.reload(); detail.reload(); }
   function select(id: string) {
-    updateParams(p => p.set('g', id));
+    const isAlreadyShown = wide && id === selectedId;
+    updateParams(next => next.set('g', id), isAlreadyShown ? { replace: true } : undefined);
     if (readDevice().cls === 'phone') document.querySelector('main')?.scrollTo({ top: 0 });
     else document.querySelector('[data-keep-scroll="guest-profile"]')?.scrollTo({ top: 0 });
   }
@@ -820,17 +833,20 @@ function MessageModal({ g, onClose, onSend }: { g: Guest; onClose: () => void; o
   const [busy, setBusy] = useState(false);
   return (
     <CentreModal eyebrow="Reservations" title={`Message ${g.fullName}`} sub={`Goes to the guest's latest conversation on ${threadName(g.channel)}.`} onClose={() => { if (!busy) onClose(); }}>
-      <form onSubmit={async (e: FormEvent) => { e.preventDefault(); if (!body.trim()) return; setBusy(true); await onSend(body.trim()); setBusy(false); }} className="px-[22px] py-4 flex flex-col gap-[14px] overflow-y-auto min-h-0">
-        <div className="flex flex-col gap-[6px]">
-          <label htmlFor="msg-body" className={labelClass}>Message</label>
-          <textarea id="msg-body" required value={body} onChange={e => setBody(e.target.value)} rows={4}
-            placeholder={`Hi ${greetName(g.fullName)}, just checking that everything is fine…`} className={cx(fieldBase, 'p-[10px_12px] resize-y')} />
-        </div>
-        <ModalActions>
-          <Button type="button" size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
-          <Button type="submit" size="sm" variant="primary" loading={busy} disabled={!body.trim()} disabledReason="Write a message first.">Send message</Button>
-        </ModalActions>
-      </form>
+      <div className="px-[22px] py-4 flex flex-col gap-[14px] overflow-y-auto min-h-0">
+        <form onSubmit={async (e: FormEvent) => { e.preventDefault(); if (!body.trim()) return; setBusy(true); await onSend(body.trim()); setBusy(false); }} className="flex flex-col gap-[14px]">
+          <div className="flex flex-col gap-[6px]">
+            <label htmlFor="msg-body" className={labelClass}>Message</label>
+            <textarea id="msg-body" required value={body} onChange={e => setBody(e.target.value)} rows={4}
+              placeholder={`Hi ${greetName(g.fullName)}, just checking that everything is fine…`} className={cx(fieldBase, 'p-[10px_12px] resize-y')} />
+          </div>
+          <div className="flex items-center justify-end flex-wrap gap-2">
+            <Button type="button" size="sm" variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+            <Button type="submit" size="sm" variant="primary" loading={busy} disabled={!body.trim()} disabledReason="Write a message first.">Send message</Button>
+          </div>
+        </form>
+        <ConnectTemplatePanel guestId={g.id} guestName={g.fullName} onSent={onClose} />
+      </div>
     </CentreModal>
   );
 }
@@ -922,7 +938,7 @@ function EditGuestModal({ g, onClose, onSaved }: { g: Guest; onClose: () => void
         <div className="grid grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3">
           <NativeSelect id="eg-idtype" label="ID type" value={idType} onChange={setIdType} options={Object.entries(ID_TYPES).map(([value, label]) => ({ value, label }))} placeholder="Not given" />
           <Field label="ID number" value={idNumber} onChange={e => setIdNumber(e.target.value)} autoComplete="off"
-            placeholder={r.hasIdNumber ? `${r.idNumberMasked} on file` : 'e.g. 900101-14-5678'} help={r.hasIdNumber ? 'Leave empty to keep the one on file.' : undefined} />
+            placeholder={r.hasIdNumber ? `${r.idNumberMasked} on file` : 'e.g. 800101-14-0022'} help={r.hasIdNumber ? 'Leave empty to keep the one on file.' : undefined} />
           <DateField label="Date of birth" value={dob} min="1900-01-01" max={todayMyt()} onChange={setDob} error={errors.dateOfBirth} />
         </div>
         <ModalActions>

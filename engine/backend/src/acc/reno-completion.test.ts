@@ -1,7 +1,8 @@
 /* Renovation completion % for management (plan docs/superpowers/plans/2026-10-31-renovation-completion-dashboard.md
    Task 3; SOP 4.2.1). Never posted. Pinned: the SOP's own example month by month; the 99% cap before handover; over
    budget and loss flags; a VO moves only the month it lands in; reversed cost nets out; the difference is invoiced −
-   earned; an old contract without its cost before go-live is flagged. */
+   earned; an old contract without its cost before go-live is flagged; what AutoCount had taken of a contract before
+   go-live counts as invoiced by the sales order page's rule, and moves no later month. */
 import { describe, expect, it } from 'vitest';
 import { fakeSb, type Row } from '../scm/lib/fake-postgrest';
 import { completionOf, contractCompletions } from './reno-completion';
@@ -151,6 +152,62 @@ describe('renovationForPeriod', () => {
     expect(q.earnedSen).toBe(r.earnedSen + (await renovationForPeriod(world(), CO, '2026-12-01', '2026-12-31')).earnedSen);
     const dec = await renovationForPeriod(world(), CO, '2026-12-01', '2026-12-31');
     expect(dec).toEqual({ earnedSen: 0, invoicedSen: 0, contracts: 1, costByAccount: {} });
+  });
+});
+
+/* What AutoCount had taken of a contract before go-live (acc/reno-paid-before-golive billedBeforeGoLiveOf; 21 Dec 2026):
+   a contract whose figure is blank is one AutoCount had finished, yet it showed 0.00 invoiced here while the sales order
+   counted the whole of it. */
+describe('a contract AutoCount had billed before go-live', () => {
+  /* Signed in October, before the ledger starts on 1 Nov: RM 100,000, nothing invoiced here. */
+  const carried = (contract: Row, over: Record<string, Row[]> = {}) => world({
+    reno_so_contracts: [{ so_doc_no: SO, company_id: CO, project_id: 7, doc_date: '2026-10-12', golive_contract_sen: 10_000_000, billed_before_golive_sen: null, golive_cost_sen: 1_000_000, ...contract }],
+    mfg_sales_order_items: [item('a', 10_000_000, 6_500_000, '2026-10-12')],
+    sales_invoices: [],
+    ...over,
+  });
+  const at = async (sb: ReturnType<typeof world>, asOf = '2026-11-30') => (await contractCompletions(sb, CO, asOf))[0]!;
+
+  it('blank is the whole contract AutoCount booked; a figure given is the answer, 0 included', async () => {
+    expect((await at(carried({}))).invoicedSen).toBe(10_000_000);
+    expect((await at(carried({ billed_before_golive_sen: 4_000_000 }))).invoicedSen).toBe(4_000_000);
+    expect((await at(carried({ billed_before_golive_sen: 0 }))).invoicedSen).toBe(0);
+    /* AutoCount never had it: nothing before go-live. */
+    expect((await at(carried({ golive_contract_sen: null }))).invoicedSen).toBe(0);
+  });
+
+  it('reads the same for one contract as for all of them, and asks for the amount at go-live', async () => {
+    expect((await contractCompletions(carried({}), CO, '2026-11-30', [SO]))[0]!.invoicedSen).toBe(10_000_000);
+    /* A read that left the column out would be back to 0.00 with no error: with the column gone, both must fail. */
+    const without = () => fakeSb(carried({}).tables, { reno_so_contracts: ['golive_contract_sen'] });
+    await expect(contractCompletions(without(), CO, '2026-11-30')).rejects.toThrow(/contracts/);
+    await expect(contractCompletions(without(), CO, '2026-11-30', [SO])).rejects.toThrow(/contracts/);
+  });
+
+  it('what is invoiced and credited here comes on top, and a VO after go-live is still to invoice', async () => {
+    const c = await at(carried({}, {
+      mfg_sales_order_items: [item('a', 10_000_000, 6_500_000, '2026-10-12'), item('vo', 1_500_000, 900_000, '2026-11-18'),
+        item('cc', -200_000, 0, '2026-11-24', { item_code: 'RENO-CREDIT' })],
+      sales_invoices: [{ id: 'si1', company_id: CO, so_doc_no: SO, invoice_date: '2026-11-20', total_sen: 500_000, status: 'SENT' }],
+      reno_contract_credits: [{ so_doc_no: SO, credit_note_id: 'cn1', amount_sen: 200_000 }],
+      acc_credit_notes: [{ id: 'cn1', company_id: CO, note_date: '2026-11-24', status: 'POSTED' }],
+    }));
+    expect(c).toMatchObject({ revisedContractSen: 11_300_000, billedBeforeGoLiveSen: 10_000_000, creditedSen: 200_000, invoicedSen: 10_300_000 });
+  });
+
+  it('moves no month after the one the contract was signed in: the Performance P&L stays as it was', async () => {
+    const { renovationForPeriod } = await import('./reno-completion');
+    const months = [['2026-11-01', '2026-11-30'], ['2026-12-01', '2026-12-31'], ['2026-11-01', '2026-12-31']] as const;
+    for (const [from, to] of months) {
+      const blank = await renovationForPeriod(carried({}), CO, from, to);
+      expect(blank).toEqual(await renovationForPeriod(carried({ billed_before_golive_sen: 0 }), CO, from, to));
+      expect(blank.invoicedSen).toBe(0);
+    }
+    /* October, when it was signed, is the one that carries it; what was earned is the work's alone. */
+    const oct = await renovationForPeriod(carried({}), CO, '2026-10-01', '2026-10-31');
+    const octNone = await renovationForPeriod(carried({ billed_before_golive_sen: 0 }), CO, '2026-10-01', '2026-10-31');
+    expect([oct.invoicedSen, octNone.invoicedSen]).toEqual([10_000_000, 0]);
+    expect(oct.earnedSen).toBe(octNone.earnedSen);
   });
 });
 

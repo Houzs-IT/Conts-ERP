@@ -3,7 +3,7 @@ import { PHONE_QUERY, useIsDesktop } from "./kit";
 import { api, cn, openLoadedTab, TabStrip, useMediaQuery } from "./kit";
 import {
   DAY, HOUR, MONTH_NAMES, addDays, atHour, draftFrom, emptyDraft, fmtDay, ms, nextStart, peopleOf, startOfDay, startOfWeek,
-  meetingColor, type ColorBy, type Draft, type Meeting, type Room, bestRoom } from "../../lib/meetings";
+  meetingColor, type ColorBy, type Draft, type Meeting, type Room, bestRoom, isoDay } from "../../lib/meetings";
 import { ListView, MiniMonth, MonthView, RoomsTimeline, TimeGrid, buildRoomColumns } from "./MeetingsCalendar";
 import { RoomWeek } from "./RoomWeek";
 import { BTN, ConflictDialog, MeetingDetail, MeetingEditor, PRI, QuickBook, ScopeQuestion } from "./MeetingsDialogs";
@@ -24,11 +24,13 @@ import { useToast } from "./use-toast";
 const COLOR_KEY = "meetings.colorBy";
 const PANEL_KEY = "meetings.panel";
 
-export function Meetings({ erpName = "Houzs ERP", embedded = false }: { erpName?: string; embedded?: boolean }) {
+/** `onNotConnected` hears when Meetings is not connected on this system, so the page can show its calm card instead. */
+export function Meetings({ erpName = "Houzs ERP", embedded = false, onNotConnected }: { erpName?: string; embedded?: boolean; onNotConnected?: (message: string) => void }) {
   const { tab, view, anchor, patch, setAnchor } = useMeetingsRoute();
   const isPhone = useMediaQuery(PHONE_QUERY);
   const { toast, flash, showError } = useToast();
-  const { boot, bootError, meetings, calError, hasLoadedCalendar, now, tick, reload } = useMeetingsData(view, anchor, isPhone);
+  const { boot, bootError, bootOff, meetings, calError, hasLoadedCalendar, now, tick, reload } = useMeetingsData(view, anchor, isPhone);
+  useEffect(() => { if (bootOff) onNotConnected?.(bootOff); }, [bootOff, onNotConnected]);
   const { mine, mineError, links, linksNextCursor, linksError, isLoadingMoreLinks, loadMoreLinks, log, logError } = useAdminTabData(tab, tick, boot, showError);
   const dialogs = useMeetingDialogs();
   const { detail, setDetail, quick, setQuick, editor, setEditor, setPendingFiles, pendingFiles, conflict, setConflict, scopeAsk, setScopeAsk, roomEdit, setRoomEdit, linkEdit, setLinkEdit, dialogError, setDialogError } = dialogs;
@@ -159,13 +161,13 @@ export function Meetings({ erpName = "Houzs ERP", embedded = false }: { erpName?
               {view === "list" && <ListView {...cal} query={query} me={me} />}
             </section>
           </div>
-          <button type="button" onClick={startNewBooking} className={cn(PRI, "fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] right-4 z-30 min-h-12 shadow-lg lg:hidden")}>+ Book a meeting room</button>
+          <button type="button" onClick={startNewBooking} className={cn(PRI, "fixed bottom-[calc(1.25rem+env(safe-area-inset-bottom))] max-md:bottom-[calc(76px+env(safe-area-inset-bottom))] right-4 z-30 min-h-12 shadow-lg lg:hidden")}>+ Book a meeting room</button>
         </div>
       )}
       {tab !== "calendar" && (
         <div className="flex-1 overflow-auto px-4 pb-10 pt-4 sm:px-6">
           {tab === "mine" && <MyMeetings meetings={mine?.meetings ?? null} notices={mine?.notifications ?? []} rooms={rooms} people={people} me={me} now={now} error={mineError}
-            onOpen={(m) => { patch({ tab: null, view: "week", date: new Date(ms(m.start)).toISOString().slice(0, 10) }); void openMeeting(m, window.innerWidth / 2, 200); }} />}
+            onOpen={(m) => { patch({ tab: null, view: "week", date: isoDay(ms(m.start)) }); void openMeeting(m, window.innerWidth / 2, 200); }} />}
           {tab === "rooms" && <RoomsPage rooms={rooms} meetings={meetings} now={now} canManage={!!boot?.canManage}
             onAdd={() => { setDialogError(null); setRoomEdit({ form: roomForm(null, rooms.length), future: 0 }); }}
             onEdit={(r) => { setDialogError(null); setRoomEdit({ form: roomForm(r, rooms.length), future: meetings.filter((m) => m.roomId === r.id && ms(m.start) > now).length }); }}

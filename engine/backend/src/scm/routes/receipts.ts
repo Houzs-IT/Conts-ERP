@@ -24,11 +24,16 @@ import { supabaseAuth } from '../middleware/auth';
 import { companyDocPrefix, requireActiveCompanyId, scopeToCompany } from '../lib/companyScope';
 import { docMonthTag, mintMonthlyDocNo } from '../lib/doc-no';
 import { dateOrNull } from '../lib/date-coerce';
+import { paginateAll } from '../lib/paginate-all';
 import { todayMyt } from '../lib/my-time';
 import { postJournal, reverseJournal } from '../../acc/engine';
-import { DEFAULT_DEPARTMENT, isDepartment, splitByDepartment, type Department, type RuleLine } from '../../acc/rules';
+import { bookedTags, DEFAULT_DEPARTMENT, isDepartment, splitByDepartment, type Department, type OwnUse, type RuleLine } from '../../acc/rules';
 import { readLineTags, unknownTags } from '../../conts/line-tags';
+import { ownUseOf } from '../../conts/own-use';
+import { plannedRents, saveRents } from '../../conts/receipt-rents';
+import { staysAfter } from '../../conts/stay-months-routes';
 import { checkProjectsFit, resolveLinesSub, type SubDepartment } from '../../conts/sub-departments';
+import { keepReceived } from '../../conts/unit-money';
 
 /** One receipt line as the form sends it; a refusal names the line. Conts: the department (spec 3.5), none is Supply chain. */
 type ReceiptLine = { description: string | null; code: string; amountSen: number; department: Department; projectId: number | null; unitId: string | null; subDepartmentId?: string | null };
@@ -45,12 +50,12 @@ function parseReceiptLine(raw: unknown, i: number): ReceiptLine | { error: strin
   const l = (raw ?? {}) as { creditAccountCode?: unknown; amountSen?: unknown; description?: unknown; department?: unknown; projectId?: unknown; unitId?: unknown };
   const code = String(l?.creditAccountCode ?? '').trim();
   const amount = Number(l?.amountSen);
-  if (!code) return { error: 'bad_line', message: `Line ${i + 1} has no account.` };
+  if (!code) return { error: 'bad_line', message: `Line ${i + 1}: choose an account.` };
   if (!Number.isInteger(amount) || amount <= 0) {
-    return { error: 'bad_line', message: `Line ${i + 1}: amountSen must be a positive integer (got ${String(l?.amountSen)}).` };
+    return { error: 'bad_line', message: `Line ${i + 1}: enter an amount above 0.` };
   }
   if (l?.department != null && !isDepartment(l.department)) {
-    return { error: 'bad_line', message: `Line ${i + 1}: the department must be Rental, Renovation or Shared.` };
+    return { error: 'bad_line', message: `Line ${i + 1}: choose a department: Rental, Renovation or Shared.` };
   }
   const department = isDepartment(l?.department) ? l.department : DEFAULT_DEPARTMENT;
   /* Conts (chew 2 Nov 2026): the project or unit the money is for, e.g. a building deposit coming back. */
@@ -59,24 +64,47 @@ function parseReceiptLine(raw: unknown, i: number): ReceiptLine | { error: strin
   return { description: l?.description ? String(l.description).trim() : null, code, amountSen: amount, department, ...tags };
 }
 
+/** Conts: the lines on the accounts their units' contracts give (conts/unit-money.ts), which each may be written to
+    (headers refuse, 父户不记账; control accounts refuse, 由模块过账). `moved`: the ones not kept where they were typed. */
+type KeptLine = ReceiptLine & { months: string[] };
+type Moved = { line: number; typed: string; kept: string };
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Hono context, untyped as every handler in this file
+async function keepLines(c: any, companyId: number, day: string, typed: ReceiptLine[]): Promise<{ lines: KeptLine[]; moved: Moved[] } | { no: Response }> {
+  const lines = await keepReceived(c.get('supabase'), companyId, day, typed);
+  for (const code of [...new Set(lines.map((l) => l.code))]) {
+    const leafErr = await requireLeafAccount(c, companyId, code);
+    if (leafErr) return { no: leafErr };
+  }
+  return { lines, moved: lines.flatMap((l, i) => (l.code === typed[i]!.code ? [] : [{ line: i + 1, typed: typed[i]!.code, kept: l.code }])) };
+}
+const lineRows = (companyId: number, receiptId: string, lines: readonly ReceiptLine[]) => lines.map((l, i) => ({
+  company_id: companyId, receipt_id: receiptId, line_no: i + 1,
+  description: l.description, credit_account_code: l.code, amount_sen: l.amountSen, department: l.department,
+  ...(l.projectId != null ? { project_id: l.projectId } : {}),
+  ...(l.unitId ? { unit_id: l.unitId } : {}),
+  ...(l.subDepartmentId ? { sub_department_id: l.subDepartmentId } : {}),
+}));
+
 /** Dr the bank, Cr each line. The bank is debited per department (one line when the receipt has one), so each
     department's books balance on their own. */
-function receiptRuleLines(bank: string, payer: string, receiptNumber: string, lines: ReceiptLine[]): RuleLine[] {
+function receiptRuleLines(bank: string, payer: string, receiptNumber: string, lines: ReceiptLine[], own: OwnUse): RuleLine[] {
+  const credits = lines.map((l) => ({
+    accountCode: l.code, debitSen: 0, creditSen: l.amountSen,
+    partyType: null, partyCode: null, partyName: null,
+    notes: l.description ?? receiptNumber, projectId: l.projectId, ...bookedTags(l, own),
+  }));
   return [
-    ...splitByDepartment(lines.map((l) => ({ department: l.department, sen: l.amountSen }))).map((part) => ({
+    ...splitByDepartment(credits.map((l) => ({ department: l.department, sen: l.creditSen }))).map((part) => ({
       accountCode: bank, debitSen: part.sen, creditSen: 0,
       partyType: null, partyCode: null, partyName: payer,
       notes: `Receipt ${receiptNumber} — ${payer}`, department: part.department,
     })),
-    ...lines.map((l) => ({
-      accountCode: l.code, debitSen: 0, creditSen: l.amountSen,
-      partyType: null, partyCode: null, partyName: null,
-      notes: l.description ?? receiptNumber, department: l.department, projectId: l.projectId, unitId: l.unitId, subDepartmentId: l.subDepartmentId ?? null,
-    })),
+    ...credits,
   ];
 }
 import { requireLeafAccount } from './accounting-chart';
-import { readSoRefs } from '../lib/so-ref-lookup';
+import { loadCustomerMoney } from '../../conts/customer-money';
+import { monthRange } from './accounting-receipts-check';
 
 type Row = Record<string, any>;
 
@@ -100,31 +128,28 @@ const monthWindow = (raw: string | undefined): { from: string; to: string } | nu
 /* ── GET /receipts[?month=YYYY-MM] — the unified money-in list ───────────── */
 export const listReceiptsHandler = async (c: any): Promise<Response> => {
   const win = monthWindow(c.req.query('month'));
-  if (win === 'bad') return c.json({ error: 'bad_month', message: 'month must look like 2026-09, or be left out for every month.' }, 400);
+  if (win === 'bad') return c.json({ error: 'bad_month', message: 'Choose a month in the form 2026-09, or leave it empty to see every month.' }, 400);
   const sb = c.get('supabase');
-  /* No month asked for = the three reads are whole. */
+  /* No month asked for = the three reads are whole, a thousand rows at a time: one read stops at a thousand unasked. */
   const windowed = (q: any, col: string) => (win ? q.gte(col, win.from).lt(col, win.to) : q);
 
+  /* Conts: customer money comes from the official receipts, the list finance confirms from, so the two screens show
+     the same payments with the same words (conts/customer-money.ts). It used to read sales-order payments only and
+     missed every payment recorded on an invoice. */
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json({ error: 'no_company', message: 'No company is selected. Choose a company and try again.' }, 409);
   const [general, debtor, customer] = await Promise.all([
-    scopeToCompany(windowed(sb.from('acc_receipts')
+    paginateAll<Row>((from, to) => scopeToCompany(windowed(sb.from('acc_receipts')
       .select('id, receipt_number, payer_name, receipt_date, bank_account_code, total_sen, status, notes'), 'receipt_date'), c)
-      .order('receipt_number'),
-    scopeToCompany(windowed(sb.from('acc_debtor_receipts')
+      .order('receipt_number').order('id').range(from, to)),
+    paginateAll<Row>((from, to) => scopeToCompany(windowed(sb.from('acc_debtor_receipts')
       .select('id, receipt_number, receipt_date, bank_account_code, total_sen, status, debtor_id, debtor:acc_debtors(name)'), 'receipt_date'), c)
-      .order('receipt_number'),
-    scopeToCompany(windowed(sb.from('mfg_sales_order_payments')
-      .select('id, so_doc_no, paid_at, method, amount_sen, is_deposit'), 'paid_at'), c)
-      .order('paid_at'),
+      .order('receipt_number').order('id').range(from, to)),
+    loadCustomerMoney(sb, co.companyId, win ? monthRange(win.from.slice(0, 7)) : null, (q) => scopeToCompany(q, c)),
   ]);
   if (general.error) return c.json({ error: 'load_failed', reason: general.error.message }, 500);
   if (debtor.error) return c.json({ error: 'load_failed', reason: debtor.error.message }, 500);
-  if (customer.error) return c.json({ error: 'load_failed', reason: customer.error.message }, 500);
-
-  /* A customer receipt's number is its order's; the order's customer reference
-     rides along so the page's search finds the payment by it. */
-  const customerRows = ((customer.data ?? []) as Row[]).filter((r) => Number(r.amount_sen ?? 0) >= 0);
-  const refs = await readSoRefs(sb, customerRows.map((r) => r.so_doc_no), (q) => scopeToCompany(q, c));
-  if (refs.error) console.error('[receipts] SO reference read failed; customer rows carry no SO reference:', refs.error);
+  if (!customer.ok) return c.json({ error: 'load_failed', reason: customer.reason }, 500);
 
   const rows = [
     ...((general.data ?? []) as Row[]).map((r) => ({
@@ -137,15 +162,7 @@ export const listReceiptsHandler = async (c: any): Promise<Response> => {
       payer: (r.debtor as Row | null)?.name ?? '(debtor)', moneyAccount: r.bank_account_code,
       totalSen: Number(r.total_sen ?? 0), status: r.status, debtorId: r.debtor_id,
     })),
-    /* Money that LEFT an order (a mirror row, negative) is no receipt. */
-    ...customerRows.map((r) => ({
-      kind: 'CUSTOMER' as const, id: r.id, number: r.so_doc_no,
-      date: String(r.paid_at ?? '').slice(0, 10),
-      payer: r.is_deposit === true ? 'Customer deposit' : 'Customer payment',
-      moneyAccount: r.method ?? '—', totalSen: Number(r.amount_sen ?? 0), status: 'RECEIVED',
-      soRef: refs.byDoc.get(String(r.so_doc_no ?? ''))?.ref ?? null,
-      soCustomerSoNo: refs.byDoc.get(String(r.so_doc_no ?? ''))?.customer_so_no ?? null,
-    })),
+    ...customer.rows,
   ].sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.number < b.number ? 1 : -1));
 
   return c.json({ month: win ? win.from.slice(0, 7) : null, receipts: rows });
@@ -159,7 +176,7 @@ export const createReceiptHandler = async (c: any): Promise<Response> => {
   let body: any;
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
   const co = requireActiveCompanyId(c);
-  if (!co.ok) return c.json({ error: 'no_company', message: 'No active company resolves for this session.' }, 409);
+  if (!co.ok) return c.json({ error: 'no_company', message: 'No company is selected. Choose a company and try again.' }, 409);
   const coId = co.companyId;
 
   const payer = String(body.payerName ?? '').trim();
@@ -173,83 +190,67 @@ export const createReceiptHandler = async (c: any): Promise<Response> => {
     if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
     const a = data as { acc_money?: boolean; is_active?: boolean } | null;
     if (!a || a.is_active !== true || a.acc_money !== true) {
-      return c.json({ error: 'not_a_money_account', message: `${bank} is not an active bank/cash account — the receipt must land on money.` }, 400);
+      return c.json({ error: 'not_a_money_account', message: `${bank} is not an active bank or cash account. Choose a bank or cash account for the receipt.` }, 400);
     }
   }
 
   const rawLines = Array.isArray(body.lines) ? body.lines : [];
   if (rawLines.length === 0 || rawLines.length > 50) {
-    return c.json({ error: 'lines_required', message: 'A receipt takes 1 to 50 lines.' }, 400);
+    return c.json({ error: 'lines_required', message: 'A receipt takes 1 to 50 entries.' }, 400);
   }
   const ws = await withSubs(c.get('supabase'), coId, rawLines);
   if (!ws.ok) return c.json(ws.body, ws.status);
-  const lines: ReceiptLine[] = [];
+  const typed: ReceiptLine[] = [];
   for (const [i, l] of ws.raws.entries()) {
     const parsed = parseReceiptLine(l, i);
     if ('error' in parsed) return c.json(parsed, 400);
-    lines.push({ ...parsed, subDepartmentId: ws.subs[i] ?? null });
+    typed.push({ ...parsed, subDepartmentId: ws.subs[i] ?? null });
   }
   /* Each named project fits its line's sub-department (SOP 1.1). */
-  const fit = await checkProjectsFit(c.get('supabase'), coId, ws.list, lines);
+  const fit = await checkProjectsFit(c.get('supabase'), coId, ws.list, typed);
   if (fit) return c.json({ error: 'project_mismatch', message: fit }, 400);
-  const badTag = await unknownTags(sb, coId, lines);
+  const badTag = await unknownTags(sb, coId, typed);
   if (badTag) return c.json(badTag, badTag.error === 'load_failed' ? 500 : 400);
-  /* Same doors as the Debtor Bill's lines: headers refuse (父户不记账),
-     control accounts refuse (由模块过账). */
-  for (const code of [...new Set(lines.map((l) => l.code))]) {
-    const leafErr = await requireLeafAccount(c, coId, code);
-    if (leafErr) return leafErr;
-  }
   const receiptDate = dateOrNull(body.receiptDate) ?? todayMyt();
+  const kept = await keepLines(c, coId, receiptDate, typed);
+  if ('no' in kept) return kept.no;
+  const { lines, moved } = kept;
   const totalSen = lines.reduce((s, l) => s + l.amountSen, 0);
 
-  const receiptNumber = await mintMonthlyDocNo(sb, 'acc_receipts', 'receipt_number', `${companyDocPrefix(c)}OR-${docMonthTag(receiptDate)}`);
-  const { data: receipt, error: insErr } = await sb.from('acc_receipts').insert({
-    company_id: coId,
-    receipt_number: receiptNumber,
-    payer_name: payer,
-    receipt_date: receiptDate,
-    bank_account_code: bank,
-    total_sen: totalSen,
-    status: 'POSTED',
-    notes: body.notes ? String(body.notes).trim() : null,
-    created_by: String(c.get('user')?.id ?? ''),
-  }).select('id, receipt_number').single();
-  if (insErr || !receipt) return c.json({ error: 'save_failed', reason: insErr?.message ?? 'insert returned nothing' }, 500);
+  /* Direct-post means ALL or NOTHING: the receipt, its journal and its rents' own months commit together. */
+  return runScmPgCommand(c, async (tx) => {
+    const receiptNumber = await mintMonthlyDocNo(tx, 'acc_receipts', 'receipt_number', `${companyDocPrefix(c)}OR-${docMonthTag(receiptDate)}`);
+    const { data: receipt, error: insErr } = await tx.from('acc_receipts').insert({
+      company_id: coId,
+      receipt_number: receiptNumber,
+      payer_name: payer,
+      receipt_date: receiptDate,
+      bank_account_code: bank,
+      total_sen: totalSen,
+      status: 'POSTED',
+      notes: body.notes ? String(body.notes).trim() : null,
+      created_by: String(c.get('user')?.id ?? ''),
+    }).select('id, receipt_number').single();
+    if (insErr || !receipt) return c.json({ error: 'save_failed', reason: insErr?.message ?? 'insert returned nothing' }, 500);
+    const { id, receipt_number: no } = receipt as { id: string; receipt_number: string };
 
-  const { error: lineErr } = await sb.from('acc_receipt_lines').insert(lines.map((l, i) => ({
-    company_id: coId,
-    receipt_id: receipt.id,
-    line_no: i + 1,
-    description: l.description,
-    credit_account_code: l.code,
-    amount_sen: l.amountSen,
-    department: l.department,
-    ...(l.projectId != null ? { project_id: l.projectId } : {}),
-    ...(l.unitId ? { unit_id: l.unitId } : {}),
-    ...(l.subDepartmentId ? { sub_department_id: l.subDepartmentId } : {}),
-  })));
-  if (lineErr) {
-    await sb.from('acc_receipts').delete().eq('company_id', coId).eq('id', receipt.id);
-    return c.json({ error: 'save_failed', reason: lineErr.message }, 500);
-  }
+    const { error: lineErr } = await tx.from('acc_receipt_lines').insert(lineRows(coId, id, lines));
+    if (lineErr) return c.json({ error: 'save_failed', reason: lineErr.message }, 500);
 
-  const ruleLines = receiptRuleLines(bank, payer, receipt.receipt_number, lines);
-  const r = await postJournal(sb, {
-    companyId: coId,
-    entryDate: receiptDate,
-    sourceType: 'RCT',
-    sourceDocNo: receipt.receipt_number,
-    narration: `Receipt ${receipt.receipt_number} — ${payer}`,
-    lines: ruleLines,
+    const r = await postJournal(tx, {
+      companyId: coId,
+      entryDate: receiptDate,
+      sourceType: 'RCT',
+      sourceDocNo: no,
+      narration: `Receipt ${no} — ${payer}`,
+      lines: receiptRuleLines(bank, payer, no, lines, await ownUseOf(tx, coId, lines.map((l) => l.unitId))),
+    });
+    if (!r.ok) return c.json({ error: 'post_failed', reason: (r as { reason?: string }).reason ?? r.status }, 500);
+    try { await saveRents(tx, coId, no, plannedRents(no, receiptDate, lines)); }
+    catch (e) { return c.json({ error: 'post_failed', reason: (e as Error).message }, 500); }
+    staysAfter(c, coId, lines.map((l) => l.code));
+    return c.json({ ok: true, receipt: { id, receiptNumber: no, totalSen }, ...(moved.length ? { moved } : {}) }, 201);
   });
-  if (!r.ok) {
-    /* Direct-post means BOTH or NEITHER — the receipt leaves with its journal. */
-    await sb.from('acc_receipt_lines').delete().eq('company_id', coId).eq('receipt_id', receipt.id);
-    await sb.from('acc_receipts').delete().eq('company_id', coId).eq('id', receipt.id);
-    return c.json({ error: 'post_failed', reason: (r as { reason?: string }).reason ?? r.status }, 500);
-  }
-  return c.json({ ok: true, receipt: { id: receipt.id, receiptNumber: receipt.receipt_number, totalSen } }, 201);
 };
 
 /* ── POST /receipts/:id/void — the one undo (错就 void) ─────────────────── */
@@ -263,19 +264,24 @@ export const voidReceiptHandler = async (c: any): Promise<Response> => {
   ).maybeSingle();
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   if (!receipt) return c.json({ error: 'not_found' }, 404);
-  if (receipt.status === 'CANCELLED') return c.json({ error: 'void_twice', message: 'This receipt is void.' }, 409);
+  if (receipt.status === 'CANCELLED') return c.json({ error: 'void_twice', message: 'This receipt is already void.' }, 409);
 
-  const rev = await reverseJournal(sb, {
-    companyId: receipt.company_id,
-    sourceType: 'RCT',
-    sourceDocNo: receipt.receipt_number,
-    narration: (orig) => `Void receipt ${receipt.receipt_number} — voids ${orig.je_no}`,
+  return runScmPgCommand(c, async (tx) => {
+    const rev = await reverseJournal(tx, {
+      companyId: receipt.company_id,
+      sourceType: 'RCT',
+      sourceDocNo: receipt.receipt_number,
+      narration: (orig) => `Void receipt ${receipt.receipt_number} — voids ${orig.je_no}`,
+    });
+    if (!rev.ok) return c.json({ error: 'reverse_failed', reason: (rev as { reason?: string }).reason ?? rev.status }, 500);
+    try { await saveRents(tx, receipt.company_id, receipt.receipt_number, []); }
+    catch (e) { return c.json({ error: 'reverse_failed', reason: (e as Error).message }, 500); }
+    const { error: upErr } = await tx.from('acc_receipts')
+      .update({ status: 'CANCELLED' }).eq('company_id', receipt.company_id).eq('id', receipt.id);
+    if (upErr) return c.json({ error: 'save_failed', reason: upErr.message }, 500);
+    staysAfter(c, receipt.company_id);
+    return c.json({ ok: true });
   });
-  if (!rev.ok) return c.json({ error: 'reverse_failed', reason: (rev as { reason?: string }).reason ?? rev.status }, 500);
-  const { error: upErr } = await sb.from('acc_receipts')
-    .update({ status: 'CANCELLED' }).eq('company_id', receipt.company_id).eq('id', receipt.id);
-  if (upErr) return c.json({ error: 'save_failed', reason: upErr.message }, 500);
-  return c.json({ ok: true });
 };
 
 /* ── GET /receipts/:id — the general receipt with its lines (the edit form's seed) */
@@ -287,7 +293,7 @@ export const getReceiptHandler = async (c: any): Promise<Response> => {
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   if (!receipt) return c.json({ error: 'not_found' }, 404);
   const { data: lines, error: lErr } = await scopeToCompany(
-    sb.from('acc_receipt_lines').select('id, line_no, description, credit_account_code, amount_sen, department, project_id, unit_id').eq('receipt_id', receipt.id), c,
+    sb.from('acc_receipt_lines').select('id, line_no, description, credit_account_code, amount_sen, department, project_id, unit_id, sub_department_id').eq('receipt_id', receipt.id), c,
   ).order('line_no');
   if (lErr) return c.json({ error: 'load_failed', reason: lErr.message }, 500);
   return c.json({ receipt, lines: lines ?? [] });
@@ -309,7 +315,7 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
   let body: any;
   try { body = await c.req.json(); } catch { return c.json({ error: 'invalid_json' }, 400); }
   const co = requireActiveCompanyId(c);
-  if (!co.ok) return c.json({ error: 'no_company', message: 'No active company resolves for this session.' }, 409);
+  if (!co.ok) return c.json({ error: 'no_company', message: 'No company is selected. Choose a company and try again.' }, 409);
   const coId = co.companyId;
   const sb = c.get('supabase');
   const { data: cur, error: curErr } = await scopeToCompany(
@@ -319,7 +325,7 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
   if (!cur) return c.json({ error: 'not_found' }, 404);
   const receipt = cur as { id: string; receipt_number: string; payer_name: string; receipt_date: string; bank_account_code: string; total_sen: number; status: string; notes: string | null; company_id: number };
   if (receipt.status === 'CANCELLED') {
-    return c.json({ error: 'receipt_cancelled', message: `${receipt.receipt_number} is void — raise it again instead.` }, 409);
+    return c.json({ error: 'receipt_cancelled', message: `${receipt.receipt_number} is void. Raise a new receipt instead.` }, 409);
   }
   /* Snapshot BEFORE the update: a client that hands out live row references
      (the test fake does) would otherwise show the edited date here, and the
@@ -336,48 +342,48 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
     if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
     const a = data as { acc_money?: boolean; is_active?: boolean } | null;
     if (!a || a.is_active !== true || a.acc_money !== true) {
-      return c.json({ error: 'not_a_money_account', message: `${bank} is not an active bank/cash account — the receipt must land on money.` }, 400);
+      return c.json({ error: 'not_a_money_account', message: `${bank} is not an active bank or cash account. Choose a bank or cash account for the receipt.` }, 400);
     }
   }
   const receiptDate = body.receiptDate !== undefined ? (dateOrNull(body.receiptDate) ?? oldDate) : oldDate;
   const notes = body.notes !== undefined ? (body.notes ? String(body.notes).trim() : null) : receipt.notes;
 
-  let lines: ReceiptLine[];
+  let typed: ReceiptLine[];
   if (body.lines !== undefined) {
     const rawLines = Array.isArray(body.lines) ? body.lines : [];
     if (rawLines.length === 0 || rawLines.length > 50) {
-      return c.json({ error: 'lines_required', message: 'A receipt takes 1 to 50 lines.' }, 400);
+      return c.json({ error: 'lines_required', message: 'A receipt takes 1 to 50 entries.' }, 400);
     }
     const { data: hadSubs } = await sb.from('acc_receipt_lines').select('line_no, sub_department_id').eq('company_id', coId).eq('receipt_id', receipt.id).order('line_no');
     const ws = await withSubs(sb, coId, rawLines, ((hadSubs ?? []) as Array<{ sub_department_id?: string | null }>).map((h) => h.sub_department_id ?? null));
     if (!ws.ok) return c.json(ws.body, ws.status);
-    lines = [];
+    typed = [];
     for (const [i, l] of ws.raws.entries()) {
       const parsed = parseReceiptLine(l, i);
       if ('error' in parsed) return c.json(parsed, 400);
-      lines.push({ ...parsed, subDepartmentId: ws.subs[i] ?? null });
+      typed.push({ ...parsed, subDepartmentId: ws.subs[i] ?? null });
     }
-    const fit = await checkProjectsFit(sb, coId, ws.list, lines);
+    const fit = await checkProjectsFit(sb, coId, ws.list, typed);
     if (fit) return c.json({ error: 'project_mismatch', message: fit }, 400);
-    const badTag = await unknownTags(sb, coId, lines);
+    const badTag = await unknownTags(sb, coId, typed);
     if (badTag) return c.json(badTag, badTag.error === 'load_failed' ? 500 : 400);
-    for (const code of [...new Set(lines.map((l) => l.code))]) {
-      const leafErr = await requireLeafAccount(c, coId, code);
-      if (leafErr) return leafErr;
-    }
   } else {
     const { data: old, error: oldErr } = await scopeToCompany(
       sb.from('acc_receipt_lines').select('description, credit_account_code, amount_sen, department, project_id, unit_id, sub_department_id').eq('receipt_id', receipt.id), c,
     ).order('line_no');
     if (oldErr) return c.json({ error: 'load_failed', reason: oldErr.message }, 500);
-    lines = ((old ?? []) as Array<{ description: string | null; credit_account_code: string; amount_sen: number; department?: string | null; project_id?: number | null; unit_id?: string | null; sub_department_id?: string | null }>)
+    typed = ((old ?? []) as Array<{ description: string | null; credit_account_code: string; amount_sen: number; department?: string | null; project_id?: number | null; unit_id?: string | null; sub_department_id?: string | null }>)
       .map((l) => ({
         description: l.description ?? null, code: l.credit_account_code, amountSen: Number(l.amount_sen),
         department: isDepartment(l.department) ? l.department : DEFAULT_DEPARTMENT,
         projectId: l.project_id == null ? null : Number(l.project_id), unitId: l.unit_id ?? null, subDepartmentId: l.sub_department_id ?? null,
       }));
-    if (lines.length === 0) return c.json({ error: 'lines_required', message: `${receipt.receipt_number} has no lines to re-post.` }, 409);
+    if (typed.length === 0) return c.json({ error: 'lines_required', message: `${receipt.receipt_number} has no entries. Add an entry before posting again.` }, 409);
   }
+  /* Kept by the date as it now is, the saved lines too: another day may be another month's rent. */
+  const kept = await keepLines(c, coId, receiptDate, typed);
+  if ('no' in kept) return kept.no;
+  const { lines, moved } = kept;
   const totalSen = lines.reduce((s, l) => s + l.amountSen, 0);
 
   const side = await ledgerEditSide(sb, coId, oldDate, receiptDate);
@@ -393,16 +399,10 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
       payer_name: payer, receipt_date: dateOrNull(body.receiptDate) ?? oldDate, bank_account_code: bank, total_sen: totalSen, notes,
     }).eq('company_id', coId).eq('id', receipt.id).neq('status', 'CANCELLED').select('id');
     if (upErr) return c.json({ error: 'save_failed', reason: upErr.message }, 500);
-    if (((upd ?? []) as unknown[]).length === 0) return c.json({ error: 'receipt_cancelled', message: receipt.receipt_number + ' was voided while you were editing it. Reload.' }, 409);
-    if (body.lines !== undefined) {
+    if (((upd ?? []) as unknown[]).length === 0) return c.json({ error: 'receipt_cancelled', message: receipt.receipt_number + ' was voided while you were editing it. Reload the page.' }, 409);
+    if (body.lines !== undefined || moved.length > 0) {
       await tx.from('acc_receipt_lines').delete().eq('company_id', coId).eq('receipt_id', receipt.id);
-      const { error: lineErr } = await tx.from('acc_receipt_lines').insert(lines.map((l, i) => ({
-        company_id: coId, receipt_id: receipt.id, line_no: i + 1,
-        description: l.description, credit_account_code: l.code, amount_sen: l.amountSen, department: l.department,
-        ...(l.projectId != null ? { project_id: l.projectId } : {}),
-        ...(l.unitId ? { unit_id: l.unitId } : {}),
-        ...(l.subDepartmentId ? { sub_department_id: l.subDepartmentId } : {}),
-      })));
+      const { error: lineErr } = await tx.from('acc_receipt_lines').insert(lineRows(coId, receipt.id, lines));
       if (lineErr) return c.json({ error: 'save_failed', reason: lineErr.message }, 500);
     }
 
@@ -422,7 +422,7 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
       entryDate: oldDate,
     });
     if (!rev.ok) return c.json({ error: 'reverse_failed', status: rev.status, reason: (rev as { reason?: string }).reason ?? rev.status }, 500);
-    const ruleLines = receiptRuleLines(bank, payer, receipt.receipt_number, lines);
+    const ruleLines = receiptRuleLines(bank, payer, receipt.receipt_number, lines, await ownUseOf(tx, coId, lines.map((l) => l.unitId)));
     const r = await postJournal(tx, {
       companyId: coId,
       entryDate: receiptDate,
@@ -432,7 +432,10 @@ export const updateReceiptHandler = async (c: any): Promise<Response> => {
       lines: ruleLines,
     });
     if (!r.ok) return c.json({ error: 'post_failed', status: r.status, reason: (r as { reason?: string }).reason ?? r.status }, 500);
-    return c.json({ ok: true, reposted: true, jeNo: r.jeNo, receipt: { id: receipt.id, receiptNumber: receipt.receipt_number, totalSen, receiptDate } });
+    try { await saveRents(tx, coId, receipt.receipt_number, plannedRents(receipt.receipt_number, receiptDate, lines)); }
+    catch (e) { return c.json({ error: 'post_failed', reason: (e as Error).message }, 500); }
+    staysAfter(c, coId);
+    return c.json({ ok: true, reposted: true, jeNo: r.jeNo, receipt: { id: receipt.id, receiptNumber: receipt.receipt_number, totalSen, receiptDate }, ...(moved.length ? { moved } : {}) });
   });
 };
 

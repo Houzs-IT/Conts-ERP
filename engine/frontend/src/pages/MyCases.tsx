@@ -16,6 +16,7 @@ import { Send, User, Package, MessageSquare, Search, X } from "lucide-react";
 import { api } from "../api/client";
 import { formatPhone } from "../vendor/shared/phone";
 import { ASSR_STAGE_LABEL } from "../vendor/scm/lib/assr-stage-labels";
+import { ASSR_STAGES } from "../vendor/scm/lib/assr/stages";
 import { useQuery } from "../hooks/useQuery";
 import { useToast } from "../hooks/useToast";
 import { PageHeader } from "../components/Layout";
@@ -24,6 +25,8 @@ import { Skeleton } from "../components/Skeleton";
 import { Button } from "../components/Button";
 import { formatDate, formatDateTime, cn } from "../lib/utils";
 import type { AssrDetail, AssrStage } from "../types";
+import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
+import { userErrorText } from "../lib/error-sentences";
 
 type MyCase = {
   id: number;
@@ -42,19 +45,19 @@ type MyCase = {
   sales_agent: string | null;
 };
 
+/* The stage words come from the stage table, the same as the case page (W2-32); this screen keeps its own chip order. */
+const SHORT: Record<string, string> = Object.fromEntries(ASSR_STAGES.map((s) => [s.key, s.short]));
 const STAGE_LABEL: Record<string, string> = {
-  pending_review: "Review",
-  under_verification: "Verification",
-  pending_solution: "Solution",
-  pending_supplier_pickup: "Pickup / Return",
-  pending_item_ready: "Pending Item Ready",
-  pending_delivery_service: "Delivery / Service",
-  completed: "Completed",
+  pending_review: SHORT.pending_review,
+  under_verification: SHORT.under_verification,
+  pending_solution: SHORT.pending_solution,
+  pending_supplier_pickup: SHORT.pending_supplier_pickup,
+  pending_item_ready: SHORT.pending_item_ready,
+  pending_delivery_service: SHORT.pending_delivery_service,
+  completed: SHORT.completed,
   // Read, not retyped. This exact string had six hand-written homes and the
   // customer portal's copy — the only one a customer reads — had none at all
-  // and printed the raw slug. (The rows ABOVE are this screen's short pill
-  // vocabulary, a different question, and still a hand-written copy shared
-  // with the other pill screens — see BUG-HISTORY, not yet unified.)
+  // and printed the raw slug.
   voided: ASSR_STAGE_LABEL.voided,
 };
 
@@ -72,11 +75,11 @@ function StagePill({ stage }: { stage: string }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider",
+        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-[10px] font-semibold",
         STAGE_COLOR[stage] ?? STAGE_COLOR.pending_review,
       )}
     >
-      {STAGE_LABEL[stage] ?? stage}
+      {STAGE_LABEL[stage] ?? humaniseStatusKey(stage)}
     </span>
   );
 }
@@ -133,7 +136,7 @@ export function MyCases() {
         title="My cases"
         description={
           userName
-            ? `Service cases where you're the sales agent (matched on "${userName}").`
+            ? "Cases for your customers."
             : "Service cases where you're the sales agent."
         }
       />
@@ -150,7 +153,7 @@ export function MyCases() {
         </div>
       ) : cases.length === 0 ? (
         <div className="mt-6 rounded-lg border border-dashed border-border bg-bg/40 p-8 text-center text-[13px] text-ink-muted">
-          No cases matched your name on the sales_agent field yet. If a case
+          No cases carry your name as salesperson yet. If a case
           you raised isn&rsquo;t showing here, tell IT the name spelling used
           on the sales order.
         </div>
@@ -190,7 +193,7 @@ export function MyCases() {
               {stagesPresent.map((s) => (
                 <FilterChip
                   key={s}
-                  label={STAGE_LABEL[s] ?? s}
+                  label={STAGE_LABEL[s] ?? humaniseStatusKey(s)}
                   count={counts[s]}
                   active={stageFilter === s}
                   onClick={() => setStageFilter(s)}
@@ -315,7 +318,7 @@ export function MyCaseDetail() {
       setComment("");
       detail.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to post");
+      toast.error(userErrorText(e, "Failed to post"));
     } finally {
       setPosting(false);
     }
@@ -331,7 +334,7 @@ export function MyCaseDetail() {
       toast.success("Office nudged.");
       detail.reload();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to nudge");
+      toast.error(userErrorText(e, "Failed to nudge"));
     } finally {
       setNudging(false);
     }

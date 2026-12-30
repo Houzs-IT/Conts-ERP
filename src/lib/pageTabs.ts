@@ -54,6 +54,39 @@ export function writeTabs(tabs: PageTab[]) {
   try { sessionStorage.setItem(PAGE_TABS_KEY, JSON.stringify(tabs)); } catch { /* storage blocked: the row lives for this page only */ }
 }
 
+/** Whose row this is: snapshotOwner (lib/snapshots.ts), so the person and their rights. */
+export const PAGE_TABS_OWNER_KEY = 'conts.pageTabs.owner.v1';
+
+/** The row belongs to whoever opened it. When someone else signs in on this browser tab, or the same person with other
+ *  rights, the row starts empty, so nobody is handed pages they cannot open (experience walk, 25 Dec 2026: a
+ *  salesperson signing in after management got management's tabs and an "Access denied" page). */
+export function claimTabs(owner: string) {
+  try {
+    if (sessionStorage.getItem(PAGE_TABS_OWNER_KEY) === owner) return;
+    sessionStorage.removeItem(PAGE_TABS_KEY);
+    sessionStorage.setItem(PAGE_TABS_OWNER_KEY, owner);
+  } catch { /* storage blocked: the row lives for this page only */ }
+}
+
+const RECORD_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const parentOf = (page: string) => page.slice(0, page.lastIndexOf('/'));
+const lastPart = (page: string) => page.slice(page.lastIndexOf('/') + 1);
+
+/** The document number a record's address ends with ("TC-PO-2612-272"), or null for a list, a sub-page or an id. */
+export function documentNo(path: string): string | null {
+  const last = lastPart(pageOf(path));
+  return /^[A-Z0-9]+(-[A-Z0-9]+)*-\d+$/.test(last) && !RECORD_ID.test(last) ? last : null;
+}
+
+/** The row after the address of the open record went from its id to its document number (a supply chain record opens by
+ *  id, then shows its number): the id's tab becomes the number's, so one record is one tab. */
+export function renameRecord(tabs: PageTab[], from: string, to: string): PageTab[] {
+  const [a, b] = [tabKey(from), tabKey(to)];
+  if (!RECORD_ID.test(lastPart(a)) || !documentNo(b) || parentOf(a) !== parentOf(b)) return tabs;
+  if (tabs.some(t => tabKey(t.path) === b)) return tabs.filter(t => tabKey(t.path) !== a);
+  return tabs.map(t => (tabKey(t.path) === a ? { ...t, path: to } : t));
+}
+
 /** The row after visiting `path`: its page's tab takes the new query and title where it stands, or a new tab goes on
  *  the end; past MAX the tab used longest ago (never this one) goes. */
 export function visit(tabs: PageTab[], path: string, title: string, now: number): PageTab[] {
@@ -66,6 +99,16 @@ export function visit(tabs: PageTab[], path: string, title: string, now: number)
     next = next.filter((_, j) => j !== oldest);
   }
   return next;
+}
+
+/** The row after the frame said its record at `enginePath` was not found: a tab whose address opens that record
+ *  through `?engine=` (a menu tab that keeps its last query) goes back to the menu's list (experience walk W8-42). */
+export function forgetEngineRecord(tabs: PageTab[], menu: string, enginePath: string): PageTab[] {
+  return tabs.map(t => {
+    if (tabKey(t.path) !== tabKey(menu)) return t;
+    const q = t.path.split('?')[1]?.split('#')[0];
+    return q !== undefined && new URLSearchParams(q).get('engine') === enginePath ? { ...t, path: menu } : t;
+  });
 }
 
 /** The row without `path`'s tab, and where to go when it was the open one: the tab to its right, else to its left. */

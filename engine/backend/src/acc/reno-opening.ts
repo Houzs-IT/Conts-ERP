@@ -7,7 +7,9 @@
 // every row's problems; Apply writes all rows or none:
 //   • mfg_sales_orders.debtor_code                      the project's customer;
 //   • reno_so_contracts.advance_account_code            the project's advance sub-account;
-//   • reno_so_contracts.billed_before_golive_sen        the waterfall treats it as already filled (acc/reno-ledger);
+//   • reno_so_contracts.billed_before_golive_sen        the waterfall treats it as already filled (acc/reno-ledger); 0 or
+//                                                       blank in the file is "not given" (null, migration 0510): the
+//                                                       contract reads as billed whole;
 //   • reno_so_contracts.golive_contract_sen             the contract amount the opening balances carry (set once), so
 //                                                       a VO after go-live posts only its difference (RVO).
 // It posts nothing: the opening balances carry the money.
@@ -274,7 +276,7 @@ export async function applyRenoOpening(sb: Sb, companyId: number, input: RenoOpe
         if (so.length === 0) throw new Error(`${r.soDocNo} was not found`);
         /* The baseline is the contract at go-live, set the first time only: a VO posted since is in the ledger. */
         const c = await db.q<{ so_doc_no: string }>(
-          `update scm.reno_so_contracts set advance_account_code = $2, billed_before_golive_sen = $3,
+          `update scm.reno_so_contracts set advance_account_code = $2, billed_before_golive_sen = nullif($3::bigint, 0),
               golive_contract_sen = coalesce(golive_contract_sen, $4), golive_cost_sen = coalesce($5, golive_cost_sen), updated_at = now()
             where so_doc_no = $1 returning so_doc_no`,
           [r.soDocNo, r.advanceAccountCode, r.billedBeforeGoLiveSen, r.goLiveContractSen ?? 0, r.costBeforeGoLiveSen ?? null]);

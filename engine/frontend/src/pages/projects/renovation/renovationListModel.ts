@@ -2,7 +2,7 @@
    card / table row, the late and at-risk flags, and which section of the project page a step opens. */
 
 import { FLOW_STEP_DEFAULT_LABEL, FLOW_STEP_KEYS, isFlowStepKey, type FlowStepKey } from "../../../vendor/shared/renovation-stages";
-import type { BoardRowV2, FlowStepRow } from "./simpleApi";
+import type { RenovationBoardRow, FlowStepRow } from "./simpleApi";
 
 export interface StepDef { key: FlowStepKey; label: string }
 
@@ -29,7 +29,7 @@ export function projectHref(id: number, step?: FlowStepKey | null): string {
 }
 
 /** How many projects sit in each step. */
-export function stepCounts(rows: ReadonlyArray<Pick<BoardRowV2, "step">>): Record<FlowStepKey, number> {
+export function stepCounts(rows: ReadonlyArray<Pick<RenovationBoardRow, "step">>): Record<FlowStepKey, number> {
   const out = Object.fromEntries(FLOW_STEP_KEYS.map((k) => [k, 0])) as Record<FlowStepKey, number>;
   for (const r of rows) if (isFlowStepKey(r.step.key)) out[r.step.key] += 1;
   return out;
@@ -58,7 +58,7 @@ export interface ListFlags {
 /** Late: something is past its date (handover, a task, a stage, a snag). At risk: not late yet, but the planned
     handover is within AT_RISK_DAYS while the works are not at Handover, or works started before the project was
     ready. A closed or handed-over project carries neither. */
-export function listFlags(r: Pick<BoardRowV2, "step" | "plannedHandoverDate" | "handoverDate" | "redFlags">, today: string): ListFlags {
+export function listFlags(r: Pick<RenovationBoardRow, "step" | "plannedHandoverDate" | "handoverDate" | "redFlags">, today: string): ListFlags {
   const out: ListFlags = { late: [], atRisk: [] };
   if (r.step.key === "closed" || r.handoverDate) return out;
   const flags = r.redFlags ?? [];

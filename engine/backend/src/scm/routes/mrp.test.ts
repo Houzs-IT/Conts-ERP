@@ -61,8 +61,11 @@ function fakeSb(tables: Record<string, Row[]>) {
     }
     // No-op: the engine pushes status not-in filters into SQL as an under-the-cap
     // optimisation; the JS-side SO_DONE / PO_DEAD filters stay authoritative and
-    // are what these tests exercise.
-    not() { return this; }
+    // are what these tests exercise. The category read is the one that ends by leaving out what it has found.
+    not(col = '', op = '', val: unknown = null) {
+      if (col === 'category' && op === 'in') { const out: unknown[] = parsePgrestInList(String(val)); this.rows = this.rows.filter((r) => !out.includes(r[col])); }
+      return this;
+    }
     // An UPPER bound only, exactly like the real one — it can lower the ceiling,
     // never raise it past PGRST_MAX_ROWS. Nothing in mrp.ts chains it any more.
     limit(n: number) { this.rows = this.rows.slice(0, n); return this; }
@@ -1230,6 +1233,35 @@ describe('company 1: a bound line is planned from its own purchase order only', 
     expect(row.qtyNeeded).toBe(5);
     expect(row.shortage).toBe(0);
     expect(res.totals.shortageUnits).toBe(0);
+    /* Goods received for the line are stock waiting for delivery, not a finished job. */
+    expect(row.lines[0]!.done).toBeUndefined();
+  });
+
+  test('Works received in full on its own PO is Done, not stock, and leaves Qty Needed (walk W3-16)', async () => {
+    /* RN-PLASTER_CEILING: Works keep no stock, so the row read "Stock 0" while its line was chipped "stock". Its own PO
+       received in full is the job finished. A bound GOODS line received the same way (the test above) stays stock. */
+    const works = (qty: number): Row => ({ ...demandRed(qty), id: 'si-works', item_code: 'RN-PLASTER_CEILING', item_group: 'works', variants: {} });
+    const ownPo = (received: number): Row => ({
+      item_code: 'RN-PLASTER_CEILING', item_group: 'works', variants: {}, qty: 120, received_qty: received,
+      delivery_date: '2026-10-01', supplier_delivery_date_2: null, supplier_delivery_date_3: null, supplier_delivery_date_4: null,
+      warehouse_id: 'W1', so_item_id: 'si-works',
+      po: { po_number: 'PO-WORKS', status: 'SUBMITTED', expected_at: '2026-10-01', supplier_delivery_date_2: null, supplier_delivery_date_3: null,
+        supplier_delivery_date_4: null, purchase_location_id: 'W1', supplier_id: null },
+    });
+    const product = { id: 'p2', code: 'RN-PLASTER_CEILING', name: 'Plaster ceiling', category: 'WORKS' };
+
+    const done = await computeMrp(asSb(world({ mfg_sales_order_items: [works(120)], purchase_order_items: [ownPo(120)], mfg_products: [product] })), co1);
+    const row = done.skus.find((s) => s.itemCode === 'RN-PLASTER_CEILING')!;
+    expect(row.stock).toBe(0);
+    expect(row.lines[0]).toMatchObject({ source: 'stock', done: true, shortageQty: 0 });
+    expect(row.qtyNeeded).toBe(0);
+
+    /* Half received: the rest is still on its PO, so it is neither done nor stock. */
+    const half = await computeMrp(asSb(world({ mfg_sales_order_items: [works(120)], purchase_order_items: [ownPo(60)], mfg_products: [product] })), co1);
+    const open = half.skus.find((s) => s.itemCode === 'RN-PLASTER_CEILING')!;
+    expect(open.lines[0]!.done).toBeUndefined();
+    expect(open.lines[0]).toMatchObject({ source: 'po', poNumber: 'PO-WORKS' });
+    expect(open.qtyNeeded).toBe(120);
   });
 
   test('its own PO is still OUTSTANDING: covered on that PO, and the PO is named', async () => {

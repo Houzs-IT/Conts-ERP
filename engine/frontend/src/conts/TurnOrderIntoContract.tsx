@@ -10,7 +10,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { FilePenLine } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 import { Button } from "../components/Button";
-import { ModalOverlay } from "../components/scm-v2/DocumentRelationshipMapModal";
+import { ModalOverlay } from "../components/scm/DocumentRelationshipMapModal";
 import { contractPostingWarning, refusalOf } from "../lib/renovation/api";
 import { formatDate } from "../lib/utils";
 import { useSoRooms } from "../pages/projects/renovation/customerPropertyApi";
@@ -99,7 +99,7 @@ export function TurnOrderDialog({ docNo, onClose }: { docNo: string; onClose: ()
         {p && !done && !p.turned && (
           <>
             <p className="text-[12.5px] text-ink-secondary">
-              The order keeps its number, lines, purchase orders, payments and payment terms. It gets its own customer account and advance account, and goes into the ledger as a contract.
+              The order keeps its number, lines, purchase orders, payments and payment schedule. It gets its own customer account and advance account, and goes into the ledger as a contract.
             </p>
             <TurnAccounts preview={p} choice={choice} onChoose={(c) => { setError(null); setChoice({ ...choice, ...c }); }} />
           </>
@@ -183,7 +183,7 @@ function TurnEffect({ preview: p }: { preview: TurnPreview }) {
     <dl className="space-y-1.5" aria-label="What the contract becomes">
       <Fact label="Contract">{rm(p.contractSen)} · {formatDate(p.soDate)}{p.brand ? ` · ${p.brand}` : ""}</Fact>
       <Fact label="Areas">{p.areas.map((a) => `${a.heading} (${a.lines})`).join(", ") || "—"}</Fact>
-      <Fact label="Payment terms">{p.instalments.map((i) => pctLabel(i.pctBp)).join(" / ") || "—"}</Fact>
+      <Fact label="Payment schedule">{p.instalments.map((i) => pctLabel(i.pctBp)).join(" / ") || "—"}</Fact>
       {isOthers && <Fact label="Account on it now"><span className="text-warning-text">{p.account?.code} {p.account?.name ?? ""}: it comes off this order.</span></Fact>}
       <Fact label="AutoCount">
         {p.autocount

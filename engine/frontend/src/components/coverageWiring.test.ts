@@ -12,7 +12,7 @@ import { describe, expect, test } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const DIR = 'src/pages/scm-v2';
+const DIR = 'src/pages/scm';
 const files = readdirSync(DIR).filter((f) => f.endsWith('.tsx') && !f.includes('.test.'));
 
 /** A surface that runs one of these fetches its assignment columns separately. */
@@ -25,8 +25,8 @@ describe('a second query is always declared to the cells that depend on it', () 
     expect(withSecond.length).toBeGreaterThan(0);
   });
 
-  test.each(['PurchaseOrdersListV2.tsx', 'GoodsReceivedListV2.tsx', 'PurchaseInvoicesListV2.tsx',
-             'MfgSalesOrdersListV2.tsx', 'SalesOrderDetail.tsx'])(
+  test.each(['PurchaseOrdersList.tsx', 'GoodsReceivedList.tsx', 'PurchaseInvoicesList.tsx',
+             'MfgSalesOrdersList.tsx', 'SalesOrderDetail.tsx'])(
     '%s is known to fetch coverage separately', (f) => {
       expect(withSecond).toContain(f);
     });

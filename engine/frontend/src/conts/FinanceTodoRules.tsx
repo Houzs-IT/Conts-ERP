@@ -4,6 +4,7 @@
 import { PageHeader } from "../components/Layout";
 import styles from "./FinanceTodo.module.css";
 import { useSaveRulesOff, useTodoSettings, type TodoRule } from "./financeTodoQueries";
+import { userErrorText } from "../lib/error-sentences";
 
 /** What each rule finds, where it lands, whose desk it is on (backend conts/finance-todo.ts). */
 export const RULES: Array<[TodoRule, string, string, string, string]> = [
@@ -19,6 +20,7 @@ export const RULES: Array<[TodoRule, string, string, string, string]> = [
   ["bank-missing", "Bank statement missing", "A bank account with no statement for 3 days", "Bank statements", "Finance"],
   ["bank-decide", "Bank lines to match", "Statement lines not matched, in a month not locked", "Bank statements", "Finance"],
   ["receipts", "Payments to confirm", "Customer payments whose receipt is still draft: the money is not seen in the bank yet", "Money in & e-invoice", "Finance"],
+  ["reno-invoices", "Renovation instalments to bill", "Instalments the customer has paid in full with no invoice yet, unless Hold invoices is ticked on the order", "Money in & e-invoice", "Finance"],
   ["deposit-invoices", "Deposit invoices to issue", "Confirmed order payments with no deposit invoice (when deposit invoices are on)", "Money in & e-invoice", "Finance"],
   ["einvoice", "E-invoices to fix", "Renovation invoices and credit notes not ready for LHDN, or rejected", "Money in & e-invoice", "Finance"],
 ];
@@ -36,8 +38,8 @@ export function FinanceTodoRulesPage() {
   return (
     <div>
       <PageHeader eyebrow="Finance · Setup" title="To do rules" />
-      {q.isError && <div className={styles.problem}>The rules could not be read — {q.error instanceof Error ? q.error.message : "try again"}.</div>}
-      {save.isError && <div className={styles.problem}>Not saved — {save.error instanceof Error ? save.error.message : "try again"}.</div>}
+      {q.isError && <div className={styles.problem}>The rules could not be read. {userErrorText(q.error, "Try again.")}</div>}
+      {save.isError && <div className={styles.problem}>Not saved. {userErrorText(save.error, "Try again.")}</div>}
       {s && (
         <div className={styles.rulesPage}>
           <section className={styles.card} aria-label="Built-in rules">

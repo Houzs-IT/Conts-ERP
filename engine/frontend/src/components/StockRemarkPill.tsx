@@ -15,7 +15,7 @@
 // WHY A COMPONENT AND NOT THREE COLUMN DEFS. Until 2026-08-17 the same string
 // was rendered three different ways. ConsignmentOrders.tsx had a designed pill —
 // mint for READY, the app's amber WARNING pair for everything short of it.
-// MfgSalesOrdersListV2.tsx, which is the column the owner actually has on screen
+// MfgSalesOrdersList.tsx, which is the column the owner actually has on screen
 // (the 2990 layout preset switches it on), printed
 // `<span className="text-[12.5px] text-ink-secondary">` — grey body text, no
 // colour, no meaningful sort. DeliveryPlanningBoard.tsx had a third pair of

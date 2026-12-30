@@ -18,6 +18,11 @@
 // the same headroom the refund voucher already reads (lib/pv-refund.ts), so
 // a refund and a conversion can never together move more than there is.
 //
+// Conts: what AutoCount collected before go-live is on the order too, with no
+// payment row here to refund or move. It stays, so it counts toward what a
+// live order keeps, and the box shows it beside what was paid here (owner,
+// 29 Dec 2026: an order's box said less was paid than the payments above it).
+//
 // A CONVERSION is a payment row on the NEW order — method `converted`
 // (acc/payments.ts CONVERTED_METHOD), the cancelled order's first payment
 // date and collector (owner: 原本当天, collected by 不影响), naming the order
@@ -53,12 +58,14 @@ import { releaseConversionNotes, takeFromDepositInvoices } from '../../acc/depos
 import { resolveRoles } from '../../acc/rules';
 import { mytDateOf, todayMyt } from './my-time';
 import { companyCodeById } from './doc-no';
+import { readSoPaidBeforeGoLive, type SoPaidBeforeGoLive } from './so-paid-before-golive';
 import { processingDateThresholdFor } from '../shared/order-rules';
 import { fmtSen } from '../shared/format';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped throughout the acc layer */
 type Db = any;
 type Row = Record<string, any>;
+type OrderRow = { doc_no: string; so_kind?: string | null };
 
 const log = (...args: unknown[]): void => {
   // eslint-disable-next-line no-console
@@ -85,6 +92,8 @@ export type OrderMoney = {
   customer: { name: string | null; phone: string | null; customerId: string | null; debtorCode: string | null };
   payments: MoneyPayment[];
   bookedSen: number;
+  /** Conts: paid in AutoCount before go-live; not in bookedSen, and never refunded or moved from here. 0 once cancelled. */
+  beforeGoLiveSen: number;
   refunds: MoneyRefund[];
   refundedSen: number;
   conversions: MoneyConversion[];
@@ -96,7 +105,7 @@ export type OrderMoney = {
   keepFraction: number;
   /** What must stay on a live order: ceil(keepFraction × total). 0 once cancelled. */
   keepSen: number;
-  /** What may move to another order: remaining − keepSen, never below 0. A refund has no floor. */
+  /** What may move to another order: beforeGoLiveSen + remaining − keepSen, from 0 up to the remaining. A refund has no floor. */
   movableSen: number;
   /** The money may still be refunded or moved: something is left. */
   open: boolean;
@@ -149,15 +158,16 @@ export async function conversionsFrom(sb: Db, companyId: number, docNo: string):
  * The money on one order and what is left of it. Reads the order, its
  * payments (booked or not), the refund vouchers on it and the converted rows
  * that took from it. An order that is not this company's is not found.
+ * `before`: paid before go-live, from a caller that read it for a whole list.
  */
-export async function orderMoney(sb: Db, companyId: number, docNoRaw: unknown): Promise<{ ok: true; money: OrderMoney } | { ok: false; status: Refusal; error: string; message: string }> {
+export async function orderMoney(sb: Db, companyId: number, docNoRaw: unknown, before?: SoPaidBeforeGoLive): Promise<{ ok: true; money: OrderMoney } | { ok: false; status: Refusal; error: string; message: string }> {
   const docNo = String(docNoRaw ?? '').trim();
   if (!docNo) return { ok: false, status: 400, error: 'doc_required', message: 'Which order? Name the Sales Order.' };
   const { data: so, error } = await sb.from('mfg_sales_orders')
-    .select('doc_no, company_id, status, debtor_name, debtor_code, phone, customer_id, local_total_sen')
+    .select('doc_no, company_id, status, debtor_name, debtor_code, phone, customer_id, local_total_sen, so_kind')
     .eq('doc_no', docNo).maybeSingle();
   if (error) return { ok: false, status: 500, error: 'load_failed', message: error.message };
-  const row = so as { doc_no: string; company_id: number | null; status: string | null; debtor_name: string | null; debtor_code: string | null; phone: string | null; customer_id: string | null; local_total_sen: number | null } | null;
+  const row = so as { doc_no: string; company_id: number | null; status: string | null; debtor_name: string | null; debtor_code: string | null; phone: string | null; customer_id: string | null; local_total_sen: number | null; so_kind?: string | null } | null;
   if (!row || Number(row.company_id) !== companyId) return { ok: false, status: 404, error: 'not_found', message: `${docNo} is not a Sales Order of this company.` };
 
   const { data: pays, error: pErr } = await sb.from('mfg_sales_order_payments')
@@ -187,13 +197,17 @@ export async function orderMoney(sb: Db, companyId: number, docNoRaw: unknown): 
   /* The floor a live order keeps: the Processing-Date gate's own fraction of
      the same total (shared/order-rules.ts) — one rule, one number per company. */
   let keepFraction = 0;
+  let beforeGoLiveSen = 0;
   if (!cancelled) {
+    const read = before ?? await readSoPaidBeforeGoLive(sb, [{ doc_no: docNo, so_kind: row.so_kind }], companyId);
+    if (!read.ok) return { ok: false, status: 500, error: 'load_failed', message: read.reason };
+    beforeGoLiveSen = Math.max(0, read.sen.get(docNo) ?? 0);
     try { keepFraction = processingDateThresholdFor(await companyCodeById(sb, companyId)); }
     catch (e) { return { ok: false, status: 500, error: 'load_failed', message: e instanceof Error ? e.message : String(e) }; }
   }
   const totalSen = Math.max(0, Number(row.local_total_sen ?? 0));
   const keepSen = cancelled ? 0 : Math.ceil(totalSen * keepFraction);
-  const movableSen = Math.max(0, remainingSen - keepSen);
+  const movableSen = Math.min(remainingSen, Math.max(0, beforeGoLiveSen + remainingSen - keepSen));
   let reason: string | null = null;
   if (bookedSen === 0) reason = payments.length === 0 ? `${docNo} collected nothing.` : `${docNo}'s payments never reached this ledger — nothing here to refund or move.`;
   else if (remainingSen === 0) reason = `${docNo}'s money is spoken for — refunded or moved in full.`;
@@ -202,7 +216,7 @@ export async function orderMoney(sb: Db, companyId: number, docNoRaw: unknown): 
     money: {
       docNo, status, cancelled,
       customer: { name: row.debtor_name ?? null, phone: row.phone ?? null, customerId: row.customer_id ?? null, debtorCode: row.debtor_code?.trim() || null },
-      payments, bookedSen, refunds: refunds.rows, refundedSen, conversions: conversions.rows, convertedSen, remainingSen,
+      payments, bookedSen, beforeGoLiveSen, refunds: refunds.rows, refundedSen, conversions: conversions.rows, convertedSen, remainingSen,
       totalSen, keepFraction, keepSen, movableSen,
       open: remainingSen > 0, reason,
     },
@@ -286,7 +300,7 @@ export type ConvertSource = {
 export async function convertSources(
   sb: Db, companyId: number, p: { customerId?: string | null; debtorCode?: string | null; phone?: string | null; also?: string[]; exclude?: string | null },
 ): Promise<{ ok: true; sources: ConvertSource[] } | { ok: false; reason: string }> {
-  let q = sb.from('mfg_sales_orders').select('doc_no, debtor_name, updated_at, status').eq('company_id', companyId);
+  let q = sb.from('mfg_sales_orders').select('doc_no, debtor_name, updated_at, status, so_kind').eq('company_id', companyId);
   const customerId = String(p.customerId ?? '').trim();
   const debtorCode = String(p.debtorCode ?? '').trim();
   const phone = String(p.phone ?? '').trim();
@@ -300,11 +314,13 @@ export async function convertSources(
   for (const d of p.also ?? []) if (d) docs.add(String(d).trim());
   if (p.exclude) docs.delete(p.exclude);
   const sources: ConvertSource[] = [];
+  const before = await readSoPaidBeforeGoLive(sb, (data ?? []) as OrderRow[], companyId);
+  if (!before.ok) return before;
   for (const docNo of [...docs].sort()) {
-    const m = await orderMoney(sb, companyId, docNo);
+    const row = ((data ?? []) as Row[]).find((r) => String(r.doc_no) === docNo);
+    const m = await orderMoney(sb, companyId, docNo, row ? before : undefined);
     if (!m.ok) { if (m.status === 404) continue; return { ok: false, reason: m.message }; }
     if (!m.money.open || m.money.movableSen <= 0) continue;
-    const row = ((data ?? []) as Row[]).find((r) => String(r.doc_no) === docNo);
     sources.push(sourceOf(m.money, row ?? null));
   }
   return { ok: true, sources };
@@ -324,15 +340,17 @@ const sourceOf = (m: OrderMoney, row: Row | null): ConvertSource => ({
  * (the New SO page picking "Convert from another SO"; docs/bugs/0931).
  */
 export async function ordersWithMoney(sb: Db, companyId: number, p: { phone?: string | null; cancelledOnly: boolean }): Promise<{ ok: true; rows: ConvertSource[] } | { ok: false; reason: string }> {
-  let q = sb.from('mfg_sales_orders').select('doc_no, debtor_name, updated_at, status').eq('company_id', companyId);
+  let q = sb.from('mfg_sales_orders').select('doc_no, debtor_name, updated_at, status, so_kind').eq('company_id', companyId);
   if (p.cancelledOnly) q = q.eq('status', 'CANCELLED');
   const phone = String(p.phone ?? '').trim();
   if (phone) q = q.eq('phone', phone);
   const { data, error } = await q;
   if (error) return { ok: false, reason: error.message };
   const rows: ConvertSource[] = [];
+  const before = await readSoPaidBeforeGoLive(sb, (data ?? []) as OrderRow[], companyId);
+  if (!before.ok) return before;
   for (const r of ((data ?? []) as Row[]).sort((a, b) => String(a.doc_no).localeCompare(String(b.doc_no)))) {
-    const m = await orderMoney(sb, companyId, String(r.doc_no));
+    const m = await orderMoney(sb, companyId, String(r.doc_no), before);
     if (!m.ok) { if (m.status === 404) continue; return { ok: false, reason: m.message }; }
     if (m.money.bookedSen === 0) continue;
     rows.push(sourceOf(m.money, r));

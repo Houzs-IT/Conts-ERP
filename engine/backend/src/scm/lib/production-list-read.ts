@@ -3,12 +3,13 @@
    all read through here, so a tab means the same in each. */
 
 import type { Variables } from '../env';
-import { scopeToCompany, type CompanyScopeCtx } from './companyScope';
+import { activeCompanyId, scopeToCompany, type CompanyScopeCtx } from './companyScope';
 import { todayMyt } from './my-time';
 import { chunkIn } from './paginate-all';
 import { filterPoList, type PoListFilters } from './po-list-read';
 import { escapeForOr } from './postgrest-search';
 import { filterProductionTab, isProductionTab } from './renovation-production';
+import { productionOrderIdsByLineProject } from './production-project';
 import { projectIdsByText, SO_REF_MATCH_CAP } from './so-ref-search';
 
 type Sb = Variables['supabase'];
@@ -41,5 +42,7 @@ export async function withProductionSearch(sb: Sb, c: CompanyScopeCtx, f: PoList
   const s = escapeForOr(f.q ?? '');
   if (s.length < 2) return f;
   const [projectIds, orderIds] = await Promise.all([projectIdsByText(sb, f.q), orderIdsByCustomerOrRef(sb, c, s)]);
-  return { ...f, projectIds, soRefPoIds: [...new Set([...f.soRefPoIds, ...orderIds])] };
+  const byLineProject = await productionOrderIdsByLineProject(sb, activeCompanyId(c), projectIds.map(Number));
+  if (byLineProject.error) throw new Error(`Production line project lookup failed: ${byLineProject.error}`);
+  return { ...f, projectIds, soRefPoIds: [...new Set([...f.soRefPoIds, ...orderIds, ...byLineProject.ids.slice(0, SO_REF_MATCH_CAP)])] };
 }

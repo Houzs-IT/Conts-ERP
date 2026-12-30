@@ -133,6 +133,28 @@ test('a showroom or warehouse is listed as Own use: its owner paid the rent, wha
   assert.equal(own.gainLoss, -182_965);
 });
 
+// A managed unit let by the month (0527) reads like a long-term let: the owner base is what its statement pays of the
+// tenant's rent, and what is left is the operator share. Its agent, if any, takes a % of the rent (agentSen).
+test('listing management: the owner base is the owner\'s part of the rent, the rest is ours', async () => {
+  const { OWNER_BASE_NAME, reportWords } = await import('./ownerOverall.ts');
+  assert.equal(OWNER_BASE_NAME.MANAGE, "Owner's part of the rent");
+  assert.equal(reportWords('MANAGE').income, 'Rental Income');
+  // Rent 4,000.00 at 5%, internet 90.00: the owner gets 3,710.00 and we keep 200.00.
+  const ours = row('LT', 400_000, 0, 9_000, 0, 0, 0, 371_000, 0, 0, 0);
+  assert.equal(ours.payout, 371_000);
+  assert.equal(ours.gainLoss, 20_000);
+  assert.equal(ours.occupancy, 0);
+  // The owner collects a rent of 3,000.00 at 10%: 300.00 comes in, all ours, and the owner is paid nothing.
+  const theirs = row('LT', 30_000, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+  assert.equal(theirs.payout, 0);
+  assert.equal(theirs.gainLoss, 30_000);
+  const withAgent = overallFigures({ ...ours, agentSen: 8_000 });
+  assert.equal(withAgent.agent, 8_000);
+  assert.equal(withAgent.company, 12_000);
+  // Let by the month: its days stay out of the total occupancy.
+  assert.equal(overallTotals([row('PS', 100_000, 0, 0, 0, 0, 50, 0, 0, 15, 30), ours]).occupancy, 50);
+});
+
 // chew, 3 Dec 2026: on a stay the month cuts, show the original amount or the sum. ARTE-MK20915, November 2026: Chin Vun
 // Jack's 30/10 to 02/11 stay, 1 of its 3 nights in November, RM 138.19 of RM 414.57. `money` is the page's rm(); a plain
 // stand-in here.

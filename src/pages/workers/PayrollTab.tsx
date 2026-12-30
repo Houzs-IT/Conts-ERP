@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useStepParams } from '../../lib/useStepParams';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Button } from '../../components/Button';
 import Icon from '../../components/Icon';
@@ -119,7 +119,7 @@ const dock = (key: string, label: string, pick: (f: PayFigures) => number, title
   ({ ...money(key, label, pick, 110, title), render: l => { const f = figuresOf(l); return f ? minus(pick(f)) : ''; } });
 
 export default function PayrollTab() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const asked = params.get('month');
   const { data, loading, error, reload } = useApi<PayrollPayload>(`/payroll${asked && /^\d{4}-\d{2}$/.test(asked) ? `?period=${asked}` : ''}`);
   const { user } = useSession();
@@ -130,7 +130,7 @@ export default function PayrollTab() {
   const [busy, setBusy] = useState(false);
 
   const period = data?.period ?? todayMyt().slice(0, 7);
-  const setMonth = (m: string) => setParams(p => { const n = new URLSearchParams(p); n.set('month', m); return n; }, { replace: true });
+  const setMonth = (nextMonth: string) => setParams(current => { const next = new URLSearchParams(current); next.set('month', nextMonth); return next; });
   const lines = data?.lines ?? [];
   const drafts = lines.filter(l => l.payslip?.status === 'draft');
   const figures = lines.map(figuresOf).filter((f): f is PayFigures => !!f);

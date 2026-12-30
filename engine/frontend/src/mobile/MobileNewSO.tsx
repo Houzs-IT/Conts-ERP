@@ -11,7 +11,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { authedFetch, type SaveProblem } from "../vendor/scm/lib/authed-fetch";
 import { reportInBandFailure, type InBandFailure } from "../vendor/scm/lib/mutation-error";
-import { contractLineEdits } from "./contractLineEdits";
+import { CONTRACT_DISCOUNT_CODE, contractLineEdits } from "./contractLineEdits";
 import { lineWriteFailure, lineWriteSaveMessage, type LineWriteFailure } from "../vendor/scm/lib/line-write-failures";
 import { amendmentVariants, amendmentRequestedUnitPriceSen, amendmentPriceFields } from "../vendor/scm/lib/so-amendment-line-diff";
 import { photoLabel, photoUploadFailure, photoUploadFailureMessage, unmatchedLinePhotos, type PhotoUploadFailure } from "../vendor/scm/lib/photo-upload-failures";
@@ -44,6 +44,7 @@ import {
   withoutFrozenHeaderFields,
 } from "../vendor/scm/lib/so-amendment-header";
 import { SearchableSelect } from "../vendor/scm/components/SearchableSelect";
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 import { SgPostcodeField } from "../vendor/scm/components/SgPostcodeField";
 import { diffHeaderPayload, hasHeaderChanges } from "../vendor/scm/lib/so-header-diff";
 import { soSaveEndFields, soVersionAfter } from "../vendor/scm/lib/so-save-lease";
@@ -876,7 +877,6 @@ export function MobileNewSO({
      CHANGED (an unchanged past date must not block the save), and the amendment
      needs a before-value for the frozen-field diff. */
   const [origDelivDate, setOrigDelivDate] = useState<string>("");
-  const [origPhone, setOrigPhone] = useState<string>("");
   /* PERSISTED State / Postcode / City — the other columns the processing lock
      freezes. Needed to diff what an amendment is actually requesting.
      City joined 2026-07-17: this screen already DISABLED City under the lock
@@ -1006,9 +1006,7 @@ export function MobileNewSO({
         setContractOrder(h.so_kind === "RENOVATION");
         setName(h.debtor_name ?? "");
         setCustRef(h.customer_so_no ?? h.ref ?? "");
-        setPhone(toE164(h.phone));
-        setOrigPhone(h.phone ?? "");
-        setEmail(h.email ?? "");
+        setPhone(toE164(h.phone));        setEmail(h.email ?? "");
         setCustType(h.customer_type ?? "");
         setBuildingType(h.building_type ?? "");
         setPrefillVenueId(h.venueId ?? h.venue_id ?? null);
@@ -1100,7 +1098,7 @@ export function MobileNewSO({
         setVoOrder(Boolean((detail.salesOrder as { vo_locked?: boolean }).vo_locked));
         setHasOpenAmend(Boolean(detail.salesOrder.has_open_amendment));
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : "Couldn't load this order.");
+        if (!cancelled) setError(userErrorText(e, "Couldn't load this order."));
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -1124,7 +1122,7 @@ export function MobileNewSO({
       setSalespersonId(h.salesperson_id != null ? String(h.salesperson_id) : "");
       const copied = d.items.filter((it) => !it.cancelled).map((it) => ({ ...lineFromItem(it), itemId: "", photoKeys: [] }));
       if (copied.length) setLines(copied);
-    }).catch((e: unknown) => { if (!gone) setError(e instanceof Error ? e.message : "Couldn't load the cancelled order."); })
+    }).catch((e: unknown) => { if (!gone) setError(userErrorText(e, "Couldn't load the cancelled order.")); })
       .finally(() => { if (!gone) setLoading(false); });
     return () => { gone = true; };
   }, [isEdit, convertFrom?.copyFrom]);
@@ -1425,12 +1423,11 @@ export function MobileNewSO({
   const title = mode === "edit-draft" ? "Edit Draft" : mode === "edit" ? "Edit Sales Order" : "New Sales Order";
 
   // ---- Validation -----------------------------------------------------------
-  /* Email is NOT required (owner 2026-07-03). Required = customer name + phone.
+  /* Email is NOT required (owner 2026-07-03). Required = customer name.
      If an email IS typed it must still be well-formed. */
   const emailProvided = Boolean(email.trim());
   const emailFormatOk = !emailProvided || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const nameErr = !name.trim();
-  const phoneErr = !phone.trim();
   const emailErr = emailProvided && !emailFormatOk; // only an error when a BAD email is typed
   const dateXorErr = Boolean(procDate) !== Boolean(delivDate); // set together or both empty
 
@@ -1458,8 +1455,6 @@ export function MobileNewSO({
      holds NO validation rules; every problem + its wording is the server's. */
   const buildSoValidateDraft = useCallback((asDraftFlag: boolean) => ({
     debtorName: name,
-    phone,
-    origPhone,
     items: namedLines.map((l) => ({ itemCode: l.itemCode, itemGroup: l.itemGroup, variants: l.variants, qty: l.qty })),
     asDraft: asDraftFlag,
     isEdit,
@@ -1486,7 +1481,7 @@ export function MobileNewSO({
       convertedFromDocNo: p.convertedFromDocNo ?? "",
       amountSen: toSen(p.amount),
     })),
-  }), [name, phone, origPhone, namedLines, isEdit, isDraftOnly, outgoingVenueName, outgoingVenueId, fairPick, noFair, resolvedVenueName, linkedFair, linkedDay, canChangeSalesperson, outgoingSalespersonId, selfStaffMatch, branding.companyCode, salesLocation, state, procDate, delivDate, addr1, postcode, origProcDate, origDelivDate, origItems, pays]);
+  }), [name, namedLines, isEdit, isDraftOnly, outgoingVenueName, outgoingVenueId, fairPick, noFair, resolvedVenueName, linkedFair, linkedDay, canChangeSalesperson, outgoingSalespersonId, selfStaffMatch, branding.companyCode, salesLocation, state, procDate, delivDate, addr1, postcode, origProcDate, origDelivDate, origItems, pays]);
 
   /* The payment rows whose slip date falls outside the window (owner 2026-09-23).
      A blocker rather than a post-create failure: the payments are posted AFTER
@@ -1715,7 +1710,7 @@ export function MobileNewSO({
           idempotentInit(p.idempotencyKey, { method: "POST", body: JSON.stringify(posted) }));
       } catch (e) {
         failed += 1;
-        if (!firstError && e instanceof Error && e.message) firstError = e.message;
+        if (!firstError && e instanceof Error && e.message) firstError = userErrorText(e, "");
       }
     }
     if (failed > 0) {
@@ -2074,8 +2069,10 @@ export function MobileNewSO({
           const snapOf = new Map(origItems.map((s) => [s.id, s]));
           const changesAmount = (l: (typeof allLines)[number]): boolean => {
             const snap = l.salesOrderItemId ? snapOf.get(l.salesOrderItemId) : undefined;
-            return !snap || l.changeType === "REMOVE" || (l.newItemCode ?? snap.item_code) !== snap.item_code
-              || (l.newQty ?? snap.qty) !== snap.qty || (l.newUnitPriceSen ?? snap.unit_price_sen) !== snap.unit_price_sen;
+            if (!snap) return true;
+            const comparableSen = (sen: number | null) => (snap.item_code === CONTRACT_DISCOUNT_CODE ? Math.abs(sen ?? 0) : sen);
+            return l.changeType === "REMOVE" || (l.newItemCode ?? snap.item_code) !== snap.item_code
+              || (l.newQty ?? snap.qty) !== snap.qty || comparableSen(l.newUnitPriceSen ?? snap.unit_price_sen) !== comparableSen(snap.unit_price_sen);
           };
           const saveOnly = voOrder ? allLines.filter((l) => l.changeType === "SPEC" && !changesAmount(l)) : [];
           const amLines = allLines.filter((l) => !saveOnly.includes(l));
@@ -2104,15 +2101,15 @@ export function MobileNewSO({
           // DIRECT_ONLY skips ONLY this block; the tail after it is shared.
           if (plan === "AMENDMENT" && contractOrder) {
             try {
-              const { edits, adds, discountSen } = contractLineEdits(amLines, origItems);
+              const { edits, adds, discountSen, discountRemark } = contractLineEdits(amLines, origItems);
               if (edits.length + adds.length > 0 || discountSen !== undefined) {
                 amendCreatedRes = await authedFetch(`/renovation/sales-orders/${encodeURIComponent(docNo)}/line-edits`, {
-                  method: "POST", body: JSON.stringify({ edits, adds, discountSen, title: "Changed on the sales order" }),
+                  method: "POST", body: JSON.stringify({ edits, adds, discountSen, discountRemark, title: "Changed on the sales order" }),
                 });
               }
             } catch (e) {
               setSubmitting(false);
-              setError(e instanceof Error ? e.message : "Couldn't save the change. Please try again.");
+              setError(userErrorText(e, "Couldn't save the change. Please try again."));
               return;
             }
           } else if (plan === "AMENDMENT") {
@@ -2137,7 +2134,7 @@ export function MobileNewSO({
             } catch (e) {
               setSubmitting(false);
               // authed-fetch already humanises the API error to one plain sentence.
-              setError(e instanceof Error ? e.message : "Couldn't submit the VO. Please try again.");
+              setError(userErrorText(e, "Couldn't submit the VO. Please try again."));
               return;
             }
           }
@@ -2154,7 +2151,7 @@ export function MobileNewSO({
             await uploadStagedPhotos(docNo);
           } catch (e) {
             setSubmitting(false);
-            setError(e instanceof Error ? e.message : "Couldn't save those changes. Please try again.");
+            setError(userErrorText(e, "Couldn't save those changes. Please try again."));
             return;
           }
           // A payment recorded alongside the amendment still posts, slip or not.
@@ -2421,7 +2418,7 @@ export function MobileNewSO({
                 <Field label="Customer Name *" error={touched && nameErr} scanned={scanned("name", name)}>
                   <input className="fld-i" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Lim Mei Hua" />
                 </Field>
-                <Field label="Phone *" error={touched && phoneErr} scanned={scanned("phone", phone)}>
+                <Field label="Phone" scanned={scanned("phone", phone)}>
                   <PhoneInput className="fld-i" value={phone} onChange={setPhone} placeholder="1X-XXX XXXX" />
                 </Field>
                 <Field label="Email" error={touched && emailErr}>
@@ -2571,8 +2568,8 @@ export function MobileNewSO({
                     ? "Changing a date here submits a VO — it applies once approved."
                     : "Set both dates together, or leave both empty to keep this a draft."}
                 </div>
-                <Field label="Note" scanned={scanned("note", note)}>
-                  <input className="fld-i" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Internal notes — SO detail only" />
+                <Field label="Remarks" scanned={scanned("note", note)}>
+                  <GrowingTextarea className="fld-i" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Internal notes, SO detail only" />
                 </Field>
                 <div style={{ display: "flex", gap: 9 }}>
                   {/* FIX A — Country derives from the picked State (my_localities). */}
@@ -2837,7 +2834,7 @@ export function MobileNewSO({
       )}
       {!loading && isDraftOnly && (
         <p style={{ margin: 0, padding: "0 16px 9px", textAlign: "center", fontSize: 11.5, lineHeight: 1.45, color: "var(--mut)" }}>
-          Saved as a draft here. Add its project and payment terms on the computer, then confirm it there.
+          Saved as a draft here. Add its project and payment schedule on the computer, then confirm it there.
         </p>
       )}
       {!loading && (
@@ -3441,7 +3438,7 @@ function LineCard({
 
         <div style={{ display: "flex", gap: 8, alignItems: "stretch" }}>
           <Field label="Remark" style={{ flex: 1 }}>
-            <input className="fld-i" value={line.remark} onChange={(e) => onChange({ remark: e.target.value })} placeholder="e.g. LHF chaise facing window" />
+            <GrowingTextarea className="fld-i" value={line.remark} onChange={(event) => onChange({ remark: event.target.value })} placeholder="e.g. LHF chaise facing window" />
           </Field>
           {/* Per-line reference photo — the camera opens the file picker and each
               chosen file becomes a thumbnail (owner: the old button just toggled
@@ -3920,3 +3917,4 @@ const roItemBox: React.CSSProperties = {
 };
 
 import { DateField } from "../vendor/scm/components/DateField";
+import { userErrorText } from "../lib/error-sentences";

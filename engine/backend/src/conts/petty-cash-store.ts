@@ -2,6 +2,7 @@
 // docs/superpowers/specs/2026-10-28-payment-requests-petty-cash-design.md §4.5). Every balance is worked out by
 // petty-cash.ts from the float's events and receipts, so the screens and the top-up agree.
 import { floatBalance, lowBalance, type FloatEvent, type ReceiptStatus } from './petty-cash';
+import { mapBounded } from '../scm/lib/concurrency';
 import { paginateAll } from '../scm/lib/paginate-all';
 import { OFFICIAL_DOC_COLS, markedFormalInvoice, type OfficialDocRow } from './formal-invoice';
 
@@ -93,6 +94,21 @@ export async function departmentNames(sb: Db): Promise<Map<string, string>> {
   return new Map(((data ?? []) as Array<{ id: string; name: string }>).map(d => [String(d.id), d.name]));
 }
 
+/** A claim's split saved half done (migration 0573; finance, 29 Dec 2026): finance's lines, as its Split shows them. */
+export type SplitDraft = { lines: unknown[]; changeTotal: boolean; savedBy: string | null; savedAt: string };
+/** The drafts of these claims. Before migration 0573 runs the table is missing: none, so the list still opens. */
+export async function splitDraftsOf(sb: Db, receiptIds: string[]): Promise<Map<string, SplitDraft>> {
+  const out = new Map<string, SplitDraft>();
+  for (let i = 0; i < receiptIds.length; i += 200) {
+    const { data, error } = await sb.from('staff_receipt_split_drafts').select('receipt_id, lines, change_total, saved_by, saved_at').in('receipt_id', receiptIds.slice(i, i + 200));
+    if (error) { console.warn('[petty-cash] split drafts not read:', error.message); return out; }
+    for (const d of (data ?? []) as Array<{ receipt_id: string; lines: unknown[]; change_total: boolean; saved_by: string | null; saved_at: string }>) {
+      out.set(String(d.receipt_id), { lines: d.lines, changeTotal: d.change_total === true, savedBy: d.saved_by, savedAt: String(d.saved_at) });
+    }
+  }
+  return out;
+}
+
 /** A receipt as the screens show it. */
 export function receiptView(r: ReceiptRow, lines: ReceiptLineRow[], files: ReceiptFileRow[], names: Map<string, string>,
   poNumbers: Map<string, string> = new Map()) {
@@ -136,14 +152,13 @@ export async function linesAndPos(sb: Db, receipts: ReceiptRow[]): Promise<{ lin
 
 /** Every row for a long list of ids: the ids in chunks (a URL has a length limit), each chunk paged past 1,000 rows. */
 export async function inChunks<T>(ids: string[], query: (ids: string[], from: number, to: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let i = 0; i < ids.length; i += 150) {
-    const part = ids.slice(i, i + 150);
+  const parts = Array.from({ length: Math.ceil(ids.length / 150) }, (_, i) => ids.slice(i * 150, (i + 1) * 150));
+  const read = await mapBounded(parts, 4, async part => {
     const r = await paginateAll<T>((f, t) => query(part, f, t) as PromiseLike<{ data: T[] | null; error: any }>);
     if (r.error) throw new Error(String((r.error as { message?: string }).message ?? r.error));
-    out.push(...((r.data ?? []) as T[]));
-  }
-  return out;
+    return (r.data ?? []) as T[];
+  });
+  return read.flat();
 }
 
 /** Every row a query returns, paged past PostgREST's 1,000-row cap. */

@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Search } from "lucide-react";
 import { PortalFrame } from "../components/PortalFrame";
 import { portalApi } from "../portalApi";
+import { userErrorText } from "../../lib/error-sentences";
 
 // Public page at /track. Customer enters their ASSR number + phone.
 // On match, backend issues a 30-min token and we redirect to the
@@ -27,7 +28,7 @@ export function TrackForm() {
       );
       nav(`/portal/case/${res.token}`, { replace: true });
     } catch (e: any) {
-      setErr(e?.message || "Couldn't find that case.");
+      setErr(userErrorText(e, "Couldn't find that case."));
     } finally {
       setBusy(false);
     }

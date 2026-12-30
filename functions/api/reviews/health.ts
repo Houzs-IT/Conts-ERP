@@ -1,6 +1,7 @@
 import { type Env, all, one, json, fail, mytToday } from '../../_lib/db';
 import { requireSession, isFieldRole } from '../../_lib/auth';
 import { categoryAverages, categoryTrend, tagCounts } from '../../_lib/reviewStats';
+import { officeReviewsSql } from '../../_lib/officeReviews';
 import { AIRBNB_CATEGORIES, CATEGORY_FLAG_BELOW, categoryFlagged } from '../../../src/lib/reviewRules';
 
 /** GET /api/reviews/health?unitId=|propertyId=&months=12 — how guests rate one unit, one building, or everything:
@@ -14,21 +15,22 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const url = new URL(request.url);
   const unitId = url.searchParams.get('unitId') || null;
   const propertyId = unitId ? null : url.searchParams.get('propertyId') || null;
-  const months = Math.min(36, Math.max(1, Math.floor(Number(url.searchParams.get('months')) || 12)));
+  const isEveryMonth = url.searchParams.get('months') === 'all';
+  const months = isEveryMonth ? null : Math.min(36, Math.max(1, Math.floor(Number(url.searchParams.get('months')) || 12)));
   const today = mytToday();
-  const start = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1 - (months - 1), 1));
-  const from = start.toISOString().slice(0, 10);
-  const scope = { unitId, propertyId };
+  const from = months === null ? null : new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - months, 1)).toISOString().slice(0, 10);
+  const scope = { unitId, propertyId, from };
   const by = unitId ? 'unit' : propertyId ? 'unit' : 'building';
 
+  const reviews = await officeReviewsSql(env);
   const [label, overall, trend, tags, perPlace, placeTags, places] = await Promise.all([
     unitId ? one<{ label: string }>(env, `SELECT trim(COALESCE(p.name, '') || ' ' || COALESCE(NULLIF(u.unit_code, ''), u.unit_number)) AS label FROM units u LEFT JOIN properties p ON p.id = u.property_id WHERE u.id = ?`, unitId)
       : propertyId ? one<{ label: string }>(env, 'SELECT name AS label FROM properties WHERE id = ?', propertyId) : Promise.resolve({ label: 'All units' }),
-    categoryAverages(env, 'all', scope),
-    categoryTrend(env, { ...scope, from }),
-    tagCounts(env, 'all', scope, 12),
-    unitId ? Promise.resolve(new Map()) : categoryAverages(env, by, scope),
-    unitId ? Promise.resolve(new Map()) : tagCounts(env, by, scope, 3),
+    categoryAverages(env, 'all', scope, reviews),
+    categoryTrend(env, scope, reviews),
+    tagCounts(env, 'all', scope, 12, reviews),
+    unitId ? Promise.resolve(new Map()) : categoryAverages(env, by, scope, reviews),
+    unitId ? Promise.resolve(new Map()) : tagCounts(env, by, scope, 3, reviews),
     unitId ? Promise.resolve([]) : all<{ id: string; label: string }>(env, by === 'building'
       ? `SELECT id, name AS label FROM properties`
       : `SELECT u.id, COALESCE(NULLIF(u.unit_code, ''), u.unit_number) AS label FROM units u WHERE u.property_id = ?`, ...(by === 'building' ? [] : [propertyId])),

@@ -12,6 +12,7 @@ import {
   STRUCTURED_PROJECT_COLUMNS,
   cleanRoomSections,
   roomsWithLineRooms,
+  bedroomsAsTyped,
   readPropertyInput,
   renoSoRequiredProblems,
   siteAddressFromParts,
@@ -29,7 +30,19 @@ export interface Layout { id: number; label: string; bedrooms: number; bathrooms
 /** True once migration 0112 is in this database (both lists and the SO copy columns). */
 /* Columns and tables never disappear once their migration is in, so a true answer is kept for the isolate's life
    (pg_stat_statements, 19 Nov 2026: the information_schema count below had run 31,510 times at 5.4 ms each). */
-const schemaKnown = { property: false, structured: false };
+const schemaKnown = { property: false, structured: false, bedroomsText: false };
+
+// An engine can be deployed before the SQL runs: until both columns exist the typed text is not written.
+export async function bedroomsTextReady(db: Db): Promise<boolean> {
+  if (schemaKnown.bedroomsText) return true;
+  const r = await db.prepare(
+    `SELECT count(*)::int AS n FROM information_schema.columns
+      WHERE column_name = 'bedrooms_text'
+        AND ((table_schema = 'public' AND table_name = 'projects') OR (table_schema = 'scm' AND table_name = 'mfg_sales_orders'))`,
+  ).first<{ n: number }>();
+  schemaKnown.bedroomsText = Number(r?.n ?? 0) === 2;
+  return schemaKnown.bedroomsText;
+}
 
 export async function propertyColumnsReady(db: Db): Promise<boolean> {
   if (schemaKnown.property) return true;
@@ -98,7 +111,8 @@ const bindOf = (v: unknown): string => (v == null ? "" : String(v).trim());
 /** The shared fields this database can store on a project (all of them once 0115 is in). */
 async function projectFields(db: Db) {
   const ready = await structuredProjectColumnsReady(db);
-  return SHARED_FIELDS.filter((f) => ready || !STRUCTURED_PROJECT_COLUMNS.includes(f.project));
+  const text = await bedroomsTextReady(db);
+  return SHARED_FIELDS.filter((f) => (ready || !STRUCTURED_PROJECT_COLUMNS.includes(f.project)) && (text || f.project !== 'bedrooms_text'));
 }
 
 /** One shared value read off a row by its column. */
@@ -117,6 +131,7 @@ export async function readProjectShared(db: Db, projectId: number, companySql: s
   const row = (typeof r.row === "string" ? JSON.parse(r.row) : r.row) as Record<string, unknown>;
   const shared: Record<string, unknown> = Object.fromEntries(SHARED_FIELDS.map((f) => [f.key, valueOf(f.kind, row[f.project])]));
   const site = s(row.site_address);
+  shared.bedroomsText = bedroomsAsTyped(n(row.bedrooms), row.bedrooms_text);
   /* A project saved before 0115: its single address shows as line 1 / line 2. */
   if (!shared.address1 && site) Object.assign(shared, soAddressFromSite(site));
   return {
@@ -175,7 +190,10 @@ export async function readSoShared(db: Db, docNo: string): Promise<SoShared | nu
   const r = await db.prepare(`SELECT to_jsonb(o) AS row FROM scm.mfg_sales_orders o WHERE o.doc_no = ?`).bind(docNo).first<{ row: Record<string, unknown> | string }>();
   if (!r) return null;
   const row = (typeof r.row === "string" ? JSON.parse(r.row) : r.row) as Record<string, unknown>;
-  return Object.fromEntries(SHARED_FIELDS.map((f) => [f.key, valueOf(f.kind, row[f.so])]));
+  return {
+    ...Object.fromEntries(SHARED_FIELDS.map((f) => [f.key, valueOf(f.kind, row[f.so])])),
+    bedroomsText: bedroomsAsTyped(n(row.bedrooms), row.bedrooms_text),
+  };
 }
 
 /** SO -> project: every filled SO value becomes the project's; an empty one never clears a project field. */
@@ -184,8 +202,9 @@ export async function writeSoToProject(db: Db, projectId: number, so: SoShared, 
   const fields = await projectFields(db);
   /* fillOnly: the project is the master record (owner, 26 Nov 2026: "所有的资料 例如名字不一样 都是以project为主"). An SO
      newly put on a project only fills the project's empty fields; what the project already holds stays. */
+  const emptyWhen = (column: string) => (column === 'bedrooms_text' ? 'bedrooms' : column);
   const sets = fields.map((f) => (opts.fillOnly
-    ? `${f.project} = CASE WHEN ${f.project} IS NULL OR ${f.project}::text = '' THEN coalesce(${castOf(f.kind)}, ${f.project}) ELSE ${f.project} END`
+    ? `${f.project} = CASE WHEN ${emptyWhen(f.project)} IS NULL OR ${emptyWhen(f.project)}::text = '' THEN coalesce(${castOf(f.kind)}, ${f.project}) ELSE ${f.project} END`
     : `${f.project} = coalesce(${castOf(f.kind)}, ${f.project})`));
   const args = fields.map((f) => bindOf(so[f.key]));
   await db.prepare(
@@ -227,6 +246,17 @@ export async function regenerateProjectName(db: Db, projectId: number): Promise<
   ).bind(projectId).run();
 }
 
+/** The customer's phone was taken off on purpose, on the project or on one of its orders (finance, 30 Dec 2026): it comes
+    off the project and every order of it that is not cancelled. A blank clears nothing in the copies either way (above
+    and below), so without this the project put the old number straight back on the order. */
+export async function clearSharedPhone(db: Db, projectId: number): Promise<void> {
+  await db.prepare(
+    `WITH p AS (UPDATE projects SET customer_phone = NULL WHERE id = ? AND project_kind = 'renovation' RETURNING id)
+     UPDATE scm.mfg_sales_orders o SET phone = NULL, updated_at = now() FROM p
+      WHERE o.project_id = p.id AND o.status::text <> 'CANCELLED' AND coalesce(o.phone, '') <> ''`,
+  ).bind(projectId).run();
+}
+
 /** "Link existing SO" on the project (owner, 14 Oct 2026): the SO's shared fields come into the project at
     once, by the same rule as saving the SO. */
 export async function copySoIntoProject(db: Db, docNo: string, projectId: number, actorId: number, companyId: number,
@@ -248,6 +278,9 @@ export async function writeSoPropertyColumns(db: Db, docNo: string, projectId: n
             land_area_sqft = coalesce(?::numeric, land_area_sqft), land_size = coalesce(nullif(?, ''), land_size), updated_at = now()
       WHERE doc_no = ?`,
   ).bind(projectId, so.building, so.unitNo, so.propertyType, so.layoutLabel, so.bedrooms, so.bathrooms, so.builtUpSqft, so.landAreaSqft ?? null, so.landSize ?? '', docNo).run();
+  if (await bedroomsTextReady(db)) {
+    await db.prepare(`UPDATE scm.mfg_sales_orders SET bedrooms_text = nullif(?, '') WHERE doc_no = ?`).bind(so.bedroomsText ?? '', docNo).run();
+  }
 }
 
 /** The SO's rooms: its ordered room list and each live line's room (lines of another order are never touched). */
@@ -306,7 +339,8 @@ export async function pushProjectToOpenSos(db: Db, projectId: number): Promise<{
   if (!p) return { updated: [], kept: [] };
   /* Every SO column exists; before 0115 the project's structured values are blank (its single address is split
      into lines 1 and 2 by readProjectShared), and a blank never clears the SO's. */
-  const fields = SHARED_FIELDS.filter((f) => f.key !== "salespersonId");
+  const hasBedroomsText = await bedroomsTextReady(db);
+  const fields = SHARED_FIELDS.filter((f) => f.key !== "salespersonId" && (hasBedroomsText || f.key !== "bedroomsText"));
   const sos = await db.prepare(
     `SELECT doc_no, so_kind, status::text AS status, processing_date::text AS processing_date, proceeded_at::text AS proceeded_at
        FROM scm.mfg_sales_orders WHERE project_id = ? AND status::text <> 'CANCELLED' ORDER BY doc_no`,
@@ -345,8 +379,8 @@ export async function readProjectCustomerInfo(db: Db, b: Record<string, unknown>
     if (!ok) problems.push({ code: "salesperson_unknown", message: "That salesperson is not an employee here.", field: "Salesperson" });
   }
   const invalid = new Set(problems.map((p) => p.field));
-  for (const p of renoSoRequiredProblems({ customerName: String(value.customerName), phone: String(value.customerPhone), address1: String(value.address1), address2: String(value.address2), state: String(value.state), city: String(value.city), postcode: String(value.postcode), isNew, property: prop })) {
-    if (!invalid.has(p.field)) problems.push(p);
+  for (const requiredProblem of renoSoRequiredProblems({ customerName: String(value.customerName), address1: String(value.address1), address2: String(value.address2), state: String(value.state), city: String(value.city), postcode: String(value.postcode), unitNo: String(value.unitNo), isNew, property: prop })) {
+    if (!invalid.has(requiredProblem.field)) problems.push(requiredProblem);
   }
   return { value, problems };
 }

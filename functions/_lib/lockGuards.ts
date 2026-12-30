@@ -4,8 +4,10 @@
  *  stageLocks.ts. A new cost never lands in a locked month whatever writes it (the expenses trigger, migration 0303);
  *  these only say so. */
 import { type Env, one, all } from './db';
-import { monthLabel, rolledText, editedText, refusedText, movedO2Text, openMonthAfter, incomeNoticeText, quietly, costStageOf, carriesLate, type CostStage } from './stageLocks';
+import { monthLabel, rolledText, beforeContractText, editedText, refusedText, movedO2Text, openMonthAfter, incomeNoticeText, quietly, costStageOf, carriesLate, type CostStage } from './stageLocks';
 import { closedMonthsFor, lockedMonthsFor, lateFromSetting } from './ownerLocks';
+import { contractDaysFor, isUtility } from './expenses';
+import { fromContract } from '../../src/lib/deductMonth';
 import { stayMonths } from './airbnbConfirm';
 import { UNIT_SQL, unitForMonth, type UnitRow } from './ownerStatement';
 import { modelOf } from './revenueModel';
@@ -58,14 +60,17 @@ export async function costLocked(env: Env, unitId: string, month: string, stage:
   return !!(await one(env, `SELECT 1 AS x FROM owner_report_locks WHERE unit_id = ? AND stage = ? AND month = ?`, unitId, stage, month));
 }
 
-/** A cost just written whose deduction month is later than its own month: where it went, and why (its category is
- *  locked in its month, or its statement is final). Null when it stayed in its own month. */
+/** A cost just written whose deduction month is later than its own month: where it went, and why (a utility bill from
+ *  before the unit's contract, its category is locked in its month, or its statement is final). Null when it stayed in
+ *  its own month. */
 export async function costNotice(env: Env, c: { unitId: string; incurredOn: string; deductMonth: string; category: string; description: string | null }): Promise<string | null> {
   const own = c.incurredOn.slice(0, 7);
   if (!c.deductMonth || c.deductMonth <= own) return null;
-  const stage = costStageOf(c.category, c.description);
-  const why = (await costLocked(env, c.unitId, own, stage)) ? 'locked' : 'final';
-  return rolledText(await unitLabel(env, c.unitId), monthLabel(own), monthLabel(c.deductMonth), why, stage);
+  const stage = costStageOf(c.category, c.description), label = await unitLabel(env, c.unitId);
+  const from = isUtility(c.category) ? fromContract(own, (await contractDaysFor(env, [c.unitId])).get(c.unitId) ?? []) : own;
+  if (from === c.deductMonth) return beforeContractText(label, monthLabel(from));
+  const why = (await costLocked(env, c.unitId, from, stage)) ? 'locked' : 'final';
+  return rolledText(label, monthLabel(from), monthLabel(c.deductMonth), why, stage);
 }
 
 /** A cost changed in a month whose category is locked: that month keeps it as locked and the late update posts the
@@ -99,6 +104,13 @@ export async function keptCostProblem(env: Env, costId: string): Promise<string 
     ORDER BY month LIMIT 1`, costId);
   return kept ? refusedText(kept.stage, await unitLabel(env, kept.unit_id), monthLabel(kept.month)) : null;
 }
+
+/** The owner lines (O2) a bill made: a bill the owner paid gives one back, days outside the contract or the owner's own
+ *  part take one. `closed` = settled, on a statement that is not a draft, or kept by an O2 lock: the bill then stays. */
+export const ownerLinesOf = async (env: Env, expenseId: string) => (await one<{ n: number; closed: number }>(env, `
+  SELECT count(*)::int AS n, count(*) FILTER (WHERE a.state = 'settled' OR (s.id IS NOT NULL AND s.state <> 'provisional')
+    OR EXISTS (SELECT 1 FROM owner_report_locks k WHERE k.stage = 'o2' AND k.frozen->'adjustments' @> jsonb_build_array(jsonb_build_object('id', a.id))))::int AS closed
+  FROM owner_adjustments a LEFT JOIN owner_statements s ON s.id = a.statement_id WHERE a.expense_id = ?`, expenseId))!;
 
 /* O2 (owner adjustments). A statement being built for a month whose O2 is locked takes only what the lock kept
    (ownerStatement.ts computeMonth); these keep the dates of that month still, so the history reads the same. */

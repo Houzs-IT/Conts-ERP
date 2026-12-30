@@ -15,6 +15,7 @@ import { BankPicker } from './BankPicker';
 import { Eyebrow, Figure } from '../../components/Metric';
 import type { StatementState } from '../../lib/types';
 import type { RevenueModel, ContractCode } from '../../lib/revenueModel';
+import { GROSS_TERM, TERMS, operatorTermOf, type IncomeKind } from '../../lib/statementTerms';
 import { Link } from 'react-router-dom';
 
 /**
@@ -32,6 +33,8 @@ export type FeeSource = 'unit' | 'owner-default' | 'fallback';
 export interface UnitFigures {
   income: number; costs: number; operatorShare: number; guarantee: number; topUp: number; fixedRent: number;
   payoutBeforeAdjustments: number; adjustments: number; netPayout: number; nights: number; costLines: { label: string; amount: number }[];
+  /** What the income is: stays, the tenant's monthly rent, or our fee on a rent the owner collects. */
+  incomeKind: IncomeKind;
 }
 export interface UnitLine {
   unitId: string; unitLabel: string; model: FeeModel; feePct?: number; grrAmount?: number;
@@ -83,12 +86,12 @@ export const line = (unitId: string, unitLabel: string, model: FeeModel, feePct:
 export const FALLBACK: Payload = {
   generatedAt: '',
   data: [
-    { id: 'o1', displayName: 'Lim Chee Keong', email: 'limck@example.com', phone: '+60 12-333 0001', ic: '900101-14-0017', bankName: 'PBBB', bankAccount: '0000000021', accountHolder: 'LIANG WOOI KEE', portalInvited: true, defaultManagementFeePct: 25, contract: { feePct: 25, startedOn: '2025-03-01', renewsOn: '2027-03-01' }, units: [line('u1', 'Vista Jaya One #A-12-03', 'management', 25, undefined, 86, 28400, 812000, 609000)] },
-    { id: 'o2', displayName: 'Wong Mei Ling', email: 'wongml@example.com', phone: '+60 12-333 0002', ic: '900101-14-0018', bankName: 'MBBE', bankAccount: '0000000022', accountHolder: 'Wong Mei Ling', portalInvited: true, defaultManagementFeePct: 25, contract: { feePct: 25, startedOn: '2025-06-01', renewsOn: '2027-06-01' }, units: [line('u2', 'Arcoris #B-08-11', 'management', 25, undefined, 79, 23100, 634000, 475500)] },
-    { id: 'o3', displayName: 'Rajesh Kumar', email: 'rajesh@example.com', phone: '+60 12-333 0003', ic: '900101-14-0019', bankName: 'CIBB', bankAccount: '0000000023', accountHolder: 'Rajesh A/L Kumar', portalInvited: false, defaultManagementFeePct: null, contract: { feePct: 0, startedOn: '2025-11-01', renewsOn: '2026-11-01' }, units: [line('u3', 'Tribeca #2207', 'grr', undefined, 350000, 88, 31800, 901000, 350000)] },
-    { id: 'o4', displayName: 'Chong Wei Han', email: 'chongwh@example.com', phone: '+60 12-333 0004', ic: '900101-14-0020', bankName: 'PBBB', bankAccount: '0000000024', accountHolder: 'Chong Wei Han', portalInvited: false, defaultManagementFeePct: 20, contract: { feePct: 25, startedOn: '2025-08-01', renewsOn: '2027-08-01' }, units: [line('u4', 'Scarletz #15-06', 'management', 25, undefined, 74, 26500, 588000, 441000)] },
+    { id: 'o1', displayName: 'Lim Chee Keong', email: 'limck@example.com', phone: '+60 12-333 0001', ic: '800101-14-0016', bankName: 'PBBB', bankAccount: '9999999018', accountHolder: 'SAMPLE OWNER FOUR', portalInvited: true, defaultManagementFeePct: 25, contract: { feePct: 25, startedOn: '2025-03-01', renewsOn: '2027-03-01' }, units: [line('u1', 'Vista Jaya One #A-12-03', 'management', 25, undefined, 86, 28400, 812000, 609000)] },
+    { id: 'o2', displayName: 'Wong Mei Ling', email: 'wongml@example.com', phone: '+60 12-333 0002', ic: '800101-14-0017', bankName: 'MBBE', bankAccount: '9999999019', accountHolder: 'Wong Mei Ling', portalInvited: true, defaultManagementFeePct: 25, contract: { feePct: 25, startedOn: '2025-06-01', renewsOn: '2027-06-01' }, units: [line('u2', 'Arcoris #B-08-11', 'management', 25, undefined, 79, 23100, 634000, 475500)] },
+    { id: 'o3', displayName: 'Rajesh Kumar', email: 'rajesh@example.com', phone: '+60 12-333 0003', ic: '800101-14-0018', bankName: 'CIBB', bankAccount: '9999999020', accountHolder: 'Rajesh A/L Kumar', portalInvited: false, defaultManagementFeePct: null, contract: { feePct: 0, startedOn: '2025-11-01', renewsOn: '2026-11-01' }, units: [line('u3', 'Tribeca #2207', 'grr', undefined, 350000, 88, 31800, 901000, 350000)] },
+    { id: 'o4', displayName: 'Chong Wei Han', email: 'chongwh@example.com', phone: '+60 12-333 0004', ic: '800101-14-0019', bankName: 'PBBB', bankAccount: '9999999021', accountHolder: 'Chong Wei Han', portalInvited: false, defaultManagementFeePct: 20, contract: { feePct: 25, startedOn: '2025-08-01', renewsOn: '2027-08-01' }, units: [line('u4', 'Scarletz #15-06', 'management', 25, undefined, 74, 26500, 588000, 441000)] },
     // A multi-unit owner: the record rolls all three units into one combined net payout and one combined statement history.
-    { id: 'o5', displayName: 'Goh Family Trust', email: 'gohtrust@example.com', phone: '+60 12-333 0005', ic: null, bankName: 'HLBB', bankAccount: '0000000025', accountHolder: 'Goh Family Trust', portalInvited: true, defaultManagementFeePct: 22, contract: { feePct: 25, startedOn: '2025-02-01', renewsOn: '2027-02-01' }, units: [
+    { id: 'o5', displayName: 'Goh Family Trust', email: 'gohtrust@example.com', phone: '+60 12-333 0005', ic: null, bankName: 'HLBB', bankAccount: '9999999022', accountHolder: 'Goh Family Trust', portalInvited: true, defaultManagementFeePct: 22, contract: { feePct: 25, startedOn: '2025-02-01', renewsOn: '2027-02-01' }, units: [
       line('u5', 'Sunway Velocity #V-18-07', 'management', 25, undefined, 91, 30200, 742000, 556500),
       line('u6', 'Sunway Velocity #V-22-03', 'management', 25, undefined, 84, 27800, 681000, 510750),
       line('u7', 'Sunway Velocity #V-09-11', 'management', 25, undefined, 88, 26100, 711000, 533250),
@@ -159,7 +162,7 @@ const DEDUCTION_LABEL: Record<string, string> = {
 interface StatementDetail {
   id: string; period: string; state: StatementState; source: string;
   totals: { grossIncome: number; operatorShare: number; deductions: number; adjustments: number; netPayout: number };
-  units: { unitId: string; label: string; ownerPct: number | null; basis: string; fixedRent: number; topUp: number; nights: number }[];
+  units: { unitId: string; label: string; ownerPct: number | null; basis: string; incomeKind: IncomeKind; fixedRent: number; topUp: number; nights: number }[];
   lines: { id: string; unitId: string | null; type: string; category: string | null; description: string; amount: number }[];
 }
 
@@ -174,8 +177,8 @@ function StatementMakeUp({ s }: { s: OwnerStatement }) {
   const order = Object.keys(DEDUCTION_LABEL);
   const rank = (k: string) => { const i = order.indexOf(k); return i < 0 ? order.length : i; };
   const deductions = [...ded.entries()].sort(([a], [b]) => rank(a) - rank(b));
-  const pcts = [...new Set(d.units.filter(u => u.basis === 'share').map(u => 100 - (u.ownerPct ?? 0)))];
-  const toOperator = pcts.length === 1 ? `${Number(pcts[0].toFixed(2))}% To Operator` : 'To Operator';
+  const share = d.units.filter(u => u.basis === 'share');
+  const kinds = [...new Set(share.map(u => u.incomeKind))];
   const fixed = d.units.filter(u => u.basis !== 'share').reduce((n, u) => n + u.fixedRent, 0);
   const after = d.lines.filter(l => l.type === 'adjustment' && !['guarantee_top_up', 'fixed_rent'].includes(l.category ?? ''));
   const topUp = d.units.reduce((n, u) => n + u.topUp, 0);
@@ -191,9 +194,9 @@ function StatementMakeUp({ s }: { s: OwnerStatement }) {
       {!hasUnits ? (
         <span className="text-meta text-muted-ink pb-1">{d.source === 'owner_workbook' ? 'Paid from the owner workbook before Property OS: the payout only, not the lines behind it.' : 'No unit figures on this statement.'}</span>
       ) : <>
-        <Row label="Gross Income (reservations)" sen={d.totals.grossIncome} />
+        <Row label={kinds.length > 1 ? TERMS.grossIncome : GROSS_TERM[kinds[0] ?? 'stays']} sen={d.totals.grossIncome} />
         {deductions.map(([k, v]) => <Row key={k} label={DEDUCTION_LABEL[k] ?? k} sen={-v} muted />)}
-        {d.totals.operatorShare !== 0 && <Row label={toOperator} sen={-d.totals.operatorShare} muted />}
+        {d.totals.operatorShare !== 0 && <Row label={operatorTermOf(share.map(u => ({ kind: u.incomeKind, pct: 100 - (u.ownerPct ?? 0) })))} sen={-d.totals.operatorShare} muted />}
         {fixed > 0 && <Row label="Fixed monthly rent" sen={fixed} />}
         {topUp > 0 && <Row label="Minimum guarantee top-up" sen={topUp} muted />}
         {after.map(l => <Row key={l.id} label={`${l.description} (after the split)`} sen={l.amount} muted />)}
@@ -203,7 +206,7 @@ function StatementMakeUp({ s }: { s: OwnerStatement }) {
         <Link to={`/owners/statements/${encodeURIComponent(s.id)}`} className="text-gold-ink no-underline font-medium">Open the full owner statement</Link>
         {hasUnits
           ? <Link to={`/finance/statements/${encodeURIComponent(s.id)}/report?view=owner`} className="text-gold-ink no-underline font-medium">Owner Income Report</Link>
-          : <a href={`/api/statements/${encodeURIComponent(s.id)}/pdf?format=legacy`} target="_blank" rel="noreferrer" className="text-gold-ink no-underline font-medium">Owner statement as paid</a>}
+          : <a href={`/api/statements/${encodeURIComponent(s.id)}/pdf?format=legacy`} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer" className="text-gold-ink no-underline font-medium">Owner statement as paid</a>}
       </div>
     </div>
   );
@@ -277,7 +280,7 @@ export function AddOwnerModal({ onClose, onSubmit }: { onClose: () => void; onSu
           error={touched.email && emailBad ? 'That does not look like an email address, e.g. name@gmail.com.' : undefined} />
         <PhoneInput label="Phone" value={f.phone} onChange={v => setF(s => ({ ...s, phone: v }))} />
       </div>
-      <Field label="IC / passport number" autoComplete="off" placeholder="e.g. 900101-14-1234" help="Malaysian IC or a passport number." value={f.ic} onChange={set('ic')} />
+      <Field label="IC / passport number" autoComplete="off" placeholder="e.g. 800101-14-0020" help="Malaysian IC or a passport number." value={f.ic} onChange={set('ic')} />
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <BankPicker value={f.bankName} onChange={v => setF(s => ({ ...s, bankName: v }))} />
         <Field label="Account number" inputMode="numeric" autoComplete="off" maxLength={30} placeholder="e.g. 5140 1234 5678" value={f.bankAccount}

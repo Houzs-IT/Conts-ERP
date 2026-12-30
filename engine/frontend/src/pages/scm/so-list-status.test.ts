@@ -1,0 +1,63 @@
+import { describe, expect, test } from "vitest";
+import { SO_STATUS_TABS, soStatusTabOf, statusFor } from "./so-list-status";
+
+/* Every Sales Order status the LIST can be handed. Not the tab list — a tab is
+   a filter, and SHIPPED has no tab of its own since it folds into Delivered
+   (so-tab-statuses.ts, 2026-08-22) while a row can still carry it, because
+   Postgres cannot drop an enum label. */
+const SO_STATUSES = [
+  "DRAFT", "CONFIRMED", "IN_PRODUCTION", "READY_TO_SHIP", "SHIPPED",
+  "DELIVERED", "INVOICED", "CLOSED", "ON_HOLD", "CANCELLED",
+];
+
+describe("statusFor", () => {
+  /* THE BUG THIS EXISTS FOR. `statusFor` falls through to `{ label: s }` — the
+     RAW STORED VALUE — so a status with no row in STATUS_TONE is not merely
+     uncoloured, it is UNTRANSLATED. The owner's production screenshot showed 18
+     orders in a pill reading `READY_TO_SHIP`, underscore and all, beside others
+     reading a proper "Confirmed".
+
+     RED on the unfixed tree for IN_PRODUCTION, READY_TO_SHIP and SHIPPED. */
+  test.each(SO_STATUSES)("%s renders a human label, never the raw enum key", (status) => {
+    const { label } = statusFor(status);
+    expect(label).not.toBe(status);
+    expect(label).not.toMatch(/_/);
+    expect(label).not.toBe(status.toLowerCase());
+  });
+
+  test("the label is Title Case, matching status-pill.ts", () => {
+    expect(statusFor("READY_TO_SHIP").label).toBe("Ready to ship");
+    expect(statusFor("IN_PRODUCTION").label).toBe("In production");
+    expect(statusFor("SHIPPED").label).toBe("Shipped");
+    expect(statusFor("ON_HOLD").label).toBe("On hold");
+    expect(statusFor("CLOSED").label).toBe("Closed");
+  });
+
+  test("the tabs are the owner's stages, in his order", () => {
+    expect(SO_STATUS_TABS.map((t) => t.label)).toEqual(
+      ["All", "Draft", "Contract", "In progress", "Completed", "Closed", "On hold", "Cancelled"],
+    );
+  });
+
+  test("an old one-status link opens on the stage that holds it", () => {
+    expect(soStatusTabOf("confirmed")).toBe("contract");
+    expect(soStatusTabOf("reno_in_progress")).toBe("in_progress");
+    expect(soStatusTabOf("invoiced")).toBe("completed");
+    expect(soStatusTabOf("closed")).toBe("closed");
+    expect(soStatusTabOf(null)).toBe("all");
+  });
+
+  test("case does not matter — the column is read straight off the row", () => {
+    expect(statusFor("ready_to_ship").label).toBe("Ready to ship");
+    expect(statusFor("Ready_To_Ship").label).toBe("Ready to ship");
+  });
+
+  /* An UNKNOWN status still has to render something rather than crash, and the
+     raw value is the honest fallback there — it says "this system has never
+     heard of this", which a blank or a guess would hide. */
+  test("an unknown status falls back to the raw value, deliberately", () => {
+    expect(statusFor("WAT").label).toBe("WAT");
+    expect(statusFor(null).label).toBe("—");
+    expect(statusFor("").label).toBe("—");
+  });
+});

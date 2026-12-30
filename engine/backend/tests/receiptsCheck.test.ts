@@ -4,8 +4,9 @@
        no receipt, the receipts whose amount is not their payment's, the
        receipts whose payment is gone;
      · the route reads the month's SO and SI payments (money that arrived —
-       no converted rows, no mirrors, no zero rows) and the month's receipts
-       by their payment day; a bad month is refused; no key, no answer;
+       no converted rows, no mirrors, no zero rows, no customer's credit an
+       invoice took) and the month's receipts by their payment day; a bad
+       month is refused; no key, no answer;
      · the list takes ?month= and then returns every receipt of the month,
        oldest first, past the newest-100 cap. */
 
@@ -68,6 +69,7 @@ const world = () => fakeSb({
   ],
   sales_invoice_payments: [
     { id: 's1', company_id: CO, sales_invoice_id: 'si-1', paid_at: '2026-06-15', method: 'transfer', amount_sen: 40_000 },
+    { id: 's2', company_id: CO, sales_invoice_id: 'si-1', paid_at: '2026-06-16', method: 'credit', amount_sen: 10_000 },
   ],
   sales_invoices: [{ id: 'si-1', company_id: CO, invoice_number: '2990-SI-2606-007' }],
   acc_official_receipts: [

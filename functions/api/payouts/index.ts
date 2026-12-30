@@ -2,16 +2,19 @@ import { type Env, all, one, run, json, fail, audit, nowIso, mytToday, transacti
 import { rmText } from '../../_lib/format';
 import { auditMany } from '../../_lib/history';
 import { requireSession } from '../../_lib/auth';
+import { idList } from '../../_lib/idList';
 import { notify, notifyUsers } from '../../_lib/notify';
 import { refOf } from '../../_lib/ops';
 import { bankAccountsReady, extraLast4Sql } from '../../_lib/ownerBank';
+import { statementsPaidBy } from '../../_lib/ownersOwed';
 
 // 'cancelled': the payout of a statement unlocked before it was paid (owner statement close part 3, migration 0321). It
 // counts in neither the money still to pay nor the money paid.
 const STATES = ['failed', 'pending', 'processing', 'paid', 'cancelled'];
+const CANCELLED = 'That payout was cancelled: its statement was unlocked, or paid on the Unit report.';
 const METHOD_LABEL: Record<string, string> = { bank_transfer: 'Bank transfer', ibg: 'IBG', duitnow: 'DuitNow' };
 
-/** GET /api/payouts?state=&period=YYYY-MM&q=&ownerId=&page=&pageSize=
+/** GET /api/payouts?state=&period=YYYY-MM&q=&ownerId=&ids=&page=&pageSize=
  *  Attention order (failed, pending, processing, then paid newest first, then cancelled), a page at a time, with counts per
  *  state and the amount still outstanding for the whole filter so the header never depends on the page. */
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
@@ -40,6 +43,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   if (period) { base.push('s.period_start = ?'); args.push(`${period}-01`); }
   if (ownerId) { base.push('y.owner_id = ?'); args.push(ownerId); }
   if (q) { base.push('o.display_name ILIKE ?'); args.push(`%${q.replace(/[%_\\]/g, m => '\\' + m)}%`); }
+  const ids = idList(url);
+  if (ids.length) { base.push(`y.id IN (${ids.map(() => '?').join(', ')})`); args.push(...ids); }
   const baseSql = base.length ? 'AND ' + base.join(' AND ') : '';
   const FROM = 'FROM payouts y JOIN owners o ON o.id = y.owner_id LEFT JOIN owner_statements s ON s.id = y.statement_id';
 
@@ -107,6 +112,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const created: { id: string; statement_id: string; owner_id: string; amount: number; bank_last4: string }[] = [];
   const skipped: { id: string; reason: string }[] = [];
 
+  const paidBy = await statementsPaidBy(env, rows.map(s => String(s.id)));
   for (const s of rows) {
     if (s.state !== 'sent' && s.state !== 'paid') {
       skipped.push({ id: s.id, reason: 'Cannot pay out. The statement has not been sent to the owner.' });
@@ -115,6 +121,15 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     // Sending a statement already creates its payout (statements/send.ts); a second row would pay the owner twice.
     if (s.has_payout) {
       skipped.push({ id: s.id, reason: 'This statement already has a payout.' });
+      continue;
+    }
+    const by = paidBy.get(s.id);
+    if (by) {
+      skipped.push({ id: s.id, reason: `${by.no} pays this statement already.` });
+      continue;
+    }
+    if (Number(s.net_payout) <= 0) {
+      skipped.push({ id: s.id, reason: 'Nothing is owed on this statement.' });
       continue;
     }
     const last4: string | null = s.bank_account_last4 || s.extra_last4;
@@ -155,8 +170,12 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
   const before = await one<any>(env, 'SELECT state, statement_id FROM payouts WHERE id = ?', id);
   if (!before) return fail('NOT_FOUND', 'That payout no longer exists.', 404);
   if (before.state === 'paid') return fail('CONFLICT', 'That payout is already paid.', 409);
-  if (before.state === 'cancelled') return fail('CONFLICT', 'That payout was cancelled when its statement was unlocked.', 409);
+  if (before.state === 'cancelled') return fail('CONFLICT', CANCELLED, 409);
   if (state === 'failed' && !failureReason?.trim()) return fail('VALIDATION', 'Say why it failed.', 422, { failureReason: 'Give the reason the bank gave.' });
+
+  // A payment voucher pays the statement (Paid on the Unit report): the same money is not sent twice.
+  const by = state === 'failed' ? null : (await statementsPaidBy(env, [String(before.statement_id)])).get(String(before.statement_id));
+  if (by) return fail('CONFLICT', `${by.no} pays this statement already, so its payout is not paid as well. Mark the payout failed, or cancel that voucher first.`, 409);
 
   // The update checks the state again: a payout cancelled by Unlock final (or paid) between the read and the write is
   // left as it is (review I4).
@@ -165,7 +184,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env }) => {
     state, state === 'paid' ? nowIso() : null, state === 'failed' ? (failureReason ?? null) : null, id);
   if (!moved) {
     const now = await one<{ state: string }>(env, 'SELECT state FROM payouts WHERE id = ?', id);
-    return fail('CONFLICT', now?.state === 'cancelled' ? 'That payout was cancelled when its statement was unlocked.' : 'That payout is already paid.', 409);
+    return fail('CONFLICT', now?.state === 'cancelled' ? CANCELLED : 'That payout is already paid.', 409);
   }
 
   if (state === 'paid') {

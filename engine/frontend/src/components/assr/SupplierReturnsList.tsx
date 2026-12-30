@@ -19,6 +19,7 @@ import {
 } from "../../vendor/scm/lib/assr/returns";
 import { DateField } from "../../vendor/scm/components/DateField";
 import { api } from "../../api/client";
+import { userErrorText } from "../../lib/error-sentences";
 
 export interface SupplierReturnsListProps {
   returns: SupplierReturn[];
@@ -113,7 +114,7 @@ function TripCard({
           className="text-[11px] font-semibold text-primary hover:opacity-80"
           onClick={() => {
             void api.openHtml(returnNotePath(caseId, r.id)).catch((e: unknown) =>
-              onError(e instanceof Error ? e.message : "Couldn't open the return note"),
+              onError(userErrorText(e, "Couldn't open the return note")),
             );
           }}
         >
@@ -228,7 +229,7 @@ export function SupplierReturnsList({
     setBusy(true);
     void fn()
       .then(() => onChanged())
-      .catch((e: unknown) => onError(e instanceof Error ? e.message : "Couldn't save the supplier return"))
+      .catch((e: unknown) => onError(userErrorText(e, "Couldn't save the supplier return")))
       .finally(() => setBusy(false));
   };
   const onAdd = (r: string | null) => run(() => api.post(`/api/assr/${caseId}/supplier-returns`, { reason: r }));

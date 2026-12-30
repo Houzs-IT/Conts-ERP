@@ -45,6 +45,15 @@ describe('finance: Back opens the page\'s own list (finance, 10 Dec 2026)', () =
     const t = walk(['/scm/payment-vouchers', '/scm/payment-vouchers/pv-1', '/scm/ap-invoices?open=ap-7']);
     expect(backTo(t, '/scm/ap-invoices?open=ap-7')?.to).toBe('/scm/payment-vouchers/pv-1');
   });
+  test('a voucher or journal entry opened from the bank reconciliation goes back to it (finance, 22 Dec 2026)', () => {
+    const bank = '/scm/bank-recon?account=310-0010&month=2026-11';
+    let t = recordVisit(walk([bank]), '/scm/payment-vouchers/TC-HPV-2611-183');
+    expect(backTo(t, '/scm/payment-vouchers/TC-HPV-2611-183')?.to).toBe(bank);
+    const entry = '/scm/accounting?tab=je&from=2026-11-10&to=2026-11-10&entry=JE-2611-0322';
+    t = recordVisit([bank], entry);
+    expect(backTo(t, entry)?.to).toBe(bank);
+    expect(backTo([bank, '/scm/accounting?tab=je'], '/scm/accounting?tab=je')).toBeNull();
+  });
   test('an AP invoice opened from a payment request stays on the AP invoices list', () => {
     const t = walk(['/scm/payment-requests', '/scm/payment-requests/r/pr-3', '/scm/ap-invoices?open=ap-7']);
     expect(backTo(t, '/scm/ap-invoices?open=ap-7')).toBeNull();

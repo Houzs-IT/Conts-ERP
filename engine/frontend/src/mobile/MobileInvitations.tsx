@@ -3,7 +3,7 @@
  * counterpart of the desktop Team.tsx invitations table (owner 2026-07-29:
  * "移动端也要能管理邀请"). A collapsed accordion card (HistoryCard idiom):
  * the header always shows the live count + an expired badge; the body lists
- * every open invite with Resend / Copy Link / Revoke plus a bulk
+ * every open invite with Resend / Revoke plus a bulk
  * revoke-expired, all gated on users.manage exactly like the desktop.
  * Endpoints and expiry/link rules are shared via lib/invitations — one
  * logic layer, two presentations.
@@ -13,10 +13,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { relativeTime } from "../lib/utils";
-import { inviteExpiry, inviteLink } from "../lib/invitations";
+import { copyInviteLink, inviteExpiry } from "../lib/invitations";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
 import type { Invitation } from "../types";
+import { userErrorText } from "../lib/error-sentences";
 
 const SMALL_BTN: CSSProperties = {
   border: "1px solid #bcdcd7",
@@ -72,15 +73,18 @@ export function MobileInvitations() {
   async function doResend(inv: Invitation) {
     setBusyId(inv.id);
     try {
-      const res = await api.post<{ ok: boolean; email_sent: boolean; email_status?: string }>(
+      const res = await api.post<{ ok: boolean; email_sent: boolean; email_status?: string; invite_url?: string }>(
         `/api/users/invitations/${inv.id}/resend`,
       );
       if (res.email_sent) {
-        await notify({ title: "Invitation emailed", body: inv.email });
+        await notify({ title: "New invitation link emailed", body: inv.email });
       } else {
+        const copied = !!res.invite_url && (await copyInviteLink(res.invite_url));
         await notify({
           title: "Email not sent",
-          body: `${res.email_status || "Check Settings, Email"} — use Copy Link instead`,
+          body: copied
+            ? "The new invite link is copied: send it to them yourself."
+            : `Send them this link yourself: ${res.invite_url}`,
           tone: "error",
         });
       }
@@ -88,28 +92,12 @@ export function MobileInvitations() {
     } catch (e) {
       await notify({
         title: "Resend failed",
-        body: e instanceof Error ? e.message : "Try again.",
+        body: userErrorText(e, "Try again."),
         tone: "error",
       });
     } finally {
       setBusyId(null);
     }
-  }
-
-  async function doCopy(inv: Invitation) {
-    const link = inviteLink(inv);
-    let copied = false;
-    try {
-      await navigator.clipboard.writeText(link);
-      copied = true;
-    } catch {
-      copied = false;
-    }
-    await notify(
-      copied
-        ? { title: "Invite link copied", body: link }
-        : { title: "Couldn't access clipboard", body: link, tone: "error" },
-    );
   }
 
   async function doRevoke(inv: Invitation) {
@@ -127,7 +115,7 @@ export function MobileInvitations() {
     } catch (e) {
       await notify({
         title: "Revoke failed",
-        body: e instanceof Error ? e.message : "Try again.",
+        body: userErrorText(e, "Try again."),
         tone: "error",
       });
     } finally {
@@ -150,7 +138,7 @@ export function MobileInvitations() {
     } catch (e) {
       await notify({
         title: "Some revokes failed",
-        body: e instanceof Error ? e.message : "Try again.",
+        body: userErrorText(e, "Try again."),
         tone: "error",
       });
     } finally {
@@ -278,9 +266,6 @@ export function MobileInvitations() {
                     style={{ ...SMALL_BTN, opacity: busy ? 0.6 : 1 }}
                   >
                     {busyId === inv.id ? "Working…" : "Resend"}
-                  </button>
-                  <button type="button" onClick={() => doCopy(inv)} style={SMALL_BTN}>
-                    Copy Link
                   </button>
                   <button
                     type="button"

@@ -137,6 +137,7 @@ import {
 import { fmtDate, fmtDateTime, fmtTime as fmtClock } from "../../vendor/shared/format";
 import { appendUniqueById } from "../../lib/appendUniqueById";
 import { mytDayOf, todayMyt } from "../../vendor/scm/lib/dates";
+import { userErrorText } from "../../lib/error-sentences";
 
 type MailThreadRow = {
   id: string;
@@ -298,6 +299,12 @@ function cleanSnippet(s: string): string {
   );
 }
 
+/** The test-mail button drops a made-up customer email into the inbox, so it is for a mail admin on a local or test
+ *  address only (experience walk W8-35: it showed to everyone, on every address). */
+export function testInjectAllowed(isAdmin: boolean, hostname: string): boolean {
+  return isAdmin && /^(localhost|127\.0\.0\.1|\[::1\])$|\.(localhost|test)$/i.test(hostname);
+}
+
 // ── ThreadList ───────────────────────────────────────────────────────────
 export function ThreadList({
   threads,
@@ -321,7 +328,8 @@ export function ThreadList({
   colorMap: Map<string, string>;
   onToggleSelect: (id: string) => void;
   onOpen: (id: string) => void;
-  onInjectTest: () => void;
+  /** Absent: no test-mail button (testInjectAllowed). */
+  onInjectTest?: () => void;
   onRowAction: (action: RowAction, t: MailThreadRow) => void;
 }) {
   if (loading) {
@@ -347,12 +355,14 @@ export function ThreadList({
               company you are in. To change company, use the switch at the top
               of the left menu.
             </p>
-            <button
-              onClick={onInjectTest}
-              className="mt-1 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 text-[11px] font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/40"
-            >
-              Inject a test email (verify inbox)
-            </button>
+            {onInjectTest && (
+              <button
+                onClick={onInjectTest}
+                className="mt-1 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-2.5 py-1 text-[11px] font-medium text-amber-800 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+              >
+                Inject a test email (verify inbox)
+              </button>
+            )}
           </>
         )}
       </div>
@@ -1711,7 +1721,7 @@ export function MailInbox() {
                   deleteDraft(d.id);
                   toast.success("Draft discarded.");
                 } catch (error) {
-                  toast.error(error instanceof Error ? error.message : "Draft could not be discarded. Please try again.");
+                  toast.error(userErrorText(error, "Draft could not be discarded. Please try again."));
                 }
               }}
             />
@@ -1727,7 +1737,7 @@ export function MailInbox() {
                 colorMap={colorMap}
                 onToggleSelect={toggleSelect}
                 onOpen={openThread}
-                onInjectTest={injectTest}
+                onInjectTest={testInjectAllowed(isAdmin, window.location.hostname) ? injectTest : undefined}
                 onRowAction={onRowAction}
               />
               {/* Server-side pagination: pull the next page in place. The

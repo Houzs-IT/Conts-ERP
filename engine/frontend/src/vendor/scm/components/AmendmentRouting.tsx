@@ -1,7 +1,7 @@
 // ----------------------------------------------------------------------------
 // AmendmentRouting — presentational chips for the amendment TYPE badges and the
 // per-row / grouped DEPARTMENT routing. Tailwind-styled, shared by the three
-// desktop + shared-surface amendment views (AmendmentDetailV2, PoAmendmentDetailV2,
+// desktop + shared-surface amendment views (AmendmentDetail, PoAmendmentDetail,
 // the SalesOrderDetail diff modal). The two mobile surfaces render the same data
 // with their own inline-style idiom — the SHARED part is the classification
 // (amendment-routing.ts), not the pixels.

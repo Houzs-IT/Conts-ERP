@@ -34,10 +34,10 @@ import { proxyFallbackPayload, type PhotoUrlPayload } from '../lib/photoProxyFal
 import { unknownProductCodeRefusal } from '../lib/validate-item-codes';
 import { recordEntityAudit, diffFields, compactChanges, fieldChange, statusChange } from '../lib/entity-audit';
 import { PO_LINE_AUDIT_FIELDS, PO_LINE_AUDIT_SELECT } from '../lib/entity-audit-fields';
-import { eager } from '../lib/concurrency';
+import { eager, mapBounded } from '../lib/concurrency';
 import { skuCategoryResolver, lineIdentityFields } from '../lib/sku-category';
 import { readMfgProductBindings } from '../lib/supplier-bindings';
-import { VALID_STATUSES, addPoLineHandler, parseBulkSupplierDateBody, createMfgPurchaseOrderHandler, cancelPurchaseOrderHandler, reopenPurchaseOrderHandler } from './mfg-purchase-orders';
+import { VALID_STATUSES, addPoLineHandler, parseBulkSupplierDateBody, createMfgPurchaseOrderHandler, cancelPurchaseOrderHandler, reopenPurchaseOrderHandler, BULK_SUPPLIER_DATE_CONCURRENCY, splitBulkDateOutcomes, type BulkDateOutcome } from './mfg-purchase-orders';
 import { computeMrp } from './mrp';
 import { postGrnAndRollup, recordGrnCreate } from './grns';
 import { createDoFromSoLinesHandler, deductInventoryForDo, patchDeliveryOrderStatusHandler, soDeliverableRemaining } from './delivery-orders-mfg';
@@ -58,6 +58,9 @@ import { voChangeWaiting } from '../lib/renovation-po-change-guard';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
 import { resolveCreatorStaffId } from '../lib/salesScope';
 import { heldSoBehindLines, soOnHoldResponse } from '../lib/source-document-gates';
+import { projectChange, projectOfSoLines, projectsById, readNamedLineProjects, readNamedProject } from '../lib/po-project';
+import { productionOrderIdsByLineProject, projectLabelOf, projectsOfOrders, readProductionLineProjects } from '../lib/production-project';
+import { listProjectsHandler } from '../../conts/project-limit-routes';
 import { actualMinutesByOrder, entryAddHandler, entryDeleteHandler, entryEditHandler, hoursGetHandler, stopRunningTimers, timerStartHandler, timerStopHandler } from './production-hours';
 
 export const productionOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -108,7 +111,7 @@ const PO_AUDIT_SELECT =
 const ITEM_COLS = 'line_no, id, production_order_id, binding_id, material_kind, item_code, material_name, supplier_sku, qty, unit_price_sen, line_total_sen, received_qty, notes, created_at, ' +
   'item_group, description, description2, uom, discount_sen, unit_cost_sen, gap_inches, divan_height_inches, divan_price_sen, leg_height_inches, leg_price_sen, ' +
   'custom_specials, line_suffix, special_order_price_sen, variants, delivery_date, warehouse_id, supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4, ' +
-  'so_item_id, photo_urls, room, category_group, sub_category';
+  'so_item_id, source_po_item_id, project_id, photo_urls, room, category_group, sub_category';
 
 /** His estimate in days: blank is no estimate. */
 const productionTime = (v: unknown): number | null => {
@@ -151,7 +154,7 @@ async function recomputePoTotals(sb: any, poId: string) {
 }
 
 /* Keep header expected_at in sync with the lines: earliest non-null line
-   delivery_date, else null. Mirrors the PO-create rule so a per-line Delivery
+   delivery_date, else the date the order already has. Mirrors the PO-create rule so a per-line Delivery
    Date edit shows on the PO list + PDF (both read the header expected_at).
    Best-effort: never fail the line write on this. (Commander 2026-06-18 #2/#3) */
 export async function recomputePoExpectedAt(sb: any, poId: string) {
@@ -164,7 +167,7 @@ export async function recomputePoExpectedAt(sb: any, poId: string) {
       .filter((d): d is string => Boolean(d))
       .sort();
     await sb.from('production_orders')
-      .update({ expected_at: dates[0] ?? null, updated_at: new Date().toISOString() })
+      .update({ ...(dates[0] ? { expected_at: dates[0] } : {}), updated_at: new Date().toISOString() })
       .eq('id', poId);
   } catch (e) {
     console.error('[recomputePoExpectedAt] best-effort failed', { poId, error: e });
@@ -191,7 +194,8 @@ async function materialVerdicts(c: any, sb: any, materials: MaterialCols[], comp
   let lines = new Map<string, { source: string; shortageQty: number; poNumber: string | null; poEta: string | null }>();
   if (companyId != null) {
     try {
-      const plan = await computeMrp(sb, { catFilter: RAW_CATEGORY, whFilter: null, includeUndated: true, companyId, leadBuffers: await loadLeadBuffers(c.env.DB) });
+      /* Only these materials' codes: the plan allocates per code, so the verdicts equal the whole company's run. */
+      const plan = await computeMrp(sb, { catFilter: RAW_CATEGORY, whFilter: null, includeUndated: true, companyId, leadBuffers: await loadLeadBuffers(c.env.DB), itemCodes: materials.map((m) => m.item_code) });
       lines = new Map(plan.skus.flatMap((s) => s.lines).map((l) => [l.soItemId, l]));
     } catch (e) { console.error('[production] material plan read failed', e); }
   }
@@ -274,6 +278,36 @@ productionOrders.get('/', async (c) => {
   let statusCounts: Record<string, number> | undefined;
   let countError: string | null = null; // held, not returned here, so the LIST read's own error still wins the report
 
+  /* Nothing is received against a production order: no downstream lock, no GRN column. */
+  const stampRows = (listed: unknown) => ((listed ?? []) as Array<{ id: string } & Record<string, unknown>>).map((r) => ({ ...r, has_children: false, transfer_to_grns: [] }));
+  /* What the page's rows need, asked for together as soon as the page answers; none of it waits for the counts. */
+  const readPageParts = (rows: ReturnType<typeof stampRows>) => {
+    /* Each order's customer, from its lines' sales orders, for the list's "project - customer" heading (owner,
+       24 Nov 2026). A label: a failed read leaves it blank rather than failing the list. */
+    type SoHead = { debtor_name: string | null };
+    type SoLine = { so: SoHead | SoHead[] | null };
+    type OrderSo = { production_order_id: string; so: SoLine | SoLine[] | null };
+    return {
+      rows,
+      projectsRead: eager((async () => {
+        const projectsOf = await projectsOfOrders(supabase, activeCompanyId(c), rows);
+        const projectIds = [...new Set([...rows.map((r) => Number((r as { project_id?: number | null }).project_id)).filter(Boolean), ...[...projectsOf.values()].flat()])];
+        if (projectIds.length === 0) return { projectsOf, projects: [] };
+        const { data: projects } = await supabase.schema('public').from('projects').select('id, code, name, state').in('id', projectIds);
+        return { projectsOf, projects: projects ?? [] };
+      })()),
+      customersRead: eager(chunkIn<OrderSo>(rows.map((r) => r.id), (batch, from, to) =>
+        supabase.from('production_order_items').select('production_order_id, so:mfg_sales_order_items!inner (so:mfg_sales_orders!inner (debtor_name))')
+          .in('production_order_id', batch).order('id').range(from, to))),
+      /* The page's lines, for the grid's line columns (Item Code, Qty, Delivery
+         Date, ...) — the same read the export uses (lib/po-line-export.ts), so the
+         screen and the file agree cell for cell. The legacy unpaged path does not
+         carry them: its callers never render a line column. */
+      linesRead: eager(attachPoLines(supabase, c, rows)),
+    };
+  };
+  let pageParts: ReturnType<typeof readPageParts> | null = null;
+
   if (!paginate) {
     /* --- LEGACY PATH (unchanged) --- */
     let q = supabase
@@ -303,6 +337,8 @@ productionOrders.get('/', async (c) => {
       c,
       VALID_STATUSES,
     ).range(page * pageSize, page * pageSize + pageSize - 1);
+    // Sent before the counts: a Worker holds six connections, and the page is what the rest of the list waits for.
+    const pageRead = eager((async () => q)());
 
     /* Status counts mirror the FE filter-pill buckets (draft / outstanding /
        open / partial / received / cancelled) over the SAME company + supplier
@@ -327,10 +363,11 @@ productionOrders.get('/', async (c) => {
       countBase().or(HELD_OR_TERM),
       ...(['pending', 'in_progress', 'overdue', 'completed'] as const).map((t) => filterProductionTab(countBase(), t, todayMyt())),
     ]));
-    const res = await q;
+    const res = (await pageRead)();
     data = res.data;
     error = res.error;
     total = res.count ?? (res.data?.length ?? 0);
+    if (!error) pageParts = readPageParts(stampRows(data));
     const [allC, draftC, outstandingC, openC, partialC, receivedC, cancelledC, onHoldC, pendingC, inProgressC, overdueC, completedC] = (await countsProm)();
     // A count that could not be READ is reported, never served as 0; an empty bucket still answers 0 (lib/status-counts.ts).
     const counted = readStatusCounts({ all: allC, draft: draftC, outstanding: outstandingC, open: openC, partial: partialC, received: receivedC, cancelled: cancelledC, on_hold: onHoldC, pending: pendingC!, in_progress: inProgressC!, overdue: overdueC!, completed: completedC! });
@@ -339,31 +376,18 @@ productionOrders.get('/', async (c) => {
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   if (countError) return c.json({ error: 'status_counts_failed', reason: countError }, 500);
 
-  /* Nothing is received against a production order: no downstream lock, no GRN column. */
-  const stamped = { rows: ((data ?? []) as Array<{ id: string } & Record<string, unknown>>).map((r) => ({ ...r, has_children: false, transfer_to_grns: [] })) };
-  if (paginate) {
+  if (pageParts) {
+    const stamped = { rows: pageParts.rows };
     const projectStates = new Map<number, string | null>();
-    const projectIds = [...new Set(stamped.rows.map((r) => Number((r as { project_id?: number | null }).project_id)).filter(Boolean))];
-    if (projectIds.length > 0) {
-      const { data: projects } = await supabase.schema('public').from('projects').select('id, code, name, state').in('id', projectIds);
-      const list = (projects ?? []) as Array<{ id: number; code: string | null; name: string | null; state: string | null }>;
+    const { projectsOf, projects } = (await pageParts.projectsRead)();
+    if (projects.length > 0) {
+      const list = projects as Array<{ id: number; code: string | null; name: string | null; state: string | null }>;
       const labels = new Map(list.map((x) => [Number(x.id), [x.code, x.name].filter(Boolean).join(' · ')]));
       for (const x of list) projectStates.set(Number(x.id), x.state);
-      for (const r of stamped.rows) (r as Record<string, unknown>).project_label = labels.get(Number((r as { project_id?: number | null }).project_id)) ?? null;
+      for (const r of stamped.rows) (r as Record<string, unknown>).project_label = projectLabelOf(projectsOf.get(r.id) ?? [], labels);
     }
-    /* The page's lines, for the grid's line columns (Item Code, Qty, Delivery
-       Date, ...) — the same read the export uses (lib/po-line-export.ts), so the
-       screen and the file agree cell for cell. The legacy unpaged path does not
-       carry them: its callers never render a line column. */
-    /* Each order's customer, from its lines' sales orders, for the list's "project - customer" heading (owner,
-       24 Nov 2026). A label: a failed read leaves it blank rather than failing the list. */
-    type SoHead = { debtor_name: string | null };
-    type SoLine = { so: SoHead | SoHead[] | null };
-    type OrderSo = { production_order_id: string; so: SoLine | SoLine[] | null };
     const one = <T,>(v: T | T[] | null): T | null => (Array.isArray(v) ? v[0] ?? null : v);
-    const customers = await chunkIn<OrderSo>(stamped.rows.map((r) => r.id), (batch, from, to) =>
-      supabase.from('production_order_items').select('production_order_id, so:mfg_sales_order_items!inner (so:mfg_sales_orders!inner (debtor_name))')
-        .in('production_order_id', batch).order('id').range(from, to));
+    const customers = (await pageParts.customersRead)();
     if (customers.error) console.error('[production-orders list] customers not read; headings show the project only', customers.error.message);
     const customerOf = new Map<string, string>();
     for (const l of customers.data) {
@@ -371,21 +395,23 @@ productionOrders.get('/', async (c) => {
       if (name && !customerOf.has(l.production_order_id)) customerOf.set(l.production_order_id, name);
     }
     for (const r of stamped.rows) (r as Record<string, unknown>).customer_name = customerOf.get(r.id) ?? null;
-    const withLines = await attachPoLines(supabase, c, stamped.rows);
-    if (withLines.error) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
+    const lines = (await pageParts.linesRead)();
+    if (lines.error) return c.json({ error: 'lines_read_failed', reason: lines.error }, 500);
+    const withLines = { rows: stamped.rows.map((r, i) => ({ ...r, lines: lines.rows[i].lines })) };
     await attachMaterialReadiness(c, supabase, withLines.rows as Array<Record<string, unknown>>, activeCompanyId(c) ?? null);
     await attachProgress(supabase, withLines.rows as Array<Record<string, unknown>>, (r) => projectStates.get(Number(r.project_id)) ?? null);
     if (!mayReadProductionPrices(c)) hidePrices(withLines.rows as Array<Record<string, unknown>>);
     return c.json({ purchaseOrders: withLines.rows, total, page, pageSize, statusCounts });
   }
-  const purchaseOrders = stamped.rows as Array<{ id: string } & Record<string, unknown>>;
+  const purchaseOrders = stampRows(data) as Array<{ id: string } & Record<string, unknown>>;
   /* The phone's list: no project state on this path, so a state-only holiday is not counted here. */
   await attachProgress(supabase, purchaseOrders, () => null);
-  const projectRows = [...new Set(purchaseOrders.map((r) => Number(r.project_id)).filter(Boolean))];
+  const projectsOf = await projectsOfOrders(supabase, activeCompanyId(c), purchaseOrders);
+  const projectRows = [...new Set([...projectsOf.values()].flat())];
   if (projectRows.length > 0) {
     const { data: projects } = await supabase.schema('public').from('projects').select('id, code, building, unit_no').in('id', projectRows);
     const label = new Map(((projects ?? []) as Array<{ id: number; code: string | null; building: string | null; unit_no: string | null }>).map((x) => [Number(x.id), [x.building, x.unit_no].filter(Boolean).join(' ') || x.code]));
-    for (const r of purchaseOrders) (r as Record<string, unknown>).project_label = label.get(Number(r.project_id)) ?? null;
+    for (const r of purchaseOrders) (r as Record<string, unknown>).project_label = projectLabelOf(projectsOf.get(r.id) ?? [], label);
   }
   if (!mayReadProductionPrices(c)) hidePrices(purchaseOrders);
   return c.json({ purchaseOrders });
@@ -438,7 +464,12 @@ productionOrders.get('/links', async (c) => {
   const soDocNo = c.req.query('soDocNo');
   const projectId = c.req.query('projectId');
   if (projectId) {
-    const { data, error } = await scopeToCompanyId(sb.from('production_orders').select('id, po_number, status, received_at').eq('project_id', Number(projectId)).neq('status', 'CANCELLED'), co.companyId).order('po_date');
+    const wantedProject = Number(projectId);
+    if (!Number.isInteger(wantedProject) || wantedProject <= 0) return c.json({ error: 'bad_project', reason: 'The project is not valid.' }, 400);
+    const byItem = await productionOrderIdsByLineProject(sb, co.companyId, [wantedProject]);
+    if (byItem.error) return c.json({ error: 'load_failed', reason: byItem.error }, 500);
+    const { data, error } = await scopeToCompanyId(sb.from('production_orders').select('id, po_number, status, received_at')
+      .or([`project_id.eq.${wantedProject}`, ...(byItem.ids.length > 0 ? [`id.in.${pgrestInList(byItem.ids)}`] : [])].join(',')).neq('status', 'CANCELLED'), co.companyId).order('po_date');
     if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
     return c.json({ productionOrders: data ?? [] });
   }
@@ -518,6 +549,7 @@ export async function rawSkusHandler(c: Context<{ Bindings: Env; Variables: Vari
   return c.json({ skus: skus.map((s) => ({ ...s, suppliers: suppliersOf.get(s.code) ?? [] })), total: count ?? skus.length, more: rows.length > limit });
 }
 productionOrders.get('/raw-skus', rawSkusHandler);
+productionOrders.get('/project-options', listProjectsHandler);
 
 const rawSkuOf = async (sb: any, companyId: number, code: string) => {
   const { data } = await scopeToCompanyId(sb.from('mfg_products').select('code, name, uom, category').eq('code', code), companyId).limit(1);
@@ -858,14 +890,23 @@ productionOrders.get('/:id', async (c) => {
   const projectId = header.project_id == null ? null : Number(header.project_id);
   const { data: projectRow } = projectId == null ? { data: null } : await supabase.schema('public').from('projects').select('id, code, name, state, building, unit_no').eq('id', projectId).maybeSingle();
   const project = (projectRow ?? null) as { id: number; code: string | null; name: string | null; state: string | null; building: string | null; unit_no: string | null } | null;
-  const [holidayRows, { data: workers }, changes] = await Promise.all([
+  const [lineProjects, holidayRows, { data: workers }, changes] = await Promise.all([
+    readProductionLineProjects(supabase, activeCompanyId(c), [id]),
     loadHolidays(supabase),
     supabase.from('production_order_workers').select('id, person_key, name, trade, how').eq('production_order_id', id).order('created_at'),
     changesAfterStart(supabase, { ...header, source_po: sourcePo }, itemRows.map((it) => it.so_item_id as string | null).filter(Boolean) as string[]),
   ]);
+  if (lineProjects.error) return c.json({ error: 'load_failed', reason: lineProjects.error }, 500);
+  const named = await projectsById(supabase, lineProjects.lines.map((line) => line.project_id));
+  if (named.error) return c.json({ error: 'load_failed', reason: named.error }, 500);
+  const projectOfItem = new Map(lineProjects.lines.map((line) => [line.production_item_id, line]));
+  const itemsWithProject = items.map((item) => {
+    const line = projectOfItem.get(item.id);
+    return { ...item, line_project: line?.project_id == null ? null : named.projects.get(Number(line.project_id)) ?? null, project_from: line?.project_from ?? null };
+  });
   const progress = progressOf(header as never, todayMyt(), holidaySet(holidayRows, project?.state));
-  const out = { purchaseOrder, items, linkedSo, project, progress, workers: workers ?? [], changes, holidays: [...holidaySet(holidayRows, project?.state)], completion: { grn: grn.data ?? null, deliveryOrder: dord.data ?? null } };
-  if (!mayReadProductionPrices(c)) hidePrices([out.purchaseOrder as unknown as Record<string, unknown>, ...(items as Array<Record<string, unknown>>)]);
+  const out = { purchaseOrder, items: itemsWithProject, linkedSo, project, progress, workers: workers ?? [], changes, holidays: [...holidaySet(holidayRows, project?.state)], completion: { grn: grn.data ?? null, deliveryOrder: dord.data ?? null } };
+  if (!mayReadProductionPrices(c)) hidePrices([out.purchaseOrder as unknown as Record<string, unknown>, ...(itemsWithProject as Array<Record<string, unknown>>)]);
   return c.json(out);
 });
 
@@ -1024,6 +1065,15 @@ const createProductionOrder = async (c: any) => {
     if (!VALID_KINDS.has(it.materialKind as string)) return refuseWithoutWriting(c, { error: 'invalid_material_kind', reason: `Line ${i + 1}` }, 400);
     if (!it.itemCode || !it.materialName) return refuseWithoutWriting(c, { error: 'item_code_required', reason: `Line ${i + 1}` }, 400);
   }
+  const formProject = await readNamedProject(supabase, activeCompanyId(c), body.projectId);
+  if (!formProject.ok) return refuseWithoutWriting(c, formProject.body, formProject.status);
+  const soItemIds = items.map((orderLine) => orderLine.soItemId).filter((soItemId): soItemId is string => typeof soItemId === 'string' && soItemId !== '');
+  const soProject = await projectOfSoLines(supabase, activeCompanyId(c), soItemIds);
+  if (soProject.error) return refuseWithoutWriting(c, { error: 'load_failed', reason: soProject.error }, 500);
+  const itemProjects = await readNamedLineProjects(supabase, activeCompanyId(c), items);
+  if (!itemProjects.ok) return refuseWithoutWriting(c, itemProjects.body, itemProjects.status);
+  const orderProject = await readNamedProject(supabase, activeCompanyId(c), soProject.projectId ?? formProject.project?.id ?? itemProjects.shared);
+  if (!orderProject.ok) return refuseWithoutWriting(c, orderProject.body, orderProject.status);
   let subtotal = 0;
   const itemRows = items.map((it) => {
     const qty = Math.max(0, Number(it.qty ?? 0));
@@ -1039,7 +1089,7 @@ const createProductionOrder = async (c: any) => {
       supplier_delivery_date_4: dateOrNull(it.supplierDeliveryDate4) ?? headerD4, warehouse_id: (it.warehouseId as string | undefined) ?? null,
       variants: (it.variants as unknown) ?? null, description: (it.description as string | undefined) ?? null,
       ...lineIdentityFields(groupOf, it, buildVariantSummary),
-      so_item_id: (it.soItemId as string | undefined) ?? null,
+      so_item_id: (it.soItemId as string | undefined) ?? null, project_id: itemProjects.of(it),
     };
   });
   const yymm = todayMyt().slice(2, 7).replace('-', '');
@@ -1049,7 +1099,7 @@ const createProductionOrder = async (c: any) => {
     company_id: activeCompanyId(c), supplier_id: supplierId, status: asDraft ? 'DRAFT' : 'SUBMITTED', submitted_at: asDraft ? null : new Date().toISOString(),
     currency, expected_at: expectedAt, supplier_delivery_date_2: headerD2, supplier_delivery_date_3: headerD3, supplier_delivery_date_4: headerD4,
     production_time_days: productionTime(body.productionTimeDays), production_time_hours: productionTime(body.productionTimeHours),
-    plan_start: dateOrNull(body.planStart),
+    plan_start: dateOrNull(body.planStart), project_id: orderProject.project?.id ?? null,
     notes: (body.notes as string | undefined) ?? null, subtotal_sen: subtotal, tax_sen: 0, total_sen: subtotal, created_by: await resolveCreatorStaffId(supabase, c.get('houzsUser')?.id, user.id), purchase_location_id: purchaseLocationId,
   };
   /* The column's default is the database's UTC date, a day behind in Malaysia until 8am. */
@@ -1075,7 +1125,7 @@ const createProductionOrder = async (c: any) => {
   await recordEntityAudit(supabase, {
     entityType: 'PRODUCTION_ORDER', entityId: header.id, entityDocNo: header.po_number, action: 'CREATE', actor: c.get('houzsUser'), companyId: activeCompanyId(c),
     statusSnapshot: String(headerInsert.status),
-    fieldChanges: compactChanges([fieldChange('status', null, headerInsert.status), fieldChange('supplierId', null, supplierId), fieldChange('totalSen', null, subtotal), fieldChange('lineCount', null, itemRows.length)]),
+    fieldChanges: compactChanges([fieldChange('status', null, headerInsert.status), fieldChange('supplierId', null, supplierId), fieldChange('totalSen', null, subtotal), fieldChange('lineCount', null, itemRows.length), ...await projectChange(supabase, null, orderProject.project)]),
   });
   return c.json({ id: header.id, poNumber: header.po_number }, 201);
 };
@@ -1217,7 +1267,8 @@ productionOrders.patch('/:id', async (c) => {
   return c.json({ purchaseOrder: data });
 });
 
-productionOrders.post('/bulk-supplier-date', async (c) => {
+/** Exported for its test, which mounts it without the router's sign-in middleware. */
+export async function bulkSupplierDateHandler(c: Context): Promise<Response> {
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; } catch { return c.json({ error: 'invalid_json' }, 400); }
   const sb = c.get('supabase');
@@ -1226,21 +1277,27 @@ productionOrders.post('/bulk-supplier-date', async (c) => {
   const parsed = parseBulkSupplierDateBody(body);
   if (!parsed.ok) return c.json(parsed.payload, parsed.status);
   const { slot, date, poIds, applyToLines } = parsed.req;
-  const updated: Array<{ id: string; poNumber: string | null }> = [];
-  const skipped: Array<{ id: string; poNumber: string | null; reason: string }> = [];
-  for (const id of poIds) {
-    const { data: beforeRow } = await scopeToCompanyId(sb.from('production_orders').select(PO_AUDIT_SELECT).eq('id', id), co.companyId).maybeSingle();
-    if (!beforeRow) { skipped.push({ id, poNumber: null, reason: 'Not found in this company.' }); continue; }
-    const before = beforeRow as unknown as Record<string, unknown>;
-    const poNumber = (before.po_number as string | null) ?? null;
-    const written = await cascadePoSupplierDate(sb, {
-      companyId: co.companyId, poId: id, before, slot: slot as SupplierDateSlot, date, applyToLines, actor: c.get('houzsUser') ?? null, note: null,
-    });
-    if (!written.ok) { skipped.push({ id, poNumber, reason: written.reason }); continue; }
-    updated.push({ id, poNumber });
-  }
+  /* A few orders at a time, each on its own (BULK_SUPPLIER_DATE_CONCURRENCY): one that fails is named in `skipped`
+     with its reason and the rest still go through. Results come back in the order picked. */
+  const outcomes = await mapBounded(poIds, BULK_SUPPLIER_DATE_CONCURRENCY, async (id): Promise<BulkDateOutcome> => {
+    let poNumber: string | null = null;
+    try {
+      const { data: beforeRow } = await scopeToCompanyId(sb.from('production_orders').select(PO_AUDIT_SELECT).eq('id', id), co.companyId).maybeSingle();
+      if (!beforeRow) return { id, poNumber: null, reason: 'Not found in this company.' };
+      const before = beforeRow as unknown as Record<string, unknown>;
+      poNumber = (before.po_number as string | null) ?? null;
+      const written = await cascadePoSupplierDate(sb, {
+        companyId: co.companyId, poId: id, before, slot: slot as SupplierDateSlot, date, applyToLines, actor: c.get('houzsUser') ?? null, note: null,
+      });
+      return written.ok ? { id, poNumber, reason: null } : { id, poNumber, reason: written.reason };
+    } catch (e) {
+      return { id, poNumber, reason: `Not saved: ${e instanceof Error ? e.message : String(e)}` };
+    }
+  });
+  const { updated, skipped } = splitBulkDateOutcomes(outcomes);
   return c.json({ slot, date, applyToLines, updated, skipped, slotColumn: SUPPLIER_DATE_SLOT_COL[slot as SupplierDateSlot] });
-});
+}
+productionOrders.post('/bulk-supplier-date', bulkSupplierDateHandler);
 
 /* A finished or cancelled order's lines stay as they were (audit item 10): they are what its GR and DO were raised from. */
 const linesClosed = (status: string): boolean => status === 'RECEIVED' || status === 'CANCELLED';
@@ -1267,6 +1324,8 @@ productionOrders.post('/:id/items', async (c) => {
   const parsedLine = parseLineNumbers({ qty: { value: it.qty, fallback: 1 }, unitPriceSen: { value: it.unitPriceSen }, discountSen: { value: it.discountSen } });
   if (!parsedLine.ok) return c.json(invalidLineNumberBody(parsedLine.invalid), 400);
   const { qty, unitPriceSen, discountSen } = parsedLine.nums as { qty: number; unitPriceSen: number; discountSen: number };
+  const named = await readNamedProject(sb, co.companyId, it.projectId);
+  if (!named.ok) return c.json(named.body, named.status);
   const row: Record<string, unknown> = {
     production_order_id: poId, so_item_id: ((it.soItemId ?? it.so_item_id) as string | null | undefined) || null, binding_id: (it.bindingId as string) ?? null,
     material_kind: (it.materialKind as string) ?? 'mfg_product', item_code: it.itemCode, material_name: it.materialName, supplier_sku: (it.supplierSku as string) ?? null,
@@ -1277,6 +1336,7 @@ productionOrders.post('/:id/items', async (c) => {
     description: (it.description as string) ?? null, ...lineIdentityFields(addGroupOf, it, buildVariantSummary), uom: (it.uom as string) ?? 'UNIT', discount_sen: discountSen,
     unit_cost_sen: Number(it.unitCostSen ?? 0), delivery_date: dateOrNull(it.deliveryDate), supplier_delivery_date_2: dateOrNull(it.supplierDeliveryDate2),
     supplier_delivery_date_3: dateOrNull(it.supplierDeliveryDate3), supplier_delivery_date_4: dateOrNull(it.supplierDeliveryDate4), warehouse_id: (it.warehouseId as string) ?? null,
+    project_id: named.project?.id ?? null,
   };
   let data: unknown;
   if (sourcePoId) {
@@ -1297,7 +1357,10 @@ productionOrders.post('/:id/items', async (c) => {
   await recordEntityAudit(sb, {
     entityType: 'PRODUCTION_ORDER', entityId: poId, entityDocNo: meta.docNo, action: 'UPDATE', actor: c.get('houzsUser'), companyId: meta.companyId ?? activeCompanyId(c),
     statusSnapshot: meta.status, note: `Line added: ${String(it.itemCode ?? '')}`,
-    fieldChanges: compactChanges(PO_LINE_AUDIT_FIELDS.map(([camel, snake]) => fieldChange(camel, null, added[snake] ?? null))),
+    fieldChanges: [
+      ...compactChanges(PO_LINE_AUDIT_FIELDS.map(([camel, snake]) => fieldChange(camel, null, added[snake] ?? null))),
+      ...await projectChange(sb, null, named.project),
+    ],
   });
   return c.json({ item: data }, 201);
 });
@@ -1309,7 +1372,7 @@ productionOrders.patch('/:id/items/:itemId', async (c) => {
   const sb = c.get('supabase');
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
-  const { data: prevRow } = await scopeToCompanyId(sb.from('production_order_items').select(PO_LINE_AUDIT_SELECT + ', variants, so_item_id, material_kind, source_po_item_id, order:production_orders!inner (status)').eq('id', itemId).eq('production_order_id', poId), co.companyId).maybeSingle();
+  const { data: prevRow } = await scopeToCompanyId(sb.from('production_order_items').select(PO_LINE_AUDIT_SELECT + ', variants, so_item_id, material_kind, source_po_item_id, project_id, order:production_orders!inner (status)').eq('id', itemId).eq('production_order_id', poId), co.companyId).maybeSingle();
   if (!prevRow) return c.json(NOT_THIS_COMPANY, 404);
   const prev = prevRow as unknown as Record<string, unknown>;
   if (linesClosed((prev.order as { status: string }).status)) return c.json(LINES_CLOSED, 409);
@@ -1318,6 +1381,13 @@ productionOrders.patch('/:id/items/:itemId', async (c) => {
   }
   if (prev.source_po_item_id && it.qty !== undefined && Number(it.qty) !== Number(prev.qty)) {
     return c.json({ error: 'follows_po', message: 'Change it on the PO: this line follows its PO, and Complete receives what the PO says.' }, 409);
+  }
+  const named = await readNamedProject(sb, co.companyId, it.projectId);
+  if (!named.ok) return c.json(named.body, named.status);
+  const ownProjectId = prev.project_id == null ? null : Number(prev.project_id);
+  const projectMoved = it.projectId === undefined ? [] : await projectChange(sb, ownProjectId, named.project);
+  if (prev.source_po_item_id && projectMoved.length > 0) {
+    return c.json({ error: 'follows_po', message: `${String(prev.item_code ?? 'This item')} follows its PO: change its project there.` }, 409);
   }
   const parsedEdit = parseLineNumbers({
     qty: { value: it.qty !== undefined ? it.qty : prev.qty },
@@ -1341,6 +1411,7 @@ productionOrders.patch('/:id/items/:itemId', async (c) => {
   ] as const) {
     if (it[from] !== undefined) updates[to] = it[from];
   }
+  if (projectMoved.length > 0) updates['project_id'] = named.project?.id ?? null;
   if (description2InputsChanged(prev, it)) {
     const effGroup = (it.itemGroup ?? prev.item_group) as string | null | undefined;
     const effVariants = (it.variants ?? prev.variants) as Record<string, unknown> | null | undefined;
@@ -1353,7 +1424,7 @@ productionOrders.patch('/:id/items/:itemId', async (c) => {
   for (const [camel, snake] of PO_LINE_AUDIT_FIELDS) {
     if (updates[snake] !== undefined) auditPatch[camel] = updates[snake];
   }
-  const lineChanges = diffFields(prev, auditPatch, PO_LINE_AUDIT_FIELDS);
+  const lineChanges = [...diffFields(prev, auditPatch, PO_LINE_AUDIT_FIELDS), ...projectMoved];
   if (lineChanges.length > 0) {
     const meta = await loadAuditMeta(sb, poId);
     await recordEntityAudit(sb, {
@@ -1835,9 +1906,10 @@ productionOrders.post('/:id/complete', async (c) => {
   }).eq('id', o.id);
   if (problem) return c.json({ error: 'step_failed', step, message: problem }, 409);
   /* The work is done: whoever is still on the clock is stopped now, and again after each later step (Start time is
-     refused once completion has begun, production-hours.ts; this catches a timer that slipped in between). */
-  await stopRunningTimers(sb, o.id, actorName(c));
-  return c.json({ ok: true, step });
+     refused once completion has begun, production-hours.ts; this catches a timer that slipped in between). The count
+     goes back so the screen can say it (experience walk W4-10). */
+  const stoppedClocks = await stopRunningTimers(sb, o.id, actorName(c));
+  return c.json({ ok: true, step, stoppedClocks });
 });
 
 
@@ -2027,7 +2099,7 @@ productionOrders.patch('/:id/production-time', async (c) => {
   return c.json({ ok: true, hours });
 });
 
-const holdHandler = makeHoldHandler({ table: 'production_orders', keyColumn: 'id', param: 'id', responseKey: 'purchaseOrder', echoColumns: 'po_number, status' });
+const holdHandler = makeHoldHandler({ table: 'production_orders', keyColumn: 'id', param: 'id', responseKey: 'purchaseOrder', echoColumns: 'po_number, status', afterWrite: null });
 /* On hold, the work stops: whoever is on the clock is stopped (Start time is refused while it is held). */
 export const productionHoldHandler = async (c: any): Promise<Response> => {
   const res = await holdHandler(c);

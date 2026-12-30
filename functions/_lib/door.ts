@@ -15,6 +15,9 @@ export function doorFor(request: Request): Door {
   return 'any';
 }
 
+export const hasViewAsHere = (env: { VIEW_AS?: string }, request: Request): boolean =>
+  env.VIEW_AS === 'staging' && doorFor(request) === 'any';
+
 /** dreamcrafter.my or any address under it (erp.dreamcrafter.my): the same app, opened on Dream Crafter's side. */
 export const isDreamCrafterHost = (host: string): boolean => /(^|\.)dreamcrafter\.my$/i.test(host);
 
@@ -27,6 +30,18 @@ export function doorRefusal(door: Door, role: string): string | null {
     return 'Owners sign in at owner.theconts.com.';
   }
   return null;
+}
+
+/** The addresses the live app answers on. Anywhere else (localhost, a preview) accepts every role. */
+const LIVE_HOST = /(^|\.)(theconts\.com|dreamcrafter\.my)$/i;
+
+/** The address a link into an account (invitation, password reset) must open: it follows the account's role, not the
+ *  address the person asking happens to be on. Owners sign in at owner.theconts.com only. */
+export function accountOrigin(request: Request, role: string): string {
+  const url = new URL(request.url);
+  if (!LIVE_HOST.test(url.hostname)) return url.origin;
+  if (role === 'owner') return 'https://owner.theconts.com';
+  return doorFor(request) === 'owner' ? 'https://erp.theconts.com' : url.origin;
 }
 
 /** Where a person lands after signing in, from their department's kind and name (PLAN.md). Login, password reset and

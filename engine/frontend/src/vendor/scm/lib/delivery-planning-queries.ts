@@ -18,6 +18,7 @@ import { invalidateSoLists } from './sales-order-queries';
 import { serviceNotify } from './dialog-service';
 import { afterOnsiteConfirm } from './onsite-twin-queries';
 import { idempotentInit, newIdempotencyKey } from '../../../lib/idempotency';
+import { userErrorText } from '../../../lib/error-sentences';
 
 export const DELIVERY_STATES = [
   'PENDING_DELIVERY', 'PENDING_SCHEDULE', 'OVERDUE', 'DELIVERED',
@@ -852,7 +853,7 @@ export function useScheduleDelivery() {
          up" — a failure must never be indistinguishable from a success. */
       serviceNotify({
         title: 'Schedule not saved',
-        body: err instanceof Error ? err.message : 'Something went wrong.',
+        body: userErrorText(err, 'Refresh to check, then try again.'),
         tone: 'error',
       });
     },
@@ -1001,7 +1002,7 @@ export function useConvertSosToDo() {
             );
             out.converted.push({ docNo, doNumber: res.doNumber, id: res.id });
           } catch (e) {
-            out.failed.push({ docNo, message: e instanceof Error ? e.message : 'Something went wrong.' });
+            out.failed.push({ docNo, message: userErrorText(e, 'The delivery order was not created. Refresh to check, then try again.') });
           }
         }));
       }

@@ -1,3 +1,4 @@
+import { userErrorText } from '../../../lib/error-sentences';
 // ----------------------------------------------------------------------------
 // line-write-failures — what a Sales Order line write says when it does NOT
 // land, for BOTH surfaces.
@@ -38,7 +39,7 @@
 //
 // PURE ON PURPOSE — no React, no fetch — so both surfaces can share it and it
 // is testable without mounting a 3,700-line screen. Desktop reaches it through
-// pages/scm-v2/so-add-lines.ts, which already owned this vocabulary and now
+// pages/scm/so-add-lines.ts, which already owned this vocabulary and now
 // backs onto it rather than keeping a second copy.
 // ----------------------------------------------------------------------------
 
@@ -65,7 +66,7 @@ export function lineWriteFailure(label: string, e: unknown): LineWriteFailure {
   const status = typeof err?.status === 'number' ? err.status : undefined;
   return {
     label,
-    message: e instanceof Error && e.message ? e.message : GENERIC,
+    message: userErrorText(e, GENERIC),
     ...(status === undefined ? {} : { status }),
   };
 }

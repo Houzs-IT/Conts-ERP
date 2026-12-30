@@ -98,7 +98,7 @@ export const autocountRelinkLinesHandler = async (
       message: `docType must be one of ${Object.keys(DOC).join(', ')}.`,
     }, 400);
   }
-  if (!docNo) return c.json({ error: 'invalid_doc_no', message: '`docNo` is required.' }, 400);
+  if (!docNo) return c.json({ error: 'invalid_doc_no', message: 'Enter the document number.' }, 400);
 
   const sb = c.get('supabase');
   const companyId = activeCompanyId(c);

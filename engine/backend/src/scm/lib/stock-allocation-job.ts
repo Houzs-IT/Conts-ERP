@@ -64,7 +64,9 @@ import { deferScmAfterCommit } from './pg-supabase-transaction';
 import { tryGetContext } from 'hono/context-storage';
 
 const JOB_KEY = 'GLOBAL';
-const LEASE_MS = 4 * 60_000;
+/* A sweep runs after the answer, where Cloudflare stops it at about 30 s, so a lease older than this belongs to a dead one
+   (as allocation-lock.ts). With no cron here, a longer one only made the saves behind it wait. */
+const LEASE_MS = 60_000;
 
 /* Terminal state (2026-07-22). Without one, a permanently failing recompute —
    a dropped column, a broken PL/pgSQL function, a poison row — retried every

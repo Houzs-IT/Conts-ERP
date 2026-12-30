@@ -1,7 +1,7 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
 import type { Report, Unit } from '../pages/OwnerIncomeReportPage';
-import { isTenancy } from './revenueModel';
 import { o2Label } from './o2Label';
+import { INCOME_TERM, contractTerm, operatorTerm } from './statementTerms';
 
 /**
  * One owner statement as a real PDF file, drawn page for page like the Owner Income Report on screen
@@ -27,9 +27,6 @@ const LEFT = 14 * MM, RIGHT = PAGE_W - 14 * MM, WIDTH = RIGHT - LEFT;
 const BLACK = rgb(0, 0, 0), HEAD_FILL = rgb(0xdc / 255, 0xe9 / 255, 0xf5 / 255), DRAFT = rgb(0.6, 0.35, 0.05);
 
 const MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
-const MODEL_NAME: Record<string, string> = {
-  management: 'Profit share', management_guarantee: 'Profit share, minimum guarantee', management_yearly_guarantee: 'Profit share, yearly guarantee', grr: 'Guaranteed rent', master_lease: 'Master lease', long_term: 'Long-term let',
-};
 
 /** 4,998.81; a deduction in brackets (397.12); nothing as '-'. Same rules as the screen report. */
 const money = (sen: number | null, opts: { brackets?: boolean; dash?: boolean } = {}) => {
@@ -216,15 +213,15 @@ function monthPage(ctx: Ctx, u: Unit) {
   parties(s, ctx, ownerLeft(ctx, u), [['REF. NO.', u.refNo], null, ['DATE', dayMonYear(r.periodEnd)], ['MONTHS', MON[Number(r.period.slice(5, 7)) - 1]], ['TERMS', r.settings.paymentTerms]]);
   const share = u.basis === 'share';
   const rows: Row[] = [row(b('Gross Income', { u: true }))];
-  if (share && isTenancy(u.model ?? '')) rows.push(row({ t: 'Monthly Rent (long-term tenant)', indent: true }, '1', 'months', money(u.gross), money(u.gross, { dash: false })));
-  else if (share) rows.push(row({ t: 'Hospitality Income', indent: true }, String(u.nights), '%', pct(u.occupancy * 100), money(u.gross, { dash: false })));
+  if (share && u.incomeKind !== 'stays') rows.push(row({ t: INCOME_TERM[u.incomeKind], indent: true }, '1', 'months', money(u.gross), money(u.gross, { dash: false })));
+  else if (share) rows.push(row({ t: INCOME_TERM.stays, indent: true }, String(u.nights), '%', pct(u.occupancy * 100), money(u.gross, { dash: false })));
   else rows.push(row({ t: 'Fixed Monthly Rent', indent: true }, '1', 'months', money(u.fixedRent), money(u.fixedRent)));
   if (share) {
     rows.push(gapRow(b('(-) Expense Deduction', { u: true })));
     for (const d of u.deductions) rows.push(row({ t: d.label, indent: true }, d.quantity == null ? '' : String(d.quantity), d.uom ?? '', money(d.price), money(d.amount)));
     rows.push(row('', '', '', b('Total Deduction', { align: 'c' }), b(money(u.deductionsTotal, { dash: false }), { rule: 'both' })));
     rows.push(gapRow(b('Net Income Before Deduct Management Fees'), '', '', '', money(u.net, { dash: false })));
-    rows.push(row(b(`${pct(u.operatorPct ?? 0)} To Operator`), '', '', pct(u.operatorPct ?? 0), money(-u.operatorShare, { dash: false })));
+    rows.push(row(b(operatorTerm(u.incomeKind, u.operatorPct ?? 0)), '', '', u.incomeKind === 'fee' ? '' : pct(u.operatorPct ?? 0), money(-u.operatorShare, { dash: false })));
     if (u.grr) {
       // Package D, as finance's own statements print it: the guarantee earned so far against what the owner has had.
       rows.push(row(b('Owner Share – This Month'), '', '', '', { t: money(u.payoutBeforeAdjustments - u.topUp, { dash: false }), rule: 'top' }));
@@ -304,7 +301,7 @@ function ownerMonthPage(ctx: Ctx) {
   rows.push(row(b('TOTAL'), b(money(sum(income))), b(money(sum(deduct))), b(money(sum(operator))), b(money(sum(u => u.payoutBeforeAdjustments))), b(money(sum(adj))), b(money(sum(u => u.netPayout), { dash: false }))));
   table(s, ctx, [{ w: 0.25, align: 'l' }, ...[0.13, 0.13, 0.12, 0.13, 0.11, 0.13].map(w => ({ w, align: 'r' as const }))],
     ['UNIT', 'GROSS INCOME (RM)', 'EXPENSE DEDUCTION (RM)', 'TO OPERATOR (RM)', 'PAYOUT BEFORE O2 (RM)', 'O2 (RM)', 'NET PAYOUT (RM)'], rows, true);
-  note(s, ctx, `Each unit's own report follows, with every income line, deduction and owner credit or charge. To operator is after any minimum guarantee top-up. Units: ${r.units.map(u => `${u.code} (${MODEL_NAME[u.model ?? (u.basis === 'share' ? 'management' : 'grr')] ?? u.model})`).join(', ')}.`);
+  note(s, ctx, `Each unit's own report follows, with every income line, deduction and owner credit or charge. To operator is after any minimum guarantee top-up. Units: ${r.units.map(u => `${u.code} (${contractTerm(u)})`).join(', ')}.`);
   termsAndSignatures(s, ctx, r.settings.monthlyTerms);
 }
 

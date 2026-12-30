@@ -4,10 +4,19 @@
  * mcpCatalogData.ts, one per POST / PUT / PATCH / DELETE route; src/lib/mcpCatalog.test.mjs keeps the two in step
  * with the functions/api file tree.
  *
- *   no delete   NEVER, whatever the data file, an override or a switch says (owner rule, 15 Dec 2026): every HTTP DELETE,
- *               any route whose address says delete / remove / destroy / purge / trash / hide / archive, and any route
- *               whose handler deletes rows (mcpDeleteScanData.ts) beyond what mcpWriteOverrides.ts allows with a
- *               reason (enforceNoDelete, at load; connectorDecision and connectorLandingOk again on every request).
+ *   open        "Open everything" (owner, 22 Dec 2026): mcpOpenActions.ts names the routes that are open - removals,
+ *               accounts and access, messages, job sign-off, money and the imports - each forced to high tier, each
+ *               still checked against the person's own ERP permissions. A removal is offered only where a page reads
+ *               its row back, so the card can show what goes (mcpRemoval.ts), and a password, PIN or door code is
+ *               typed by the person on that card, never sent by the AI (mcpTypedSecret.ts).
+ *   red line    MUST_NEVER_OPEN (mcpOpenActions.ts): sign-ins, two-step codes, the person's own password and PIN,
+ *               device pairing and provider OAuth, signing in as someone else, public / portal / machine addresses,
+ *               the ERP's own AI, the connector's own switches and approvals, and revealing an identity number. No
+ *               rule, override or switch lifts it (applyWriteRules at load; connectorDecision and connectorLandingOk
+ *               again on every request).
+ *   no delete   What is NOT opened still follows the 15 Dec 2026 rule: every HTTP DELETE, any route whose address says
+ *               delete / remove / destroy / purge / trash / hide / archive, and any route whose handler deletes rows
+ *               (mcpDeleteScanData.ts) beyond what mcpWriteOverrides.ts allows with a reason.
  *   tiers       normal: one confirm_action. high (cancels, voids, money, sending outside the company): never
  *               done from the chat (security review round 2, 14 Dec 2026). confirm_action only sends it for approval;
  *               the person who proposed it approves or rejects it in the ERP itself (System > AI Connector, "AI
@@ -22,14 +31,17 @@
  *               names: its method, the exact address, the body keys and query keys the entry lists
  *               (mcpActions.ts connectorDecision). The route then runs its own permission and company checks as
  *               the person, as from their browser.
- *   limits      one rule for every confirmed action: DAILY_LIMITS per person per 24 hours, normal and high counted apart.
+ *   limits      no daily ceiling on confirmed actions (owner 25 Dec 2026). Only the per-minute and per-day LOOKUP
+ *               guard in mcpMore.ts, which is the runaway-loop guard.
  *
  * Pure: unit-tested in src/lib/mcpCatalog.test.mjs.
  */
 import { CATALOG as RAW_CATALOG } from './mcpCatalogData';
 import { DELETE_SCAN } from './mcpDeleteScanData';
 import { WRITE_OVERRIDES, type OwnLines } from './mcpWriteOverrides';
+import { ANY_FIELDS_REASON, NO_RECORD_PAGE_REASON, UNCARDED_DELETE_REASON, isAccountRule, mustNeverOpen, neverFields, openRuleFor, type RemovalRule, type SecretRule } from './mcpOpenActions';
 import { classifyPath, pathIsCanonical } from './mcpAccess';
+import { fieldLabel } from './mcpWords';
 
 export type Tier = 'normal' | 'high' | 'excluded';
 export type WriteMethod = 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -65,6 +77,13 @@ export interface CatalogEntry {
   readonly query?: readonly string[];
   readonly highWhen?: Readonly<Record<string, readonly unknown[] | 'any'>>;
   readonly read?: string | null;
+  /** Which row of a list read is the record, where it is not "the row whose id is the address's last :name" (drill, 25
+   *  Dec 2026: leave, penalties, banks and others were always "not found"). list: the list's key in the answer; param:
+   *  the :name that identifies the row (an :action never does); match: the row's own field it equals, dots going down; body: the
+   *  field of the changes that holds the reference, for a route with none in its address. */
+  readonly row?: { readonly list?: string; readonly param?: string; readonly match?: string; readonly body?: string };
+  /** The only values the route takes for a field, so the AI is told them and a wrong one is refused before it is proposed. */
+  readonly values?: Readonly<Record<string, readonly string[]>>;
   readonly internal?: readonly string[];
   readonly reason?: string;
   /** Body keys that carry addresses something is sent or invited to: any address outside the company makes the
@@ -80,17 +99,47 @@ export interface CatalogEntry {
   /** The proposal is high when the STORED record's field has one of these values (reinstating a cancelled or no-show
    *  reservation). */
   readonly highWhenBefore?: Readonly<Record<string, readonly unknown[]>>;
-  /** Set by enforceNoDelete from mcpWriteOverrides.ts: the record's own lines a whole-record edit rewrites (a proposal
+  /** Set by applyWriteRules from mcpWriteOverrides.ts: the record's own lines a whole-record edit rewrites (a proposal
    *  may never leave fewer than the record has now). */
   readonly ownLines?: readonly OwnLines[];
+  /** Set by applyWriteRules from mcpOpenActions.ts: the owner opened this route (22 Dec 2026). It is always high: never
+   *  done from the chat, only after the person's own Approve in the ERP. */
+  readonly open?: true;
+  /** Why this route was opened (owner, 22 Dec 2026): for the catalog listing and the docs. */
+  readonly why?: string;
+  /** An open route that takes something away: its row is read and shown before anything happens (mcpRemoval.ts). */
+  readonly removal?: RemovalRule;
+  /** An open route that sets a password, PIN or door code: the person types it on the approval card (mcpTypedSecret.ts). */
+  readonly secret?: SecretRule;
+  /** An open route whose own answer can carry a PIN, link or code: the AI app gets the status and the id only. */
+  readonly replySecret?: true;
+  /** An open route with no single record to read before it (a run, an import, a new list): the card shows exactly what
+   *  will be sent, and nothing else. */
+  readonly showsSentOnly?: true;
+  /** Set by applyWriteRules from PREVIEWED: the card also lists every record the action changes, worked out by a dry
+   *  run of its own route that is rolled back (mcpPreview.ts). */
+  readonly preview?: true;
 }
 
-/* ---------- no delete, ever (owner rule, 15 Dec 2026) ---------- */
+/** Opened actions with nothing to read before them whose handler works out what it writes: each is tried first in a
+ *  dry run, so the card shows the records and not only what was sent. This opens nothing: the flag only reaches an
+ *  entry that is open already. Where a dry run cannot be done, the card says so and shows what is sent, as before. */
+export const PREVIEWED: ReadonlySet<string> = new Set([
+  'housekeeping_plan', 'housekeeping_price_raise', 'housekeeping_prices_set', 'housekeeping_unit_prices_set',
+  'airbnb_recon_income_types_create', 'expenses_create', 'expenses_clean_charges', 'finance_payables_create',
+  'finance_unit_pnl_limits_set', 'owner_close_lock', 'payouts_create', 'statements_finalise',
+  'payroll_generate', 'operations_service_prices_create', 'contracts_create', 'blocks', 'reservations_create',
+  'reservations_mark_paid_out', 'payment_vouchers_create', 'purchase_invoices_create',
+]);
+
+/* ---------- removals, accounts, messages, sign-off, money and imports: opened route by route (owner, 22 Dec 2026) ----------
+ * Everything not opened in mcpOpenActions.ts keeps the 15 Dec 2026 rule below: it is never offered. */
 
 /** Words in an address (or an action value) that mean taking something away. "cancel", "void", "reverse" and
  *  "deactivate" are not deletes: they keep the record. Keep in step with engine/backend/src/conts/mcp/write/classify.ts. */
 export const DELETE_WORD = /^(delete|deletes|deleted|remove|removes|removed|removal|destroy|purge|trash|trashed|hide|hidden|archive|archived|erase|wipe|discard|prune|cleanup|scrap|drop|merge|dedupe|dedup|revoke)$/i;
 export const NO_DELETE_REASON = 'Delete, remove, hide or archive: the AI Connector never deletes anything (owner rule, 15 Dec 2026). No switch or setting turns it on. Do it in the ERP.';
+export const NO_READABLE_ROW_REASON = 'It takes something away, and no page shows the AI which row would go, so it could not be read and put in front of you before it ran. Do it in the ERP.';
 export const ROWS_DELETE_REASON = 'It deletes rows (DELETE FROM or a soft delete, in the handler or a helper it calls): the AI Connector never deletes anything (owner rule, 15 Dec 2026). Do it in the ERP.';
 
 /** An address segment's words: split at "-", "_", "." and camelCase, ALLCAPS runs too (bulkDelete, bulkDELETE,
@@ -162,20 +211,68 @@ export function deletesRowsUnallowed(method: string, path: string): boolean {
   return scan.tables.some(t => !allow.tables.includes(t));
 }
 
-/** The rule applied to every catalog entry as it is loaded, after mcpCatalogData.ts: a delete is excluded (never), with
- *  the reason, and no named tool may use it inside its own step either (`internal` dropped). An override never lifts
- *  it. A route that deletes rows beyond its override is excluded too. */
-export function enforceNoDelete(e: CatalogEntry): CatalogEntry {
+/**
+ * The rule applied to every catalog entry as it is loaded, after mcpCatalogData.ts:
+ *
+ *   1. the red line first (mcpOpenActions.ts MUST_NEVER_OPEN): excluded, with its reason, whatever anything else says;
+ *   2. a route the owner opened (OPEN_RULES, 22 Dec 2026): always HIGH, never done from the chat, carrying its removal
+ *      card, its typed secret and its "shows what is sent" flag. This is the only thing that lifts the 15 Dec rule;
+ *   3. otherwise the 15 Dec 2026 rule stands: a delete, a relayed write or a handler that deletes rows beyond its
+ *      override is excluded (never), with the reason, and no named tool may use it inside its own step (`internal`
+ *      dropped).
+ */
+export function applyWriteRules(raw: CatalogEntry): CatalogEntry {
+  const shut = neverFields(raw.method, raw.path);
+  const e: CatalogEntry = shut.length && Array.isArray(raw.body) ? { ...raw, body: raw.body.filter(k => !shut.includes(k)) } : raw;
   const { internal: _internal, ...rest } = e;
+  const key = `${e.method} ${e.path}`;
+  const never = mustNeverOpen(e.path);
+  if (never) return { ...rest, tier: 'excluded', reason: never };
+  const allow = DELETE_SCAN[key] ? WRITE_OVERRIDES[key]?.allowDelete : undefined;
+  const rule = openRuleFor(e.method, e.path);
+  if (rule) {
+    const { reason: _reason, ...open } = e;
+    // A removal with nothing to read is never offered, whatever this file says: the row it would take away could not be
+    // put in front of the person first (owner, 22 Dec 2026). mcpOpenActions.ts names them all.
+    if (rule.removal && !e.read) return { ...rest, tier: 'excluded', reason: NO_READABLE_ROW_REASON };
+    // An account, its access, its password or its PIN, on ONE named record, with no page to read it first: shut, and
+    // the before-read check is never stood aside to open it (owner, 23 Dec 2026).
+    if (isAccountRule(rule) && e.path.includes(':') && !e.read) return { ...rest, tier: 'excluded', reason: NO_RECORD_PAGE_REASON };
+    // Its field list is "any", so nothing could say what the card would change and the fence would admit every key
+    // there is: shut, whatever this file or OPEN_RULES says (24 Dec 2026). An open rule never stands in for a body
+    // list nobody has narrowed; writing the fields out one by one is what reopens the route. Where the entry already
+    // carries its own written reason, that reason is the one you are shown: it is the more exact of the two.
+    if (e.body === 'any') return { ...rest, tier: 'excluded', reason: e.reason ?? ANY_FIELDS_REASON };
+    // Its handler deletes rows, it carries no removal card, and mcpWriteOverrides.ts does not vet those tables: shut
+    // (owner, 23 Dec 2026). Nothing on the card would say what disappears, so nobody could approve it with their eyes
+    // open. Giving it a card, or an override, opens it again; weakening either is not the way.
+    if (!rule.removal && deletesRowsUnallowed(e.method, e.path)) return { ...rest, tier: 'excluded', reason: UNCARDED_DELETE_REASON };
+    // An opened route with no single record to read before it shows exactly what will be sent, and nothing else.
+    const nothingToRead = !(e.path.includes(':') ? !!e.read : !!(e.create || e.read));
+    return {
+      ...open, tier: 'high', open: true, why: rule.why,
+      ...(nothingToRead && !rule.removal ? { showsSentOnly: true as const } : {}),
+      ...(nothingToRead && !rule.removal && PREVIEWED.has(e.id) ? { preview: true as const } : {}),
+      ...(rule.removal ? { removal: rule.removal } : {}),
+      ...(rule.secret ? { secret: rule.secret } : {}),
+      ...(rule.replySecret ? { replySecret: rule.replySecret } : {}),
+      // "Shows what is sent, and nothing else" is for a route with nothing to read. Where a page DOES read the record,
+      // that page is used, whatever the rule says (second recheck, 23 Dec 2026: an account route carried a read and
+      // then threw it away, so its card named the account by its id alone).
+      ...(rule.showsSentOnly && nothingToRead ? { showsSentOnly: rule.showsSentOnly } : {}),
+      ...(allow?.ownLines?.length ? { ownLines: allow.ownLines } : {}),
+      // Every offered entry says what it reads before, even when that is nothing (a run, an import, a new list).
+      read: e.read ?? null,
+    };
+  }
   if (isDeleteRoute(e.method, e.path)) return { ...rest, tier: 'excluded', reason: NO_DELETE_REASON };
   if (isRelayedWrite(e.method, e.path)) return { ...rest, tier: 'excluded', reason: RELAYED_REASON };
   if (deletesRowsUnallowed(e.method, e.path)) return { ...rest, tier: 'excluded', reason: ROWS_DELETE_REASON };
-  const allow = DELETE_SCAN[`${e.method} ${e.path}`] ? WRITE_OVERRIDES[`${e.method} ${e.path}`]?.allowDelete : undefined;
   if (allow?.ownLines?.length) return { ...e, ownLines: allow.ownLines, tier: e.tier === 'normal' ? 'high' : e.tier };
   return e;
 }
 
-export const CATALOG: readonly CatalogEntry[] = RAW_CATALOG.map(enforceNoDelete);
+export const CATALOG: readonly CatalogEntry[] = RAW_CATALOG.map(applyWriteRules);
 
 /** A line's identity: its id, else its code or key. Null when it has none. */
 const lineKey = (l: unknown): string | null => {
@@ -247,9 +344,12 @@ export function connectorLandingOk(method: string, path: string): boolean {
     return d.ok && (d.path === path || `${d.path}/` === path);
   }
   if (!path.startsWith('/api/') || !pathIsCanonical(path)) return false;
-  // No delete, ever (owner rule, 15 Dec 2026), whatever the catalog says; and an address the catalog does not know is refused.
-  if (isDeleteRoute(m, path)) return false;
-  return CATALOG.some(e => fenceAdmits(e) && entryMatches(e, m, path));
+  // The red line, whatever the catalog says; and an address the catalog does not know is refused. A delete lands only
+  // where its own entry was opened (mcpOpenActions.ts) and so is admitted by the fence.
+  if (mustNeverOpen(path)) return false;
+  const e = CATALOG.find(x => fenceAdmits(x) && entryMatches(x, m, path));
+  if (!e) return false;
+  return !!e.open || !isDeleteRoute(m, path);
 }
 
 export const paramNames = (pattern: string): string[] => pattern.split('/').filter(s => s.startsWith(':')).map(s => s.slice(1));
@@ -276,6 +376,7 @@ export function bodyAllowed(e: CatalogEntry, body: unknown): boolean {
   if (body === undefined) return true;
   if (e.body === 'list') return Array.isArray(body);
   if (!isObj(body)) return false;
+  if (neverFields(e.method, e.path).some(k => k in body)) return false;
   if (e.body === 'any') return true;
   const keys = e.body;
   return Object.keys(body).every(k => keys.includes(k));
@@ -326,23 +427,19 @@ export const tierWatchKeys = (e: CatalogEntry): string[] => [...(e.storedRecipie
 /** Whether a high-risk proposal of this entry can show what it changes (independent review of 4ec5f9a7): an entry with
  *  an address :param needs a read of that record (by id, or a list it is found in); one without needs to be a create
  *  (every field it will have is shown) or to read the whole thing it replaces. Anything else is never offered high. */
-export const hasBeforeRead = (e: CatalogEntry) => (e.path.includes(':') ? !!e.read : !!(e.create || e.read));
+export const hasBeforeRead = (e: CatalogEntry) => (e.showsSentOnly ? true : e.path.includes(':') ? !!e.read : !!(e.create || e.read));
 
 /** Whether the fence may admit a permit for this entry: every entry that is not excluded, plus the excluded ones a
  *  named propose_ tool uses inside its own confirmed step (`internal`). */
-export const fenceAdmits = (e: CatalogEntry) => !isDeleteRoute(e.method, e.path) && !isRelayedWrite(e.method, e.path) && !deletesRowsUnallowed(e.method, e.path) && (e.tier !== 'excluded' || (e.internal?.length ?? 0) > 0);
+export const fenceAdmits = (e: CatalogEntry) => !mustNeverOpen(e.path)
+  && (!!e.open || (!isDeleteRoute(e.method, e.path) && !isRelayedWrite(e.method, e.path) && !deletesRowsUnallowed(e.method, e.path)))
+  && (e.tier !== 'excluded' || (e.internal?.length ?? 0) > 0);
 
 /* ---------- limits ---------- */
 
-/** Confirmed actions per person in any 24 hours: normal (every named action and normal-tier change) and high, counted
- *  apart. The one daily rule of the connector. */
-export const DAILY_LIMITS = { normal: 30, high: 10 } as const;
-
-export function dailyLimitRefusal(tier: 'normal' | 'high', done: { normal: number; high: number }): string | null {
-  const max = DAILY_LIMITS[tier];
-  if (done[tier] < max) return null;
-  return `Not done: the limit of ${max} ${tier === 'high' ? 'high-risk ' : ''}AI actions in 24 hours is reached. Do it in the ERP instead.`;
-}
+/* No ceiling on how many actions a person may confirm in a day (owner, 25 Dec 2026; it was 30 normal and 10 high-risk
+ * per 24 hours). Every action still needs its own yes or its own Approve, once, before it lapses. The per-minute guard
+ * against a runaway loop is a different rule and stays: mcpMore.ts RATE_PER_MINUTE. */
 
 /* ---------- the switches, said plainly ---------- */
 
@@ -385,9 +482,11 @@ export function normaliseBreaks<T>(v: T): T {
 export const hasUnsafeText = (t: string) => UNSAFE_TEXT.test(t);
 /** The first unsafe character's code (for the reason), as U+XXXX. */
 const unsafeCode = (t: string) => { const m = UNSAFE_TEXT.exec(t); return m ? `U+${m[0].charCodeAt(0).toString(16).toUpperCase().padStart(4, '0')}` : ''; };
+/** A field's path as words; a phrase ("The value") stays as it is. */
+const keyWords = (key: string) => (/\s/.test(key) ? key : fieldLabel(key));
 /** Null when a text can be shown as it is; else why not. */
 export function textRefusal(t: string, key: string): string | null {
-  return hasUnsafeText(t) ? `${key} contains a hidden or control character (${unsafeCode(t)}) that could make it look like something else. Write it without one.` : null;
+  return hasUnsafeText(t) ? `${keyWords(key)} contains a hidden or control character (${unsafeCode(t)}) that could make it look like something else. Write it without one.` : null;
 }
 
 /** Null when no text anywhere in a named action's payload (email, meeting, reply) carries a hidden or control
@@ -395,10 +494,10 @@ export function textRefusal(t: string, key: string): string | null {
 export function payloadTextRefusal(payload: unknown): string | null {
   const ONE_LINE = new Set(['subject', 'title', 'to', 'cc', 'bcc', 'guestEmails', 'recipients', 'fromAddress', 'mailbox', 'organizer', 'attendees', 'videoUrl', 'roomId']);
   const walk = (v: unknown, key: string, line: boolean, depth: number): string | null => {
-    if (depth > 20) return `${key} is nested too deeply to show.`;
+    if (depth > 20) return `${keyWords(key)} is nested too deeply to show.`;
     if (typeof v === 'string') {
       if (hasUnsafeText(v)) return textRefusal(v, key);
-      if (line && /[\r\n\t]/.test(v)) return `${key} must be on one line.`;
+      if (line && /[\r\n\t]/.test(v)) return `${keyWords(key)} must be on one line.`;
       return null;
     }
     if (Array.isArray(v)) { for (let i = 0; i < v.length; i++) { const r = walk(v[i], key, line, depth + 1); if (r) return r; } return null; }
@@ -417,7 +516,7 @@ export function payloadTextRefusal(payload: unknown): string | null {
 export function valueRefusal(values: Record<string, unknown> | unknown[] | unknown): string | null {
   const walk = (v: unknown, key: string, depth: number): string | null => {
     if (v === null || v === undefined || typeof v === 'number' || typeof v === 'boolean') return null;
-    if (depth > 20) return `${key} is nested too deeply to show. Do it in the ERP.`;
+    if (depth > 20) return `${keyWords(key)} is nested too deeply to show. Do it in the ERP.`;
     if (typeof v === 'string') {
       if (hasUnsafeText(v)) return textRefusal(v, key);
     } else if (Array.isArray(v)) {
@@ -429,7 +528,7 @@ export function valueRefusal(values: Record<string, unknown> | unknown[] | unkno
       }
     }
     const t = typeof v === 'string' ? v : JSON.stringify(v);
-    if (t.length > MAX_VALUE_CHARS) return `${key} is ${t.length} characters long: over the ${MAX_VALUE_CHARS} a proposal can show in full. Do it in the ERP, or split it into smaller changes.`;
+    if (t.length > MAX_VALUE_CHARS) return `${keyWords(key)} is ${t.length} characters long: over the ${MAX_VALUE_CHARS} that can be shown in full. Do it in the ERP, or split it into smaller changes.`;
     return null;
   };
   if (Array.isArray(values)) return walk(values, 'The list', 0);
@@ -504,9 +603,8 @@ export const NORMAL_ALLOW: ReadonlySet<string> = new Set([
   // maintenance
   'maintenance_issues_create', 'maintenance_job_update', 'maintenance_issues_kind_set', 'maintenance_issues_need_outsource',
   'maintenance_issues_pass_key_done', 'maintenance_issues_start', 'maintenance_issues_support', 'maintenance_issues_windows_create',
-  // meetings (inside the company; an outside guest makes it high)
-  'meetings_meet_link', 'meeting_book', 'meetings_meetings_update', 'meetings_meetings_end', 'meetings_meetings_start',
-  'meetings_notifications_read', 'meetings_rooms', 'meetings_rooms_update',
+  // (meetings are not here any more: the Meetings hub decides what a change does to the people invited, so every
+  //  meeting write was opened as high instead, and waits for the person's own Approve in the ERP. Owner, 22 Dec 2026.)
   // reservations
   'reservation_status', 'reservation_details',
   // supply chain reference data

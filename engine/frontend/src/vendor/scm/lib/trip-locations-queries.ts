@@ -17,6 +17,7 @@ import { useMutation, useQuery } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { hasBackgroundLocation, startBackgroundWatch } from './native-location';
 import type { TripRow } from './trips-queries';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /* Polling cadence. The driver posts every DRIVER_POST_MS (~25s, inside the
    20-30s Phase-4 window); the dispatcher map polls DISPATCH_POLL_MS. Kept a
@@ -156,7 +157,7 @@ export function useTripLocationCapture(opts: { tripId: string | null; enabled: b
           if (r?.accepted) setState((s) => ({ ...s, status: 'tracking', lastSentAt: Date.now(), lastError: null }));
         },
         // A failed post is not fatal — the next tick retries. Surface the reason.
-        onError: (e) => setState((s) => ({ ...s, lastError: e instanceof Error ? e.message : 'post failed' })),
+        onError: (error) => setState((value) => ({ ...value, lastError: userErrorText(error, 'The location was not sent.') })),
       },
     );
   }, [postMs]);
@@ -179,7 +180,7 @@ export function useTripLocationCapture(opts: { tripId: string | null; enabled: b
       setState((st) => ({ ...st, status: 'requesting' }));
       const handle = startBackgroundWatch({
         distanceFilterM: 30,
-        onError: (message) => setState((st) => ({ ...st, status: 'error', lastError: message })),
+        onError: (message) => setState((st) => ({ ...st, status: 'error', lastError: userErrorText(message, 'The location was not sent.') })),
         onFix: (fix) => {
           postRef.current.mutate(
             {
@@ -198,7 +199,7 @@ export function useTripLocationCapture(opts: { tripId: string | null; enabled: b
               onSuccess: (r) => {
                 if (r?.accepted) setState((st) => ({ ...st, status: 'tracking', lastSentAt: Date.now(), lastError: null }));
               },
-              onError: (e) => setState((st) => ({ ...st, lastError: e instanceof Error ? e.message : 'post failed' })),
+              onError: (error) => setState((st) => ({ ...st, lastError: userErrorText(error, 'The location was not sent.') })),
             },
           );
         },

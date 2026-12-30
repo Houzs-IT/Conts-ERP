@@ -134,7 +134,7 @@ describe("SalesOrderNewFromProducts lands a draft exactly where it must", () => 
   /* Source-text: the page's outcome is a body field on a mutation inside a
      1,100-line screen, and what matters is WHICH predicate decides it. */
   const source = readFileSync(
-    resolve(process.cwd(), "src/pages/scm-v2/SalesOrderNewFromProducts.tsx"),
+    resolve(process.cwd(), "src/pages/scm/SalesOrderNewFromProducts.tsx"),
     "utf8",
   );
 

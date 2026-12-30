@@ -13,7 +13,9 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
 const C = await import('../../functions/_lib/mcpCatalog.ts');
 const X = await import('../../functions/_lib/mcpChange.ts');
 const A = await import('../../functions/_lib/mcpActions.ts');
+const O = await import('../../functions/_lib/mcpOpenActions.ts');
 const { build } = await import('../../scripts/gen-api-routes.mjs');
+const { bodyKeysRead } = await import('../../scripts/mcp-body-keys.mjs');
 
 const NOW = Date.parse('2026-12-13T02:00:00Z');
 
@@ -45,6 +47,96 @@ test('ratchet: every write route under functions/api has exactly one catalog ent
   assert.deepEqual(stale, [], 'catalog entries whose route is gone');
 });
 
+/* ---------- the ratchet, field by field ---------- */
+
+// Fields a route reads that the AI Connector may not send: [entry id, the fields, why]. This list only shrinks.
+const PAY = 'Pay record: payroll stays closed to AI apps.';
+const BANK = 'Owner IC and bank details are typed by staff in the ERP, never sent by an AI app.';
+const UNIT_OWNER = 'The route refuses it: owner name, IC and bank are edited on the owner\'s page.';
+const RIGHTS = 'Department and position decide what a person may do: role rights stay closed.';
+const FIELDS_KEPT_OUT = [
+  ['employees_set', ['name', 'phone', 'email', 'nationality', 'status', 'joinDate', 'resignedAt', 'department', 'position', 'brandId', 'renovatorId', 'annualLeaveDays', 'medicalLeaveDays', 'workingDaysPerMonth', 'workingHoursPerDay'], 'Part of one whole-record save that also sets pay, bank details and position.'],
+  ['employees_set', ['payBasis', 'basicSalarySen', 'dailyRateSen', 'paymentMethod', 'bankName', 'bankAccount', 'otMultiplier', 'efficiencyAllowanceSen', 'efficiencyThresholdPct', 'leaderAllowanceSen', 'epfEnabled', 'socsoEnabled', 'eisEnabled', 'pcbEnabled', 'taxCategory', 'taxChildReliefSen', 'taxResidency'], PAY],
+  ['penalties_create', ['date', 'jobKind', 'jobId', 'remarks'], 'A penalty is taken out of pay: payroll stays closed to AI apps.'],
+  ['penalties_set', ['date', 'jobKind', 'jobId', 'remarks', 'lines'], 'A penalty is taken out of pay: payroll stays closed to AI apps.'],
+  ['owners_create', ['ic', 'bankName', 'bankAccount', 'accountHolder'], BANK],
+  ['owners_update', ['ic', 'bankName', 'bankAccount', 'accountHolder'], BANK],
+  ['owners_update', ['email'], 'The owner\'s portal sign-in follows this email (NEVER_FIELDS in mcpOpenActions.ts).'],
+  ['users_update', ['email'], 'The sign-in email receives the reset link (NEVER_FIELDS in mcpOpenActions.ts).'],
+  ['users_create', ['departmentId', 'positionId'], RIGHTS],
+  ['departments_create', ['side'], 'Sets which side of the business the department\'s people work on: role rights stay closed.'],
+  ['departments_delete', ['moveTo'], 'Moves people to another department and position while deleting one: deletes and role rights stay closed.'],
+  ['access_credentials_update', ['unitId'], 'Moves a door code to another unit: passwords and codes stay closed.'],
+  ['units_create', ['ownerName', 'ic', 'bankName', 'bankAccount', 'accountHolder'], UNIT_OWNER],
+  ['units_update', ['ownerName', 'ic', 'bankName', 'bankAccount', 'accountHolder'], UNIT_OWNER],
+  ['units_create', ['id'], 'An id the Add unit screen makes up for the new record; the server makes one when it is absent.'],
+  ['maintenance_issues_create', ['blocksUnit', 'blockedFrom', 'blockedTo'], 'Also takes the unit out of service, a change to the unit that a new-job card does not show.'],
+  ['contract_types_create', ['isDefaultForModel'], 'Also takes the default away from another contract type, which the card does not show.'],
+  ['contract_types_update', ['isDefaultForModel'], 'Also takes the default away from another contract type, which the card does not show.'],
+  ['contract_types_update', ['code'], 'The code cannot be changed: the route only refuses a different one.'],
+  ['inventory_update', ['quantity'], 'Kept out by an earlier security review (the re-review test below pins it).'],
+  ['airbnb_recon_income_types_create', ['id'], 'Turns "add a type" into changing an existing one; the entry has no read of the old row for the card.'],
+  ['integrations_update', ['id'], 'The state it saves is not shown on any screen: the Integrations page works the state out by itself.'],
+];
+
+// Handlers with a place the check cannot follow, so a new field added there would not be seen. Also only shrinks.
+const HUB = 'Passed on to the Meetings hub (functions/api/meetings/[[path]].ts): the fields are read there, not here.';
+const UNREADABLE = {
+  meetings_links: HUB, meetings_links_update: HUB, meetings_meet_link: HUB, meeting_book: HUB, meetings_meetings_update: HUB,
+  meetings_meetings_cancel: HUB, meetings_meetings_end: HUB, meetings_meetings_start: HUB, meetings_notifications_read: HUB,
+  meetings_rooms: HUB, meetings_rooms_update: HUB,
+  it_support_tickets_create: 'Copies every form field on to the IT Hub (itHub.ts), so no list of names exists here.',
+  it_support_tickets_replies: 'Copies every form field on to the IT Hub (itHub.ts), so no list of names exists here.',
+  it_support_tickets_edit: 'Copies every form field on to the IT Hub (itHub.ts), so no list of names exists here.',
+  maintenance_job_update: 'Looks up fields by a name worked out while running (Object.keys and a key list).',
+  operations_service_prices_update: 'Hands the whole body, spread into a new object, to checkItem.',
+  owners_update: 'Reads the detail fields through key tables built in the handler.',
+  reservation_details: 'Reads the two time fields through a list of [key, column] pairs.',
+  lettings_create: 'Copies the whole body into the new record ({ ...b }).',
+  lettings_update: 'Merges whatever columns COLS names, a table of [key, column] pairs.',
+  residence_rules_create: 'The time checks read fields through a list of [key, label] pairs (residence-rules.ts).',
+  units_contract_create: 'Copies the whole body into a draft contract (a worked example; nothing is saved).',
+};
+
+const HOW = 'Fix in functions/_lib/mcpCatalogData.ts: add the field name to that entry\'s body list (and a label in LABELS, '
+  + 'functions/_lib/mcpWords.ts, if the name reads badly). If an AI app must not send it, add it to FIELDS_KEPT_OUT in '
+  + 'src/lib/mcpCatalog.test.mjs with the reason.';
+
+test('ratchet: every body field a write route reads is in its catalog entry, or kept out with a reason', () => {
+  const routes = new Map(build().writes.map(w => [`${w.method} ${w.path}`, w]));
+  const keptOut = new Set(FIELDS_KEPT_OUT.flatMap(([id, fields]) => fields.map(f => `${id}.${f}`)));
+  const read = new Set(), unread = new Map(), missing = [];
+  for (const e of C.CATALOG) {
+    if (e.tier === 'excluded' || !Array.isArray(e.body)) continue;
+    const r = routes.get(`${e.method} ${e.path}`);
+    if (!r) { unread.set(e.id, 'no handler file of its own'); continue; }
+    const got = bodyKeysRead(r.file, r.handler);
+    if (got.unread.length) unread.set(e.id, got.unread.join('; '));
+    else if (e.body.length && !got.keys.length) unread.set(e.id, 'no read of the body found');
+    for (const k of got.keys) {
+      if (e.body.includes(k)) continue;
+      read.add(`${e.id}.${k}`);
+      if (!keptOut.has(`${e.id}.${k}`)) missing.push(`${e.id}: "${k}" (read by functions/${r.file})`);
+    }
+  }
+  assert.deepEqual(missing, [], `A route reads a field the AI Connector does not know about.\n${missing.join('\n')}\n${HOW}`);
+  assert.deepEqual([...keptOut].filter(k => !read.has(k)), [],
+    'These are in FIELDS_KEPT_OUT (src/lib/mcpCatalog.test.mjs) but are no longer needed: delete them from that list.');
+  const unlisted = [...unread].filter(([id]) => !UNREADABLE[id]).map(([id, why]) => `${id}: ${why}`);
+  assert.deepEqual(unlisted, [], `The check cannot read every field of these handlers.\n${unlisted.join('\n')}\n`
+    + 'Fix: in the handler, read each field by name (body.fieldName). Or add the entry id to UNREADABLE in src/lib/mcpCatalog.test.mjs with the reason.');
+  assert.deepEqual(Object.keys(UNREADABLE).filter(id => !unread.has(id)), [],
+    'These are in UNREADABLE (src/lib/mcpCatalog.test.mjs) but can be read now: delete them from that list.');
+});
+
+test('the field check reads what it claims to (a check that reads nothing would pass everything)', () => {
+  const keys = (file, handler) => bodyKeysRead(file, handler).keys;
+  // Plain body.x, a zod schema, and a helper that takes the field name as an argument.
+  assert.deepEqual(keys('api/reservations/[id].ts', 'onRequestPatch'), ['reason', 'state', 'status']);
+  assert.ok(keys('api/leaves/[id]/decide.ts', 'onRequestPost').includes('decision'));
+  assert.ok(keys('api/suppliers/[id].ts', 'onRequestPatch').includes('whatsappNumber'));
+});
+
 test('catalog entries are well formed', () => {
   const ids = new Set();
   for (const e of C.CATALOG) {
@@ -62,11 +154,15 @@ test('catalog entries are well formed', () => {
   // The brief's tiers, spot-checked: deletes and cancels, money, access, sending outside are high; sign-in, webhooks,
   // cron, the connector itself and uploads are excluded.
   const at = (m, p) => C.CATALOG.find(e => e.method === m && e.path === p)?.tier;
-  assert.equal(at('DELETE', '/api/maintenance/issues/:id'), 'excluded', 'no delete, ever (owner rule, 15 Dec 2026)');
-  assert.equal(at('POST', '/api/meetings/meetings/:id/cancel'), 'excluded', 'Meetings writes are passed on to the hub: never offered (review of #1765)');
+  assert.equal(at('DELETE', '/api/maintenance/issues/:id'), 'high', 'removals are open and always high (owner, 22 Dec 2026)');
+  assert.equal(at('POST', '/api/meetings/meetings/:id/cancel'), 'high', 'a meeting cancel is open and always high (owner, 22 Dec 2026)');
   assert.equal(at('POST', '/api/messages'), 'high');
   assert.equal(at('POST', '/api/reviews/:id/reply'), 'high');
   for (const e of C.CATALOG.filter(x => /^\/api\/(auth|mcp|ai-connector|cron|webhooks|demo)\b/.test(x.path))) assert.equal(e.tier, 'excluded', e.path);
+  // Everything the owner opened is high: never done from the chat, only after the person's own Approve in the ERP.
+  for (const e of C.CATALOG.filter(x => x.open)) assert.equal(e.tier, 'high', `${e.id}: an opened action is always high`);
+  // A removal is only ever offered with a read of the row it would take away.
+  for (const e of C.CATALOG.filter(x => x.removal && x.tier !== 'excluded')) assert.ok(e.read, `${e.id}: a removal needs a read`);
   for (const e of C.CATALOG.filter(x => /\/(payouts|refunds?)(\/|$)/.test(x.path))) assert.notEqual(e.tier, 'normal', e.path);
 });
 
@@ -135,41 +231,79 @@ test('paths, tiers and bodies', () => {
   assert.equal(C.bodyAllowed(rs, [1]), false);
 });
 
-test('round 2, Conts: user accounts, access, security and approval settings, invites, reset links and bank accounts are excluded', () => {
+test('owner 22 Dec 2026: accounts, access, PINs, bank details and money are OPEN, always high, and the AI carries no secret', () => {
   const tierOf = (m, p) => C.CATALOG.find(e => e.method === m && e.path === p)?.tier;
+  // Opened: each is high, so it is never done from the chat and waits for the person's own Approve in the ERP.
   for (const [m, p] of [
-    ['POST', '/api/users'], ['PATCH', '/api/users/:id'], ['PUT', '/api/users/:id/access'], ['PUT', '/api/users/access'], ['PUT', '/api/users/:id/category-access'],
-    ['POST', '/api/users/:id/security'], ['POST', '/api/users/:id/reset-link'], ['POST', '/api/users/:id/resend-invite'], ['PUT', '/api/users/org-chart'],
-    ['PUT', '/api/settings'], ['PUT', '/api/maintenance/approval-rules'],
-    ['POST', '/api/departments'], ['PATCH', '/api/departments/:id'], ['DELETE', '/api/departments/:id'], ['PUT', '/api/departments/:id/category-access'],
-    ['POST', '/api/access-credentials'], ['PATCH', '/api/access-credentials/:id'], ['POST', '/api/housekeeping/cleaners/:id/access'],
-    ['POST', '/api/maintenance/technicians/:id/access'], ['POST', '/api/employees/renovators/:id/access'],
+    ['POST', '/api/users/:id/resend-invite'], ['PUT', '/api/users/org-chart'],
+    ['PUT', '/api/maintenance/approval-rules'],
+    ['POST', '/api/departments'], ['DELETE', '/api/departments/:id'],
+    ['POST', '/api/access-credentials'], ['PATCH', '/api/access-credentials/:id'],
     ['POST', '/api/owners/:id/invite'], ['POST', '/api/owners/:id/resend-invite'], ['POST', '/api/owners/:id/reset-email'],
     ['POST', '/api/owners/:id/accounts'], ['PATCH', '/api/owners/:id/accounts/:accountId'], ['DELETE', '/api/owners/:id/accounts/:accountId'],
-    ['PATCH', '/api/units/:id/bank-account'], ['PUT', '/api/employees'], ['POST', '/api/ai-connector/approvals/:id'],
-  ]) assert.equal(tierOf(m, p), 'excluded', `${m} ${p}`);
-  for (const id of ['user_access_set', 'department_category_access_set']) assert.equal(C.catalogEntry(id)?.tier ?? 'excluded', 'excluded', id);
-  // Money stays, only behind the person's own approval in the ERP (high tier).
-  for (const [m, p] of [['PATCH', '/api/payment-vouchers/:id'],
-    ['POST', '/api/reservations/:id/payments']]) assert.equal(tierOf(m, p), 'high', `${m} ${p}`);
-  // No delete, ever (owner rule, 15 Dec 2026): taking a payment off is done in the ERP.
-  assert.equal(tierOf('DELETE', '/api/reservations/:id/payments/:paymentId'), 'excluded');
-  // Whole runs with no preview the card could show (independent review of 4ec5f9a7): excluded.
-  for (const [m, p] of [['POST', '/api/payouts'], ['PATCH', '/api/payouts'], ['POST', '/api/payouts/run'], ['POST', '/api/reservations/mark-paid-out'], ['POST', '/api/payroll/generate'],
-    // Re-review of 76c24ac4: a "create" that also changes existing records (a voucher pays down an invoice).
-    ['POST', '/api/payment-vouchers']]) assert.equal(tierOf(m, p), 'excluded', `${m} ${p}`);
-  // Owners: never their bank or IC details through an AI app.
+    ['PATCH', '/api/units/:id/bank-account'], ['PUT', '/api/employees'],
+    ['POST', '/api/payouts'], ['PATCH', '/api/payouts'], ['POST', '/api/payouts/run'], ['POST', '/api/reservations/mark-paid-out'],
+    ['POST', '/api/payroll/generate'], ['POST', '/api/payment-vouchers'], ['POST', '/api/statements/send'],
+    ['DELETE', '/api/reservations/:id/payments/:paymentId'], ['DELETE', '/api/expenses/:id'],
+  ]) assert.equal(tierOf(m, p), 'high', `${m} ${p}`);
+  // Owner, 23 Dec 2026: an opened route whose handler deletes rows, with no card to show which ones and no vetted
+  // allowance in mcpWriteOverrides.ts, is SHUT again. src/lib/mcpRecheck.test.mjs holds the whole rule.
+  // user_access_set is open again since 24 Dec 2026: it carries a card naming each permission it takes off the person.
+  // users_create and users_update are open again since 24 Dec 2026: what they clear is the person's own sign-ins,
+  // written down in mcpWriteOverrides.ts as the sibling PATCH routes already were, and the card says they are signed
+  // out everywhere. The same for the two app-access routes and the department change.
+  for (const id of ['users_access_set',
+    'import_hostplatform_create']) {
+    const e = C.catalogEntry(id);
+    assert.equal(e.tier, 'excluded', id);
+    assert.equal(e.reason, O.UNCARDED_DELETE_REASON, id);
+  }
+  // 24 Dec 2026: PUT /api/settings was in the list above until it was called and found to take ANY field. It writes
+  // security.require2faDepartments, so the fence - which admits every key there is when the body list is 'any' -
+  // reached two-step sign-in, and no card could have said what would change. Its own security review had written it
+  // excluded; the open rule had been turning that into high. It is shut until the fields it reads are written out.
+  assert.equal(C.catalogEntry('settings_set').tier, 'excluded');
+  assert.equal(C.catalogEntry('settings_set').body, 'any');
+  // Owner, 23 Dec 2026: the sign-in security route is shut outright, so it falls back to the 15 Dec rule's reason.
+  assert.equal(C.catalogEntry('users_security').tier, 'excluded');
+  assert.equal(C.catalogEntry('users_security').reason, C.ROWS_DELETE_REASON);
+  // Owner, 23 Dec 2026: an account route that names one record and has no page to read it first stays SHUT. The
+  // before-read check is never stood aside to open one (src/lib/mcpRecheck.test.mjs).
+  for (const id of ['employees_renovators_access', 'departments_positions_update']) {
+    const e = C.catalogEntry(id);
+    assert.equal(e.tier, 'excluded', id);
+    assert.equal(e.reason, O.NO_RECORD_PAGE_REASON, id);
+  }
+  // The red line is still never, and no open rule reaches it.
+  for (const [m, p] of [['POST', '/api/ai-connector/approvals/:id'], ['POST', '/api/auth/login'], ['POST', '/api/users/:id/security/../../auth/login']]) {
+    const e = C.CATALOG.find(x => x.method === m && x.path === p);
+    if (e) assert.equal(e.tier, 'excluded', `${m} ${p}`);
+  }
+  for (const [prefix] of O.MUST_NEVER_OPEN) {
+    for (const e of C.CATALOG.filter(x => x.path === prefix || x.path.startsWith(`${prefix}/`))) {
+      assert.equal(e.tier, 'excluded', `${e.id} is on the red line`);
+      assert.equal(C.fenceAdmits(e), false, `${e.id} is not admitted by the fence`);
+    }
+  }
+  // Money stays high as it always was.
+  for (const [m, p] of [['PATCH', '/api/payment-vouchers/:id'], ['POST', '/api/reservations/:id/payments']]) assert.equal(tierOf(m, p), 'high', `${m} ${p}`);
+  // Owners: their bank and IC details are not fields the AI can fill. Where a route needs the account number, it is the
+  // entry's typed secret: the person types it on the approval card, and a proposal carrying it is refused.
   for (const [m, p] of [['PATCH', '/api/owners/:id'], ['POST', '/api/owners']]) {
     const e = C.CATALOG.find(x => x.method === m && x.path === p);
     for (const k of ['bankName', 'accountHolder', 'bankAccount', 'accountNumber', 'ic']) assert.equal(e.body.includes(k), false, `${m} ${p} ${k}`);
   }
-  // No entry that is not excluded takes a bank account (a utility account number for a unit is not a bank account).
-  for (const e of C.CATALOG) if (e.tier !== 'excluded' && Array.isArray(e.body)) assert.equal(e.body.some(k => /bank|iban|accountHolder/i.test(k)), false, e.id);
+  for (const e of C.CATALOG) {
+    if (e.tier === 'excluded' || !Array.isArray(e.body)) continue;
+    for (const k of e.body.filter(x => /accountNumber|bankAccount|iban/i.test(x))) {
+      assert.equal(e.secret?.key, k, `${e.id}: ${k} must be typed on the approval card, not sent by the AI`);
+    }
+  }
 });
 
 test('round 2, item B: values in full, a value too large or binary refused with the reason', async () => {
   assert.equal(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS) }), null);
-  assert.match(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS + 1) }), /note is 4001 characters long: over the 4000/);
+  assert.match(C.valueRefusal({ note: 'x'.repeat(C.MAX_VALUE_CHARS + 1) }), /Note is 4001 characters long: over the 4000/);
   assert.match(C.valueRefusal({ note: 'ZZTEST\u0000bin' }), /hidden or control character \(U\+0000\)/);
   assert.equal(C.MAX_VALUE_CHARS, 4000);
   const long = 'ZZTEST reason '.repeat(60); // 840 characters: was cut at 200
@@ -180,7 +314,7 @@ test('round 2, item B: values in full, a value too large or binary refused with 
   assert.doesNotMatch(p.body.summary, /…/);
   const big = await propose(erp().deps, { state: 'cancelled', reason: 'y'.repeat(4001) });
   assert.equal(big.ok, false);
-  assert.match(big.message, /Not proposed: reason is 4001 characters long/);
+  assert.match(big.message, /Not proposed: Reason is 4001 characters long/);
 });
 
 test('the fence admits exactly the entry the permit names, its address, its body keys and query keys', () => {
@@ -210,7 +344,7 @@ const ALL_ON = { main: true, modules: Object.fromEntries(C.WRITE_MODULES.map(m =
 /** A stand-in ERP: two companies' reservations (the person sees only company A's), the session middleware's gate
  *  (`can`), the route's own permission check (`routeRefuses`), and the pending-action store as mcp_pending_actions
  *  keeps it (single use, high-risk only once armed). */
-function erp({ switches = ALL_ON, can = true, routeRefuses = false, doneToday = { normal: 0, high: 0 } } = {}) {
+function erp({ switches = ALL_ON, can = true, routeRefuses = false } = {}) {
   const st = {
     reservations: {
       'ZZTEST-R1': { id: 'ZZTEST-R1', externalRef: 'ZZTESTHM1', company: 'A', state: 'confirmed', staffNotes: '', updatedAt: '2026-12-13T01:00:00Z' },
@@ -238,19 +372,14 @@ function erp({ switches = ALL_ON, can = true, routeRefuses = false, doneToday = 
     },
     peekPending: async (id) => { const p = st.pending.get(id); return p && !p.used ? { kind: p.kind, tier: p.tier, armed: p.armed, actionId: p.actionId, payload: p.payload } : null; },
     arm: async (id) => { const p = st.pending.get(id); if (!p || p.used || p.armed || p.tier !== 'high') return null; p.armed = true; p.expiresAt = st.clock() + C.APPROVAL_TTL_MS; return new Date(p.expiresAt).toISOString(); },
-    // As PENDING_SQL.consumeChange: a normal one only, the day's count in the same step.
+    // As PENDING_SQL.consumeChange: a normal one only, once.
     consumePending: async (id) => {
       const p = st.pending.get(id);
       if (!p || p.used || p.tier === 'high') return null;
       p.used = true;
-      if ((await deps.confirmedToday()).normal > C.DAILY_LIMITS.normal) { p.used = false; return 'limit'; }
       return { id, kind: p.kind, payload: p.payload, summary: p.summary };
     },
     finishPending: async (id, outcome) => { st.pending.get(id).outcome = outcome; },
-    confirmedToday: async () => {
-      const used = [...st.pending.values()].filter(p => p.used);
-      return { normal: doneToday.normal + used.filter(p => p.tier !== 'high').length, high: doneToday.high + used.filter(p => p.tier === 'high').length };
-    },
     write: async (cid, req) => {
       st.writes.push({ cid, ...req });
       if (routeRefuses) return { status: 403, body: { error: { code: 'FORBIDDEN', message: 'Your access to Reservations is view only.' } } };
@@ -270,7 +399,6 @@ function erp({ switches = ALL_ON, can = true, routeRefuses = false, doneToday = 
       if (!p || p.used || p.tier !== 'high' || !p.armed || p.user !== userId || p.expiresAt <= st.clock()) return null;
       // (named kinds are stored the same way: see the Connect rule test)
       p.used = true; // one SQL statement in the real store: nothing runs between the check and the claim
-      if ((await deps.confirmedToday()).high > C.DAILY_LIMITS.high) { p.used = false; return 'limit'; }
       return { id, kind: p.kind, payload: p.payload, summary: p.summary, actionId: p.actionId };
     },
     runNamed: async (kind, id, payload) => { st.sent.push({ kind, id, payload }); return { ok: true, status: 200, message: `Sent ${kind}` }; },
@@ -301,7 +429,7 @@ test('normal: propose writes nothing; confirm runs once; a second confirm is ref
   const p = await propose(deps, { state: 'checked_in' });
   assert.equal(p.ok, true);
   assert.equal(p.body.tier, 'normal');
-  assert.match(p.body.summary, /state: confirmed -> checked_in/);
+  assert.match(p.body.summary, /Status: Confirmed -> Checked in/);
   assert.equal(st.writes.length, 0, 'propose writes no business data');
   assert.equal(st.reservations['ZZTEST-R1'].state, 'confirmed');
   const c = await X.confirmChange(deps, p.body.confirmationId);
@@ -363,7 +491,7 @@ test('another company\'s record and a person without the permission are refused'
 test('fields the entry does not take are refused at propose', async () => {
   const r = await propose(erp().deps, { state: 'checked_in', checkOut: '2026-12-31' });
   assert.equal(r.ok, false);
-  assert.match(r.message, /only these fields: state, status, reason/);
+  assert.match(r.message, /cannot take \(Checkout date\)\. It can change: Status, Reason\./);
   const ex = await X.proposeChange(erp().deps, { action_id: 'supply_chain_engine_session' });
   assert.equal(ex.ok, false);
   assert.match(ex.message, /Not available through the AI Connector/);
@@ -383,7 +511,7 @@ test('high (round 2, item A): confirm in the chat writes nothing, returns no sec
   assert.equal(st.writes.length, 0, 'nothing written');
   assert.equal(st.reservations['ZZTEST-R1'].state, 'confirmed');
   const reply = JSON.stringify([p, c]);
-  assert.doesNotMatch(reply, /phrase|second_confirmation|CANCEL RESERVATION/i, 'no code or phrase ever reaches the model');
+  assert.doesNotMatch(reply, /phrase|second_confirmation|CANCEL_RESERVATION|CANCEL RESERVATION/, 'no code or phrase ever reaches the model');
   assert.equal(Object.keys(c.body).sort().join(), 'awaitingApproval,done,expiresAt,message');
   const again = await X.confirmChange(deps, p.body.confirmationId);
   assert.equal(again.ok, false, 'confirming again in the chat does nothing more');
@@ -441,21 +569,31 @@ test('high: rejected or expired never runs; a stale "before" is refused at appro
   assert.equal(s.st.writes.length, 0);
 });
 
-test('daily limit: normal and high counted apart; hit -> refused', async () => {
-  const full = erp({ doneToday: { normal: C.DAILY_LIMITS.normal, high: 0 } });
-  const p = await propose(full.deps, { state: 'checked_in' });
-  const c = await X.confirmChange(full.deps, p.body.confirmationId);
-  assert.equal(c.ok, false);
-  assert.equal(c.status, 429);
-  assert.equal(full.st.writes.length, 0);
-  const h = erp({ doneToday: { normal: C.DAILY_LIMITS.normal, high: C.DAILY_LIMITS.high } });
-  const hp = await propose(h.deps, { state: 'cancelled', reason: 'x' });
-  assert.equal((await X.confirmChange(h.deps, hp.body.confirmationId)).status, 202, 'sending for approval is not an action');
-  assert.equal((await X.approveChange(h.approval(), hp.body.confirmationId)).status, 429, 'the approval is counted against the high limit');
-  assert.equal(h.st.writes.length, 0);
-  assert.equal(C.DAILY_LIMITS.normal, 30);
-  assert.equal(C.DAILY_LIMITS.high, 10);
-  assert.equal(A.MAX_CONFIRMED_PER_DAY, C.DAILY_LIMITS.normal, 'the named actions use the same rule');
+test('no daily ceiling (owner, 25 Dec 2026): past the old 30 normal and 10 high, and each still needs its own yes', async () => {
+  const { st, deps, approval } = erp();
+  // 35 normal ones by the same person: each is proposed (nothing written), confirmed once, and cannot be confirmed twice.
+  for (let i = 1; i <= 35; i++) {
+    st.reservations['ZZTEST-R1'].state = 'confirmed';
+    const p = await propose(deps, { state: 'checked_in' });
+    assert.equal(st.writes.length, i - 1, `normal ${i}: nothing is written before the yes`);
+    const c = await X.confirmChange(deps, p.body.confirmationId);
+    assert.equal(c.ok, true, `normal ${i} runs: ${c.message ?? ''}`);
+    assert.equal(st.writes.length, i);
+    assert.equal(await X.confirmChange(deps, p.body.confirmationId), null, `normal ${i}: one yes, one action`);
+    assert.equal(st.writes.length, i);
+  }
+  // 15 high-risk ones: the yes in the chat only sends each for approval; only its own Approve in the ERP writes.
+  for (let i = 1; i <= 15; i++) {
+    st.reservations['ZZTEST-R1'].state = 'confirmed';
+    const p = await propose(deps, { state: 'cancelled', reason: 'x' });
+    assert.equal((await X.approveChange(approval(), p.body.confirmationId)).status, 404, `high ${i}: no Approve before the yes`);
+    assert.equal((await X.confirmChange(deps, p.body.confirmationId)).status, 202, `high ${i}: sent for approval`);
+    assert.equal(st.writes.length, 35 + i - 1, `high ${i}: the chat wrote nothing`);
+    const o = await X.approveChange(approval(), p.body.confirmationId);
+    assert.equal(o.ok, true, `high ${i} runs on Approve: ${o.message ?? ''}`);
+    assert.equal(st.writes.length, 35 + i);
+    assert.equal((await X.approveChange(approval(), p.body.confirmationId)).status, 404, `high ${i}: one Approve, one action`);
+  }
 });
 
 test('a switch turned off after the proposal stops the confirm too', async () => {
@@ -470,7 +608,7 @@ test('a switch turned off after the proposal stops the confirm too', async () =>
 
 /* ---------- migration 0475 on real SQL ---------- */
 
-test('migration 0475 on real SQL: change proposals, arming, single use, per-tier counts, and the audit source', async () => {
+test('migration 0475 on real SQL: change proposals, arming, single use, no daily ceiling, and the audit source', async () => {
   const { PGlite } = await import('@electric-sql/pglite');
   const db = new PGlite();
   await db.exec('CREATE SCHEMA pos; SET search_path = pos, public;');
@@ -502,10 +640,9 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
   await ins('h1', 'high');
   await assert.rejects(() => ins('bad', 'extreme'), /check/i);
   const now = iso(NOW + 1000);
-  const since = iso(NOW - 24 * 3600_000);
   const day = iso(NOW + 1000 + C.APPROVAL_TTL_MS);
-  const consume = (id, tok = 't1', at = now, max = C.DAILY_LIMITS.normal) => q(A.PENDING_SQL.consumeChange, at, id, tok, 'u1', at, 'u1', since, max);
-  const approve = (id, user = 'u1', at = now, max = C.DAILY_LIMITS.high) => q(A.PENDING_SQL.approveHigh, at, id, user, at, user, since, max);
+  const consume = (id, tok = 't1', at = now) => q(A.PENDING_SQL.consumeChange, at, id, tok, 'u1', at);
+  const approve = (id, user = 'u1', at = now) => q(A.PENDING_SQL.approveHigh, at, id, user, at);
   assert.deepEqual((await q(A.PENDING_SQL.peekFull, 'h1', 't1', 'u1', now)).map(r => [r.kind, r.tier, r.armed_at, r.action_id]), [['change', 'high', null, 'reservation_status']]);
   assert.equal((await consume('h1')).length, 0, 'high: never claimed from the chat');
   assert.equal((await approve('h1')).length, 0, 'high: not approvable before it is sent for approval');
@@ -517,7 +654,6 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
   assert.equal((await approve('h1', 'u2')).length, 0, 'only the proposer approves');
   assert.equal((await q(A.PENDING_SQL.rejectHigh, now, 'h1', 'u2')).length, 0, 'only the proposer rejects');
   assert.equal((await approve('h1', 'u1', iso(NOW + 1000 + C.APPROVAL_TTL_MS + 1))).length, 0, 'expired: never runs');
-  assert.equal((await approve('h1', 'u1', now, 0)).length, 0, 'the high limit is in the claim itself');
   assert.equal((await approve('h1')).length, 1);
   assert.equal((await approve('h1')).length, 0, 'claimed once (double click)');
   await ins('h2', 'high');
@@ -525,17 +661,30 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
   assert.equal((await q(A.PENDING_SQL.rejectHigh, now, 'h2', 'u1')).length, 1);
   assert.equal((await approve('h2')).length, 0, 'rejected: never runs');
   assert.equal((await consume('n1', 't1', iso(NOW + A.ACTION_TTL_MS + 1))).length, 0, 'lapsed');
-  assert.equal((await consume('n1', 't1', now, 0)).length, 0, 'the normal limit is in the claim itself');
   assert.equal((await consume('n1')).length, 1);
   assert.equal((await consume('n1')).length, 0, 'single use');
-  // The older named actions count as normal, limited in the claim the same way.
+  // The older named actions are claimed once, the same way.
   await q(A.PENDING_SQL.insert, 'm1', 't1', 'u1', 'meeting', '{}', 's', iso(NOW), iso(NOW + A.ACTION_TTL_MS));
-  assert.equal((await q(A.PENDING_SQL.consumeLimitedTiers, now, 'm1', 't1', 'u1', now, 'u1', since, 1)).length, 0, 'one normal already today, limit 1');
-  assert.equal((await q(A.PENDING_SQL.consumeLimitedTiers, now, 'm1', 't1', 'u1', now, 'u1', since, 30)).length, 1);
-  assert.deepEqual((await q(A.PENDING_SQL.countDayTiers, 'u1', iso(NOW - 1000)))[0], { normal: 2, high: 1 }, 'a rejected one is not counted');
+  assert.equal((await q(A.PENDING_SQL.consumeTiers, now, 'm1', 't1', 'u1', now)).length, 1);
+  assert.equal((await q(A.PENDING_SQL.consumeTiers, now, 'm1', 't1', 'u1', now)).length, 0, 'single use');
+  // No daily ceiling in the claims themselves (25 Dec 2026; it was 30 normal and 10 high): each row still once only.
+  await db.exec("INSERT INTO users VALUES ('u3')");
+  for (let i = 0; i < 35; i++) {
+    await ins(`many-n${i}`, 'normal', 'u3');
+    const claim = () => q(A.PENDING_SQL.consumeChange, now, `many-n${i}`, 't1', 'u3', now);
+    assert.equal((await claim()).length, 1, `normal ${i + 1} is claimed`);
+    assert.equal((await claim()).length, 0, `normal ${i + 1} is single use`);
+  }
+  for (let i = 0; i < 15; i++) {
+    await ins(`many-h${i}`, 'high', 'u3');
+    assert.equal((await approve(`many-h${i}`, 'u3')).length, 0, `high ${i + 1} waits until it is sent for approval`);
+    await q(A.PENDING_SQL.arm, now, day, `many-h${i}`, 't1', 'u3', now);
+    assert.equal((await approve(`many-h${i}`, 'u3')).length, 1, `high ${i + 1} is claimed on Approve`);
+    assert.equal((await approve(`many-h${i}`, 'u3')).length, 0, `high ${i + 1} is single use`);
+  }
   // The Connect rule: a named action going outside is high tier; never claimed from the chat, approved by the proposer.
   await q(A.PENDING_SQL.insertNamedHigh, 'x1', 't1', 'u1', 'email', '{"to":["zztest@example.com"]}', 's', iso(NOW), iso(NOW + A.ACTION_TTL_MS));
-  assert.equal((await q(A.PENDING_SQL.consumeLimitedTiers, now, 'x1', 't1', 'u1', now, 'u1', since, 30)).length, 0, 'an outside email is never claimed from the chat');
+  assert.equal((await q(A.PENDING_SQL.consumeTiers, now, 'x1', 't1', 'u1', now)).length, 0, 'an outside email is never claimed from the chat');
   assert.equal((await approve('x1')).length, 0, 'not before it is sent for approval');
   await q(A.PENDING_SQL.arm, now, day, 'x1', 't1', 'u1', now);
   assert.equal((await approve('x1', 'u2')).length, 0);
@@ -543,12 +692,26 @@ test('migration 0475 on real SQL: change proposals, arming, single use, per-tier
   // The approval list: the person's own, with the AI app's return address.
   await db.exec(`INSERT INTO mcp_tokens (id, client_id, redirect_uri) VALUES ('t1', 'c1', 'https://claude.ai/api/mcp/auth_callback');
     UPDATE mcp_oauth_clients SET redirect_uris = '["https://claude.ai/api/mcp/auth_callback"]' WHERE client_id = 'c1';`);
-  const list = await q(A.PENDING_SQL.listApprovals, 'u1');
+  const list = await q(A.PENDING_SQL.listApprovals, 'u1', now, 'u1');
   assert.deepEqual(list.map(r => [r.id, r.kind, r.outcome]).sort(), [['h1', 'change', null], ['h2', 'change', 'cancelled'], ['x1', 'email', null]]);
   assert.equal(list[0].redirect_uris, '["https://claude.ai/api/mcp/auth_callback"]');
   assert.equal(list[0].redirect_uri, 'https://claude.ai/api/mcp/auth_callback', 'the return address the sign-in actually used');
   assert.equal(list[0].client_id, 'c1');
-  assert.equal((await q(A.PENDING_SQL.listApprovals, 'u2')).length, 0);
+  assert.equal((await q(A.PENDING_SQL.listApprovals, 'u2', now, 'u2')).length, 0);
+  // With no daily ceiling a person can have over 50 in a day: one still waiting is never pushed off the page by newer
+  // finished ones, and the finished ones stay at the latest 50.
+  await db.exec("INSERT INTO users VALUES ('u4')");
+  await ins('old-waiting', 'high', 'u4');
+  await q(A.PENDING_SQL.arm, now, day, 'old-waiting', 't1', 'u4', now);
+  for (let i = 0; i < 60; i++) {
+    const at = iso(NOW + 2000 + i);
+    await ins(`done-${i}`, 'high', 'u4');
+    await q(A.PENDING_SQL.arm, at, day, `done-${i}`, 't1', 'u4', at);
+    assert.equal((await approve(`done-${i}`, 'u4', at)).length, 1);
+  }
+  const busy = (await q(A.PENDING_SQL.listApprovals, 'u4', now, 'u4')).map(r => r.id);
+  assert.ok(busy.includes('old-waiting'), 'the waiting one is still on the page');
+  assert.equal(busy.filter(id => id.startsWith('done-')).length, 50);
 
   // Row triggers: a write stamped with app.via says so; the others stay 'row' (a person) and 'system' (no one).
   await db.exec(`CREATE TABLE zztest_things (id TEXT PRIMARY KEY, label TEXT);
@@ -622,9 +785,10 @@ const NORMAL_SET = [
   'categories_create', 'categories_update', 'cleaning_job_update', 'fleet_health_create', 'fleet_health_update',
   'housekeeping_guest_left', 'housekeeping_tasks_checklist_create', 'housekeeping_tasks_start', 'inventory_update', 'it_support_tickets_confirm',
   'maintenance_issues_create', 'maintenance_issues_kind_set', 'maintenance_issues_need_outsource', 'maintenance_issues_pass_key_done',
-  'maintenance_issues_start', 'maintenance_issues_support', 'maintenance_issues_windows_create', 'maintenance_job_update', 'meeting_book',
-  'meetings_meet_link', 'meetings_meetings_end', 'meetings_meetings_start', 'meetings_meetings_update', 'meetings_notifications_read',
-  'meetings_rooms', 'meetings_rooms_update', 'messages_threads_draft', 'messages_threads_update', 'notifications_update', 'product_models_create',
+  'maintenance_issues_start', 'maintenance_issues_support', 'maintenance_issues_windows_create', 'maintenance_job_update',
+  // (the Meetings writes left this list on 22 Dec 2026: every one of them is open and high, so each waits for the
+  //  person's own Approve in the ERP, because the hub decides what a change does to the people invited)
+  'messages_threads_draft', 'messages_threads_update', 'notifications_update', 'product_models_create',
   'product_models_update', 'properties_channels_lookup', 'rate_cards_compute', 'reservation_details', 'reservation_status',
   'residence_rules_create', 'residence_rules_update', 'reviews_draft', 'table_layouts_columns_set', 'table_layouts_create',
   'table_layouts_update', 'unit_bed_sizes_create', 'unit_bed_sizes_update', 'unit_layout_types_create',
@@ -633,9 +797,10 @@ const NORMAL_SET = [
 
 test('independent review: normal is ONLY the reviewed allow-list; everything else is high or excluded', () => {
   const normal = C.CATALOG.filter(e => e.tier === 'normal').map(e => e.id).sort();
-  // The reviewed list, less the Meetings writes (passed on to the hub: never offered, review of #1765).
-  const relayed = new Set(C.CATALOG.filter(e => C.isRelayedWrite(e.method, e.path)).map(e => e.id));
-  assert.deepEqual(normal, [...NORMAL_SET].filter(id => !relayed.has(id)).sort(), 'the normal set changed: review it, then update NORMAL_ALLOW and this list');
+  // The reviewed list, less anything the no-delete rule still shuts (nothing on the list is opened: an opened entry is
+  // always high, never normal).
+  const shut = new Set(C.CATALOG.filter(e => e.tier === 'excluded').map(e => e.id));
+  assert.deepEqual(normal, [...NORMAL_SET].filter(id => !shut.has(id)).sort(), 'the normal set changed: review it, then update NORMAL_ALLOW and this list');
   assert.deepEqual([...C.NORMAL_ALLOW].sort(), [...NORMAL_SET].sort());
   // A second wall: an entry marked normal that is not on the list is high anyway.
   const fake = { ...C.catalogEntry('reservation_details'), id: 'zztest_not_listed' };
@@ -659,15 +824,15 @@ test('independent review: normal is ONLY the reviewed allow-list; everything els
 });
 
 test('independent review item 1: every catalog entry that can invite or send outside turns high for any outside address', () => {
-  // The rule itself, on the data file's tier: the Meetings entries are never offered now (review of #1765).
-  assert.equal(C.catalogEntry('meeting_book').tier, 'excluded');
-  const book = { ...C.catalogEntry('meeting_book'), tier: 'normal' };
+  // Meetings writes are open again (owner, 22 Dec 2026), always high, so the outside rule is what the card shows.
+  assert.equal(C.catalogEntry('meeting_book').tier, 'high');
+  const book = { ...C.catalogEntry('meeting_book'), id: 'reservation_details', tier: 'normal', open: undefined };
   assert.deepEqual(book.recipients, ['guestEmails']);
   assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['a@theconts.com', 'b@ops.dreamcrafter.my'] }), 'normal');
   assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['zztest@gmail.com'] }), 'high');
   assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['ZZTEST <zztest@example.com>, a@theconts.com'] }), 'high', 'display names and lists');
   assert.equal(C.tierFor(book, { title: 'ZZTEST', guestEmails: ['not an address'] }), 'high', 'cannot be checked: outside');
-  assert.equal(C.tierFor({ ...C.catalogEntry('meetings_meetings_update'), tier: 'normal' }, { guestEmails: ['zztest@example.com'] }), 'high');
+  assert.equal(C.tierFor({ ...C.catalogEntry('meetings_meetings_update'), id: 'reservation_details', tier: 'normal', open: undefined }, { guestEmails: ['zztest@example.com'] }), 'high');
   // Ratchet: no normal entry has an address / recipient field without the rule covering it.
   const SENDS = /email|recipient|invite|notify|^(to|cc|bcc|guests?|phone|whatsapp)$/i;
   for (const e of C.CATALOG.filter(x => x.tier === 'normal')) {
@@ -689,7 +854,7 @@ test('independent review item 4: hidden, direction and control characters are re
   assert.match(C.valueRefusal({ ['a\u202Eb']: 'x' }) ?? '', /hidden/, 'in a field name too');
   // Emails, invitations and replies: the same, and the one-line fields carry no line break.
   assert.equal(C.payloadTextRefusal({ to: ['a@theconts.com'], subject: 'ZZTEST', text: 'Hi\nthere' }), null);
-  assert.match(C.payloadTextRefusal({ to: ['a@theconts.com'], subject: 'ZZTEST\nApproved: yes', text: 'Hi' }) ?? '', /subject must be on one line/);
+  assert.match(C.payloadTextRefusal({ to: ['a@theconts.com'], subject: 'ZZTEST\nApproved: yes', text: 'Hi' }) ?? '', /Subject must be on one line/);
   assert.match(C.payloadTextRefusal({ guestEmails: ['a@theconts.com\u200B'] }) ?? '', /hidden/);
   assert.match(C.payloadTextRefusal({ title: 'ZZTEST', notes: 'ok\u2028Approve' }) ?? '', /hidden/);
 });
@@ -700,10 +865,14 @@ test('independent review item 4: the approval card is built from the stored fiel
   const page = fs.readFileSync(new URL('../pages/AiApprovals.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(page, /a\.summary/);
   assert.match(page, /<pre /, 'values in their own preformatted, bordered block');
-  assert.match(page, /\{!a\.unsafe && <Button variant="primary"/, 'an unsafe row has no Approve button');
+  assert.match(page, /\{!a\.unsafe && \(/, 'an unsafe row has no Approve button');
+  assert.match(page, /disabled=\{!!busy \|\| !!notReady\}/, 'Approve waits for the password, PIN or code to fit');
+  assert.match(page, /'This takes away' [\s\S]{0,120}\{a\.removal\.takes\}/, 'a removal says what it takes away');
   assert.match(page, /onClick=\{\(\) => void decide\(a, 'reject'\)\}>Reject/, 'Reject is always there');
   // The DELETE card and the change rows (stand-alone helpers of the list API).
   const { changeFields, namedMessage } = await import('../../functions/api/ai-connector/approvals/index.ts');
+  assert.deepEqual(changeFields('POST', { id: 'ZZTEST-1', name: 'ZZTEST row' }, null, true), [
+    { field: 'id', now: 'ZZTEST-1', after: '(removed)' }, { field: 'name', now: 'ZZTEST row', after: '(removed)' }], 'a removal shows the row it takes away');
   assert.deepEqual(changeFields('DELETE', { id: 'ZZTEST-1', name: 'ZZTEST row', amount: 5 }, null), [
     { field: 'id', now: 'ZZTEST-1', after: '(deleted)' }, { field: 'name', now: 'ZZTEST row', after: '(deleted)' }, { field: 'amount', now: 5, after: '(deleted)' }]);
   assert.deepEqual(changeFields('PATCH', { state: 'confirmed' }, { state: 'cancelled' }), [{ field: 'state', now: 'confirmed', after: 'cancelled' }]);
@@ -723,9 +892,14 @@ test('independent review item 4: the approval card is built from the stored fiel
 test('independent review item 6: a high entry is offered only with a read that finds the row; whole records are watched; deletes show the record', async () => {
   // Ratchet: every offered high entry can show what it changes.
   for (const e of C.CATALOG.filter(x => x.tier === 'high')) assert.ok(C.hasBeforeRead(e), `${e.id}: high with no usable read (exclude it or give it a by-id read)`);
-  for (const id of ['payouts_run', 'payroll_generate', 'statements_generate', 'statements_send', 'rates_bulk', 'pricing_batch', 'attendance_delete', 'payroll_advances_delete']) {
+  // Owner, 22 Dec 2026: money runs, bulk re-pricing and removals are open, and every one of them is high.
+  // Owner, 23 Dec 2026: these were opened on 22 Dec and are SHUT again, because their handlers delete rows with no
+  // card to show which ones (src/lib/mcpRecheck.test.mjs test 11 holds the rule).
+  for (const id of ['statements_generate', 'pricing_batch']) assert.equal(C.catalogEntry(id).tier, 'excluded', id);
+  for (const id of ['payouts_run', 'payroll_generate', 'statements_send', 'rates_bulk', 'attendance_delete', 'payroll_advances_delete']) {
     const e = C.catalogEntry(id) ?? C.CATALOG.find(x => x.id.startsWith(id));
-    assert.equal(e?.tier ?? 'excluded', 'excluded', id);
+    assert.equal(e?.tier ?? 'excluded', 'high', id);
+    assert.equal(e.open, true, id);
   }
   // A list read that does not hold the row: refused, never proposed blind.
   const e = C.catalogEntry('maintenance_job_update');
@@ -745,16 +919,26 @@ test('independent review item 6: a high entry is offered only with a read that f
   assert.equal(a.ok, false);
   assert.equal(a.status, 409);
   assert.equal(st.writes.length, 0);
-  // No delete is ever proposed (owner rule, 15 Dec 2026): not even with a read that finds the record.
-  assert.equal(C.CATALOG.find(x => x.method === 'DELETE' && x.tier !== 'excluded'), undefined);
+  // Owner, 22 Dec 2026: a removal is offered only where the row itself can be read and shown first, and always high.
+  for (const x of C.CATALOG.filter(x => x.method === 'DELETE' && x.tier !== 'excluded')) {
+    assert.equal(x.tier, 'high', x.id);
+    assert.ok(x.removal, `${x.id}: a delete that is offered carries what it takes away`);
+    assert.ok(x.read, `${x.id}: a removal needs a read of its own row`);
+  }
   const del = C.catalogEntry('expenses_delete');
   const rec = { id: 'ZZTEST-D1', name: 'ZZTEST record', amount: 12 };
   const readRec = async () => ({ ok: true, status: 200, value: rec });
   const dd = { ...erp().deps, read: readRec, readRaw: readRec };
   const d = await X.proposeChange(dd, { action_id: del.id, target: { id: 'ZZTEST-D1' }, changes: {} });
-  assert.equal(d.ok, false);
-  assert.equal(d.status, 403);
-  assert.match(d.message, /never deletes anything/);
+  assert.equal(d.ok, true, d.message);
+  assert.match(JSON.stringify(d.body ?? d), /This takes away: /);
+  assert.match(JSON.stringify(d.body ?? d), /Gone for good/);
+  assert.match(JSON.stringify(d.body ?? d), /ZZTEST record/, 'the row itself is shown before anything is taken away');
+  // A removal whose row cannot be read is still never proposed.
+  const blind = async () => ({ ok: false, status: 404, value: null });
+  const bd = { ...erp().deps, read: blind, readRaw: blind };
+  const nb = await X.proposeChange(bd, { action_id: del.id, target: { id: 'ZZTEST-D1' }, changes: {} });
+  assert.equal(nb.ok, false);
 });
 
 test('independent review items 7, 8 and the nits: switches at approval, the app named by its return address, connector tokens refused, one-step rate count', async () => {
@@ -815,9 +999,9 @@ function meetingErp(meetings) {
 const changeMeeting = (d, id, changes) => X.proposeChange(d, { action_id: 'meetings_meetings_update', target: { id }, changes });
 
 test('re-review 1: a meeting change is high when the STORED meeting has any outside guest (the hub emails them all)', async () => {
-  // The rule itself, on the data file's tier: the entry is never offered now (review of #1765).
-  assert.equal(C.catalogEntry('meetings_meetings_update').tier, 'excluded');
-  const e = { ...C.catalogEntry('meetings_meetings_update'), tier: 'normal' };
+  // Open again (owner, 22 Dec 2026) and always high, so the stored-guest rule decides what the card warns about.
+  assert.equal(C.catalogEntry('meetings_meetings_update').tier, 'high');
+  const e = { ...C.catalogEntry('meetings_meetings_update'), id: 'reservation_details', tier: 'normal', open: undefined };
   assert.deepEqual(e.storedRecipients, ['guestEmails', 'guest']);
   const inside = { id: 1, title: 'ZZTEST sync', guestEmails: ['a@theconts.com'], guest: null, updatedAt: 't1' };
   assert.equal(C.tierWithBefore(e, { title: 'x' }, inside), 'normal');
@@ -827,13 +1011,15 @@ test('re-review 1: a meeting change is high when the STORED meeting has any outs
   const { guestEmails, ...noList } = inside;
   assert.equal(C.tierWithBefore(e, { title: 'x' }, noList), 'high', 'the guest list not in the read: cannot be checked');
   assert.equal(C.tierWithBefore(e, { guestEmails: ['zztest@example.com'] }, inside), 'high', 'a new outside guest');
-  // Through propose_change: refused, whatever the guests (Meetings writes are never offered).
+  // Through propose_change: proposed, and never run from the chat (high, so it waits for Approve in the ERP).
   const m = meetingErp({ 1: inside });
   const p1 = await changeMeeting(m.deps, '1', { start: '2026-12-20T02:00:00Z' });
-  assert.equal(p1.ok, false);
-  assert.equal(m.st.pending.size, 0);
-  // Meeting cancel (which also emails every guest) is high; book and change carry the outside rule.
-  assert.equal(C.catalogEntry('meetings_meetings_cancel')?.tier, 'excluded');
+  assert.equal(p1.ok, true, p1.message);
+  assert.equal(m.st.pending.size, 1);
+  assert.equal(m.st.writes.length, 0);
+  // Meeting cancel (which also emails every guest) is high and says what it takes away.
+  assert.equal(C.catalogEntry('meetings_meetings_cancel')?.tier, 'high');
+  assert.ok(C.catalogEntry('meetings_meetings_cancel')?.removal);
   assert.deepEqual(C.catalogEntry('meeting_book').recipients, ['guestEmails']);
 });
 
@@ -841,7 +1027,11 @@ test('re-review 2 and 5: cleaner pay, re-pricing, reinstating and guest review r
   for (const id of ['housekeeping_tasks_create', 'housekeeping_tasks_assign', 'housekeeping_plan', 'tasks_bulk_assign', 'housekeeping_assign_building', 'maintenance_issues_no_job']) {
     assert.notEqual(C.catalogEntry(id).tier, 'normal', id);
   }
-  for (const id of ['housekeeping_plan', 'tasks_bulk_assign', 'housekeeping_assign_building']) assert.equal(C.catalogEntry(id).tier, 'excluded', id);
+  // Owner, 22 Dec 2026: the whole-run ones are open, and every one of them is high (never done from the chat).
+  // Owner, 23 Dec 2026: these were opened on 22 Dec and are SHUT again, because their handlers delete rows with no
+  // card to show which ones (src/lib/mcpRecheck.test.mjs test 11 holds the rule).
+  for (const id of ['tasks_bulk_assign', 'housekeeping_assign_building']) assert.equal(C.catalogEntry(id).tier, 'excluded', id);
+  for (const id of ['housekeeping_plan']) assert.equal(C.catalogEntry(id).tier, 'high', id);
   const job = C.catalogEntry('cleaning_job_update');
   for (const k of ['kind', 'day', 'scheduledFor', 'dueAt', 'amount', 'chargeTo', 'completedAt']) assert.equal(C.tierFor(job, { [k]: 'x' }), 'high', k);
   assert.equal(C.tierFor(job, { instructions: 'ZZTEST' }), 'normal');
@@ -880,14 +1070,27 @@ test('re-review 4: every offered "create" only adds a record; ones that change e
     'drivers_create', 'expenses_utility_accounts', 'fabrics_create', 'fleet_health_create', 'guest_documents_create', 'guests_create', 'housekeeping_cleaners_create',
     'housekeeping_tasks_create', 'inventory_create', 'lettings_create', 'maintenance_issues_create', 'maintenance_skus_create', 'maintenance_task_types_create',
     'maintenance_technicians_create', 'messages_create', 'messages_saved_replies_create', 'operations_job_invoices_create',
-    'owners_create', 'payroll_advances_create', 'properties_create', 'rate_cards_create', 'reviews_guest_rules_create', 'reviews_guest_templates_create',
-    'suppliers_create', 'threepl_companies_create', 'units_create'];
+    'meeting_book', 'meetings_links', 'owners_accounts_create', 'owners_create', 'payroll_advances_create', 'properties_create', 'rate_cards_create',
+    'reviews_guest_rules_create', 'reviews_guest_templates_create', 'suppliers_create', 'threepl_companies_create', 'units_create'];
   assert.deepEqual(C.CATALOG.filter(e => e.create && e.tier !== 'excluded').map(e => e.id).sort(), [...REVIEWED_CREATES].sort(), 'a new create: check it changes no existing record, then list it');
-  for (const id of ['finance_payables_create', 'housekeeping_clean_prices_create', 'expenses_utilities_payment_requests_create', 'housekeeping_cleaning_invoices_create',
-    'payment_vouchers_create', 'purchase_invoices_create', 'contracts_create', 'blocks', 'reservations_create', 'reviews_guest_reviews_create', 'expenses_utilities_create',
-    'expenses_create', 'holidays_create', 'penalties_create', 'operations_service_prices_create', 'airbnb_recon_income_types_create']) {
-    assert.equal(C.catalogEntry(id).tier, 'excluded', id);
+  // These touch records that already exist (money, pricing, a reservation's dates). Open since 22 Dec 2026, always high.
+  for (const id of ['finance_payables_create', 'expenses_utilities_payment_requests_create', 'housekeeping_cleaning_invoices_create',
+    'payment_vouchers_create', 'purchase_invoices_create', 'contracts_create', 'blocks', 'reviews_guest_reviews_create',
+    'expenses_create', 'holidays_create', 'operations_service_prices_create', 'airbnb_recon_income_types_create']) {
+    assert.equal(C.catalogEntry(id).tier, 'high', id);
+    assert.equal(C.catalogEntry(id).open, true, id);
   }
+  // Owner, 23 Dec 2026: these were opened on 22 Dec and are SHUT again, because their handlers delete rows with no
+  // card to show which ones (src/lib/mcpRecheck.test.mjs test 11 holds the rule).
+  // 24 Dec 2026: a create's own lines, and the automatic jobs a new stay plans, are written down in
+  // mcpWriteOverrides.ts as the sibling routes already were, so these two are open again.
+  for (const id of ['penalties_create', 'reservations_create']) assert.equal(C.catalogEntry(id).tier, 'high', id);
+  assert.equal(C.catalogEntry('expenses_utilities_create').tier, 'excluded');
+  // 24 Dec 2026: housekeeping_clean_prices_create was in the open list above until it was called and found to take ANY
+  // field. It replaces the whole cleaning price table, a date and a row per bed count, so no before -> after could
+  // name what changes; its own re-review had written it excluded and the open rule was lifting that.
+  assert.equal(C.catalogEntry('housekeeping_clean_prices_create').tier, 'excluded');
+  assert.equal(C.catalogEntry('housekeeping_clean_prices_create').body, 'any');
   assert.equal(X.NAMED.some(w => w.entry === 'blocks'), false, 'no wrapper for an excluded entry');
 });
 
@@ -914,9 +1117,16 @@ test('security review (14 Dec 2026): where a connector request may land, on the 
   // the internal step of propose_email), the catalog does.
   assert.equal(C.connectorLandingOk('PATCH', '/api/reservations/R1'), true);
   assert.equal(C.connectorLandingOk('POST', '/api/supply-chain/engine-session'), true);
-  for (const [m, p] of [['PATCH', '/api/reservations/%52%31'], ['PATCH', '/api/reservations/./R1'], ['POST', '/api/guests/1/reveal'], ['POST', '/api/users/1/reset-link'],
+  for (const [m, p] of [['PATCH', '/api/reservations/%52%31'], ['PATCH', '/api/reservations/./R1'], ['POST', '/api/guests/1/reveal'],
     ['POST', '/api/auth/login'], ['PATCH', '/api/reservations/R1;x'], ['DELETE', '/api/reservations/R1']])
     assert.equal(C.connectorLandingOk(m, p), false, `${m} ${p}`);
+  // Opened routes land (owner, 22 Dec 2026); the red line never does, whatever the catalog or an override says.
+  assert.equal(C.connectorLandingOk('POST', '/api/users/1/resend-invite'), true);
+  assert.equal(C.connectorLandingOk('POST', '/api/users/1/reset-link'), false);
+  assert.equal(C.connectorLandingOk('DELETE', '/api/expenses/E1'), true);
+  for (const [m, p] of [['POST', '/api/auth/login'], ['POST', '/api/account/2fa'], ['POST', '/api/mcp/consent'], ['POST', '/api/ai-connector/approvals/1'],
+    ['POST', '/api/public/anything'], ['POST', '/api/integrations/channex-webhook'], ['POST', '/api/guests/1/reveal']])
+    assert.equal(C.connectorLandingOk(m, p), false, `red line: ${m} ${p}`);
 });
 
 test('independent review of #1714 (S4): a code with a space is refused plainly, not encoded into the address', async () => {
@@ -924,7 +1134,7 @@ test('independent review of #1714 (S4): a code with a space is refused plainly, 
   assert.equal(o.ok, false);
   assert.match(JSON.stringify(o), /this code contains a space; change it in The Conts directly/);
   const bad = await X.proposeChange(erp().deps, { action_id: 'contract_types_update', target: { code: 'PS%20GRR' }, changes: { label: 'ZZTEST' } });
-  assert.match(JSON.stringify(bad), /not a valid reference/);
+  assert.match(JSON.stringify(bad), /record number cannot be used/);
 });
 
 /* ---------- no delete, ever (owner rule, 15 Dec 2026) ---------- */
@@ -938,14 +1148,21 @@ test('no delete: every delete-type write route is never (excluded), and the fenc
   const { writes } = build();
   const deleteTypes = [...writes.filter(w => w.method !== 'ANY' && C.isDeleteRoute(w.method, w.path)), ...C.CATALOG.filter(e => C.isDeleteRoute(e.method, e.path))];
   assert.ok(deleteTypes.length >= 50, `found ${deleteTypes.length}`);
+  // Owner, 22 Dec 2026: a delete-type route is either OPEN - high, with what it takes away and a read of its own row -
+  // or still never, with the no-delete reason. Nothing in between, and nothing the chat can run on its own.
   const bad = [];
   for (const w of deleteTypes) {
     const e = C.CATALOG.find(x => x.method === w.method && x.path === w.path);
     if (!e) continue; // the ratchet above names a route with no entry
-    if (e.tier !== 'excluded' || C.fenceAdmits(e) || e.internal) bad.push(`${e.method} ${e.path} (${e.tier})`);
-    else assert.equal(e.reason, C.NO_DELETE_REASON, `${e.method} ${e.path}`);
+    if (e.open) {
+      if (e.tier !== 'high' || !e.removal || !e.read) bad.push(`${e.method} ${e.path} (open, ${e.tier}, takes=${!!e.removal}, read=${e.read})`);
+    } else if (e.tier !== 'excluded' || C.fenceAdmits(e) || e.internal) {
+      bad.push(`${e.method} ${e.path} (${e.tier})`);
+    } else if (!O.mustNeverOpen(e.path)) {
+      assert.equal(e.reason, C.NO_DELETE_REASON, `${e.method} ${e.path}`);
+    }
   }
-  assert.deepEqual(bad, [], 'delete-type routes the AI Connector could still run');
+  assert.deepEqual(bad, [], 'delete-type routes offered without showing what they take away');
   // The words, and what is not a delete (cancel, void, reverse, deactivate keep the record).
   for (const p of ['/api/x/:id/delete', '/api/x/remove-line', '/api/x/destroy', '/api/x/purge', '/api/x/:id/trash', '/api/x/:id/hide', '/api/x/archive', '/api/guests/:id/merge']) assert.equal(C.isDeleteRoute('POST', p), true, p);
   for (const p of ['/api/x/:id/cancel', '/api/x/:id/void', '/api/x/:id/reverse', '/api/x/:id/deactivate', '/api/x/:id']) assert.equal(C.isDeleteRoute('PATCH', p), false, p);
@@ -954,11 +1171,21 @@ test('no delete: every delete-type write route is never (excluded), and the fenc
 
 test('no delete: an override can never lift the rule', () => {
   const fake = { id: 'zz_fake', module: 'units', tier: 'high', summary: 'ZZTEST', need: [], body: [], read: '/api/units', internal: ['propose_email'] };
-  for (const [m, p] of [['DELETE', '/api/units/:id'], ['POST', '/api/units/:id/archive'], ['PATCH', '/api/units/:id/hide'], ['POST', '/api/units/:id/remove']]) {
-    const e = C.enforceNoDelete({ ...fake, method: m, path: p });
+  // A route with no open rule of its own: the no-delete rule still stands, override or not.
+  for (const [m, p] of [['DELETE', '/api/zz-fake/:id'], ['POST', '/api/zz-fake/:id/archive'], ['PATCH', '/api/zz-fake/:id/hide'], ['POST', '/api/zz-fake/:id/remove']]) {
+    const e = C.applyWriteRules({ ...fake, method: m, path: p });
     assert.equal(e.tier, 'excluded', `${m} ${p}`);
     assert.equal(e.internal, undefined, 'no named tool may use it inside its own step either');
     assert.equal(C.fenceAdmits(e), false);
+  }
+  // The red line can never be lifted, by an override or by an open rule.
+  for (const [p, why] of O.MUST_NEVER_OPEN) {
+    assert.ok(why.trim().length >= 10, p);
+    assert.equal(O.mustNeverOpen(p), why, p);
+    assert.equal(O.openRuleFor('POST', p), null, p);
+    const e = C.applyWriteRules({ ...fake, method: 'POST', path: p, open: true, tier: 'normal' });
+    assert.equal(e.tier, 'excluded', p);
+    assert.equal(C.fenceAdmits(e), false, p);
   }
   // No override names a delete-type route, and every override is for a route that deletes rows, with its reason.
   for (const [k, o] of Object.entries(WRITE_OVERRIDES)) {
@@ -983,17 +1210,37 @@ test('no delete: every handler that runs DELETE FROM or a soft delete is never, 
     if (!e) continue; // the ratchet names it
     const allow = WRITE_OVERRIDES[k]?.allowDelete;
     const covered = !!allow && allow.reason.trim() && scan.tables.every(t => allow.tables.includes(t)) && (!scan.soft || allow.soft);
-    if (e.tier !== 'excluded' && !covered) bad.push(`${k}: deletes ${scan.tables.join(', ')}${scan.soft ? ' (soft)' : ''} with no override`);
-    if (!covered) {
+    if (e.tier !== 'excluded' && !covered && !e.open) bad.push(`${k}: deletes ${scan.tables.join(', ')}${scan.soft ? ' (soft)' : ''} with no override`);
+    if (!covered && !e.open) {
       assert.equal(C.fenceAdmits(e), false, k);
-      if (!C.isDeleteRoute(m, p) && RAW.find(x => x.method === m && x.path === p)?.tier !== 'excluded') assert.equal(e.reason, C.ROWS_DELETE_REASON, k);
+      // Either reason says the same thing: it deletes rows and nobody could see which. The second is the owner's
+      // 23 Dec 2026 rule, which shuts a route that was opened on 22 Dec and never got a card.
+      if (!C.isDeleteRoute(m, p) && RAW.find(x => x.method === m && x.path === p)?.tier !== 'excluded') {
+        assert.ok([C.ROWS_DELETE_REASON, O.UNCARDED_DELETE_REASON].includes(e.reason), `${k}: ${e.reason}`);
+      }
     }
   }
   assert.deepEqual(bad, []);
-  // Spot checks: a route that deletes standalone records is never; an internal recompute with its reason stays.
-  for (const k of ['PUT /api/leaves/holidays', 'PUT /api/working-hours', 'PUT /api/penalties/:id', 'POST /api/maintenance/issues/:id/complete']) {
+  // Spot checks: these rewrite rows of their own as they save (holidays, working hours, a job's items). Open since
+  // 22 Dec 2026, so each is high and waits for the person's own Approve in the ERP.
+  // Owner, 23 Dec 2026: and they are shut again, because nothing on the card says which of those rows disappear.
+  // PUT /api/leaves/holidays is open again since 24 Dec 2026: it now carries a card naming every day the sent list
+  // leaves out (src/lib/mcpRecheck.test.mjs). The rest still have none.
+  // PUT /api/working-hours is open again since 24 Dec 2026, with a card naming every row its "removed" list drops.
+  // 24 Dec 2026: these two write their own lines again as they save, which mcpWriteOverrides.ts now says in the
+  // repo's own words ("own lines", "internal recompute"), so they are open and high once more.
+  for (const k of ['PUT /api/penalties/:id', 'POST /api/maintenance/issues/:id/complete']) {
     const [m, p] = k.split(' ');
-    assert.equal(C.CATALOG.find(x => x.method === m && x.path === p).tier, 'excluded', k);
+    const e = C.CATALOG.find(x => x.method === m && x.path === p);
+    assert.equal(e.tier, 'high', k);
+    assert.equal(C.deletesRowsUnallowed(m, p), false, k);
+  }
+  // What still flushes rows for every unit with nothing to show stays shut, by name and with its reason.
+  for (const [k, why] of O.STAYS_SHUT_FLUSHES_ROWS) {
+    const [m, p] = k.split(' ');
+    assert.ok(why.trim().length >= 20, k);
+    assert.equal(O.openRuleFor(m, p), null, k);
+    assert.equal(C.CATALOG.find(x => x.method === m && x.path === p)?.tier ?? 'excluded', 'excluded', k);
   }
   assert.equal(C.catalogEntry('reservation_details')?.tier, 'normal');
 });
@@ -1010,9 +1257,17 @@ test('no delete: the door refuses at run time, whatever the catalog says', () =>
   const permit = { userId: 'u1', entryId: 'reservation_status', method: 'PATCH', path: '/api/reservations/ZZTEST-R1', exp: NOW + 60_000 };
   const base = { method: 'PATCH', path: '/api/reservations/ZZTEST-R1', innerOk: true, actionId: 'mcpx_zztest0000000000001', permit, userId: 'u1', now: NOW, body: { state: 'checked_in' } };
   assert.equal(A.connectorDecision(base), 'write');
-  // A permit for a delete entry: refused.
+  // A permit for an OPENED delete entry: allowed, and it only ever arrives armed by an Approve in the ERP (high).
   const del = { ...permit, entryId: 'expenses_delete', method: 'DELETE', path: '/api/expenses/ZZTEST-E1' };
-  assert.equal(A.connectorDecision({ ...base, method: 'DELETE', path: '/api/expenses/ZZTEST-E1', body: undefined, permit: del }), 'refuse');
+  assert.equal(A.connectorDecision({ ...base, method: 'DELETE', path: '/api/expenses/ZZTEST-E1', body: undefined, permit: del }), 'write');
+  // A permit for a delete entry that is NOT opened: still refused.
+  const shut = C.CATALOG.find(x => x.method === 'DELETE' && x.tier === 'excluded');
+  assert.ok(shut, 'some delete route is still shut');
+  assert.equal(A.connectorDecision({ ...base, method: 'DELETE', path: shut.path.replace(/:[a-zA-Z]+/g, 'ZZTEST1'), body: undefined,
+    permit: { ...permit, entryId: shut.id, method: 'DELETE', path: shut.path.replace(/:[a-zA-Z]+/g, 'ZZTEST1') } }), 'refuse');
+  // The red line is refused at run time whatever the permit says.
+  assert.equal(A.connectorDecision({ ...base, method: 'POST', path: '/api/auth/login', body: {},
+    permit: { ...permit, entryId: 'reservation_status', method: 'POST', path: '/api/auth/login' } }), 'refuse');
   // An action word in the body that deletes: refused.
   const adj = { ...permit, entryId: 'owners_adjustments_update', method: 'PATCH', path: '/api/owners/ZZTEST-O1/adjustments/ZZTEST-A1' };
   const adjReq = { ...base, path: adj.path, permit: adj };
@@ -1021,8 +1276,8 @@ test('no delete: the door refuses at run time, whatever the catalog says', () =>
   assert.equal(A.connectorDecision({ ...adjReq, body: { action: 'remove' } }), 'refuse');
   // A permit naming an entry the catalog does not know: refused.
   assert.equal(A.connectorDecision({ ...base, permit: { ...permit, entryId: 'zz_unknown' } }), 'refuse');
-  // Where a dispatched request may land: never a DELETE, never an address the catalog does not know.
-  assert.equal(C.connectorLandingOk('DELETE', '/api/expenses/ZZTEST-E1'), false);
+  // Where a dispatched request may land: an opened removal yes, an address the catalog does not know never.
+  assert.equal(C.connectorLandingOk('DELETE', '/api/expenses/ZZTEST-E1'), true);
   assert.equal(C.connectorLandingOk('POST', '/api/units/ZZTEST-U1/archive'), false);
   assert.equal(C.connectorLandingOk('POST', '/api/zz-not-a-route'), false);
   assert.equal(C.connectorLandingOk('PATCH', '/api/reservations/ZZTEST-R1'), true);
@@ -1080,16 +1335,18 @@ test('no delete: the scan sees a soft delete after a quoted value, a removing st
 test('no delete: no write relayed to the Meetings hub is offered (the scan cannot see what it deletes there)', () => {
   const relayed = RAW.filter(e => e.method !== 'GET' && e.path.startsWith('/api/meetings/'));
   assert.ok(relayed.length >= 12);
+  // Owner, 22 Dec 2026: the Meetings writes are open again, every one of them high, so each waits for the person's own
+  // Approve in the ERP. A cancel says what it takes away; nothing here is ever run from the chat.
   for (const r of relayed) {
     const e = C.catalogEntry(r.id);
-    assert.equal(e.tier, 'excluded', r.id);
-    assert.equal(e.reason, C.RELAYED_REASON, r.id);
-    assert.equal(e.internal, undefined, `${r.id}: no named tool may use it inside its own step`);
-    assert.equal(C.fenceAdmits(e), false, r.id);
+    if (!e.open) { assert.equal(e.tier, 'excluded', r.id); assert.equal(C.fenceAdmits(e), false, r.id); continue; } // file uploads stay shut
+    assert.equal(e.tier, 'high', r.id);
+    assert.equal(C.fenceAdmits(e), true, r.id);
   }
+  assert.ok(relayed.filter(r => C.catalogEntry(r.id).open).length >= 10, 'the Meetings writes are open again');
   const permit = { userId: 'u1', entryId: 'meetings_meetings_update', method: 'PATCH', path: '/api/meetings/meetings/123', exp: NOW + 60_000 };
-  assert.equal(A.connectorDecision({ method: 'PATCH', path: permit.path, innerOk: true, actionId: 'mcpx_zztest0000000000002', permit, userId: 'u1', now: NOW, body: { repeatUntil: '2026-12-16' } }), 'refuse');
-  assert.equal(C.connectorLandingOk('PATCH', '/api/meetings/meetings/123'), false);
+  assert.equal(A.connectorDecision({ method: 'PATCH', path: permit.path, innerOk: true, actionId: 'mcpx_zztest0000000000002', permit, userId: 'u1', now: NOW, body: { repeatUntil: '2026-12-16' } }), 'write');
+  assert.equal(C.connectorLandingOk('PATCH', '/api/meetings/meetings/123'), true);
 });
 
 test('no delete: channex-setup is never (its queue flush deletes sent rows and the call log for every unit)', () => {
@@ -1139,4 +1396,65 @@ test('no delete: the way back is a known list, not "starts with un"; action word
     assert.equal(C.isDeleteAction(b), true, JSON.stringify(b));
   }
   for (const b of [{ statusCode: 'active' }, { roomType: 'twin' }, { kind: 'arrival' }, { note: 'archival copy' }]) assert.equal(C.isDeleteAction(b), false, JSON.stringify(b));
+});
+
+test('the tool description tells the truth about removals: the number it states is the catalogue\'s own (24 Dec 2026)', async () => {
+  // The description said "Nothing is ever deleted, removed, hidden or archived through the AI Connector" while the
+  // catalogue offered removals, among them owners_delete, properties_delete, reservations_payments_delete and
+  // access_credentials_delete. That sentence sits where an AI trusts it most: one that had read it would not have
+  // warned the person that approving owners_delete destroys an owner record. The count is now read off CATALOG, and
+  // this test fails if a hand-written number, or the old sentence, ever comes back.
+  const removals = C.CATALOG.filter(e => e.tier !== 'excluded' && e.method === 'DELETE');
+  assert.ok(removals.length > 0, 'the catalogue does offer removals');
+
+  const listed = X.CHANGE_TOOLS.find(t => t.name === 'list_write_actions');
+  const d = listed.description;
+  assert.doesNotMatch(d, /Nothing is ever deleted/i, 'the false sentence is gone');
+  assert.match(d, new RegExp(`\\b${removals.length}\\b`), 'it states how many removals are offered');
+  assert.equal(X.REMOVAL_ACTION_COUNT, removals.length, 'the number in the description is the catalogue\'s own');
+  assert.match(d, /high-risk/i, 'it says every one of them is high-risk');
+  assert.match(d, /read and shown on the approval card before/i, 'it says the row is read and shown first');
+
+  // The same claim in the connector's own instructions, the text an AI reads before any tool.
+  const src = fs.readFileSync(new URL('../../functions/_lib/mcpServer.ts', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /NOTHING IS EVER DELETED/i, 'the instructions no longer claim nothing is ever deleted');
+  assert.match(src, /\$\{REMOVAL_DESC\}/, 'the instructions state the live count instead');
+
+  // Every removal it promises to show really does carry a card and a page to read it from.
+  for (const e of removals) {
+    assert.equal(e.tier, 'high', `${e.id} is high-risk`);
+    assert.ok(e.removal, `${e.id} carries a removal card`);
+    assert.ok(e.read, `${e.id} reads the row before`);
+  }
+});
+
+test('a route that takes any field at all is never offered, whatever OPEN_RULES says (24 Dec 2026)', () => {
+  // Found by calling the connector: housekeeping_clean_prices_create, payroll_rules_set and settings_set each carried
+  // body 'any' AND an OPEN_RULES line, and applyWriteRules turned their written "excluded" into high without anyone
+  // narrowing the body. Two of the three are the payroll rules and the company settings; PUT /api/settings writes
+  // security.require2faDepartments, so bodyAllowed - which returns true for every key when body is 'any' - left the
+  // fence open on two-step sign-in. No approval card can show a before -> after for a field list of "any", and a PUT
+  // puts every field the message leaves out back to its default.
+  const any = C.CATALOG.filter(e => e.body === 'any');
+  assert.ok(any.length > 0, 'the catalogue still has routes with an un-narrowed body');
+  for (const e of any) {
+    assert.equal(e.tier, 'excluded', `${e.id} takes any field, so it is not offered`);
+    assert.ok(e.reason && e.reason.length > 40, `${e.id} says why in words`);
+    assert.equal(C.fenceAdmits(e), false, `${e.id} is refused at the fence on the request itself`);
+  }
+  // The three the connector offered, by name, each with the reason its own security review wrote.
+  for (const id of ['housekeeping_clean_prices_create', 'payroll_rules_set', 'settings_set']) {
+    const e = C.catalogEntry(id);
+    assert.equal(e.body, 'any', `${id} still takes any field`);
+    assert.equal(e.tier, 'excluded', `${id} is shut`);
+    assert.equal(e.open, undefined, `${id} is not marked open`);
+  }
+  // An open rule does not stand in for a body list nobody narrowed: all three are still in OPEN_RULES, and the guard,
+  // not the absence of a rule, is what keeps them shut. Narrowing the body is what reopens them.
+  for (const k of ['POST /api/housekeeping/clean-prices', 'PUT /api/payroll/rules', 'PUT /api/settings']) {
+    const [m, path] = k.split(' ');
+    assert.ok(O.openRuleFor(m, path), `${k} still carries its open rule`);
+  }
+  // Nothing offered anywhere takes an un-narrowed body.
+  assert.deepEqual(C.CATALOG.filter(e => e.tier !== 'excluded' && e.body === 'any').map(e => e.id), []);
 });

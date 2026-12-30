@@ -44,6 +44,7 @@ import {
 } from "../lib/rolesPermissionModel";
 import { RoleSettingsDrawer } from "./roles/RoleSettingsDrawer";
 import { NewRoleModal, RolePickerModal, type NewRoleDraft } from "./roles/RolesModals";
+import { userErrorText } from "../lib/error-sentences";
 
 type GroupFilter = "all" | "system" | "custom";
 
@@ -249,7 +250,7 @@ export function RolesTab({
       toast.success("Permissions saved.");
       rolesQ.reload();
     } catch (e) {
-      toast.error((e instanceof Error && e.message) || "Save failed. Please try again.");
+      toast.error(userErrorText(e, "Save failed. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -266,7 +267,7 @@ export function RolesTab({
       toast.success("Cleared the unrecognised keys.");
       rolesQ.reload();
     } catch (e) {
-      toast.error((e instanceof Error && e.message) || "Could not clear the keys.");
+      toast.error(userErrorText(e, "Could not clear the keys."));
     }
   }
 
@@ -291,7 +292,7 @@ export function RolesTab({
       if (selected === r.id) setSelected(null);
       rolesQ.reload();
     } catch (e) {
-      toast.error((e instanceof Error && e.message) || "Delete failed.");
+      toast.error(userErrorText(e, "Delete failed."));
     }
   }
 
@@ -320,7 +321,7 @@ export function RolesTab({
       onCloseCreate();
       rolesQ.reload();
     } catch (e) {
-      toast.error((e instanceof Error && e.message) || "Could not create the role.");
+      toast.error(userErrorText(e, "Could not create the role."));
     } finally {
       setCreatingBusy(false);
     }
@@ -346,7 +347,7 @@ export function RolesTab({
       toast.success(`Duplicated as “${name}”.`);
       rolesQ.reload();
     } catch (e) {
-      toast.error((e instanceof Error && e.message) || "Could not duplicate the role.");
+      toast.error(userErrorText(e, "Could not duplicate the role."));
     }
   }
 
@@ -364,7 +365,7 @@ export function RolesTab({
       setPicker(null);
       rolesQ.reload();
     } catch (e) {
-      toast.error((e instanceof Error && e.message) || "Could not apply permissions.");
+      toast.error(userErrorText(e, "Could not apply permissions."));
     } finally {
       setPickerBusy(false);
     }
@@ -640,7 +641,7 @@ export function RolesTab({
                     <AlertTriangle size={13} className="flex-none" />
                     <span className="flex-1 font-semibold">
                       {current.unknown_permissions!.length} stored key
-                      {current.unknown_permissions!.length === 1 ? "" : "s"} this build does not recognise — they grant nothing
+                      {current.unknown_permissions!.length === 1 ? "" : "s"} this version does not know — they grant nothing
                     </span>
                     <ChevronDown
                       size={14}
@@ -650,7 +651,7 @@ export function RolesTab({
                   {bannerOpen && (
                     <div className="px-4 pb-3">
                       <p className="mb-2 text-[11.5px] text-warning-text">
-                        These keys are stored on the role but this build no longer recognises them, so they grant nothing. Clear them to keep the role tidy.
+                        These permissions are saved on the role but this version no longer knows them, so they grant nothing. Clear them to keep the role tidy.
                       </p>
                       <div className="flex flex-wrap gap-1.5">
                         {current.unknown_permissions!.map((k) => (
@@ -928,7 +929,7 @@ function RoleRow({
           {(role.unknown_permissions?.length ?? 0) > 0 && (
             <span
               className="flex-none leading-none"
-              title={`${role.unknown_permissions!.length} stored key${role.unknown_permissions!.length === 1 ? "" : "s"} this build does not recognise: ${role.unknown_permissions!.join(", ")}`}
+              title={`${role.unknown_permissions!.length} saved permission${role.unknown_permissions!.length === 1 ? "" : "s"} this version does not know: ${role.unknown_permissions!.join(", ")}`}
             >
               <AlertTriangle size={11} className="text-warning-text" />
             </span>

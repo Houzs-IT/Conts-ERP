@@ -6,8 +6,8 @@
 // fill, or a swapped ink on a kept light fill, would vanish on night) and swaps only its edges.
 //
 // Usage, from inside engine/frontend:
-//   node ../scripts/hex-to-tokens.mjs src/pages/scm-v2            # report what would change
-//   node ../scripts/hex-to-tokens.mjs --write src/pages/scm-v2    # change the files
+//   node ../scripts/hex-to-tokens.mjs src/pages/scm            # report what would change
+//   node ../scripts/hex-to-tokens.mjs --write src/pages/scm    # change the files
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';

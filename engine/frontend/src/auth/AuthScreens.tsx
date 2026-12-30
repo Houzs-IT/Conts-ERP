@@ -14,6 +14,7 @@ import { validatePasswordStrength } from "../lib/passwordStrength";
 import { AmbientSnow } from "../components/AmbientSnow";
 import { consumeCorrelated, correlatedFetch } from "../lib/requestCorrelation";
 import { readRememberedEmail } from "../lib/rememberedEmail";
+import { userErrorText } from "../lib/error-sentences";
 
 // NOTE: this module is lazy-loaded by auth/AuthGate.tsx — every screen here is
 // unauthenticated-only UI, kept out of the initial bundle on purpose. AuthGate
@@ -276,7 +277,7 @@ export function LoginScreen() {
          the old blanket "That code didn't work" here overwrote them all — the
          expired-challenge case told people to keep trying codes forever. Show
          the server's sentence; the fallback only covers a non-HTTP throw. */
-      setErr(e?.message || "That code didn't work — try the current code or a backup code.");
+      setErr(userErrorText(e, "That code didn't work. Try the current code or a backup code."));
     } finally {
       setBusy(false);
     }
@@ -488,7 +489,7 @@ export function BootstrapScreen() {
     try {
       await bootstrap(email, name, password);
     } catch (e: any) {
-      setErr(e?.message || "We couldn't create the owner account. Please try again.");
+      setErr(userErrorText(e, "We couldn't create the owner account. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -566,6 +567,9 @@ export function AcceptInviteScreen() {
     null
   );
 
+  // Why the link in hand cannot be used (expired, already used, unknown).
+  const [refused, setRefused] = useState<string | null>(null);
+
   // Resolve the token from the path param first (/invite/:token), falling
   // back to the legacy #invite= hash, then preflight it so we can pre-fill
   // the name/email and show the role they're invited as.
@@ -579,7 +583,11 @@ export function AcceptInviteScreen() {
     setToken(t);
     correlatedFetch(`${baseUrl}/api/auth/invite/${encodeURIComponent(t)}`)
       .then(async (r) => {
-        if (!r.ok) return;
+        if (!r.ok) {
+          const body = await consumeCorrelated(r, () => r.json() as Promise<{ error?: string }>).catch(() => null);
+          setRefused(body?.error ?? "This invitation could not be opened");
+          return;
+        }
         const d = await consumeCorrelated(r, () => r.json() as Promise<{
           email: string;
           name: string | null;
@@ -589,7 +597,7 @@ export function AcceptInviteScreen() {
         if (d.name) setName(d.name);
       })
       .catch(() => {
-        /* fall back to the manual token form below */
+        setRefused("Could not check this invitation. Check your connection and reload the page");
       });
   }, [baseUrl, routeToken]);
 
@@ -608,10 +616,24 @@ export function AcceptInviteScreen() {
       // invite-only tree into the authenticated staff/mobile shell.
       navigate("/", { replace: true });
     } catch (e: any) {
-      setErr(e?.message || "Couldn't accept invitation");
+      setErr(userErrorText(e, "Couldn't accept invitation"));
     } finally {
       setBusy(false);
     }
+  }
+
+  if (refused) {
+    return (
+      <AuthShell eyebrow="Join Workspace" title="This invitation cannot be used" subtitle={`${refused}.`}>
+        <p className="text-[12px] text-ink-muted">
+          Ask the person who invited you to send a new invitation, then open the link in the newest email. If you
+          already set up your account, sign in instead.
+        </p>
+        <Button variant="brass" className="mt-4 w-full" onClick={() => navigate("/", { replace: true })}>
+          Go to sign in
+        </Button>
+      </AuthShell>
+    );
   }
 
   return (
@@ -621,7 +643,7 @@ export function AcceptInviteScreen() {
       subtitle={
         meta
           ? `You've been invited to join as ${meta.role_name}. Set your name and password to continue.`
-          : "Paste the invitation token you were given and set your password."
+          : "Paste the invitation code you were given and set your password."
       }
     >
       <form onSubmit={submit} className="space-y-4">
@@ -643,7 +665,7 @@ export function AcceptInviteScreen() {
             <TextInput
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              placeholder="paste your token"
+              placeholder="paste your code"
               className="font-mono text-[11px]"
               required
               autoFocus

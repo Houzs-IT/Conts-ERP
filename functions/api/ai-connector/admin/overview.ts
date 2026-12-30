@@ -4,7 +4,7 @@ import { appNameFor, redirectList } from '../../../_lib/mcpAccess';
 import { LEAK_CLIENT_ID, tokenRedirectSql, catalogSwitches, changeReady, mcpActionsReady, writeKindsReady, writeSwitches } from '../../../_lib/mcpStore';
 import { CATALOG, MODULE_LABELS, WRITE_MODULES } from '../../../_lib/mcpCatalog';
 import { WRITE_ACTION_LABELS } from '../../../_lib/mcpWrite';
-import { RATE_PER_DAY, RATE_PER_MINUTE } from '../../../_lib/mcpMore';
+import { RATE_PER_MINUTE } from '../../../_lib/mcpMore';
 import { MCP_TOOL_NAMES } from '../../../_lib/mcpServer';
 import { NO_GUIDE_NOTE } from '../../../_lib/mcpHowto';
 import { readActionsState } from '../../../_lib/mcpSwitchStore';
@@ -72,7 +72,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const person = (r: Person) => ({ userId: r.user_id, name: r.full_name, position: r.place || '' });
   return json({
     connectorUrl: connectorUrl(request),
-    // The four-section page (owner, 14 Dec 2026): the main switch, the daily limits and one row per write switch, with
+    // The four-section page (owner, 14 Dec 2026): the main switch and one row per write switch, with
     // the words each row shows (functions/_lib/mcpSwitches.ts). writeActions and writeCatalog stay for older pages.
     actions: await readActionsState(env),
     writeCatalog: {
@@ -86,7 +86,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     },
     writeActions: { ready: writeReady, list: Object.entries(WRITE_ACTION_LABELS).map(([key, label]) => ({ key, label, enabled: !!switches?.[key as keyof typeof WRITE_ACTION_LABELS] })) },
     // Read-only on the page: fixed in code (functions/_lib/mcpMore.ts).
-    limits: { perMinute: RATE_PER_MINUTE, perDay: RATE_PER_DAY },
+    limits: { perMinute: RATE_PER_MINUTE },
     tools: MCP_TOOL_NAMES,
     stats: { connectedPeople: Number(stats?.people ?? 0), callsToday: Number(stats?.calls ?? 0), refusedToday: Number(stats?.refused ?? 0), waiting: requests.length },
     requests: requests.map(r => ({ ...person(r), id: r.id, reason: r.reason ?? '', createdAt: r.created_at })),

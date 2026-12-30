@@ -29,7 +29,10 @@ export interface GridBill {
    *  the system (before settings report.lateFrom: October 2026 and earlier, from the owner workbook). Older answers lack
    *  it; `final` stands in. */
   reported?: boolean;
-  receiptId: string | null; reference: string | null; rolled: boolean;
+  receiptId: string | null; reference: string | null;
+  /** Deducted later than its own month: a late bill, or (`waits`) one from before the unit's contract, deducted in the
+   *  month the contract starts (deductMonth.ts waitsForContract). Older answers lack `waits`. */
+  rolled: boolean; waits?: boolean;
   /** The payment request the bill went out on: its number, engine status, the month (MYT) it was made, and what it asks
    *  for the bill (the whole printed bill, also when the expense keeps only the days inside the contract). */
   request?: { id: string; no: string | null; status: string; month: string; amount?: number; reason?: string | null; decidedBy?: string | null } | null;

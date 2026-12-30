@@ -7,7 +7,7 @@
 import { pendingVariants } from "../services/renovation/variantPending";
 import { eventTypeKnown, listWorkTypes } from "../services/renovation/workTypes";
 import { Hono, type Context } from "hono";
-import { TRANSIENT_CONN_RE } from "../db/d1-compat";
+import { TRANSIENT_CONN_RE } from "../db/retryingSql";
 import type { Env } from "../types";
 import type { AuthUser } from "../services/auth";
 import { requirePageAccess, requirePermission } from "../middleware/auth";
@@ -50,7 +50,7 @@ import {
   MEDIA_ACTION, cleanMediaList, mediaKindOf, mediaRowsJson, metaOf, parseTarget, sortPhotos, targetCode,
   type MediaItemIn, type ProjectPhoto,
 } from "../services/renovation/betaMedia";
-import { projectDocSql } from "../services/renovation/documents";
+import { expand, projectDocSql, PROS } from "../services/renovation/documents";
 import { HANDOVER_NOT_READY, itemFailRefusal } from "../services/renovation/handoverChecks";
 import { chainTimeline, statusWords } from "../services/renovation/betaTimelineChain";
 import { datedAt, plainEntry, readProjectTimeline, taskCodeLabel, timelineNotesReady, type TimelineCategory, type TimelineDoc, type TimelineEntry } from "../services/renovation/timeline";
@@ -323,6 +323,21 @@ app.post("/defects/:defectId/redo", requirePermission("projects.write"), (c) => 
 app.post("/defects/:defectId/close", requirePermission("projects.write"), (c) => moveDefect(c, "close"));
 
 // ── Drawings: sent to the customer, approved by the customer ─────────────
+
+/* One drawing with its sent and approval record as it is now (AI connector gap brief, 16 Dec 2026: shown before "sent"
+   or "approved" and checked again at approval). The same page access and company as the project workspace. */
+app.get("/design-files/:fileId", requirePageAccess("projects.list"), async (c) => {
+  const fileId = parseId(c.req.param("fileId"));
+  if (!fileId) return c.json({ error: "invalid_id" }, 400);
+  const f = await designFileOf(c, fileId);
+  if (!f) return c.json({ error: "not_found" }, 404);
+  const review = await db(c).prepare(
+    `SELECT sent_on::text AS sent_on, resent_on::text AS resent_on, due_on::text AS due_on, approved_on::text AS approved_on, approved_by_name, approval_note,
+            ${TS("updated_at")} AS updated_at
+       FROM project_design_file_reviews WHERE file_id = ?`,
+  ).bind(fileId).first();
+  return c.json({ file: { ...f, review } });
+});
 
 app.post("/design-files/:fileId/sent", requirePermission("projects.write"), async (c) => {
   const fileId = parseId(c.req.param("fileId"));
@@ -664,6 +679,8 @@ app.get("/board", requirePageAccess("projects.list"), async (c) => {
       files: groupByProject(files.results ?? []), notes: groupByProject(notes.results ?? []),
       reviews: groupByProject(reviews.results ?? []), appointments: groupByProject(appointments.results ?? []),
     };
+    const linesOf = groupByProject(soLines.results ?? []);
+    const worksOf = groupByProject(designEvents.results ?? []);
     const peopleList = people.map(boardPersonOf);
     const mine = new Set(meIds);
     const paymentOf = (projectId: number): BoardPayment => (hidden ? { state: "hidden" } : payments.get(projectId) ?? { state: "none" });
@@ -676,7 +693,7 @@ app.get("/board", requirePageAccess("projects.list"), async (c) => {
       workTypes,
       projects: (projects.results ?? []).map((p) => {
         const id = Number(p.id);
-        const lines = (soLines.results ?? []).filter((l) => Number(l.project_id) === id);
+        const lines = linesOf.get(id) ?? [];
         // The SKUs still waiting for a variant, by the SO tab's own rule, so the list and the project page can name them.
         const open = pendingVariants(lines.map((l) => ({
           id: l.id, docNo: l.doc_no, description: l.description,
@@ -685,9 +702,10 @@ app.get("/board", requirePageAccess("projects.list"), async (c) => {
         const raw = payments.get(id);
         return {
           ...buildBoardProject(p, sets, paymentOf(id)),
-          secondPaymentReceived: raw?.state === "ok" && raw.paid >= 2,
+          secondPaymentReceived: raw?.state === "ok" && raw.secondPayment != null,
+          secondPaymentWaitingFinance: raw?.state === "ok" && raw.secondPayment === "recorded",
           ...(designExtras.get(id) ?? NO_DESIGN_EXTRAS),
-          works: (designEvents.results ?? []).filter((e) => Number(e.project_id) === id).map((e) => ({ type: e.type, onDate: e.on_date, atTime: e.at_time, done: !!e.done })),
+          works: (worksOf.get(id) ?? []).map((e) => ({ type: e.type, onDate: e.on_date, atTime: e.at_time, done: !!e.done })),
           variants: { lines: lines.length, missing: open.length, pending: open.slice(0, 200) },
         };
       }),
@@ -1359,7 +1377,7 @@ async function betaTimelineExtras(c: Ctx, projectId: number, companyId: number):
                              o.actual_start_by_name AS started_by, ${TS("least(o.received_at, g.created_at, d.created_at)")} AS done_at
                         FROM scm.production_orders o LEFT JOIN scm.purchase_orders po ON po.id = o.source_po_id
                         LEFT JOIN scm.grns g ON g.id = o.completion_grn_id LEFT JOIN scm.delivery_orders d ON d.id = o.completion_do_id
-                       WHERE o.company_id = ?2 AND o.status::text <> 'CANCELLED' AND (o.project_id = ?1 OR o.source_po_id IN (__POS__))`))),
+                       WHERE o.company_id = ?2 AND o.status::text <> 'CANCELLED' AND (o.id IN (__PROS__) OR o.source_po_id IN (__POS__))`))),
     safe(rowsOf(c, q(`SELECT s.id::text AS id, s.invoice_number, s.invoice_date::date::text AS invoice_date, ${TS("s.created_at")} AS created_at, s.status::text AS status,
                              s.total_sen::bigint AS total_sen
                         FROM scm.sales_invoices s WHERE s.id IN (__SIS__)`))),
@@ -1552,14 +1570,15 @@ app.get("/projects/:id/photos", requirePageAccess("projects.list"), async (c) =>
     const poFiles = ready && shownPos.length ? await listFilesFor(db(c), shownPos.map((p) => ({ type: "purchase_order" as const, id: String(p.id) })), co) : new Map<string, DocFile[]>();
     /* Every production order of the project, through its PO or its own project mark: its photos are on Site from the
        first day, before any GR or DO. A restricted role keeps to the POs it may see. */
+    const prosOfProject = expand(PROS, id, co);
     const orders = ready ? await rowsOf(c, { text: `SELECT o.id::text AS id, o.po_number AS no, g.grn_number AS gr_no, d.do_number AS do_no,
                                                            (SELECT min(pi.room) FROM scm.production_order_items pi WHERE pi.production_order_id = o.id
                                                              HAVING count(DISTINCT pi.room) = 1) AS room
                                                       FROM scm.production_orders o LEFT JOIN scm.grns g ON g.id = o.completion_grn_id
                                                       LEFT JOIN scm.delivery_orders d ON d.id = o.completion_do_id
                                                      WHERE o.company_id = ? AND o.status::text <> 'CANCELLED'
-                                                       AND (o.source_po_id::text = ANY(?::text[]) OR (?::boolean AND o.project_id = ?)) ORDER BY o.po_number`,
-      args: [co, textArray(shownPos.map((p) => String(p.id))), scope === null, id] }) : [];
+                                                       AND (o.source_po_id::text = ANY(?::text[]) OR (?::boolean AND o.id IN (${prosOfProject.text}))) ORDER BY o.po_number`,
+      args: [co, textArray(shownPos.map((p) => String(p.id))), scope === null, ...prosOfProject.args] }) : [];
     const orderIds = orders.map((o) => String(o.id));
     const [orderFiles, orderLines] = await Promise.all([
       listFilesFor(db(c), orderIds.map((oid) => ({ type: "production_order" as const, id: oid })), co),

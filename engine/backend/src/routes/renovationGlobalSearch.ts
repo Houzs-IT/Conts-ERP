@@ -12,8 +12,9 @@ import { companyContext } from "../middleware/companyContext";
 import { activeCompanySql, allowedCompaniesSql } from "../scm/lib/companyScope";
 import { parseContsAccess, type ContsAccess } from "../conts/access";
 import type { Db } from "../services/renovation/load";
+import { ownRecordSearch, type OwnSearchContext } from "../services/renovation/ownSearch";
 import { brandVisibleSql, loadBrandSide } from "../services/projectBrandScope";
-import { RENO_SEARCH_KINDS, renovationSearch, type RenoSearchKind } from "../services/renovation/renovationSearch";
+import { RENO_SEARCH_KINDS, type RenoSearchKind } from "../services/renovation/renovationSearch";
 
 type ContsEnv = Env & { CONTS_SSO_SECRET?: string };
 type Vars = { contsSearchAccess: ContsAccess };
@@ -66,7 +67,7 @@ app.post("/", searchCaller, companyContext as unknown as MiddlewareHandler<{ Bin
   const only = typeof body?.only === "string" && (RENO_SEARCH_KINDS as readonly string[]).includes(body.only) ? (body.only as RenoSearchKind) : null;
   const n = Number(body?.limit);
   const limit = Number.isInteger(n) && n >= 1 && n <= 51 ? n : 6;
-  const result = await renovationSearch(c.env.DB as unknown as Db, q, c.get("contsSearchAccess"), {
+  const result = await ownRecordSearch(c as unknown as OwnSearchContext, c.get("user").id, c.get("contsSearchAccess"), q, {
     active: (col) => activeCompanySql(c, col),
     allowed: (col) => allowedCompaniesSql(c, col),
     projectBrand: brandVisibleSql(await loadBrandSide(c.env.DB as unknown as Db, c.get("user"))),

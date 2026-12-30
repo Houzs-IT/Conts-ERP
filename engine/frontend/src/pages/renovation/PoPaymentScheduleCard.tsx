@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { Wallet } from 'lucide-react';
 import { Button } from '../../components/Button';
-import { ModalOverlay } from '../../components/scm-v2/DocumentRelationshipMapModal';
+import { ModalOverlay } from '../../components/scm/DocumentRelationshipMapModal';
 import { useAuth } from '../../auth/AuthContext';
 import { refusalOf, renoSend, usePoSchedule, useRenoMutation, type PoSchedule } from '../../lib/renovation/api';
 import { Card, ErrorBanner, Field, fmtDate, inputCls, MoneyInput, pctLabel, rm, todayIso } from './shared';

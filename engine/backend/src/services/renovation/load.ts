@@ -24,7 +24,9 @@ import { renoDbFromD1 } from "./dbBridge";
 import type { FlowStepRow } from "./flow";
 import type { StepSlaView } from "./stepSla";
 import { loadStageInputs } from "./stageLoad";
+import { amendmentStatus, renoVoStatus, voTally, type VoBucket } from "./voWords";
 import type { StageInputs } from "./stageRules";
+import { measureStep, type StepTimer } from "../../scm/lib/step-timer";
 
 export interface DbStmt {
   bind(...args: unknown[]): DbStmt;
@@ -243,6 +245,7 @@ export interface LoadOptions {
   checklistKeys?: readonly string[];
   /** false skips the stage reads (stageLoad.ts); the stages then fall back to the facts loaded here. */
   stage?: boolean;
+  stepTimer?: StepTimer;
 }
 
 const BOARD_CHECKLIST_KEYS = ["keys_collected", "keys_returned", "renovation_permit", "shop_drawings_signed", "handover_signed"];
@@ -256,6 +259,19 @@ export async function loadProjectRows(db: Db, companySql: string, opts: { projec
   /* bigint columns arrive as strings from postgres.js; every map below keys on numbers. */
   const num = (x: unknown) => (x == null ? null : Number(x));
   return list.map((p) => ({ ...p, id: Number(p.id), company_id: Number(p.company_id), project_type_id: num(p.project_type_id), pic_id: num(p.pic_id) }));
+}
+
+/** Rows by key, each group in the order the rows came; a row without a key is left out. */
+function groupBy<T, K>(xs: readonly T[], keyOf: (x: T) => K | undefined): Map<K, T[]> {
+  const out = new Map<K, T[]>();
+  for (const x of xs) {
+    const key = keyOf(x);
+    if (key === undefined) continue;
+    const group = out.get(key);
+    if (group) group.push(x);
+    else out.set(key, [x]);
+  }
+  return out;
 }
 
 const IN_BIGINTS = "(SELECT (jsonb_array_elements_text(?::text::jsonb))::bigint)";
@@ -323,7 +339,7 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
   /* The reads whose columns are all text, numbers and booleans come back in one statement as JSON (same values, one
      round trip instead of six); the ones with timestamps keep their own statement so they still arrive as dates. */
   const [lookups, stages, checklist, tasks, handovers, defects] = await Promise.all([
-    loadLookups(db, pids, typeIds, companyIds),
+    measureStep(opts.stepTimer, "lookups", loadLookups(db, pids, typeIds, companyIds)),
     rows<StoredStage & { project_id: number }>(db,
       `SELECT project_id::int AS project_id, stage_key, state, skip_reason, skipped_by::int AS skipped_by, skipped_at, started_at, started_by::int AS started_by, done_at, done_by::int AS done_by,
               planned_start::text AS planned_start, planned_end::text AS planned_end
@@ -357,6 +373,7 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
         WHERE project_id IN (SELECT (jsonb_array_elements_text(?::text::jsonb))::bigint) AND archived_at IS NULL
         ORDER BY id`, ids(pids)),
   ]);
+  opts.stepTimer?.lap("facts-first");
   const { types, sos, taskLines, flowSteps, keyHolders, assignees } = lookups;
   const assigneesByTask = new Map<number, Array<{ id: number; name: string }>>();
   for (const a of assignees) {
@@ -369,13 +386,7 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
   /* A project may hold more than one renovation SO (owner, 26 Nov 2026): the earliest is the main contract that
      drives the instalment prompts, every one adds its lines and its money. An SO without so_kind = RENOVATION is a
      furniture order and never drives stages. */
-  const sosByProject = new Map<number, SoRow[]>();
-  for (const so of sos) {
-    if (so.so_kind !== "RENOVATION") continue;
-    const list = sosByProject.get(Number(so.project_id)) ?? [];
-    list.push(so);
-    sosByProject.set(Number(so.project_id), list);
-  }
+  const sosByProject = groupBy(sos, (so) => (so.so_kind === "RENOVATION" ? Number(so.project_id) : undefined));
   for (const list of sosByProject.values()) list.sort((a, b) => String(a.so_date ?? "9999").localeCompare(String(b.so_date ?? "9999")) || a.doc_no.localeCompare(b.doc_no));
   const docNos = [...sosByProject.values()].flat().map((s) => s.doc_no);
 
@@ -384,7 +395,7 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
   const renoSos = [...sosByProject.values()].flat();
   const views: Promise<Map<string, BillingView> | null> = renoSos.length ? billingViewsOrMissing(db, renoSos.map((s) => s.doc_no)) : Promise.resolve(new Map());
   const [lineRes, poLines, doRows, siteRows, billingByDoc, voRows, stageBy] = await Promise.all([
-    loadContractLines(db, docNos),
+    measureStep(opts.stepTimer, "contract", loadContractLines(db, docNos)),
     docNos.length
       ? rows<PoLineRow>(db,
           `SELECT poi.id::text AS id, poi.so_item_id::text AS so_item_id, poi.purchase_order_id::text AS purchase_order_id, po.po_number,
@@ -412,10 +423,12 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
         WHERE g.project_id IN (SELECT (jsonb_array_elements_text(?::text::jsonb))::bigint)
           AND g.received_at_site AND g.status::text NOT IN ('CANCELLED', 'DRAFT') AND poi.so_item_id IS NOT NULL
         GROUP BY poi.so_item_id`, ids(pids)),
-    loadBilling(db, renoSos, views),
-    loadVoCounts(db, docNos),
-    opts.stage === false ? Promise.resolve(new Map<number, StageInputs>()) : loadStageInputs(db, projects, { billing: views }),
+    measureStep(opts.stepTimer, "billing", loadBilling(db, renoSos, views)),
+    /* Every sales order of the project, as the VO tab reads them (betaVoPo.ts PROJECT_SO), not only the contracts. */
+    loadVoCounts(db, sos.map((s) => s.doc_no)),
+    opts.stage === false ? Promise.resolve(new Map<number, StageInputs>()) : loadStageInputs(db, projects, { billing: views, stepTimer: opts.stepTimer }),
   ]);
+  opts.stepTimer?.lap("facts-second");
 
   const supply = new Map<string, LineSupply>();
   for (const pl of poLines) {
@@ -439,21 +452,30 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
     pods.set(r.so_item_id, p);
   }
 
+  /* Each long list is sorted into projects once. Searching it again for every project grew with projects x tasks x task
+     lines, until the board rows took longer than a request may and the Projects list had no stages (21 Dec 2026). */
   const typeById = new Map(types.map((t) => [Number(t.id), t]));
+  const stagesBy = groupBy(stages, (s) => Number(s.project_id));
+  const checklistBy = groupBy(checklist, (c) => Number(c.project_id));
+  const tasksBy = groupBy(tasks, (t) => Number(t.project_id));
+  const projectOfTask = new Map(tasks.map((t) => [Number(t.id), Number(t.project_id)]));
+  const taskLinesBy = groupBy(taskLines, (tl) => projectOfTask.get(Number(tl.task_id)));
+  const projectOfDoc = new Map([...sosByProject].flatMap(([id, list]) => list.map((s) => [s.doc_no, id] as const)));
+  const linesBy = lineRes.lines ? groupBy(lineRes.lines, (l) => projectOfDoc.get(l.soDocNo)) : null;
+  const allSosBy = groupBy(sos, (s) => Number(s.project_id));
   for (const project of projects) {
     const projectSos = sosByProject.get(project.id) ?? [];
     const so: SoRow | null = projectSos.length > 0 ? projectSos[0] : null;
-    const projectDocs = new Set(projectSos.map((s) => s.doc_no));
     const signedSo = sos
       .filter((s) => Number(s.project_id) === project.id && String(s.status).toUpperCase() !== "DRAFT")
       .sort((a, b) => String(a.so_date ?? "9999").localeCompare(String(b.so_date ?? "9999")) || a.doc_no.localeCompare(b.doc_no))[0] ?? null;
-    const all = so && lineRes.lines ? lineRes.lines.filter((l) => projectDocs.has(l.soDocNo)) : null;
+    const all = so && linesBy ? linesBy.get(project.id) ?? [] : null;
     const soItemIds = new Set(all?.map((l) => l.soItemId) ?? []);
     out.set(project.id, {
       project,
       type: project.project_type_id != null ? (typeById.get(Number(project.project_type_id)) ?? null) : null,
-      stored: stages.filter((s) => Number(s.project_id) === project.id),
-      checklist: checklist.filter((c) => Number(c.project_id) === project.id),
+      stored: stagesBy.get(project.id) ?? [],
+      checklist: checklistBy.get(project.id) ?? [],
       so,
       signedSo,
       allLines: all,
@@ -464,8 +486,8 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
       pods,
       billing: so ? combinedBilling(projectSos.map((s) => billingByDoc.get(s.doc_no) ?? { available: false, unavailableReason: "table_missing", contractSen: null, instalments: [] }))
         : { available: false, unavailableReason: "no_so", contractSen: null, instalments: [] },
-      tasks: tasks.filter((t) => Number(t.project_id) === project.id),
-      taskLines: taskLines.filter((tl) => tasks.some((t) => Number(t.id) === Number(tl.task_id) && Number(t.project_id) === project.id)),
+      tasks: tasksBy.get(project.id) ?? [],
+      taskLines: taskLinesBy.get(project.id) ?? [],
       handover: handovers.find((h) => Number(h.project_id) === project.id) ?? null,
       defects: defects.filter((d) => Number(d.project_id) === project.id),
       flowSteps: flowSteps.filter((s) => Number(s.company_id) === Number(project.company_id))
@@ -475,7 +497,7 @@ export async function loadRenovationFacts(db: Db, projects: readonly ProjectRow[
         const k = keyHolders.find((r) => Number(r.project_id) === project.id);
         return k ? { personId: k.person_id == null ? null : Number(k.person_id), name: k.name, movedOn: k.moved_on } : null;
       })(),
-      vo: so && voRows ? projectSos.reduce((t, s) => { const v = voRows.get(s.doc_no); return v ? { count: t.count + v.count, approved: t.approved + v.approved } : t; }, { count: 0, approved: 0 }) : null,
+      vo: voRows ? (allSosBy.get(project.id) ?? []).reduce((t, s) => { const v = voRows.get(s.doc_no); return v ? { count: t.count + v.count, approved: t.approved + v.approved } : t; }, { count: 0, approved: 0 }) : null,
       stage: stageBy.get(project.id) ?? null,
     });
   }
@@ -491,15 +513,31 @@ function combinedBilling(list: BillingFacts[]): BillingFacts {
   return { ...main, contractSen: add((b) => b.contractSen), receivedTotalSen: add((b) => b.receivedTotalSen), voTotalSen: add((b) => b.voTotalSen) };
 }
 
-/** Variation orders per contract (phase 2's scm.reno_variation_orders), not counting cancelled ones. Null when the table is missing. */
+/** VOs per sales order by the VO tab's own rule (voWords.ts): the renovation VOs and the order's own amendments (one
+    raised by a VO is that VO), approved or draft; closed ones are left out. Null when a table is missing. */
 export async function loadVoCounts(db: Db, docNos: readonly string[]): Promise<Map<string, VoSummary> | null> {
   const out = new Map<string, VoSummary>();
   if (docNos.length === 0) return out;
   try {
-    const res = await rows<{ so_doc_no: string; live: number; approved: number }>(db,
-      `SELECT so_doc_no, count(*) FILTER (WHERE status <> 'CANCELLED')::int AS live, count(*) FILTER (WHERE status = 'APPROVED')::int AS approved
-         FROM scm.reno_variation_orders WHERE so_doc_no IN (SELECT jsonb_array_elements_text(?::text::jsonb)) GROUP BY so_doc_no`, ids(docNos));
-    for (const r of res) out.set(r.so_doc_no, { count: Number(r.live), approved: Number(r.approved) });
+    const res = await rows<{ so_doc_no: string; kind: string; status: string; resolution: string | null; n: number }>(db,
+      `SELECT so_doc_no, kind, status, resolution, count(*)::int AS n FROM (
+         SELECT so_doc_no, 'vo' AS kind, status::text AS status, NULL::text AS resolution
+           FROM scm.reno_variation_orders WHERE so_doc_no IN (SELECT jsonb_array_elements_text(?::text::jsonb))
+         UNION ALL
+         SELECT a.so_doc_no, 'amendment' AS kind, a.status::text AS status, a.resolution
+           FROM scm.so_amendments a
+          WHERE a.so_doc_no IN (SELECT jsonb_array_elements_text(?::text::jsonb))
+            AND NOT EXISTS (SELECT 1 FROM scm.reno_variation_orders v WHERE v.amendment_id = a.id)
+       ) x GROUP BY so_doc_no, kind, status, resolution`, ids(docNos), ids(docNos));
+    const bySo = new Map<string, VoBucket[]>();
+    for (const r of res) {
+      const [, bucket] = r.kind === "vo" ? renoVoStatus(r.status) : amendmentStatus(r.status, r.resolution);
+      bySo.set(r.so_doc_no, [...(bySo.get(r.so_doc_no) ?? []), ...Array.from({ length: Number(r.n) }, () => bucket)]);
+    }
+    for (const [doc, buckets] of bySo) {
+      const t = voTally(buckets);
+      out.set(doc, { count: t.count, approved: t.approved });
+    }
     return out;
   } catch (e) {
     if (isMissingRelation(e)) return null;
@@ -510,13 +548,17 @@ export async function loadVoCounts(db: Db, docNos: readonly string[]): Promise<M
 export { BOARD_CHECKLIST_KEYS };
 
 interface LineDbRow {
-  j: Record<string, unknown>;
+  stage_code: string | null;
+  supply_by_owner: boolean;
+  supplier_id: string | null;
+  unit_cost_sen: number;
+  room: string;
+  omitted_by_vo_id: string | null;
   so_item_id: string;
   doc_no: string;
   qty: number;
   item_code: string | null;
   description: string | null;
-  location: string | null;
   category: string | null;
   category_group: string | null;
   sub_category: string | null;
@@ -534,12 +576,13 @@ export async function loadContractLines(db: Db, docNos: readonly string[]): Prom
            FROM scm.reno_doc_sections s
           WHERE s.so_doc_no IN (SELECT jsonb_array_elements_text(?::text::jsonb))
        )
-       SELECT to_jsonb(l) AS j, i.id::text AS so_item_id, secs.doc_no, i.qty, i.item_code, i.description, i.location,
-              p.category::text AS category, to_jsonb(p)->>'category_group' AS category_group, to_jsonb(p)->>'sub_category' AS sub_category
+       SELECT l.stage_code, l.supply_by_owner, l.supplier_id::text AS supplier_id, l.unit_cost_sen, l.room, l.omitted_by_vo_id::text AS omitted_by_vo_id,
+              i.id::text AS so_item_id, secs.doc_no, i.qty, i.item_code, i.description, p.category, p.category_group, p.sub_category
          FROM scm.reno_doc_lines l
          JOIN secs ON secs.sid = l.section_id
          JOIN scm.mfg_sales_order_items i ON i.id = l.so_item_id AND i.cancelled = false
-         LEFT JOIN LATERAL (SELECT * FROM scm.mfg_products mp WHERE mp.code = i.item_code ORDER BY mp.company_id = i.company_id DESC LIMIT 1) p ON true
+         LEFT JOIN LATERAL (SELECT mp.category::text AS category, mp.category_group, mp.sub_category FROM scm.mfg_products mp
+                             WHERE mp.code = i.item_code ORDER BY mp.company_id = i.company_id DESC LIMIT 1) p ON true
         WHERE upper(coalesce(l.kind, '')) IN ('ITEM', 'CHILD')`, ids(docNos));
   } catch (e) {
     if (isMissingRelation(e)) return { lines: null };
@@ -547,28 +590,26 @@ export async function loadContractLines(db: Db, docNos: readonly string[]): Prom
   }
   return {
     lines: res.map((r) => {
-      const j = r.j ?? {};
       const groupRaw = r.category_group ? String(r.category_group).toUpperCase() : null;
       const group: CatalogGroup | null = isCatalogGroup(groupRaw) ? groupRaw : categoryGroupOf(r.category);
-      const s = (k: string) => (j[k] == null ? null : String(j[k]));
       return {
         soItemId: r.so_item_id,
         soDocNo: r.doc_no,
         category: r.category,
         group,
         subCategory: r.sub_category ? String(r.sub_category).toUpperCase() : null,
-        stageOverride: s("stage_code"),
-        supplyByOwner: j.supply_by_owner === true || j.supply_by_owner === "true",
+        stageOverride: r.stage_code,
+        supplyByOwner: r.supply_by_owner,
         needsPod: needsPurchaseOrder({
-          itemCode: r.item_code, supplyByOwner: j.supply_by_owner === true || j.supply_by_owner === "true",
-          category: r.category, subCategory: r.sub_category, supplierId: s("supplier_id"), unitCostSen: Number(j.unit_cost_sen ?? 0),
+          itemCode: r.item_code, supplyByOwner: r.supply_by_owner,
+          category: r.category, subCategory: r.sub_category, supplierId: r.supplier_id, unitCostSen: Number(r.unit_cost_sen),
         }),
         qty: Number(r.qty ?? 0),
-        room: s("room") ?? r.location,
+        room: r.room,
         description: r.description,
         itemCode: r.item_code,
-        omitted: s("omitted_by_vo_id") != null,
-        supplierId: s("supplier_id"),
+        omitted: r.omitted_by_vo_id != null,
+        supplierId: r.supplier_id,
       };
     }),
   };

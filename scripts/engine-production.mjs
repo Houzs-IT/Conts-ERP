@@ -9,6 +9,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { settingsProblems } from './checks/engine-settings.mjs';
+import { referenceSql } from './review-engine/reference-data.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SECRETS = 'C:/dev/Conts-ERP-deploy';
@@ -52,12 +54,7 @@ function adminUrl() {
 /** The config must name only Conts's production things. Checked before anything is sent to Cloudflare. */
 function checkConfig({ needIds = true } = {}) {
   const t = fs.readFileSync(CONFIG, 'utf8');
-  const bad = [];
-  if (!new RegExp(`^name = "${WORKER}"$`, 'm').test(t)) bad.push(`the worker is not named ${WORKER}`);
-  for (const b of t.matchAll(/bucket_name = "([^"]+)"/g)) if (b[1] !== BUCKET) bad.push(`storage bucket ${b[1]} is not ${BUCKET}`);
-  if (/^\s*(route|routes|workers_dev\s*=\s*false|\[triggers\]|\[\[queues|\[\[services|\[\[d1_databases|\[\[analytics_engine|\[\[durable_objects|account_id)/m.test(t)) bad.push('it has routes, scheduled jobs, queues or another account, which this instance must not have');
-  if (!/AUTOCOUNT_SYNC_DISABLED = "true"/.test(t) || !/AUTOCOUNT_API_URL = "https:\/\/autocount\.invalid\/"/.test(t)) bad.push('AutoCount is not switched off');
-  if (/houzs(?!_OWNS_2990)/i.test(t.replace(/HOUZS_OWNS_2990/g, ''))) bad.push('it mentions Houzs');
+  const bad = settingsProblems(t);
   if (needIds && /FILL_/.test(t)) bad.push('the storage step has not filled in the ids yet (run: storage)');
   if (bad.length) stop(`engine/backend/wrangler.production.toml is not safe to use: ${bad.join('; ')}.`);
   return t;
@@ -177,11 +174,7 @@ const steps = {
   async seed() {
     const { default: postgres } = await import('postgres');
     const APPLY = process.argv.includes('--apply');
-    const body = fs.readFileSync(path.join(BACKEND, 'scripts/scm-schema/seed-scm-reference-data.sql'), 'utf8')
-      .replace(/^BEGIN;\s*$/m, '').replace(/^COMMIT;\s*$/m, '')
-      .replace(/ON CONFLICT \([^)]*\) DO NOTHING/g, 'ON CONFLICT DO NOTHING')
-      .replace(/INSERT INTO scm\.so_settings \(key, enabled, label\)\s*VALUES \('pos_product_remark', true, '([^']*)'\)/,
-        "INSERT INTO scm.so_settings (key, enabled, label, company_id) VALUES ('pos_product_remark', true, '$1', (SELECT id FROM public.companies ORDER BY id LIMIT 1))");
+    const body = referenceSql();
     const sql = postgres(adminUrl(), { max: 1, prepare: false, ssl: 'require', onnotice: () => {} });
     const counts = (tx) => tx`select (select count(*)::int from scm.my_localities) localities, (select count(*)::int from scm.so_dropdown_options) dropdowns,
       (select count(*)::int from scm.categories) categories, (select count(*)::int from scm.size_library) sizes, (select count(*)::int from scm.accounts) accounts`;

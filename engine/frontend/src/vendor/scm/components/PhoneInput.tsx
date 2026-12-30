@@ -63,6 +63,7 @@ const SEARCH_ALIAS: Record<string, string> = {
   US: '美国 加拿大 美',
 };
 
+
 // Theme tokens (index.css light, embed.css night), so the country menu follows the page theme.
 const C = {
   surface: 'rgb(var(--eng-surface))',

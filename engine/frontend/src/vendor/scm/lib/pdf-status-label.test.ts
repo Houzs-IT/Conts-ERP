@@ -115,7 +115,9 @@ afterEach(() => {
    header.status and draws no Status row at all, a supplier's order sheet states
    no internal state; `do` — delivery-order-pdf.ts stopped printing a Status row
    (owner 2026-09-21), the customer's copy states what is delivered, not the
-   order's workflow state (its own absence is pinned below); `pv`, `dpOrder`,
+   order's workflow state (its own absence is pinned below); `si` —
+   sales-invoice-pdf.ts likewise (finance, 28 Dec 2026; its absence is pinned in
+   sales-invoice-pdf-renovation.test.ts); `pv`, `dpOrder`,
    `soAmendment*`, `poAmendment` — no generator of their own. All of them are
    still covered by the source scan at the bottom of this file. */
 type PrintedDoc = {
@@ -207,24 +209,6 @@ const PRINTED_DOCS: PrintedDoc[] = [
     },
   },
   {
-    docType: 'si',
-    title: 'Sales Invoice',
-    render: async (status) => {
-      const { doc, autoTable, draws } = await newDoc();
-      const { renderSalesInvoiceInto } = await import('./sales-invoice-pdf');
-      await renderSalesInvoiceInto(doc, autoTable, {
-        invoice_number: 'HC-SI-2608-001', status, so_doc_no: 'HC-SO-2608-001',
-        debtor_code: 'C-1', debtor_name: 'Test Sdn Bhd', invoice_date: '2026-08-20',
-        due_date: null, currency: 'MYR', subtotal_sen: 0, discount_sen: 0,
-        tax_sen: 0, total_sen: 0, paid_sen: 0, notes: null,
-        address1: '1 Jalan Test', city: 'Seri Kembangan', state: 'Selangor', postcode: '43300',
-      }, [
-        { item_code: 'SI-A', description: 'Bedframe', qty: 1, unit_price_sen: 0, line_total_sen: 0 },
-      ]);
-      return printedStatus(draws);
-    },
-  },
-  {
     docType: 'so',
     title: 'Sales Order',
     render: async (status) => {
@@ -284,7 +268,7 @@ describe('the harness itself', () => {
      statusVocabulary(); if that ever returned [] the whole file would pass
      having compared nothing. */
   test('every printed document has a non-empty vocabulary to check', () => {
-    expect(PRINTED_DOCS.length).toBe(8);
+    expect(PRINTED_DOCS.length).toBe(7);
     for (const d of PRINTED_DOCS) {
       expect(statusVocabulary(d.docType).length, d.title).toBeGreaterThan(1);
     }
@@ -298,9 +282,9 @@ describe('the harness itself', () => {
   test('printedStatus reads the drawn word, not the expected one', async () => {
     const d = PRINTED_DOCS[0];
     const printed = await d.render('SOME_LEGACY_VALUE');
-    // An unmapped key humanises (status-pill.ts): title-cased, or upper-cased
+    // An unmapped key humanises (status-pill.ts): sentence case, or upper-cased
     // again for a chip document. Read from the drawn word, not from statusLabel.
-    expect(printed).toBe(d.uppercaseChip ? 'SOME LEGACY VALUE' : 'Some Legacy Value');
+    expect(printed).toBe(d.uppercaseChip ? 'SOME LEGACY VALUE' : 'Some legacy value');
   });
 });
 
@@ -353,7 +337,7 @@ describe('the delivery order trap the owner was holding', () => {
   test('every document\'s confirm step prints the word its screen shows', async () => {
     const CONFIRM_STEP: Array<[StatusDocType, string]> = [
       ['grn', 'POSTED'], ['pi', 'POSTED'], ['pr', 'POSTED'],
-      ['si', 'SENT'], ['so', 'CONFIRMED'],
+      ['so', 'CONFIRMED'],
       ['stockTake', 'POSTED'], ['stockTransfer', 'POSTED'],
     ];
     for (const [docType, stored] of CONFIRM_STEP) {
@@ -364,9 +348,9 @@ describe('the delivery order trap the owner was holding', () => {
   });
 
   /* And the split itself, spelled out, so the ruling is legible from here too. */
-  test('five documents print Submitted; the three he did not name print Confirmed', async () => {
+  test('three documents print Submitted; the three he did not name print Confirmed', async () => {
     const SUBMITTED: Array<[StatusDocType, string]> = [
-      ['grn', 'POSTED'], ['pi', 'POSTED'], ['si', 'SENT'], ['so', 'CONFIRMED'],
+      ['grn', 'POSTED'], ['pi', 'POSTED'], ['so', 'CONFIRMED'],
     ];
     for (const [docType, stored] of SUBMITTED) {
       const d = PRINTED_DOCS.find((x) => x.docType === docType)!;

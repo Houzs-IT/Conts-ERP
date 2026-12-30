@@ -1,5 +1,6 @@
 import { type Env, all, one, run, json, fail, nowIso, audit } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
+import { can } from '../../_lib/access';
 import { invalidDriver, toDriverPayload, type DriverRow } from '../../_lib/transport';
 import { strOrNull, flag, genId } from '../../_lib/scm-util';
 import { checkPhone, invalid, type Fields } from '../../_lib/validate';
@@ -8,7 +9,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   const rows = await all<DriverRow>(env, 'SELECT id, driver_code, name, phone, ic_number, vehicle, active FROM drivers ORDER BY name');
-  return json({ generatedAt: nowIso(), data: rows.map(toDriverPayload) });
+  // Every supply chain screen picks a driver by name; the phone and IC number are Transportation's.
+  const contact = can(session, 'scTransportPlan', 'view');
+  return json({ generatedAt: nowIso(), data: rows.map(r => toDriverPayload(contact ? r : { ...r, phone: null, ic_number: null })) });
 };
 
 export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {

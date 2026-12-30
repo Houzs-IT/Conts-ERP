@@ -30,6 +30,7 @@ import {
 import { useScanJobDriver } from "../vendor/scm/lib/scan-job-driver";
 import { ScanJobRetry } from "../vendor/scm/components/ScanJobRetry";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 // Re-export the shared job helpers so existing consumers that import them from
 // MobileScan (MobileSalesOrders) keep working after the move to scan-jobs.ts.
@@ -926,8 +927,8 @@ export function MobileScan({
     } catch {
       setForcingId(null);
       void serviceNotify({
-        title: "Couldn't queue the order",
-        body: "The order still couldn't be queued. Please try again.",
+        title: "Couldn't send the order",
+        body: "The order still couldn't be sent. Please try again.",
         tone: "error",
       });
       return;
@@ -947,8 +948,8 @@ export function MobileScan({
     });
     void refetchJobs();
     void serviceNotify({
-      title: "Draft queued",
-      body: "The order was queued despite the duplicate slip.",
+      title: "Draft sent",
+      body: "The order was sent despite the duplicate slip.",
       tone: "info",
     });
   };
@@ -1058,8 +1059,8 @@ export function MobileScan({
           // Surface the just-queued jobs in Recent scans right away.
           void refetchJobs();
           void serviceNotify({
-            title: `${queued} draft${queued === 1 ? "" : "s"} queued`,
-            body: "The other orders were queued. The slip below may be a duplicate — review it, then Create anyway if you want a new order.",
+            title: `${queued} draft${queued === 1 ? "" : "s"} waiting to be read`,
+            body: "The other orders are being read. The slip below may be a duplicate — review it, then Create anyway if you want a new order.",
             tone: "info",
           });
         }
@@ -1091,7 +1092,7 @@ export function MobileScan({
         // ran it through humanApiError, so err.message is a clean sentence —
         // "File too large…", "Unsupported file type…", "The photos could not be
         // uploaded…") instead of a blanket line that hides WHY it failed.
-        setError(err.message || "Couldn't read the slip — try again.");
+        setError(userErrorText(err, "Couldn't read the slip. Try again."));
       }
     } finally {
       setSubmitting(false);

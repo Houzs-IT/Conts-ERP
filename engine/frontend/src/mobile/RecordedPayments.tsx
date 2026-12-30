@@ -49,9 +49,10 @@ import {
   type SoDropdownOption,
 } from "../vendor/scm/lib/so-dropdown-options-queries";
 import { paymentMethodCodeForValue, PAYMENT_METHOD_CODE_TO_VALUE } from "../vendor/scm/lib/payment-methods";
-import { missingMethodSubField, slipDateProblem } from "../vendor/scm/components/PaymentsTable";
+import { missingMethodSubField, slipDateProblem, type carriedPaymentRows } from "../vendor/scm/components/PaymentsTable";
 import { paymentSlipDateWindow } from "../vendor/scm/lib/payment-slip-date";
 import { fmtSen } from "../lib/scm";
+import { formatDate } from "../lib/utils";
 import { useIdempotencyKey } from "../lib/idempotency";
 import { PaymentInfoBlock, type RecordedPaymentLike } from "./PaymentInfoBlock";
 /* Money moved from a cancelled order (docs/bugs/0933): the method option, its
@@ -59,6 +60,7 @@ import { PaymentInfoBlock, type RecordedPaymentLike } from "./PaymentInfoBlock";
 import { ConvertSourceField, convertedBody, rmInput, useMobileConvertSources, withConvertOption } from "./MobileOrderMoney";
 import { CONVERT_LABEL, CONVERTED_METHOD } from "../vendor/scm/lib/so-money-queries";
 import { DateField } from "../vendor/scm/components/DateField";
+import { userErrorText } from "../lib/error-sentences";
 
 /* A persisted payment as either mobile surface holds it. Superset of
    RecordedPaymentLike; the casing pairs cover the postgres.js / PostgREST drift
@@ -166,7 +168,7 @@ function SlipLink({ docNo, paymentId }: { docNo: string; paymentId: string }) {
       const resolved = url ?? (await fetchPaymentSlipUrl(docNo, paymentId)).url;
       window.open(resolved, "_blank", "noopener");
     } catch (e) {
-      void notify({ title: "Couldn't open slip", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+      void notify({ title: "Couldn't open slip", body: userErrorText(e, "Try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -429,8 +431,8 @@ export function AddPaymentSheet({
       }
       await onSaved();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't record the payment. Please try again.");
-      void notify({ title: isEdit ? "Changes not saved" : "Payment not recorded", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+      setError(userErrorText(e, "Couldn't record the payment. Please try again."));
+      void notify({ title: isEdit ? "Changes not saved" : "Payment not recorded", body: userErrorText(e, "Refresh to check, then try again."), tone: "error" });
       setBusy(false);
     }
   };
@@ -621,6 +623,7 @@ export function RecordedPaymentsList({
   busy = false,
   inset = false,
   emptyText = "No payments recorded.",
+  carried = [],
   onChanged,
 }: {
   docNo: string;
@@ -638,6 +641,9 @@ export function RecordedPaymentsList({
    *  card (MobileSODetail). Layout only — no behaviour differs. */
   inset?: boolean;
   emptyText?: string;
+  /** Money that counts in Paid with no payment row (PaymentsTable carriedPaymentRows), read only and listed first, so
+   *  the list adds up to Paid here as it does on the desktop. */
+  carried?: ReturnType<typeof carriedPaymentRows>;
   /** Refresh the caller's payments + any derived KPI after a write. */
   onChanged: () => void | Promise<void>;
 }) {
@@ -701,7 +707,7 @@ export function RecordedPaymentsList({
       await attachSlipMut.mutateAsync({ docNo, id: target.id, uploadSessionId, ...(reason ? { reason } : {}) });
       await onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't attach the proof. Please try again.");
+      setError(userErrorText(e, "Couldn't attach the proof. Please try again."));
     } finally {
       setAttaching(null);
     }
@@ -748,7 +754,7 @@ export function RecordedPaymentsList({
       await deletePaymentMut.mutateAsync({ docNo, id: paymentId, version: row.version, ...(reason ? { reason } : {}) });
       await onChanged();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't delete the payment. Please try again.");
+      setError(userErrorText(e, "Couldn't delete the payment. Please try again."));
     } finally {
       setWorking(false);
     }
@@ -779,8 +785,17 @@ export function RecordedPaymentsList({
         style={{ display: "none" }}
         onChange={(e) => void onAttachFilePicked(e.target.files?.[0] ?? null)}
       />
+      {carried.map((c, i) => (
+        <div key={c.key} style={rowStyle(i)}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--ink)" }}>{c.label}</div>
+            <div style={{ fontSize: 10.5, color: "var(--mut)", marginTop: 2 }}>{c.date ? `${formatDate(c.date)} · ${c.note}` : c.note}</div>
+          </div>
+          <span className="money" style={{ fontSize: 12.5, fontWeight: 700, color: "var(--brand-d)" }}>{fmtSen(c.amountSen)}</span>
+        </div>
+      ))}
       {payments.length ? payments.map((p, i) => (
-        <div key={p.id} style={rowStyle(i)}>
+        <div key={p.id} style={rowStyle(i + carried.length)}>
           <PaymentInfoBlock payment={p} />
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             {slipKeyOf(p) ? <SlipLink docNo={docNo} paymentId={p.id} /> : null}
@@ -843,7 +858,7 @@ export function RecordedPaymentsList({
             )}
           </div>
         </div>
-      )) : (
+      )) : carried.length === 0 && (
         <div style={{ padding: inset ? "9px 0" : "11px 13px", borderTop: inset ? "none" : "1px solid var(--line2)", fontSize: 11.5, color: "var(--mut2)" }}>{emptyText}</div>
       )}
       {error && <div style={{ padding: inset ? "4px 0" : "0 13px 9px", fontSize: 11.5, color: "var(--red)" }}>{error}</div>}

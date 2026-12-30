@@ -52,6 +52,7 @@ export const onRequest: PagesFunction<Env> = async ({ request, env, params, wait
     if (request.method === 'POST' && act === 'book') {
       let b: Record<string, unknown>;
       try { b = await request.json() as Record<string, unknown>; } catch { return said('That could not be read. Try again.', 400); }
+      if (!b || typeof b !== 'object') return said('That could not be read. Try again.', 422);
       const body = { start: b.start, end: b.end, roomId: b.roomId, name: b.name, phone: b.phone, email: b.email, company: b.company, department: b.department, title: b.title, people: b.people };
       const res = await send(`/public/links/${id}/book`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       if (res.ok) {

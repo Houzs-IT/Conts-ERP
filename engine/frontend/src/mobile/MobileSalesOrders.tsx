@@ -25,6 +25,7 @@ import { useDebouncedSearchTerm, useSearchResultTransition } from "../hooks/useS
 import { appendSoListFilterParams, useSoListFilters } from "../vendor/scm/lib/so-list-filter-state";
 import { MobileSoFilterSheet } from "./MobileSoFilterSheet";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 type SoRow = {
   doc_no: string; debtor_name: string | null; status: string | null;
@@ -68,7 +69,7 @@ const isCancelled = (r: SoRow) => (r.status ?? "").toLowerCase() === "cancelled"
 const isDraft = (r: SoRow) => (r.status ?? "").toLowerCase() === "draft";
 const soDate = (r: SoRow) => r.so_date ?? r.created_at ?? null;
 
-/* Brand + tone — copied verbatim from the desktop list (MfgSalesOrdersListV2:
+/* Brand + tone - copied verbatim from the desktop list (MfgSalesOrdersList:
    brandOf/brandTone) so both surfaces resolve the same tone from the same
    payload. 2990/SOFA = success, BEDFRAME = accent, AKEMI/blank = neutral, any
    other brand = warning. Mirrored, not paraphrased. */
@@ -151,7 +152,7 @@ function rangeToDates(range: Range): { from?: string; to?: string } {
 
 /* Status filter → the endpoint's exact `status` value. One entry per backend
    vocabulary status (mfg-sales-orders.ts SO_STATUSES) in lifecycle order —
-   desktop parity (MfgSalesOrdersListV2 SO_STATUS_TABS). Every status is listed
+   desktop parity (MfgSalesOrdersList SO_STATUS_TABS). Every status is listed
    with its live server count so the buckets always sum to All and no order can
    hide inside an unlisted status (the old three-bucket sheet hid
    READY_TO_SHIP / DELIVERED / ... exactly like the desktop strip did). The old
@@ -166,13 +167,13 @@ const STATUS_FILTERS: { key: StatusFilter; label: string }[] = [
   { key: "all", label: "All" },
   { key: "draft", label: "Draft" },
   { key: "confirmed", label: "Submitted" },
-  { key: "in_production", label: "In Production" },
-  { key: "ready_to_ship", label: "Ready to Ship" },
+  { key: "in_production", label: "In production" },
+  { key: "ready_to_ship", label: "Ready to ship" },
   { key: "shipped", label: "Shipped" },
   { key: "delivered", label: "Delivered" },
   { key: "invoiced", label: "Invoiced" },
   { key: "closed", label: "Closed" },
-  { key: "on_hold", label: "On Hold" },
+  { key: "on_hold", label: "On hold" },
   { key: "cancelled", label: "Cancelled" },
 ];
 /* Status key → the endpoint's exact `status` param (uppercase vocabulary
@@ -468,8 +469,8 @@ export function MobileSalesOrders({ onScan, onOpen, onNew, onNewCase }: { onScan
       try {
         await confirmSoWithFreshVersion(docNo);
         ok += 1;
-      } catch {
-        failures.push(docNo);
+      } catch (error) {
+        failures.push(`${docNo}: ${userErrorText(error, "Refresh to check, then try again.")}`);
       }
       setConfirmProgress((p) => p + 1);
     }
@@ -490,7 +491,7 @@ export function MobileSalesOrders({ onScan, onOpen, onNew, onNewCase }: { onScan
       body:
         m === 0
           ? `${ok} order${ok === 1 ? "" : "s"} confirmed.`
-          : `${ok} confirmed, ${m} failed. The failed order${m === 1 ? "" : "s"} stayed as draft${m === 1 ? "" : "s"} — try again.`,
+          : `${ok} confirmed, ${m} failed. The failed order${m === 1 ? "" : "s"} stayed as draft${m === 1 ? "" : "s"}.\n${failures.join("\n")}`,
       tone: m === 0 ? "info" : "error",
     });
   };

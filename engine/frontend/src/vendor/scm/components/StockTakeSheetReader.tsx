@@ -7,7 +7,8 @@ import { useState } from 'react';
 import { Camera, Check } from 'lucide-react';
 import { Button } from '@2990s/design-system';
 import { readStockTakeSheet, type SheetProposal, type SheetUnmatched } from '../lib/stock-queries';
-import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
+import styles from '../../../pages/scm/SalesOrderDetail.module.css';
+import { userErrorText } from '../../../lib/error-sentences';
 
 const READ_AT_ONCE = 3;
 const MAX_EDGE = 2400; // px — sharp enough for handwriting, small enough for the reader
@@ -77,7 +78,7 @@ export function StockTakeSheetReader({
           }
           results[i] = { page: i + 1, proposals: r.proposals, unmatched: r.unmatched };
         } catch (e) {
-          notes.push(`Page ${i + 1} could not be read: ${e instanceof Error ? e.message : 'unknown error'}. Read it again.`);
+          notes.push(`Page ${i + 1} could not be read. ${userErrorText(e, 'Read it again.')}`);
         }
         setDone((d) => d + 1);
       }

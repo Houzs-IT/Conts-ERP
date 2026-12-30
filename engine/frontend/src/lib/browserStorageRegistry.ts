@@ -73,6 +73,9 @@ export const BROWSER_STORAGE_KEY_REGISTRY: readonly StorageKeyRegistration[] = [
   { id: "workspace-tabs", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs.workspaceTabs.v1 (per-window strip; blob records its {user,company} owner)", matches: exact("houzs.workspaceTabs.v1") },
   { id: "scm-list-return", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs.scmListReturn.v1 (per-section last filtered list URL, for detail Back)", matches: exact("houzs.scmListReturn.v1") },
   { id: "back-trail", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts.backTrail.v1 (the pages this tab opened, in order, for Back to the page a record was opened from)", matches: exact("conts.backTrail.v1") },
+  { id: "list-memory", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts.listMemory.v1 (each list's search, filters and tab, kept when a record is opened and closed; hooks/useListMemory)", matches: exact("conts.listMemory.v1") },
+  { id: "transient-owner", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts.transientOwner.v1 (the user id this tab's TRANSIENT keys belong to; another person signing in clears them; lib/transientOwner)", matches: exact("conts.transientOwner.v1") },
+  { id: "renovation-quotations-list-view", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "renovation-quotations.list-view (the Quotations list search and status pill, kept when a quotation is opened and closed)", matches: exact("renovation-quotations.list-view") },
   { id: "scm-list-focus", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts.scmListFocus.v1 (per-section row last opened from a list, scrolled back to on return)", matches: exact("conts.scmListFocus.v1") },
   { id: "assr-list-filter", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs.assrListFilter.v1 (per-tab Service Cases search + stage, for detail Back)", matches: exact("houzs.assrListFilter.v1") },
   // Brought over with Houzs's bank reconciliation (14 Dec 2026): where a page was scrolled, and what it had ticked, when a
@@ -101,6 +104,10 @@ export const BROWSER_STORAGE_KEY_REGISTRY: readonly StorageKeyRegistration[] = [
   { id: "renovation-quotations-view", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "renovation-quotations-view", matches: exact("renovation-quotations-view") },
   // Issue PO from a petty cash receipt (#1695): the stock location finance last picked for that float's POs.
   { id: "po-from-receipt-location", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts.poFromReceipt.location.<floatId>", matches: prefix("conts.poFromReceipt.location.") },
+  // How the Sales orders list opens on this browser (sort, rows per page), read before the page is on screen.
+  { id: "so-list-opening", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts:so-list-opening", matches: exact("conts:so-list-opening") },
+  { id: "project-list-order-columns", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts:project-list-order-columns", matches: exact("conts:project-list-order-columns") },
+  { id: "posting-rules-agreed", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts.postingRules.<user> (agreed to the chat rules on this device; no record data)", matches: prefix("conts.postingRules.") },
   { id: "pwa-dismissals", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "pwa:<surface>:dismissed-at", matches: prefix("pwa:") },
   // Native-app opt-ins, per DEVICE and per install. Currently just the
   // biometric-session flag (native:biometric-session) that gates unlocking a
@@ -173,13 +180,18 @@ export const PRODUCTION_STORAGE_CALLERS = [
   // compact-columns default per page (dmap-open.<page>.v1 /
   // dmap-compact.<page>.v1, both DEVICE_PREF) — layout preferences, no
   // identity or company data, same class as the ResizableDrawer widths.
-  "components/scm-v2/DeliveryMapPanel.tsx",
+  "components/scm/DeliveryMapPanel.tsx",
   "components/RouteFallback.tsx",
   // The banner's local-ack memo moved into the shared hook (desktop + mobile
   // pop-ups answer "have I seen this?" the same way); AnnouncementBanner.tsx is
   // presentation only and no longer touches storage.
   "components/useAnnouncementBanner.ts",
+  // conts:so-list-opening (DEVICE_PREF): how the Sales orders list opens, nothing about a person or a record.
+  "conts/openingRequests.ts",
+  // conts:project-list-order-columns (DEVICE_PREF): whether the project list shows an order column.
+  "pages/renovation-beta/projectListQueries.ts",
   "hooks/useIdentityPreference.ts",
+  "hooks/useListMemory.ts",
   "hooks/useLocalStorage.ts",
   "hooks/usePendingReminder.ts",
   "hooks/useStickyFilters.ts",
@@ -189,6 +201,9 @@ export const PRODUCTION_STORAGE_CALLERS = [
   // chunk-action-reload + chunk-print-resume (sessionStorage, TRANSIENT): the
   // cooldown and the print to reopen after a stale-build reload.
   "lib/chunkActionRecovery.ts",
+  // conts.transientOwner.v1 (sessionStorage, TRANSIENT): whose this tab's TRANSIENT keys are; removes them, and only
+  // them, when another person signs in.
+  "lib/transientOwner.ts",
   // Native app: reads/writes ONLY the per-device biometric opt-in flag
   // (native:biometric-session, DEVICE_PREF). The session it unlocks lives in the
   // iOS Keychain, never in browser storage — this file touches localStorage for
@@ -207,6 +222,8 @@ export const PRODUCTION_STORAGE_CALLERS = [
   // keys; read, write and remove, never a whole-store clear. Reviewed with
   // the Hookka form-draft port (2026-11-11).
   "lib/renovation/renovationFormDraft.ts",
+  // conts.postingRules.<user> (DEVICE_PREF): "I agree" to the chat rules, per person on this device.
+  "lib/postingRules.ts",
   "lib/returnScroll.ts",
   "lib/assrListFilter.ts",
   "lib/scmHandoffStorage.ts",
@@ -239,9 +256,9 @@ export const PRODUCTION_STORAGE_CALLERS = [
   "pages/renovation-beta/boardCache.ts",
   "pages/renovation-beta/renovationBetaBoardApi.ts",
   "pages/renovation-beta/renovationPoColumns.ts",
-  "pages/scm-v2/ProductModels.tsx",
-  "pages/scm-v2/SoFromProducts.tsx",
-  "pages/scm-v2/SupplierDetail.tsx",
-  "pages/scm-v2/receiptPoAutofill.ts",
+  "pages/scm/ProductModels.tsx",
+  "pages/scm/SoFromProducts.tsx",
+  "pages/scm/SupplierDetail.tsx",
+  "pages/scm/receiptPoAutofill.ts",
   "vendor/scm/components/dataGridLayoutStorage.ts",
 ] as const;

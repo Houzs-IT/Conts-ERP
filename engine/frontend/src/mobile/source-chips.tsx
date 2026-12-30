@@ -46,17 +46,17 @@ export function soStockPillMobile(l: {
   remaining_qty?: number | null;
 }): { label: string; fg: string; bg: string; bd: string } | null {
   if ((l.item_group ?? "").toUpperCase().includes("SERVICE"))
-    return { label: "READY", fg: "var(--badge-stock-ready-fg, #16695f)", bg: "var(--badge-stock-ready-bg, #e1efed)", bd: "var(--badge-stock-ready-line, #b9d8d2)" };
+    return { label: "Ready", fg: "var(--badge-stock-ready-fg, #16695f)", bg: "var(--badge-stock-ready-bg, #e1efed)", bd: "var(--badge-stock-ready-line, #b9d8d2)" };
   const shipped = (l.delivered_qty ?? 0) > 0 && (l.remaining_qty ?? null) === 0;
-  if (shipped) return { label: "DELIVERED", fg: "var(--badge-stock-neutral-fg, #5c6357)", bg: "var(--badge-stock-neutral-bg, #f4f6f3)", bd: "var(--badge-stock-neutral-line, #d9ded4)" };
+  if (shipped) return { label: "Delivered", fg: "var(--badge-stock-neutral-fg, #5c6357)", bg: "var(--badge-stock-neutral-bg, #f4f6f3)", bd: "var(--badge-stock-neutral-line, #d9ded4)" };
   const effective = (l.stock_status_effective ?? "").toUpperCase()
     || (l.stock_state === "stock" || (l.stock_status ?? "").toUpperCase() === "READY" ? "READY"
       : (l.stock_status ?? "").toUpperCase() === "PARTIAL" ? "PARTIAL" : "PENDING");
   if (effective === "READY")
-    return { label: "READY", fg: "var(--badge-stock-ready-fg, #16695f)", bg: "var(--badge-stock-ready-bg, #e1efed)", bd: "var(--badge-stock-ready-line, #b9d8d2)" };
+    return { label: "Ready", fg: "var(--badge-stock-ready-fg, #16695f)", bg: "var(--badge-stock-ready-bg, #e1efed)", bd: "var(--badge-stock-ready-line, #b9d8d2)" };
   if (effective === "PARTIAL")
-    return { label: "PARTIAL", fg: "var(--badge-stock-partial-fg, #8a6116)", bg: "var(--badge-stock-partial-bg, rgba(212,151,40,0.12))", bd: "var(--badge-stock-partial-line, rgba(212,151,40,0.45))" };
-  return { label: "PENDING", fg: "var(--badge-stock-neutral-fg, #5c6357)", bg: "var(--badge-stock-neutral-bg, #f4f6f3)", bd: "var(--badge-stock-neutral-line, #d9ded4)" };
+    return { label: "Partial", fg: "var(--badge-stock-partial-fg, #8a6116)", bg: "var(--badge-stock-partial-bg, rgba(212,151,40,0.12))", bd: "var(--badge-stock-partial-line, rgba(212,151,40,0.45))" };
+  return { label: "Pending", fg: "var(--badge-stock-neutral-fg, #5c6357)", bg: "var(--badge-stock-neutral-bg, #f4f6f3)", bd: "var(--badge-stock-neutral-line, #d9ded4)" };
 }
 
 /* The non-selling-warehouse refusal, phone shell. Desktop twin: the note under
@@ -117,7 +117,7 @@ export function SourcePosRowMobile({
      INTO (`converted_po_nos`). Procurement provenance, NOT a goods source — so
      it wears the muted dress, exactly like the "bought for" chips on the
      purchase-doc rows. Desktop twin: the PO No. column's muted chip in
-     pages/scm-v2/MfgSalesOrdersListV2.tsx — keep the two in lockstep. */
+     pages/scm/MfgSalesOrdersList.tsx - keep the two in lockstep. */
   raised?: string[];
   label?: string;
   /* SO lines: the MRP incoming-PO coverage for an un-arrived remainder
@@ -197,7 +197,7 @@ export function CommittedBatchRowMobile({ poNo }: { poNo?: string | null }) {
       <span style={eyebrowStyle}>Committed PO</span>
       <span
         style={solidChip}
-        title={`Committed batch — this line committed to incoming purchase order ${poNo} when the Delivery Order was created (hard from DO). The commitment is stored on the line; a PO cancelled or raised later cannot move it.`}
+        title={`Set aside batch — this line committed to incoming purchase order ${poNo} when the Delivery Order was created (hard from DO). The commitment is stored on the line; a PO cancelled or raised later cannot move it.`}
       >
         {poNo}
       </span>
@@ -210,7 +210,7 @@ export function CommittedBatchRowMobile({ poNo }: { poNo?: string | null }) {
    dispatch. Amber, and it says WHY rather than only flagging: the row carries no
    so_item_id on purpose (which ordered line it replaces is a human decision), so
    the order's outstanding quantity has deliberately NOT moved. Desktop twin: the
-   Badge on DeliveryOrderDetailV2's Item cell — one rule, two surfaces.
+   Badge on DeliveryOrderDetail's Item cell - one rule, two surfaces.
    docs/modules/delivery-order.md, docs/bugs/0674-*. */
 const substitutedChip: CSSProperties = {
   fontSize: 10, fontWeight: 700, color: "var(--badge-substituted-fg, #8a5a00)",

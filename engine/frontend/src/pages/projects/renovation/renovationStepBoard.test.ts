@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { boardColumns, splitClosed } from "./RenovationStepBoard";
 import { slaText } from "./StepSlaParts";
 import { shownGroups } from "./ProcurementPanel";
-import type { BoardRowV2, ProcGroup } from "./simpleApi";
+import type { RenovationBoardRow, ProcGroup } from "./simpleApi";
 import type { ProjectRow } from "../types";
 
 const steps = [
@@ -11,8 +11,8 @@ const steps = [
   { key: "closed" as const, label: "Closed" },
 ];
 const row = (id: number) => ({ id, name: `P${id}` }) as unknown as ProjectRow;
-const board = (id: number, step: string, extra: Partial<BoardRowV2> = {}) =>
-  ({ id, step: { key: step, label: step }, endDate: null, handoverDate: null, ...extra }) as unknown as BoardRowV2;
+const board = (id: number, step: string, extra: Partial<RenovationBoardRow> = {}) =>
+  ({ id, step: { key: step, label: step }, endDate: null, handoverDate: null, ...extra }) as unknown as RenovationBoardRow;
 
 describe("board by step", () => {
   it("puts each project in its step's column in list order and leaves out one without a step", () => {
@@ -35,10 +35,10 @@ describe("board by step", () => {
   });
 });
 
-describe("SLA line", () => {
+describe("time allowed line", () => {
   it("days in step against the days allowed, and how far over", () => {
-    expect(slaText({ daysIn: 12, days: 14, overdueBy: null }, "Design")).toEqual({ main: "12 days in Design · SLA 14 days", overdue: null });
-    expect(slaText({ daysIn: 1, days: null, overdueBy: null }, "Signed")).toEqual({ main: "1 day in Signed · No SLA", overdue: null });
+    expect(slaText({ daysIn: 12, days: 14, overdueBy: null }, "Design")).toEqual({ main: "12 days in Design · 14 days allowed", overdue: null });
+    expect(slaText({ daysIn: 1, days: null, overdueBy: null }, "Signed")).toEqual({ main: "1 day in Signed · No time limit", overdue: null });
     expect(slaText({ daysIn: 20, days: 14, overdueBy: 6 }, "Design").overdue).toBe("Overdue by 6 days");
   });
 });

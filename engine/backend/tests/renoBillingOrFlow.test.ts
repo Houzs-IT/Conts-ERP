@@ -100,6 +100,21 @@ describe('which invoice a renovation payment is for', () => {
     expect(await linkReceiptInvoice(sb, 1, { includeFormal: true })).toMatchObject({ linked: true });
     expect(sb.tables.acc_official_receipts[0].invoice_no).toBe('2990SI-2611-001');
   });
+
+  /* The confirm made the system issue both invoices (owner, 29 Dec 2026): each receipt names the one it paid. */
+  test('receipts confirmed together, before their invoices existed, name them in the order they were confirmed', async () => {
+    const sb = sbWith({
+      mfg_sales_order_payments: [pay('p-1', 150_000), pay('p-2', 500_000)],
+      acc_official_receipts: [receipt(1, 'p-1', 'FORMAL'), receipt(2, 'p-2', 'FORMAL')],
+    });
+    const after = { includeFormal: true, onlyUnnamed: true };
+    await linkReceiptInvoice(sb, 1, { ...after, confirmedAfter: ['p-2'] });
+    await linkReceiptInvoice(sb, 2, { ...after, confirmedAfter: [] });
+    expect(sb.tables.acc_official_receipts.map((r) => r.invoice_no)).toEqual(['2990SI-2611-001', '2990SI-2611-002']);
+    /* Asked again without the one after it left out, the first would move on: it names its invoice, so it keeps it. */
+    expect(await linkReceiptInvoice(sb, 1, after)).toMatchObject({ linked: false });
+    expect(sb.tables.acc_official_receipts[0].invoice_no).toBe('2990SI-2611-001');
+  });
 });
 
 describe('received is confirmed money only', () => {

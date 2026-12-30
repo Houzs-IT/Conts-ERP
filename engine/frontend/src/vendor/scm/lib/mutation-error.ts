@@ -24,12 +24,13 @@
  * only send the next person hunting again, which is the thing being fixed.
  * ------------------------------------------------------------------------- */
 import { serviceNotify } from './dialog-service';
+import { userErrorText } from '../../../lib/error-sentences';
 
 /** Drop-in `onError` for a write mutation: `onError: writeFailed`. */
 export const writeFailed = (err: unknown): void => {
   void serviceNotify({
     title: 'That change was not saved',
-    body: err instanceof Error ? err.message : 'Something went wrong. Please try again.',
+    body: userErrorText(err, 'Something went wrong. Please try again.'),
     tone: 'error',
   });
 };
@@ -41,7 +42,7 @@ export const writeFailed = (err: unknown): void => {
 export const writeFailedAs = (title: string) => (err: unknown): void => {
   void serviceNotify({
     title,
-    body: err instanceof Error ? err.message : 'Something went wrong. Please try again.',
+    body: userErrorText(err, 'Something went wrong. Please try again.'),
     tone: 'error',
   });
 };

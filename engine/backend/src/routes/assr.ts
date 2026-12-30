@@ -197,7 +197,7 @@ function requireServiceCaseAccess(
 ): MiddlewareHandler<{ Bindings: Env }> {
   return async (c, next) => {
     const user = c.get("user");
-    if (!user) return c.json({ error: "Your session has expired. Please sign in again." }, 401);
+    if (!user) return c.json({ error: "Your session has expired. Sign in again." }, 401);
     if (!canAccessServiceCases(c, user, perms)) {
       return c.json({ error: "You don't have permission to open service cases." }, 403);
     }
@@ -376,7 +376,7 @@ app.put("/settings", requirePageAccess("service_cases.settings", "full"), async 
       await c.env.DB.prepare(`DELETE FROM system_settings WHERE key = ?`).bind(key).run();
     } else {
       if (typeof id !== "number" || isNaN(id)) {
-        return c.json({ error: `${field} must be a number or null` }, 400);
+        return c.json({ error: 'Pick a valid value for that setting, or leave it empty.' }, 400);
       }
       // INSERT OR REPLACE so we don't care whether the row exists yet.
       await c.env.DB.prepare(
@@ -418,7 +418,7 @@ function lookupTable(kind: string): string | null {
 app.get("/lookups/:kind", requireServiceCaseAccess(), async (c) => {
   const kind = c.req.param("kind");
   const table = lookupTable(kind);
-  if (!table) return c.json({ error: "Unknown lookup kind" }, 400);
+  if (!table) return c.json({ error: "That list is not available. Refresh the page and try again." }, 400);
   const includeInactive = c.req.query("include_inactive") === "1";
   // priorities surface sla_hours so the manager UI can edit it; the
   // other three only have the common columns. Casting to ANY at the
@@ -436,7 +436,7 @@ app.get("/lookups/:kind", requireServiceCaseAccess(), async (c) => {
 app.post("/lookups/:kind", requirePageAccess("service_cases.settings", "full"), async (c) => {
   const kind = c.req.param("kind");
   const table = lookupTable(kind);
-  if (!table) return c.json({ error: "Unknown lookup kind" }, 400);
+  if (!table) return c.json({ error: "That list is not available. Refresh the page and try again." }, 400);
   const body = await c.req.json<{
     name: string;
     slug?: string;
@@ -444,7 +444,7 @@ app.post("/lookups/:kind", requirePageAccess("service_cases.settings", "full"), 
     sla_hours?: number;
   }>();
   const name = (body.name ?? "").trim();
-  if (!name) return c.json({ error: "name required" }, 400);
+  if (!name) return c.json({ error: "Enter a name." }, 400);
   // Auto-slug when not provided. Lowercased, spaces → underscores,
   // strip anything that isn't alnum/underscore. Manual override is
   // accepted to keep historical slugs stable.
@@ -456,7 +456,7 @@ app.post("/lookups/:kind", requirePageAccess("service_cases.settings", "full"), 
   if (kind === "priorities") {
     const sla = normalizeSlaHours(body.sla_hours);
     if (sla === false) {
-      return c.json({ error: "sla_hours must be a positive whole number of hours, or blank" }, 400);
+      return c.json({ error: "Time allowed must be a whole number of hours above 0, or left blank." }, 400);
     }
     await c.env.DB.prepare(
       `INSERT INTO assr_priorities (slug, name, sort_order, sla_hours)
@@ -477,9 +477,9 @@ app.post("/lookups/:kind", requirePageAccess("service_cases.settings", "full"), 
 app.patch("/lookups/:kind/:id", requirePageAccess("service_cases.settings", "full"), async (c) => {
   const kind = c.req.param("kind");
   const table = lookupTable(kind);
-  if (!table) return c.json({ error: "Unknown lookup kind" }, 400);
+  if (!table) return c.json({ error: "That list is not available. Refresh the page and try again." }, 400);
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const body = await c.req.json<Record<string, any>>();
 
   const allowed = ["name", "sort_order", "active"];
@@ -491,7 +491,7 @@ app.patch("/lookups/:kind/:id", requirePageAccess("service_cases.settings", "ful
       if (k === "sla_hours") {
         const sla = normalizeSlaHours(body.sla_hours);
         if (sla === false) {
-          return c.json({ error: "sla_hours must be a positive whole number of hours, or blank" }, 400);
+          return c.json({ error: "Time allowed must be a whole number of hours above 0, or left blank." }, 400);
         }
         sets.push("sla_hours = ?");
         binds.push(sla);
@@ -501,7 +501,7 @@ app.patch("/lookups/:kind/:id", requirePageAccess("service_cases.settings", "ful
       binds.push(body[k] ?? null);
     }
   }
-  if (!sets.length) return c.json({ error: "no fields to update" }, 400);
+  if (!sets.length) return c.json({ error: "Nothing was changed. Edit a field and save again." }, 400);
   binds.push(id);
   await c.env.DB.prepare(`UPDATE ${table} SET ${sets.join(", ")} WHERE id = ?`)
     .bind(...binds)
@@ -515,10 +515,10 @@ app.patch("/lookups/:kind/:id", requirePageAccess("service_cases.settings", "ful
 app.put("/lookups/:kind/reorder", requirePageAccess("service_cases.settings", "full"), async (c) => {
   const kind = c.req.param("kind");
   const table = lookupTable(kind);
-  if (!table) return c.json({ error: "Unknown lookup kind" }, 400);
+  if (!table) return c.json({ error: "That list is not available. Refresh the page and try again." }, 400);
   const body = await c.req.json<{ ids?: unknown }>();
   if (!Array.isArray(body.ids) || !body.ids.every((n) => Number.isInteger(n))) {
-    return c.json({ error: "ids must be an array of integers" }, 400);
+    return c.json({ error: "The list could not be updated. Refresh the page and try again." }, 400);
   }
   const ids = body.ids as number[];
   if (ids.length === 0) return c.json({ ok: true });
@@ -534,9 +534,9 @@ app.put("/lookups/:kind/reorder", requirePageAccess("service_cases.settings", "f
 app.delete("/lookups/:kind/:id", requirePageAccess("service_cases.settings", "full"), async (c) => {
   const kind = c.req.param("kind");
   const table = lookupTable(kind);
-  if (!table) return c.json({ error: "Unknown lookup kind" }, 400);
+  if (!table) return c.json({ error: "That list is not available. Refresh the page and try again." }, 400);
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   // Soft-delete only — historical case rows still hold the slug as
   // their `priority` / `resolution_method` / etc., and we don't want
   // to break filters retroactively. `active = 0` just hides from the
@@ -557,7 +557,7 @@ app.delete("/lookups/:kind/:id", requirePageAccess("service_cases.settings", "fu
 
 export const assrCostSuggestionHandler = async (c: HandlerCtx) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
 
   const caseRow = await c.env.DB.prepare(
     `SELECT doc_no, po_no, item_code FROM assr_cases WHERE id = ?${assrCompanySql(c)}`
@@ -578,7 +578,7 @@ export const assrCostSuggestionHandler = async (c: HandlerCtx) => {
       customer_amount: null,
       po_amount: null,
       sources: { so: null, po: null },
-      reason: "Case has no item_code — set one before auto-filling.",
+      reason: "Add an item code to this service case first, then auto-fill again.",
     });
   }
 
@@ -907,16 +907,16 @@ app.get("/", requireServiceCaseAccess(), async (c) => {
 // (e.g. cases created before the auto-resolve hook shipped).
 app.post("/:id/resolve-creditor", requirePermission("service_cases.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
 
   const row = await c.env.DB.prepare(
     `SELECT item_code FROM assr_cases WHERE id = ? AND archived_at IS NULL`
   )
     .bind(id)
     .first<{ item_code: string | null }>();
-  if (!row) return c.json({ error: "Case not found" }, 404);
+  if (!row) return c.json({ error: "That service case could not be found. Refresh the page and try again." }, 404);
   if (!row.item_code)
-    return c.json({ error: "Case has no item_code — set one first" }, 400);
+    return c.json({ error: "Add an item code to this service case first." }, 400);
 
   try {
     const { resolveCreditorForCase } = await import("../services/stockItems");
@@ -1131,7 +1131,7 @@ app.post("/bulk/archive", requirePermission("service_cases.manage"), async (c) =
   const userId = (c as any).get?.("userId") ?? null;
   const body = await c.req.json<{ ids?: number[] }>();
   const ids = (body.ids || []).filter((n) => Number.isInteger(n));
-  if (!ids.length) return c.json({ error: "ids[] required" }, 400);
+  if (!ids.length) return c.json({ error: "Select at least one service case first." }, 400);
   const coSql = assrCompanySql(c);
   const result = await bulkRun(ids, async (id) => {
     await c.env.DB.prepare(
@@ -1148,7 +1148,7 @@ app.post("/bulk/archive", requirePermission("service_cases.manage"), async (c) =
 app.post("/bulk/unarchive", requirePermission("service_cases.manage"), async (c) => {
   const body = await c.req.json<{ ids?: number[] }>();
   const ids = (body.ids || []).filter((n) => Number.isInteger(n));
-  if (!ids.length) return c.json({ error: "ids[] required" }, 400);
+  if (!ids.length) return c.json({ error: "Select at least one service case first." }, 400);
   const coSql = assrCompanySql(c);
   const result = await bulkRun(ids, async (id) => {
     await c.env.DB.prepare(
@@ -1169,7 +1169,7 @@ app.post("/bulk/assign", requirePermission("service_cases.manage"), async (c) =>
   // De-dupe: a repeated id would assign + notify the SAME case twice, posting
   // two identical "reassigned" cards (owner 2026-07-20).
   const ids = [...new Set((body.ids || []).filter((n) => Number.isInteger(n)))];
-  if (!ids.length) return c.json({ error: "ids[] required" }, 400);
+  if (!ids.length) return c.json({ error: "Select at least one service case first." }, 400);
   const assigneeId = body.assigned_to ?? null;
   const coSql = assrCompanySql(c);
   const result = await bulkRun(ids, async (id) => {
@@ -1452,18 +1452,19 @@ app.get("/so-cases/:docNo", requireServiceCaseAccess(), async (c) => {
 // SO-No re-match lives) already requires.
 app.post("/resync-so/:docNo", requirePermission("service_cases.write"), async (c) => {
   const docNo = (c.req.param("docNo") ?? "").trim();
-  if (!docNo) return c.json({ error: "docNo required" }, 400);
+  if (!docNo) return c.json({ error: "Enter the sales order number." }, 400);
   if (isAutoCountSyncDisabled(c.env)) {
-    return c.json({ error: "AutoCount sync is disabled (AUTOCOUNT_SYNC_DISABLED)" }, 503);
+    return c.json({ error: "AutoCount is switched off right now. Try again later." }, 503);
   }
 
   let so;
   try {
     so = await new AutoCountClient(c.env).getSingle(docNo);
-  } catch (e) {
-    return c.json({ error: `AutoCount getSingle failed: ${String(e)}` }, 502);
+  } catch (autoCountError) {
+    console.error("[assr.resync-so] AutoCount lookup failed:", autoCountError);
+    return c.json({ error: 'AutoCount could not be reached. Try again in a few minutes.' }, 502);
   }
-  if (!so) return c.json({ error: "SO not found in AutoCount", docNo }, 404);
+  if (!so) return c.json({ error: "No sales order with that number is in AutoCount. Check the number and try again.", docNo }, 404);
 
   // Same skip rule the cron applies — an SO that doesn't route to a known
   // region is intentionally not mirrored, so report that explicitly rather
@@ -1472,7 +1473,7 @@ app.post("/resync-so/:docNo", requirePermission("service_cases.write"), async (c
   if (!region) {
     return c.json(
       {
-        error: "SO does not route to a known region (skipped by routeRegion)",
+        error: "This sales order has no known region, so it was skipped. Check its sales location in AutoCount.",
         docNo,
         salesLocation: so.SalesLocation ?? null,
         invAddr3: so.InvAddr3 ?? null,
@@ -1516,7 +1517,7 @@ app.get("/my-cases", requireServiceCaseAccess(), requirePageAccessOrSalesView("s
 // customer / supplier notes.
 app.post("/:id{[0-9]+}/sales-comment", requireServiceCaseAccess(), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   // Scope guard — this append-only write must be limited to cases the caller
   // may see (self + downline; directors/admins unrestricted). Out-of-scope →
   // 404, indistinguishable from a nonexistent id (mirrors the detail GET).
@@ -1542,7 +1543,7 @@ app.post("/:id{[0-9]+}/sales-comment", requireServiceCaseAccess(), async (c) => 
 // nudge per hour per case so it stays useful (spam ≠ signal).
 app.post("/:id{[0-9]+}/sales-nudge", requireServiceCaseAccess(), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   // Scope guard — same as sales-comment: only nudge cases the caller may see.
   if (!(await caseInCallerScope(c, id))) return c.json({ error: "Not found" }, 404);
   const userId = (c as any).get?.("userId") ?? 0;
@@ -1581,7 +1582,7 @@ app.post("/:id{[0-9]+}/sales-nudge", requireServiceCaseAccess(), async (c) => {
 // /api/assr falls through to its dedicated handler.
 app.get("/:id{[0-9]+}", requireServiceCaseAccess(), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const detail = await getAssrDetail(c.env, id);
   if (!detail) return c.json({ error: "Not found" }, 404);
   /* Multi-company: a case must fall inside the caller's ASSR company scope
@@ -1640,7 +1641,7 @@ app.delete("/:id{[0-9]+}/access/:userId{[0-9]+}", requirePermission("service_cas
 
 app.get("/:id/customer-history", requireServiceCaseAccess(), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   // Column is `phone`, not `customer_phone` — pre-v3.1 naming kept for
   // SQL compatibility. Same applies to the WHERE below.
   const cur = await c.env.DB.prepare(
@@ -1727,7 +1728,7 @@ app.post(
     typeof body.issue_category === "string" && body.issue_category.trim().length > 0;
   if ((!body.doc_no && !renoProject) || !body.complaint_issue || !hasCategory) {
     return c.json(
-      { error: "doc_no, complaint_issue and issue_category are required" },
+      { error: "Pick the sales order, describe the complaint and choose a category." },
       400,
     );
   }
@@ -1892,7 +1893,7 @@ app.post(
 // methods overlap.
 app.patch("/:id{[0-9]+}", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
   const body = await c.req.json<Record<string, any>>();
   if (
@@ -1902,7 +1903,7 @@ app.patch("/:id{[0-9]+}", requirePermission("service_cases.write"), async (c) =>
     // once lacked Pending Customer Pickup and refused the screens' own choice.
     !ASSR_SUB_STATUS_KEYS.has(String(body.sub_status))
   ) {
-    return c.json({ error: "Unknown sub-status" }, 400);
+    return c.json({ error: "Pick a sub-status from the list." }, 400);
   }
   // Snapshot the responsible fields BEFORE the patch so we notify only on an
   // ACTUAL change (owner 2026-07-15). A doc_no re-match inside patchAssrCase can
@@ -1916,7 +1917,7 @@ app.patch("/:id{[0-9]+}", requirePermission("service_cases.write"), async (c) =>
     .first<{ assigned_to: number | null; assigned_to_2: number | null; sales_agent: string | null }>();
 
   const ok = await patchAssrCase(c.env, id, body, userId);
-  if (!ok) return c.json({ error: "Not found or no changes" }, 404);
+  if (!ok) return c.json({ error: "Nothing was changed, or the service case could not be found. Refresh and try again." }, 404);
 
   // Notify newly-responsible people (+ their recursive upline) when an assignee
   // or the sales_agent changed. Best-effort: never fails the PATCH.
@@ -1981,7 +1982,7 @@ app.patch("/:id{[0-9]+}", requirePermission("service_cases.write"), async (c) =>
 // the stage — Sales sees pending_review, SA opening it advances.
 app.post("/:id{[0-9]+}/mark-opened", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
   const advanced = await markCaseOpened(c.env, id, userId);
   return c.json({ advanced });
@@ -2002,7 +2003,7 @@ app.post("/:id{[0-9]+}/mark-opened", requirePermission("service_cases.write"), a
 // by design; DELETE /:id/track-link below is what ends one.
 app.post("/:id/track-link", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const exists = await c.env.DB.prepare(
     `SELECT id FROM assr_cases WHERE id = ?`
   )
@@ -2019,7 +2020,7 @@ app.post("/:id/track-link", requirePermission("service_cases.write"), async (c) 
 // comments attributed to sales). Idempotent per case.
 app.post("/:id/sales-link", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const exists = await c.env.DB.prepare(
     `SELECT id FROM assr_cases WHERE id = ?`
   )
@@ -2044,7 +2045,7 @@ app.post("/:id/sales-link", requirePermission("service_cases.write"), async (c) 
 // dispatcher who leaked it cannot contain it without escalating.
 app.delete("/:id/track-link", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   /* COMPANY SCOPE — this existence check is the ONLY gate on revokeCaseTokens
      below, so unscoped it let one company kill the other company's customer
      tracking links. Same fix and same discovery as POST /:id/approve. */
@@ -2083,7 +2084,7 @@ app.delete("/:id/track-link", requirePermission("service_cases.write"), async (c
 
 app.post("/:id/supplier-link", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const row = await c.env.DB.prepare(
     `SELECT id, creditor_code FROM assr_cases WHERE id = ?`
   )
@@ -2104,7 +2105,7 @@ app.post("/:id/supplier-link", requirePermission("service_cases.write"), async (
 // previous supplier's token stays valid otherwise.
 app.delete("/:id/supplier-link", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   /* COMPANY SCOPE — same shape as DELETE /:id/track-link above: this read is
      the only gate on revokeSupplierTokensForCase. */
   const revokeCoSql = assrCompanySql(c);
@@ -2134,7 +2135,7 @@ app.delete("/:id/supplier-link", requirePermission("service_cases.write"), async
 
 app.post("/:id/survey-token", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const token = await issueSurveyToken(c.env, id);
   return c.json({ token });
 });
@@ -2173,7 +2174,7 @@ async function setArchived(
 // enforceCaseScope has already run caseInCallerScope — company AND row scope.
 app.post("/:id/archive", requirePermission("service_cases.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
   const ok = await setArchived(c.env, "assr_cases", "id = ?", [id], userId || null, true);
   if (!ok) return c.json({ error: "Not found or already archived" }, 404);
@@ -2183,7 +2184,7 @@ app.post("/:id/archive", requirePermission("service_cases.manage"), async (c) =>
 
 app.post("/:id/unarchive", requirePermission("service_cases.manage"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
   const ok = await setArchived(c.env, "assr_cases", "id = ?", [id], userId || null, false);
   if (!ok) return c.json({ error: "Not found or not archived" }, 404);
@@ -2195,7 +2196,7 @@ app.post("/:id/unarchive", requirePermission("service_cases.manage"), async (c) 
 app.post("/:id/logistics/:logId/archive", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   const logId = parseInt(c.req.param("logId"), 10);
-  if (isNaN(id) || isNaN(logId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id) || isNaN(logId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
   const ok = await setArchived(
     c.env,
@@ -2212,7 +2213,7 @@ app.post("/:id/logistics/:logId/archive", requirePermission("service_cases.write
 // Attachment archive — hard replacement for the old "delete" wish.
 app.post("/attachments/:attId/archive", requireAnyPermission(["service_cases.write", "service_cases.manage"]), async (c) => {
   const attId = parseInt(c.req.param("attId"), 10);
-  if (isNaN(attId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(attId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
   // Resolve the owning case + file so the removal is recorded on the right
   // timeline (append-only — the record survives the file being archived).
@@ -2253,7 +2254,7 @@ const ARCHIVABLE_ACTIONS = new Set(["note", "customer_comment", "sales_comment"]
 
 app.post("/activity/:actId/archive", requirePermission("service_cases.write"), async (c) => {
   const actId = parseInt(c.req.param("actId"), 10);
-  if (isNaN(actId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(actId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
 
   const row = await c.env.DB.prepare(
@@ -2263,7 +2264,7 @@ app.post("/activity/:actId/archive", requirePermission("service_cases.write"), a
     .first<{ action: string }>();
   if (!row) return c.json({ error: "Not found" }, 404);
   if (!ARCHIVABLE_ACTIONS.has(row.action)) {
-    return c.json({ error: "This activity entry is part of the audit trail and cannot be archived" }, 403);
+    return c.json({ error: "This entry is part of the case history and cannot be archived." }, 403);
   }
 
   const ok = await setArchived(
@@ -2283,12 +2284,12 @@ app.post("/activity/:actId/archive", requirePermission("service_cases.write"), a
 // customer's portal view of the case.
 app.patch("/attachments/:attId/visibility", requirePermission("service_cases.write"), async (c) => {
   const attId = parseInt(c.req.param("attId"), 10);
-  if (isNaN(attId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(attId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const body = await c.req
     .json<{ visible_to_customer?: boolean }>()
     .catch(() => ({} as { visible_to_customer?: boolean }));
   if (typeof body.visible_to_customer !== "boolean") {
-    return c.json({ error: "Please choose whether this is visible to the customer." }, 400);
+    return c.json({ error: "Choose whether the customer can see this." }, 400);
   }
   const r = await c.env.DB.prepare(
     `UPDATE assr_attachments SET visible_to_customer = ? WHERE id = ?`
@@ -2567,7 +2568,7 @@ const DRILL_METRICS = new Set([
 app.get("/metrics/drill", requirePageAccessOrSalesView("service_cases.metrics"), async (c) => {
   const metric = (c.req.query("metric") || "").trim();
   if (!DRILL_METRICS.has(metric as any)) {
-    return c.json({ error: `Unknown metric: ${metric}` }, 400);
+    return c.json({ error: 'That report is not available. Refresh the page and try again.' }, 400);
   }
   const sinceDays = Math.min(730, Math.max(1, parseInt(c.req.query("since_days") || "90", 10) || 90));
   const limit = Math.min(parseInt(c.req.query("limit") || "100", 10), 500);
@@ -2647,7 +2648,7 @@ app.get("/metrics/drill", requirePageAccessOrSalesView("service_cases.metrics"),
       const name = (c.req.query("customer_name") || "").trim();
       const phone = (c.req.query("phone") || "").trim();
       if (!name) {
-        return c.json({ error: "We couldn't load that customer's cases. Please try again." }, 400);
+        return c.json({ error: "We couldn't load that customer's cases. Try again." }, 400);
       }
       conds.push(`c.customer_name = ? AND COALESCE(c.complained_date, c.created_at) >= date('now', '-${sinceDays} days')`);
       binds.push(name);
@@ -2666,7 +2667,7 @@ app.get("/metrics/drill", requirePageAccessOrSalesView("service_cases.metrics"),
       // item_code. Window by sinceDays for parity with the card.
       const code = (c.req.query("item_code") || "").trim();
       if (!code) {
-        return c.json({ error: "We couldn't load that item's cases. Please try again." }, 400);
+        return c.json({ error: "We couldn't load that item's cases. Try again." }, 400);
       }
       joinItems = true;
       conds.push(`i.item_code = ? AND COALESCE(c.complained_date, c.created_at) >= date('now', '-${sinceDays} days')`);
@@ -2717,7 +2718,7 @@ app.get("/metrics/drill", requirePageAccessOrSalesView("service_cases.metrics"),
 app.post("/:id/generate-po", requirePermission("service_cases.manage"), async (c) => {
   // company-scope: the READ at :2683 carries assrCompanySql and :2691 returns 404 when it misses, so the unscoped UPDATE at :2699 can only ever reach an id this company owns. Verified 2026-08-19.
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
 
   // A case's supplier is its creditor_code resolved against the creditors
@@ -2775,7 +2776,7 @@ app.post("/:id/generate-po", requirePermission("service_cases.manage"), async (c
 
 app.post("/:id/approve", requirePermission("service_cases.approve"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
   const body = await c.req.json<{
     quality_review_passed?: boolean;
@@ -2830,10 +2831,10 @@ app.post("/:id/approve", requirePermission("service_cases.approve"), async (c) =
 
 app.post("/:id/transition", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
   const body = await c.req.json<{ stage: string; note?: string }>();
-  if (!body.stage) return c.json({ error: "stage is required" }, 400);
+  if (!body.stage) return c.json({ error: "Choose a stage." }, 400);
 
   try {
     const ok = await transitionStage(c.env, id, body.stage as any, userId, body.note);
@@ -2868,13 +2869,13 @@ function noteCategory(v?: string): "service" | "customer" | "supplier" | "sales"
 
 app.post("/:id/notes", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
   const body = await c.req.json<{
     note: string;
     category?: string;
   }>();
-  if (!body.note?.trim()) return c.json({ error: "note is required" }, 400);
+  if (!body.note?.trim()) return c.json({ error: "Write a note first." }, 400);
   // Manual notes pick an audience bucket (mig 0108): service (internal,
   // the old 'purchasing'), customer (portal-visible), supplier or sales.
   // 'system' is reserved for auto-emitted events, and anything unknown
@@ -2897,10 +2898,10 @@ app.post("/:id/notes", requirePermission("service_cases.write"), async (c) => {
 app.post("/:id/notes/:noteId/correct", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   const noteId = parseInt(c.req.param("noteId"), 10);
-  if (isNaN(id) || isNaN(noteId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id) || isNaN(noteId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
   const body = await c.req.json<{ note: string; category?: string }>();
-  if (!body.note?.trim()) return c.json({ error: "correction note is required" }, 400);
+  if (!body.note?.trim()) return c.json({ error: "Write the correction note first." }, 400);
 
   // Verify the referenced entry belongs to this case.
   const prior = await c.env.DB.prepare(
@@ -2908,7 +2909,7 @@ app.post("/:id/notes/:noteId/correct", requirePermission("service_cases.write"),
   )
     .bind(noteId, id)
     .first<{ id: number }>();
-  if (!prior) return c.json({ error: "Referenced entry not found on this case" }, 404);
+  if (!prior) return c.json({ error: "That note is not on this service case. Refresh the page and try again." }, 404);
 
   await logActivity(c.env, id, "note", null, null, body.note, userId, {
     category: noteCategory(body.category),
@@ -2926,7 +2927,7 @@ app.post("/:id/notes/:noteId/correct", requirePermission("service_cases.write"),
 
 app.get("/:id/timeline.csv", requireServiceCaseAccess(), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
 
   // Scope guard — a Sales caller admitted by org field may DOWNLOAD the timeline
   // of a case within their reporting chain (self + downline), but not an
@@ -3012,11 +3013,11 @@ function csvField(v: any): string {
 
 app.post("/:id/items", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const body = await c.req.json<{
     items: { item_code: string; item_description?: string; qty?: number }[];
   }>();
-  if (!body.items?.length) return c.json({ error: "items required" }, 400);
+  if (!body.items?.length) return c.json({ error: "Add at least one item." }, 400);
   await addItems(c.env, id, body.items);
   return c.json({ ok: true });
 });
@@ -3033,7 +3034,7 @@ app.delete("/:id/items/:itemId", requirePermission("service_cases.write"), async
 app.patch("/:id/items/:itemId", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   const itemId = parseInt(c.req.param("itemId"), 10);
-  if (isNaN(id) || isNaN(itemId)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id) || isNaN(itemId)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const body = await c.req.json<{ remark?: string | null; supplier_remark?: string | null; qty?: number; qty_carton?: number }>();
   const userId = (c as any).get?.("userId") ?? null;
   const prevItem = await c.env.DB.prepare(
@@ -3123,7 +3124,7 @@ const MAX_SIZE = 25 * 1024 * 1024; // 25 MB
 
 app.put("/:id/attachments", requireAnyPermission(["service_cases.write", "service_cases.create", "service_cases.manage"]), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const userId = (c as any).get?.("userId") ?? 0;
 
   const category = c.req.query("category") || "complaint";
@@ -3131,12 +3132,12 @@ app.put("/:id/attachments", requireAnyPermission(["service_cases.write", "servic
   const fileName = c.req.query("name") || null;
 
   if (!ALLOWED_EXTENSIONS.has(ext)) {
-    return c.json({ error: `Extension '${ext}' not allowed` }, 400);
+    return c.json({ error: `Files ending in .${ext} cannot be uploaded. Use a photo, video or PDF.` }, 400);
   }
 
   const body = await c.req.arrayBuffer();
   if (body.byteLength > MAX_SIZE) {
-    return c.json({ error: "File too large (max 25MB)" }, 400);
+    return c.json({ error: "That file is too large. Keep it under 25 MB." }, 400);
   }
 
   const contentType =
@@ -3170,7 +3171,7 @@ app.put("/:id/attachments", requireAnyPermission(["service_cases.write", "servic
 // design: a failed thumb never invalidates the already-saved attachment.
 app.put("/:id/attachments/thumb", requireAnyPermission(["service_cases.write", "service_cases.create", "service_cases.manage"]), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
 
   const key = c.req.query("key") || "";
   // The key must be a real attachment of THIS case — never trust the caller's
@@ -3184,11 +3185,11 @@ app.put("/:id/attachments/thumb", requireAnyPermission(["service_cases.write", "
 
   const contentType = (c.req.header("Content-Type") || "").split(";")[0].trim().toLowerCase();
   if (!contentType.startsWith("image/")) {
-    return c.json({ error: "Thumbnails must be images" }, 400);
+    return c.json({ error: "The thumbnail must be an image." }, 400);
   }
   const body = await c.req.arrayBuffer();
   if (body.byteLength === 0 || body.byteLength > THUMB_MAX_BYTES) {
-    return c.json({ error: "Thumbnail too large (max 1MB)" }, 400);
+    return c.json({ error: "That thumbnail is too large. Keep it under 1 MB." }, 400);
   }
 
   await c.env.POD_BUCKET.put(thumbKeyFor(key), body, { httpMetadata: { contentType } });
@@ -3296,7 +3297,7 @@ app.get("/logistics/all", requirePermission("service_cases.read"), async (c) => 
 
 app.post("/:id/logistics", requirePermission("service_cases.write"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const body = await c.req.json<{
     type: string;
     scheduled_date?: string;
@@ -3304,7 +3305,7 @@ app.post("/:id/logistics", requirePermission("service_cases.write"), async (c) =
     assigned_to?: number;
     notes?: string;
   }>();
-  if (!body.type) return c.json({ error: "type is required" }, 400);
+  if (!body.type) return c.json({ error: "Choose a type." }, 400);
   const logId = await createLogistics(c.env, id, body);
   return c.json({ id: logId }, 201);
 });

@@ -8,7 +8,7 @@ vi.mock("../../api/client", async (importOriginal) => {
   return { ...actual, api: { ...actual.api, fetchBlobUrl: async (path: string) => { if (path.includes("broken")) throw new Error("404"); return `blob:${path}`; } } };
 });
 
-import { MediaGrid, MediaStrip, durationText, mediaRefusal, type MediaItem } from "./BetaMedia";
+import { MediaGrid, MediaPicker, MediaStrip, durationText, mediaRefusal, type MediaItem } from "./BetaMedia";
 import { keepOrder, onBrandList, matchesSearch, newestFirst, orderOf, sortFromParam, sortHome } from "./renovationBetaHomeModel";
 import { cardLine, dayTitle, photoTimeline } from "./renovationBetaPhotosModel";
 import type { ProjectPhoto } from "./renovationBetaMediaApi";
@@ -77,6 +77,17 @@ describe("MediaGrid", () => {
     expect(mediaRefusal(new File(["x"], "walk.mov", { type: "video/quicktime" }))).toBeNull();
     expect(durationText(75)).toBe("1:15");
     expect(durationText(null)).toBeNull();
+  });
+});
+
+describe("MediaPicker", () => {
+  /* Walk W2-18: a compulsory photo said nothing until Add was pressed. */
+  it("says required or optional before anything is pressed", () => {
+    const { unmount } = render(<MediaPicker files={[]} onChange={() => {}} label="Photos or videos of the problem" required />);
+    expect(screen.getByText(/Photos or videos of the problem \(required\)/)).toBeTruthy();
+    unmount();
+    render(<MediaPicker files={[]} onChange={() => {}} label="Site photos or videos" />);
+    expect(screen.getByText(/Site photos or videos \(optional\)/)).toBeTruthy();
   });
 });
 

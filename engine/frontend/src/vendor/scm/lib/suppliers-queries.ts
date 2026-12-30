@@ -6,6 +6,7 @@
 // (auth now lives entirely in authed-fetch via localStorage). Everything else
 // is verbatim.
 
+import { userErrorText } from '../../../lib/error-sentences';
 import { useMemo } from 'react';
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
@@ -165,6 +166,8 @@ export type PoHeaderRow = PoHoldFields & {
   status: PoStatus;
   po_date: string;
   expected_at: string | null;
+  /** CONTS-0138 — the delivery date is not known yet (expected_at is then null). */
+  expected_asap?: boolean;
   /** Mig 0026 — supplier-revised header delivery dates. */
   supplier_delivery_date_2?: string | null;
   supplier_delivery_date_3?: string | null;
@@ -638,7 +641,7 @@ export async function deleteBindingsInBatches(
     outcomes.forEach((outcome, index) => {
       const bindingId = batch[index] ?? '';
       if (outcome.status === 'fulfilled') deletedIds.push(bindingId);
-      else failures.push({ id: bindingId, message: outcome.reason instanceof Error ? outcome.reason.message : String(outcome.reason) });
+      else failures.push({ id: bindingId, message: userErrorText(outcome.reason, 'This price link was not removed. Refresh to check, then try again.') });
     });
   }
   return { deletedIds, failures };
@@ -793,7 +796,7 @@ export function usePurchaseOrders(opts?: { status?: PoStatus; supplierId?: strin
 //
 // `outstanding` is OPTIONAL on the wire: a worker deployed before the roll-up
 // bucket landed omits it, and Pages/Worker deploy independently. Callers derive
-// open + partial when it's absent (exact, not a guess) — see PurchaseOrdersListV2.
+// open + partial when it's absent (exact, not a guess) - see PurchaseOrdersList.
 export type PoStatusCounts = {
   all: number;
   draft: number;
@@ -1454,6 +1457,7 @@ export function useCreatePosFromSoItems() {
       authedFetch<{
         // Create-new-POs shape:
         created?: Array<{ id: string; poNumber: string; supplierId: string; lineCount: number }>;
+        dropped?: Array<{ supplierId: string; lineCount: number }>;
         total?: number;
         // Append-to-existing-PO shape (targetPoId):
         targetPoId?: string;
@@ -1553,6 +1557,8 @@ export function useUpdatePurchaseOrderHeader() {
       supplierDeliveryDate4?: string | null;
       /** PR #77 — default ship-to warehouse for every line on this PO. */
       purchaseLocationId?: string | null;
+      /** The `updated_at` this screen loaded; an older one than the server's is refused (409 po_version_conflict). */
+      expectedUpdatedAt?: string;
     }) => authedFetch<{ purchaseOrder: PoHeaderRow }>(`/mfg-purchase-orders/${id}`, {
       method: 'PATCH', body: JSON.stringify(body),
     }),
@@ -1725,6 +1731,9 @@ export function useConfirmPurchaseOrder() {
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ['mfg-purchase-orders'] });
       qc.invalidateQueries({ queryKey: ['mfg-purchase-order-detail', id] });
+      /* Confirming a PO to the in-house team raises its production order (migration 0208): the PO page's chip and its
+         next-step button read these links, and showed "Transfer to Goods Received" until a reload (walk W3-29). */
+      void qc.invalidateQueries({ queryKey: ['production-order-links'] });
     },
     /* Added 2026-08-18 with the retirement of useSubmitPurchaseOrder. This is
        now the ONLY way to commit a draft PO, and /confirm has a refusal an
@@ -1739,7 +1748,7 @@ export function useConfirmPurchaseOrder() {
 /** Cancel a PO. The REASON is mandatory (owner 2026-09-09: 「PO cancelled 不需要
  *  审批，只需要 remark 原因取消」) — the server's cancel guard refuses a body
  *  without one (400 reason_required) and records it in the cancellation ledger,
- *  so every surface has to ask for it. Use usePoCancelAction (pages/scm-v2/
+ *  so every surface has to ask for it. Use usePoCancelAction (pages/scm/
  *  use-po-cancel-action.ts) rather than calling this with words of your own. */
 export function useCancelPurchaseOrder() {
   const qc = useQueryClient();

@@ -6,6 +6,9 @@
 //   - PUT /api/maintenance/issues/:id/kind: the office names what a job was (the 108 repairs finished before the job list),
 //     only the kind changes, and the job is then paid.
 //   - The phone's helpers leave out test accounts.
+//   - public.conts_maintenance_charges (0526), which Profit and loss · Maintenance reads: the same jobs and Checks at the
+//     department charge that day, a job two technicians did counted once, and what owners are charged for contractors'
+//     repairs.
 // Needs a fresh local database (scripts/dev-pglite.mjs) and DB_URL pointing at it, e.g.
 //   DB_URL=postgres://pos_app:local@127.0.0.1:55459/postgres API_BASE=http://localhost:8795 node scripts/api-checks/maintenance-technician-pay.mjs
 import postgres from 'postgres';
@@ -148,8 +151,9 @@ r = await kind('pay-old', kinds.check_item.id);
 check('the office names it Check item', r.status === 200 && r.json?.taskType === 'Check item', r.text);
 const [old] = await db(`SELECT task_type_id, title, category FROM maintenance_issues WHERE id = 'pay-old'`);
 check('only the kind changed: the title and category stay', old.task_type_id === kinds.check_item.id && old.title === 'Kitchen sink stopper missing' && old.category === 'other', JSON.stringify(old));
-const [hist] = await db(`SELECT action, before_state, after_state FROM audit_log WHERE entity_id = 'pay-old' ORDER BY occurred_at DESC LIMIT 1`);
-check('History has it', hist?.action === 'maintenance.update' && /Check item/.test(String(hist.after_state)), JSON.stringify(hist));
+// The database writes a row of its own for the same change, in the same millisecond (0473): this is the office's.
+const [hist] = await db(`SELECT action, before_state, after_state FROM audit_log WHERE entity_id = 'pay-old' AND action = 'maintenance.update' ORDER BY occurred_at DESC LIMIT 1`);
+check('History has it', /Check item/.test(String(hist?.after_state)), JSON.stringify(hist));
 r = await kind('pay-old', kinds.check_item.id);
 check('naming it again changes nothing', r.status === 200, r.text);
 r = await pay('2026-11');
@@ -163,5 +167,39 @@ check('the job list shows the kind by name', listed?.taskTypeName === 'Check ite
 r = await call('GET', '/api/field/repair-options', undefined, 'technician');
 const helpers = (r.json?.helpers ?? []).map(x => x.name);
 check('helpers: Ah Seng, not the test account', helpers.includes('Ah Seng') && !helpers.includes('Test Tech'), JSON.stringify(helpers));
+
+// 6. Maintenance's income on its P&L (public.conts_maintenance_charges, 0526): the same jobs at the department charge.
+for (const [kind, from, dept, tech] of [[kinds.pass_key, '2026-11-01', 2500, 1000], [kinds.big_item_helper, '2026-11-01', 9000, 3001], [kinds.check_item, '2026-11-01', 4000, 1500], [kinds.check_item, '2026-12-15', 5000, 2000]]) {
+  r = await call('PUT', `/api/maintenance/task-types/${kind.id}/prices`, { effectiveFrom: from, deptCharge: dept, techPay: tech });
+  check(`${kind.name} is charged RM ${(dept / 100).toFixed(2)} from ${from}`, r.status === 200, r.text.slice(0, 200));
+}
+const charge = (id, amount, f = {}) => db(`INSERT INTO expenses (id, unit_id, category, description, amount, incurred_on, deduct_month, charge_to, record_only, maintenance_id, created_at)
+  VALUES ($1, $2, $3, 'Repair', $4, $5, $6, $7, $8, $9, now()::text) ON CONFLICT (id) DO NOTHING`,
+  id, u1.id, f.category ?? 'maintenance', amount, f.day ?? '2026-11-20', f.month ?? '2026-11', f.to ?? 'owner', f.recordOnly ?? false, f.job ?? null);
+await charge('pay-r1', 35000, { job: 'pay-contractor' });
+await charge('pay-r2', 12000, { day: '2026-11-28', month: '2026-12' });
+await charge('pay-r3', 8000, { job: 'pay-old' });
+await charge('pay-r4', 7000, { recordOnly: true });
+await charge('pay-r5', 6000, { to: 'operator' });
+await charge('pay-r6', 5000, { category: 'consumables' });
+const charges = new Map((await db(`SELECT source, id, day, kind, charge_sen FROM public.conts_maintenance_charges WHERE id LIKE 'pay-%'`))
+  .map(c => [c.id, `${c.source} ${c.day} ${c.kind ?? '-'} ${c.charge_sen ?? '-'}`]));
+const charged = (name, id, want) => check(name, charges.get(id) === want, `${id}: ${charges.get(id)}`);
+charged('a Pass key job is charged as Pass key', 'pay-pk', 'job 2026-11-03 Pass key 2500');
+charged('a job two technicians did is charged once', 'pay-big', `job 2026-11-05 ${kinds.big_item_helper.name} 9000`);
+charged('the repair the office named is charged as what it named', 'pay-old', 'job 2026-11-06 Check item 4000');
+charged('a job with no department charge has none, and says what it was', 'pay-defect', 'job 2026-11-07 Defect check -');
+charged('a check that ended in Need outsource is a job too', 'pay-check', 'job 2026-11-08 Check item 4000');
+charged('three problems at one unit on one day are one Check item', 'pay-h1', 'check 2026-11-10 Check item 4000');
+charged('another unit that day is another', 'pay-h4', 'check 2026-11-10 Check item 4000');
+charged('the next day at the same unit is another', 'pay-h5', 'check 2026-11-11 Check item 4000');
+charged('01:30 on 1 Dec in Malaysia is December', 'pay-dec', 'job 2026-12-01 Pass key 2500');
+charged("a contractor's repair is what the owner is charged, in the month it comes off", 'pay-r1', 'repair 2026-11-01 - 35000');
+charged('one that comes off the next month is that month', 'pay-r2', 'repair 2026-12-01 - 12000');
+check("nothing else is Maintenance's: test accounts, contractors' own jobs, an owner charge for a technician's job, record only, the company's own, other categories",
+  ['pay-testacct', 'pay-contractor', 'pay-out-1', 'pay-out-2', 'pay-h2', 'pay-h3', 'pay-r3', 'pay-r4', 'pay-r5', 'pay-r6'].every(id => !charges.has(id)), JSON.stringify([...charges.keys()]));
+const [grants] = await db(`SELECT has_table_privilege('scm_engine', 'public.conts_maintenance_charges', 'select') AS engine,
+  has_table_privilege('anon', 'public.conts_maintenance_charges', 'select') OR has_table_privilege('authenticated', 'public.conts_maintenance_charges', 'select') AS anyone`);
+check('the engine alone reads it', grants.engine === true && grants.anyone === false, JSON.stringify(grants));
 
 done();

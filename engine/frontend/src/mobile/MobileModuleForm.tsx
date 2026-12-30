@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { api } from "../api/client";
 import "./mobile.css";
+import { userErrorText } from "../lib/error-sentences";
 
 /* ---------------------------------------------------------------------------
  * MobileModuleForm — ONE generic, config-driven mobile CREATE / EDIT form that
@@ -290,13 +291,14 @@ export function MobileModuleForm({
               });
         id = readId(resp, schema);
       }
-      // Refresh the list this record belongs to.
+      // Refresh the list this record belongs to. A server-paged list (Suppliers, Products) is under its own key.
       await qc.invalidateQueries({ queryKey: ["mobile-module"] });
+      await qc.invalidateQueries({ queryKey: ["mobile-module-paged"] });
       if (onSaved) onSaved(id);
       else onBack();
     } catch (e) {
       setError(
-        e instanceof Error ? e.message : "Couldn't save. Please try again.",
+        userErrorText(e, "Couldn't save. Please try again."),
       );
     } finally {
       setSubmitting(false);

@@ -126,7 +126,7 @@ export function senToRinggit(sen: number | string | null | undefined, places: nu
 }
 
 /* The word the Sales Orders LIST pill shows for each stored status — the label
-   half of STATUS_TONE in frontend/src/pages/scm-v2/so-list-status.ts, keyed by
+   half of STATUS_TONE in frontend/src/pages/scm/so-list-status.ts, keyed by
    the stored value. This file's canonical test asserts the two say the same
    words. */
 export const SO_STATUS_WORDS: Readonly<Record<string, string>> = {
@@ -138,10 +138,10 @@ export const SO_STATUS_WORDS: Readonly<Record<string, string>> = {
   DELIVERED: 'Delivered',
   COMPLETED: 'Completed',
   CLOSED: 'Closed',
-  IN_PRODUCTION: 'In Production',
-  READY_TO_SHIP: 'Ready to Ship',
+  IN_PRODUCTION: 'In production',
+  READY_TO_SHIP: 'Ready to ship',
   SHIPPED: 'Shipped',
-  ON_HOLD: 'On Hold',
+  ON_HOLD: 'On hold',
 };
 
 export type SoDeliveryState = 'none' | 'partial' | 'full';
@@ -176,5 +176,5 @@ export function soListStatusWord(
     else if (deliveryState === 'partial') word = 'Partially Delivered';
     else if (deliveryState === 'full') word = 'Delivered';
   }
-  return onHold === true && raw.toUpperCase() !== 'ON_HOLD' ? `${word} (On Hold)` : word;
+  return onHold === true && raw.toUpperCase() !== 'ON_HOLD' ? `${word} (On hold)` : word;
 }

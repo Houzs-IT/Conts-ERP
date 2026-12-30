@@ -6,6 +6,7 @@ import { useState } from "react";
 import { api } from "../../api/client";
 import { useQuery } from "../../hooks/useQuery";
 import { queryClient } from "../../lib/queryClient";
+import { userErrorText } from "../../lib/error-sentences";
 
 export type MailClaimOffer = {
   domain: string;
@@ -56,7 +57,7 @@ export function useMailClaim() {
         predicate: (q) => q.queryKey[0] === "uq" && String(q.queryKey[1]).startsWith("/api/mail-center"),
       });
     } catch (e) {
-      setError((e instanceof Error ? e.message : "Could not claim that address").replace(/^\d+:\s*/, ""));
+      setError(userErrorText(e instanceof Error ? e.message.replace(/^\d+:\s*/, "") : e, "Could not claim that address"));
     } finally {
       setBusy(false);
     }

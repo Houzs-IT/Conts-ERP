@@ -56,7 +56,7 @@ describe('the three imageKey shapes', () => {
     /* Two surfaces resolving one key differently is the fault this module was
        written to repair; a third copy would be the next one. Read rather than
        imported because that file is a page, not a library. */
-    const products = readFileSync(rsv(here, '../../../pages/scm-v2/Products.tsx'), 'utf8');
+    const products = readFileSync(rsv(here, '../../../pages/scm/Products.tsx'), 'utf8');
     expect(products).toContain("SOFA_COMPARTMENT_API_PREFIX = 'sofa-compartments/'");
     expect(products).toContain('/maintenance-config/sofa-compartments/');
     // The bundled branch: a key that is not a URL and not uploaded is served

@@ -2,10 +2,11 @@ import { useRef, useState } from "react";
 import { Camera } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fmtDate } from "@2990s/shared";
-import { PodPhotoAlbum } from "../components/scm-v2/PodPhotoAlbum";
+import { PodPhotoAlbum } from "../components/scm/PodPhotoAlbum";
 import {
   docFilesKey, filesBaseUrl, formatWhen, listDocFiles, refusal, uploadDocFile,
 } from "../components/doc-attachments/docAttachmentsApi";
+import { userErrorText } from "../lib/error-sentences";
 
 /* The receiving side's twin of the DO's Proof of delivery card (CONTS-0008, Lim Wei Siang 31 Oct 2026: DO and GR
    both carry a POD). Photos taken when the goods arrive (their condition, the supplier's signed delivery order) are
@@ -35,7 +36,7 @@ export function GrnProofOfReceiptCard({ grn, canEdit }: { grn: GrnPodFields; can
     try {
       for (const f of picked) await uploadDocFile("goods_received", grn.id, f, { source: "pod", caption: "Proof of receipt" });
     } catch (e) {
-      setError((e as Error).message);
+      setError(userErrorText(e, "The photo was not added. Refresh to check, then try again."));
     } finally {
       setBusy(false);
       void qc.invalidateQueries({ queryKey: key });

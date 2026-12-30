@@ -13,6 +13,8 @@ import { typeOf, codeName, codeLabel, codeFromModel, isTenancy, optionsOfType, t
 import { useContractTypes } from '../../lib/useContractTypes';
 import { ExtendContractModal, GenerateAgreement, TermsFromModal } from './ContractExtras';
 import { firstOpenMonth, monthBefore, monthsFrom, termsChanged } from '../../lib/contractFrom';
+import { INCOME_TERM, operatorTerm } from '../../lib/statementTerms';
+import type { RentBy } from '../../lib/managedRent';
 import { CodeBadge } from './UnitExtras';
 import { DataTable, type Column } from '../../components/DataTable';
 import { RecordHistory } from '../../components/RecordHistory';
@@ -27,6 +29,8 @@ export { ModelChip };
 
 export interface Example {
   month: string; model: RevenueModel; nights: number; occupancy: number;
+  /** A managed unit let by the month (0527): who collects the rent, the month's rent and our fee %. */
+  managed?: { rentBy: RentBy; rent: number; feePct: number };
   income: number; costs: { label: string; amount: number }[]; costsTotal: number; net: number;
   ownerPct: number | null; ownerShare: number; operatorShare: number; managementShare: number; agentShare: number;
   guarantee: number; topUp: number; rent: number; payout: number; adjustments: number; netPayout: number;
@@ -235,6 +239,13 @@ export function StatementExample({ example: x, month, draft, busy }: { example: 
             <Row label="Monthly rent from the tenant" sen={x.income} />
             {x.costs.map(c => <Row key={c.label} label={c.label} sen={-c.amount} sub />)}
             {x.operatorShare !== 0 && <Row label={`${pctText(100 - (x.ownerPct ?? 100))}% To Operator (of the rent)`} sen={-x.operatorShare} />}
+            {x.adjustments !== 0 && <Row label="Owner Adjustments" sen={x.adjustments} />}
+            <Row label="Net Payout to Owner" sen={x.netPayout} strong />
+          </> : x.managed ? <>
+            <Row label={x.managed.rentBy === 'company' ? INCOME_TERM.rent : `Operator share: ${pctText(x.managed.feePct)}% of the ${rm(x.managed.rent)} rent the owner collects`} sen={x.income} />
+            {x.costs.map(c => <Row key={c.label} label={c.label} sen={-c.amount} sub />)}
+            <Row label={operatorTerm(x.managed.rentBy === 'company' ? 'rent' : 'fee', x.managed.feePct)} sen={-x.operatorShare} />
+            {x.agentShare > 0 && <Row label="Agent's part of it" sen={-x.agentShare} sub />}
             {x.adjustments !== 0 && <Row label="Owner Adjustments" sen={x.adjustments} />}
             <Row label="Net Payout to Owner" sen={x.netPayout} strong />
           </> : <>

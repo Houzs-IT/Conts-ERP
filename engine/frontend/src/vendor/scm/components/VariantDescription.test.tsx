@@ -28,7 +28,7 @@ describe('the variant summary carries its label', () => {
        column header is the authority; so-audit-labels.ts is the machine-readable
        copy of it that this test can read without mounting an 8,000-line page. */
     const labels = readFileSync(
-      resolve(process.cwd(), 'src/pages/scm-v2/so-audit-labels.ts'),
+      resolve(process.cwd(), 'src/pages/scm/so-audit-labels.ts'),
       'utf8',
     );
     expect(labels).toContain(`description2: '${DESCRIPTION_2_LABEL}'`);
@@ -80,16 +80,16 @@ describe('the variant summary carries its label', () => {
    import and the failure names that file. */
 describe('the transfer pickers render through the shared component', () => {
   const PICKERS = [
-    'src/pages/scm-v2/ConsignmentNoteFromOrder.tsx',
-    'src/pages/scm-v2/ConsignmentReturnFromNote.tsx',
-    'src/pages/scm-v2/DeliveryOrderFromSo.tsx',
-    'src/pages/scm-v2/DeliveryReturnFromDo.tsx',
-    'src/pages/scm-v2/GrnFromPo.tsx',
-    'src/pages/scm-v2/PurchaseConsignmentReceiveFromOrder.tsx',
-    'src/pages/scm-v2/PurchaseConsignmentReturnFromReceive.tsx',
-    'src/pages/scm-v2/PurchaseInvoiceFromGrn.tsx',
-    'src/pages/scm-v2/PurchaseOrderFromSo.tsx',
-    'src/pages/scm-v2/SalesInvoiceFromDo.tsx',
+    'src/pages/scm/ConsignmentNoteFromOrder.tsx',
+    'src/pages/scm/ConsignmentReturnFromNote.tsx',
+    'src/pages/scm/DeliveryOrderFromSo.tsx',
+    'src/pages/scm/DeliveryReturnFromDo.tsx',
+    'src/pages/scm/GrnFromPo.tsx',
+    'src/pages/scm/PurchaseConsignmentReceiveFromOrder.tsx',
+    'src/pages/scm/PurchaseConsignmentReturnFromReceive.tsx',
+    'src/pages/scm/PurchaseInvoiceFromGrn.tsx',
+    'src/pages/scm/PurchaseOrderFromSo.tsx',
+    'src/pages/scm/SalesInvoiceFromDo.tsx',
   ];
 
   for (const p of PICKERS) {

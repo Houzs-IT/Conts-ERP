@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { DataTable, type Column } from "./DataTable";
 import { primeInVisitColFilters, resetInVisitColFilters } from "./dataTableColFilterMemory";
 import { downloadCSV } from "../lib/csv";
@@ -1190,7 +1190,7 @@ describe("DataTable header filter + sort menu", () => {
     expect(firstName()).toBe("Order 6");
   });
 
-  it("stays open while its own checklist scrolls, closes on a page scroll", () => {
+  it("stays open while its own checklist scrolls, and while the page scrolls", () => {
     setViewport(1280);
     render(
       <DataTable tableId="filter-scroll" rows={rows.slice(0, 6)} columns={columns} getRowKey={(r) => r.id} />,
@@ -1202,10 +1202,9 @@ describe("DataTable header filter + sort menu", () => {
     // bug: the capture-phase window listener heard the inner scroll too.
     fireEvent.scroll(menu.querySelector(".overflow-y-auto")!);
     expect(screen.queryByPlaceholderText("Search values…")).toBeTruthy();
-    // A scroll anywhere else (page/table) still closes it: the menu is
-    // fixed-positioned and would detach from its anchor.
+    // A scroll anywhere else no longer closes it: the popover moves with its funnel (DataTableFilterStaysOpen.test.tsx).
     fireEvent.scroll(document);
-    expect(screen.queryByPlaceholderText("Search values…")).toBeNull();
+    expect(screen.queryByPlaceholderText("Search values…")).toBeTruthy();
   });
 
   /* Owner 2026-09-16 ("进入那个东西都是不要 filter 先的"): a funnel set this visit
@@ -1296,7 +1295,7 @@ describe("DataTable header filter + sort menu", () => {
 
     openFunnel("Status");
     fireEvent.click(screen.getByRole("checkbox", { name: /Open/ }));
-    fireEvent.scroll(document); // dismiss the funnel popover
+    fireEvent.keyDown(window, { key: "Escape" }); // dismiss the funnel popover
     expect(rowCount(container)).toBe(3);
 
     const reset = screen.getByTitle("Clear all filters and search");
@@ -1321,7 +1320,7 @@ describe("DataTable header filter + sort menu", () => {
     );
     openFunnel("Status");
     fireEvent.click(screen.getByRole("checkbox", { name: /Open/ }));
-    fireEvent.scroll(document);
+    fireEvent.keyDown(window, { key: "Escape" });
 
     // The page says "no filters"; the table knows better and still offers the
     // button — under the page's own label, clearing both sides at once.
@@ -1628,8 +1627,8 @@ describe("DataTable row colours are not overpainted by the zebra", () => {
   });
 });
 
-describe("phone card labels on top, badge and subtitle", () => {
-  it("lifts the badge and subtitle out of the cells and stacks each label above its value", () => {
+describe("a list's own choice for its phone card", () => {
+  it("puts the chosen state and second line in their places and keeps them out of the facts", () => {
     setViewport(375);
     const cols: Column<Row>[] = [
       ...columns,
@@ -1638,11 +1637,11 @@ describe("phone card labels on top, badge and subtitle", () => {
     ];
     const { container } = render(
       <DataTable
-        tableId="card-labels-top"
+        tableId="card-chosen"
         rows={rows.slice(0, 1)}
         columns={cols}
         getRowKey={(row) => row.id}
-        mobileCard={{ primary: "name", cells: ["code", "kind", "status"], labels: "top", badge: "status", subtitle: "code" }}
+        mobileCard={{ primary: "name", sub: "code", state: "status", cells: ["code", "kind", "status"] }}
       />,
     );
     const card = container.querySelector<HTMLElement>("[data-mobile-card]")!;
@@ -1650,7 +1649,6 @@ describe("phone card labels on top, badge and subtitle", () => {
     expect(card.textContent).toContain("Closed");
     const labels = Array.from(card.querySelectorAll("dt")).map((dt) => dt.textContent);
     expect(labels).toEqual(["Kind"]);
-    expect(card.querySelector("dt")!.nextElementSibling!.textContent).toBe("Built-in");
   });
 });
 
@@ -1782,5 +1780,31 @@ describe("DataTable onRowReorder — drag to reorder (owner 2026-09-26)", () => 
     );
     const first = container.querySelector<HTMLElement>("tr[data-rowkey]");
     expect(first?.getAttribute("draggable")).not.toBe("true");
+  });
+});
+
+describe("DataTable toolbarFilters", () => {
+  const statusFilter = <button type="button">Status filter</button>;
+  const renderOrders = (toolbarFilters?: ReactNode) => {
+    setViewport(1280);
+    render(
+      <DataTable tableId="dt-toolbar-filters" rows={rows.slice(0, 3)} columns={columns} getRowKey={(row) => row.id}
+        search={{ value: "", onChange: () => {}, placeholder: "Find order" }} toolbarFilters={toolbarFilters} />,
+    );
+  };
+  const isBefore = (first: Element, second: Element): boolean =>
+    Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+  it("puts the filters after the search box and shows the row count once, after the filters", () => {
+    renderOrders(statusFilter);
+    const filter = screen.getByRole("button", { name: "Status filter" });
+    expect(isBefore(screen.getByPlaceholderText("Find order"), filter)).toBe(true);
+    expect(screen.getAllByText("rows")).toHaveLength(1);
+    expect(isBefore(filter, screen.getByText("rows"))).toBe(true);
+  });
+
+  it("still shows the row count once without filters", () => {
+    renderOrders();
+    expect(screen.getAllByText("rows")).toHaveLength(1);
   });
 });

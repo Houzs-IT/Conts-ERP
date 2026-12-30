@@ -12,9 +12,10 @@ export const monthBefore = (month: string) => addMonths(month, -1);
 /** The fields of the form the statements are worked out on: a change to any of them asks from which month. Dates,
  *  names and the rent-to-rent record are saved as they are. Compared on what the form sends (bodyOf), which leaves
  *  out the fields another type of contract has. */
-export const TERM_FIELDS = ['revenueModel', 'contractCode', 'ownerPct', 'managementPct', 'agentPct', 'minimumGuarantee', 'yearlyGuarantee', 'monthlyRent', 'ownerAmount', 'miscCharges'] as const;
-export const termsChanged = (a: object, b: object): boolean =>
-  TERM_FIELDS.some(k => ((a as Record<string, unknown>)[k] ?? null) !== ((b as Record<string, unknown>)[k] ?? null));
+export const TERM_FIELDS = ['revenueModel', 'contractCode', 'ownerPct', 'managementPct', 'agentPct', 'minimumGuarantee', 'yearlyGuarantee', 'monthlyRent', 'ownerAmount', 'rentCollectedBy', 'tenantPays', 'miscCharges'] as const;
+/** The tenant's bills are a list, so each field is compared by what it says. */
+const said = (body: object, k: string) => JSON.stringify((body as Record<string, unknown>)[k] ?? null);
+export const termsChanged = (a: object, b: object): boolean => TERM_FIELDS.some(k => said(a, k) !== said(b, k));
 
 /** The months a change can apply from: the contract's first month (every month changes), then the two years of months
  *  up to the last one offered: a year after this month, or the contract's end month if sooner. */

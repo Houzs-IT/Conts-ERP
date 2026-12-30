@@ -11,8 +11,9 @@
 //
 // Payments are read by paid_at, receipts by their paid_at too (the receipt
 // carries the payment's day; the OR series is numbered by it). Money that
-// never arrived is not expected to have a receipt: a converted row and a
-// mirror row (lib/so-payment-row.ts) are left out, as are zero rows.
+// never arrived is not expected to have a receipt: a converted row, a mirror
+// row (lib/so-payment-row.ts) and a customer's credit an invoice took (the
+// payment it came from has the receipt) are left out, as are zero rows.
 // ----------------------------------------------------------------------------
 
 import { canReadBooks, hasHouzsPerm } from '../lib/houzs-perms';
@@ -75,7 +76,7 @@ export const monthRange = (month: string): { from: string; to: string } | null =
 };
 
 /** The month's payments that ought to carry a receipt: money that arrived. */
-async function loadPayments(sb: Db, companyId: number, r: { from: string; to: string }): Promise<{ ok: true; rows: CheckPayment[] } | { ok: false; reason: string }> {
+export async function loadPayments(sb: Db, companyId: number, r: { from: string; to: string }): Promise<{ ok: true; rows: CheckPayment[] } | { ok: false; reason: string }> {
   const so = await paginateAll<Row>((from, to) => sb.from('mfg_sales_order_payments')
     .select('id, so_doc_no, paid_at, method, amount_sen')
     .eq('company_id', companyId).gte('paid_at', r.from).lte('paid_at', r.to)
@@ -95,7 +96,7 @@ async function loadPayments(sb: Db, companyId: number, r: { from: string; to: st
     if (error) return { ok: false, reason: `invoices: ${error.message}` };
     for (const x of (data ?? []) as Row[]) invoiceNo.set(String(x.id), String(x.invoice_number ?? ''));
   }
-  const arrived = (p: Row): boolean => String(p.method ?? '') !== 'converted' && Number(p.amount_sen ?? 0) > 0;
+  const arrived = (p: Row): boolean => !['converted', 'credit'].includes(String(p.method ?? '')) && Number(p.amount_sen ?? 0) > 0;
   const rows: CheckPayment[] = [
     ...(so.data ?? []).filter(arrived).map((p): CheckPayment => ({ source: 'SOPAY', paymentId: String(p.id), docNo: p.so_doc_no == null ? null : String(p.so_doc_no), paidAt: dayOf(p.paid_at), method: String(p.method ?? ''), amountSen: Number(p.amount_sen ?? 0) })),
     ...(si.data ?? []).filter(arrived).map((p): CheckPayment => ({ source: 'SIPAY', paymentId: String(p.id), docNo: invoiceNo.get(String(p.sales_invoice_id)) ?? null, paidAt: dayOf(p.paid_at), method: String(p.method ?? ''), amountSen: Number(p.amount_sen ?? 0) })),

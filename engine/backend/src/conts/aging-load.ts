@@ -9,6 +9,9 @@
 //     does not flag them; one of them can be asked for alone;
 //   · a customer is its debtor code (scm.debtors), named as the Debtors page names it; a line coded with the order's
 //     customer id is that debtor's when the debtor carries the id (party-ledger.ts reads a customer the same way);
+//   · a customer finance merged into another (acc/debtor-merge) is the one kept, whatever the date: its papers were moved
+//     there for good, so its own lines are read there too, and the merge's journal, which moves the same money in the
+//     books, cancels out;
 //   · the OPENING journal names no party: it carries each control as one figure. Its line is replaced by the opening
 //     documents it stands for (acc/opening.ts) — opening invoices and bills as bills of their own date, opening
 //     customer credits and supplier opening vouchers as money against — and what the documents do not explain stays
@@ -35,7 +38,10 @@
 // ----------------------------------------------------------------------------
 
 import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
+import { unconfirmedCustomerMoney } from './customer-money';
 import { toMyrSen } from '../scm/lib/fx';
+import { billsNotInLedger } from './bills-not-in-ledger';
+import { loadKeptCodes, MERGE_SOURCE } from '../acc/debtor-merge';
 import { customerPartyCode } from '../acc/payments';
 import { countsInTheBooks } from '../acc/reversal-pairs';
 import { apControlOf, resolveRoles, type Department, type RoleCodes } from '../acc/rules';
@@ -60,9 +66,15 @@ export type AgingLoad =
       controls: ControlBalance[];
       /** Open invoices brought over as migrated paperwork (migrated_no_stock): never booked here, so not aged. */
       outside: { count: number; sen: number };
+      /** Creditor side only: supplier bills with money owing that no journal carries (bills-not-in-ledger.ts), so the
+          ledger, and this report, cannot show them. */
+      notInLedger?: { count: number; sen: number };
       /** The OPENING journal's lines on these controls: how much the opening documents explain, and how much stays
           one unsplit line. */
       opening: { splitSen: number; unsplitSen: number };
+      /** Debtor side only: customer money received up to the day that finance has not confirmed (customer-money.ts).
+          It is in no journal yet, so the balances here still include it. */
+      unconfirmedReceived?: { count: number; sen: number };
     }
   | Fail;
 
@@ -213,7 +225,7 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
   const contractCandidates = uniq(contractDocs.flatMap((d) => [d, d.replace(/-\d+$/, '')]));
   const hasOpening = lines.some((l) => l.source_type === OPENING_SOURCE);
 
-  const [pays, siPays, sisByNo, dis, notes, pvs, bills, receipts, debtors] = await Promise.all([
+  const [pays, siPays, sisByNo, dis, notes, pvs, bills, receipts, debtors, merged] = await Promise.all([
     byValues(sb, companyId, 'mfg_sales_order_payments', 'id, so_doc_no, converted_from_so_doc_no', 'id', docsOf('SOPAY', 'SOCONV')),
     byValues(sb, companyId, 'sales_invoice_payments', 'id, sales_invoice_id', 'id', docsOf('SIPAY')),
     byValues(sb, companyId, 'sales_invoices', 'id, invoice_number, so_doc_no, due_date, debtor_code, debtor_name', 'invoice_number', docsOf('SI')),
@@ -223,6 +235,7 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
     byValues(sb, companyId, 'acc_debtor_bills', 'id, bill_number, debtor_id', 'bill_number', docsOf('ODB')),
     byValues(sb, companyId, 'acc_debtor_receipts', 'id, receipt_number, debtor_id', 'receipt_number', docsOf('ODR')),
     allRows(sb, companyId, 'debtors', 'id, code, name, customer_id, control_account'),
+    loadKeptCodes(sb, companyId),
   ]);
   if (!pays.ok) return pays;
   if (!siPays.ok) return siPays;
@@ -233,6 +246,7 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
   if (!bills.ok) return bills;
   if (!receipts.ok) return receipts;
   if (!debtors.ok) return debtors;
+  if (!merged.ok) return merged;
 
   /* Invoices named by id (a payment's or a note's) or by number (a refund's) that the SI lines did not bring. */
   const siById = new Map<string, Row>(sisByNo.rows.map((s) => [String(s.id), s]));
@@ -288,12 +302,16 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
   const orderByNo = new Map(orders.rows.map((o) => [String(o.doc_no), o]));
   const otherDebtorById = new Map(otherDebtors.rows.map((d) => [String(d.id), d]));
 
-  /** A customer by the code its paper carries: a debtor code, or an order's customer id that a debtor carries. */
+  /** A customer by the code its paper carries: a debtor code, or an order's customer id that a debtor carries. One finance
+      merged into another is the one kept, so its own lines stand beside the papers that moved there. */
   const customer = (code: string | null | undefined, name: string | null | undefined): AgingParty => {
-    const c = String(code ?? '').trim();
-    const d = c ? debtorByCode.get(c) ?? debtorByCustomer.get(c) : undefined;
+    const paper = String(code ?? '').trim();
+    const own = paper ? debtorByCode.get(paper) ?? debtorByCustomer.get(paper) : undefined;
+    const c = own ? String(own.code) : paper;
+    const kept = merged.into.get(c);
+    const d = kept ? debtorByCode.get(kept) : own;
     if (d) return { key: String(d.code), code: String(d.code), name: String(d.name ?? name ?? d.code) };
-    if (c) return { key: c, code: c, name: name ?? c };
+    if (c) return { key: kept ?? c, code: kept ?? c, name: name ?? kept ?? c };
     return { key: nameKey(name), code: null, name: name ?? '(no party)' };
   };
   const lineParty = (l: ControlLine): AgingParty => customer(l.party_code, l.party_name);
@@ -386,6 +404,13 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
         if (so) { at = orderGroup(so, l); base.docNo = doc; }
         break;
       }
+      case MERGE_SOURCE:
+        /* A merge's journal moves what the papers already carry to the kept code. Both its sides are the kept customer
+           here, and on each control they cancel out: counted as well, the kept code read as overpaid by it and the old
+           one as owing it (chew, 21 Dec 2026). */
+        base.kind = 'Customer merged';
+        at = { group: `MERGE:${l.je_no}:${l.account_code}`, party: lineParty(l) };
+        break;
       case 'ODB': {
         const b = billByNo.get(doc);
         base.kind = 'Other debtor bill';
@@ -442,9 +467,12 @@ export async function loadArAging(sb: Db, companyId: number, codes: readonly str
 
   const outside = await outsideTheBooks(sb, companyId, 'sales_invoices', false);
   if (!outside.ok) return outside;
+  const waiting = await unconfirmedCustomerMoney(sb, companyId, asOf);
+  if (!waiting.ok) return waiting;
   return {
     ok: true, entries, controls: controlsOf(lines, codes, (l) => l.debit_sen - l.credit_sen), outside: outside.outside,
     opening: { splitSen: opening.splitSen, unsplitSen: opening.unsplitSen },
+    unconfirmedReceived: waiting.unconfirmed,
   };
 }
 
@@ -593,8 +621,11 @@ export async function loadApAging(sb: Db, companyId: number, codes: readonly str
 
   const outside = await outsideTheBooks(sb, companyId, 'purchase_invoices', true);
   if (!outside.ok) return outside;
+  const unposted = await billsNotInLedger(sb, companyId, asOf);
+  if (!unposted.ok) return unposted;
   return {
     ok: true, entries, controls: controlsOf(lines, codes, (l) => l.credit_sen - l.debit_sen), outside: outside.outside,
+    notInLedger: unposted.notInLedger,
     opening: { splitSen: opening.splitSen, unsplitSen: opening.unsplitSen },
   };
 }

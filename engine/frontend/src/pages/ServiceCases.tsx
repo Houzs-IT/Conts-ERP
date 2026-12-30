@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useMemo, useCallback, type ReactNode } from "react";
+import { inPhoneAppFrame } from "../conts/phoneFiles";
 import { NEXT_STAGE, STAGE_FUNNEL_DESC } from "./serviceCaseStages";
 import { createPortal } from "react-dom";
 import { useAnchoredPanel, anchoredPanelStyle } from "../lib/anchoredPanel";
@@ -133,7 +134,7 @@ import { ServiceMetrics } from "./ServiceMetrics";
 import { ServiceSettingsView } from "./ServiceSettings";
 import { ServiceLeadTimePortal } from "./ServiceLeadTimePortal";
 import { Forbidden } from "./Forbidden";
-import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPreviewModal";
+import { PrintPreviewModal, usePrintPreview } from "../components/scm/PrintPreviewModal";
 import { defaultBrandingForCompany, HOUZS_COMPANY_CODE } from "../lib/branding";
 import { resolutionRoute, isStageActive, assrSubStatus, assrSubStatusAddsInfo, assrSubStatusLabel, ASSR_STAGES, ASSR_SUB_STATUSES } from "../vendor/scm/lib/assr/stages";
 import { ASSR_ISSUE_CATEGORIES, ASSR_NOTE_AUDIENCES, assrNoteIsCustomerVisible, assrMergedPoText, type AssrNoteAudience } from "../vendor/scm/lib/assr/case-fields";
@@ -155,21 +156,17 @@ import {
   splitCategories,
   toggleCategory,
 } from "../lib/assrProductCategories";
+import { userErrorText } from "../lib/error-sentences";
 
 type StageFilter = "ALL" | AssrStage;
 
 // v3.1 workflow — 8 stages since mig 0105 retired Pending Inspection
 // (inspection lives inside Verification now). Labels match the
 // canonical proposal vocabulary; values are the SQL enum.
+/* Read from the stage table (vendor/scm/lib/assr/stages.ts), not retyped: one word per stage (W2-32). */
 const STAGE_OPTIONS: { value: StageFilter; label: string }[] = [
   { value: "ALL", label: "All" },
-  { value: "pending_review", label: "Review" },
-  { value: "pending_solution", label: "Solution" },
-  { value: "under_verification", label: "Verification" },
-  { value: "pending_supplier_pickup", label: "Pickup / Return" },
-  { value: "pending_item_ready", label: "Pending Item Ready" },
-  { value: "pending_delivery_service", label: "Delivery / Service" },
-  { value: "completed", label: "Completed" },
+  ...ASSR_STAGES.map((s) => ({ value: s.key as StageFilter, label: s.short })),
   { value: "voided", label: ASSR_STAGE_LABEL.voided },
 ];
 
@@ -245,11 +242,11 @@ const URGENCY_META: Record<
   Urgency,
   { label: string; hint: string; hex: string; tint: string; text: string }
 > = {
-  overdue: { label: "Overdue",   hint: "Past SLA deadline",       hex: "#b23b3b", tint: "rgba(178,59,59,0.12)",  text: "#8f2f2f" },
-  today:   { label: "Due today", hint: "SLA deadline within 24h", hex: "#c2740f", tint: "rgba(194,116,15,0.13)", text: "#8a540b" },
-  soon:    { label: "Due soon",  hint: "SLA deadline in 1–3 days", hex: "#a16a2e", tint: "rgba(161,106,46,0.12)", text: "#7c5224" },
-  later:   { label: "On track",  hint: "More than 3 days of SLA", hex: "#3f6b53", tint: "rgba(63,107,83,0.12)",  text: "#2f5340" },
-  none:    { label: "No SLA",    hint: "No SLA deadline set",     hex: "#6c7167", tint: "rgba(108,113,103,0.10)", text: "#585d53" },
+  overdue: { label: "Overdue",   hint: "Past the deadline",       hex: "#b23b3b", tint: "rgba(178,59,59,0.12)",  text: "#8f2f2f" },
+  today:   { label: "Due today", hint: "Deadline within 24 hours", hex: "#c2740f", tint: "rgba(194,116,15,0.13)", text: "#8a540b" },
+  soon:    { label: "Due soon",  hint: "Deadline in 1 to 3 days", hex: "#a16a2e", tint: "rgba(161,106,46,0.12)", text: "#7c5224" },
+  later:   { label: "On track",  hint: "More than 3 days to the deadline", hex: "#3f6b53", tint: "rgba(63,107,83,0.12)",  text: "#2f5340" },
+  none:    { label: "No deadline", hint: "No deadline set",     hex: "#6c7167", tint: "rgba(108,113,103,0.10)", text: "#585d53" },
 };
 
 function caseUrgency(c: AssrCase): Urgency {
@@ -305,15 +302,15 @@ const VIEW_HEADER: Record<
 > = {
   hub: {
     title: "Service",
-    description: "Cases, quality metrics and service maintenance — pick a section.",
+    description: "Cases, quality metrics and case settings: pick a section.",
   },
   cases: {
-    title: "Service Cases",
-    description: "Service & Warranty Requests — Managed end-to-end.",
+    title: "Service cases",
+    description: "Customer service and warranty cases, from the first report to the close.",
   },
   metrics: {
-    title: "Quality Metrics",
-    description: "Performance breakdown — SLA, supplier ratings, resolution times.",
+    title: "Quality metrics",
+    description: "Deadlines kept, supplier ratings and how long cases take.",
   },
   lead_time: {
     title: "Lead Time Portal",
@@ -408,10 +405,10 @@ export function ServiceCases() {
       {view === "hub" && (
         <HubGrid
           cards={[
-            { key: "cases", label: "Service Cases", description: VIEW_HEADER.cases.description, icon: ClipboardList, onClick: () => navigate("/assr?view=cases") },
+            { key: "cases", label: "Service cases", description: VIEW_HEADER.cases.description, icon: ClipboardList, onClick: () => navigate("/assr?view=cases") },
             { key: "metrics", label: "Quality Metrics", description: VIEW_HEADER.metrics.description, icon: ShieldCheck, onClick: () => navigate("/assr?view=metrics") },
             ...(canManageService
-              ? [{ key: "settings", label: "Service Maintenance", description: "Picker lists, SLA lead-time targets and module defaults.", icon: Wrench, onClick: () => navigate("/assr?view=settings") }]
+              ? [{ key: "settings", label: "Case settings", description: "Picker lists, deadlines and defaults.", icon: Wrench, onClick: () => navigate("/assr?view=settings") }]
               : []),
           ]}
         />
@@ -688,7 +685,7 @@ function CasesView({
     {
       key: "assr_no",
       filterable: true,
-      label: "ASSR No",
+      label: "Case no.",
       render: (r) => (
         <span className="font-mono text-xs font-medium">
           {r.assr_no}
@@ -1071,7 +1068,7 @@ function CasesView({
                 "service-cases.csv"
               );
             } catch (e: any) {
-              toast.error(`Export failed: ${e?.message || e}`);
+              toast.error(userErrorText(e, "The export did not finish. Try again."));
             }
           }}
         >
@@ -1089,10 +1086,10 @@ function CasesView({
                 "/api/assr/sync-delivery-orders",
                 {}
               );
-              toast.success(`Delivery orders refreshed — ${r.upserted} of ${r.fetched} synced`);
+              toast.success(`Delivery orders refreshed — ${r.upserted} of ${r.fetched} updated`);
               list.reload();
             } catch (e: any) {
-              toast.error(e?.message || "DO sync failed");
+              toast.error(userErrorText(e, "Delivery orders could not be refreshed"));
             } finally {
               setSyncingDo(false);
             }
@@ -1132,7 +1129,7 @@ function CasesView({
               setBulkSelected(new Set());
               list.reload();
             } catch (e: any) {
-              toast.error(e?.message || "Bulk archive failed");
+              toast.error(userErrorText(e, "Bulk archive failed"));
             }
           }}
           onUnarchive={async () => {
@@ -1148,7 +1145,7 @@ function CasesView({
               setBulkSelected(new Set());
               list.reload();
             } catch (e: any) {
-              toast.error(e?.message || "Bulk restore failed");
+              toast.error(userErrorText(e, "Bulk restore failed"));
             }
           }}
           onAssignToMe={
@@ -1165,7 +1162,7 @@ function CasesView({
                     setBulkSelected(new Set());
                     list.reload();
                   } catch (e: any) {
-                    toast.error(e?.message || "Bulk assign failed");
+                    toast.error(userErrorText(e, "Bulk assign failed"));
                   }
                 }
               : null
@@ -1218,12 +1215,7 @@ function CasesView({
         getRowKey={(r) => r.id}
         getRowClassName={(r) => (r.archived_at ? "opacity-60" : undefined)}
         onRowClick={(r) => navigate(`/assr/${r.id}`)}
-        mobileCard={{
-          primary: "assr_no",
-          badge: "stage",
-          labels: "top",
-          cells: ["complained_date", "do_numbers", "doc_no", "project", "po", "customer_name", "sales_agent", "priority_dwell", "assigned_to_name", "complaint_issue"],
-        }}
+        mobileCard={{ primary: "customer_name", sub: "assr_no", state: "stage", cells: ["complaint_issue", "priority_dwell", "assigned_to_name", "doc_no"], lead: "_select" }}
         serverSort
         onSortChange={handleSortChange}
       />
@@ -1838,7 +1830,7 @@ function CasesCalendarView({
         <div className="ml-auto inline-flex overflow-hidden rounded-md border border-border bg-bg/40 text-[10.5px] font-semibold">
           {([
             { v: "reported", label: "Reported date" },
-            { v: "deadline", label: "SLA deadline" },
+            { v: "deadline", label: "Deadline" },
           ] as const).map(({ v, label }) => (
             <button
               key={v}
@@ -2412,7 +2404,7 @@ function SoNoSearchEdit({
                       ref: {s.ref}
                     </span>
                   )}
-                  {s.doc_date && <span className="ml-auto text-[10px] text-ink-muted">{s.doc_date}</span>}
+                  {s.doc_date && <span className="ml-auto text-[10px] text-ink-muted">{fmtDate(s.doc_date)}</span>}
                 </div>
                 {(s.debtor_name || s.phone) && (
                   <div className="text-[11px] text-ink-secondary">
@@ -2642,7 +2634,7 @@ function CreatePanel({
       setSelectedItems(new Set());
       setItemQty({});
     } catch (e: any) {
-      toast.error(`Lookup failed: ${e?.message || e}`);
+      toast.error(userErrorText(e, "Couldn't look that up. Check the number and search again."));
     } finally {
       setLookingUp(false);
     }
@@ -2705,7 +2697,7 @@ function CreatePanel({
           );
           setLookupItems(res.items);
         } catch (e: any) {
-          toast.error(`Lookup failed: ${e?.message || e}`);
+          toast.error(userErrorText(e, "Couldn't look that up. Check the number and search again."));
         } finally {
           setLookingUp(false);
         }
@@ -2802,7 +2794,7 @@ function CreatePanel({
       if (errCode === 'duplicate_open_case' && typeof errMsg === 'string') {
         toast.error(errMsg);
       } else {
-        toast.error(`Failed: ${e?.message || e}`);
+        toast.error(userErrorText(e, "Couldn't save that change. Check the details and try again."));
       }
     } finally {
       setSubmitting(false);
@@ -2894,7 +2886,7 @@ function CreatePanel({
                       {s.case_count} case{(s.case_count ?? 0) > 1 ? "s" : ""}
                     </span>
                   )}
-                  {s.doc_date && <span className="ml-auto text-[10px] text-ink-muted">{s.doc_date}</span>}
+                  {s.doc_date && <span className="ml-auto text-[10px] text-ink-muted">{fmtDate(s.doc_date)}</span>}
                 </div>
                 {(s.debtor_name || s.phone) && (
                   <div className="text-[11px] text-ink-secondary">
@@ -3030,7 +3022,7 @@ function CreatePanel({
                     // line qty). Click/keys stay in the input — never toggle
                     // the row's checkbox.
                     <span
-                      className="ml-auto flex flex-none items-center gap-1"
+                      className="ml-auto flex flex-none flex-wrap items-center gap-1"
                       onClick={(e) => e.preventDefault()}
                     >
                       <span className="text-[10px] uppercase tracking-brand text-ink-muted">Qty</span>
@@ -3308,31 +3300,9 @@ function DetailContent({
     setOpenStage(s);
   }, [detail.data?.case?.stage]);
 
-  // Mig 106 — Service Admin opening a case that's still on
-  // pending_review auto-advances it to under_verification. The server
-  // gates on write permission so read-only viewers don't kick the
-  // stage. Fire once per case after the detail loads; if the case
-  // actually advanced, reload the detail so the panel reflects the
-  // new stage without a manual refresh.
-  const openedRef = useRef<number | null>(null);
-  useEffect(() => {
-    const c = detail.data?.case;
-    if (!c || c.stage !== "pending_review") return;
-    if (openedRef.current === c.id) return;
-    openedRef.current = c.id;
-    (async () => {
-      try {
-        const res = await api.post<{ advanced: boolean }>(`/api/assr/${c.id}/mark-opened`);
-        if (res.advanced) {
-          detail.reload();
-          onUpdated();
-        }
-      } catch {
-        // silent-write-ok: this also fires for callers WITHOUT the permission,
-      // where a 403 is the expected answer and nothing on screen depends on it.
-      }
-    })();
-  }, [detail.data]);
+  // Conts: opening a case no longer moves it (Houzs mig 106 advanced a case on Pending Review when Service Admin opened
+  // it). The timeline read "Status changed to Solution - auto-advanced when Service Admin opened the case" for a case
+  // nobody had worked (walk W2-33); a stage now moves only when someone moves it.
   const users = useQuery<{ id: number; name: string; department_name?: string }[]>("/api/users#unwrapped",
     () => api.get<any>("/api/users").then((r: any) => r.users ?? r.data ?? r ?? []),
     []
@@ -3438,17 +3408,36 @@ function DetailContent({
     onUpdated();
   }
 
-  async function transition(stage: AssrStage) {
+  async function moveTo(stage: AssrStage): Promise<boolean> {
     setTransitioning(true);
     try {
       await api.post(`/api/assr/${id}/transition`, { stage });
       detail.reload();
       onUpdated();
+      return true;
     } catch (e: any) {
-      toast.error(e?.message || "Transition failed");
+      toast.error(userErrorText(e, "Transition failed"));
+      return false;
     } finally {
       setTransitioning(false);
     }
+  }
+  async function transition(stage: AssrStage): Promise<void> {
+    await moveTo(stage);
+  }
+  /* A move picked in "Change to" says where the case went, with Undo, instead of changing silently (walk W2-33). */
+  const [moved, setMoved] = useState<{ from: AssrStage; to: AssrStage } | null>(null);
+  useEffect(() => setMoved(null), [id]);
+  async function moveByHand(stage: AssrStage) {
+    const from = detail.data?.case.stage;
+    if (!from || stage === from) return;
+    if (await moveTo(stage)) setMoved({ from, to: stage });
+  }
+  async function undoMove() {
+    if (!moved) return;
+    const back = moved.from;
+    setMoved(null);
+    await moveTo(back);
   }
 
   // Auto-stage-transition watcher (TODO item 5). When the predicate
@@ -3494,7 +3483,7 @@ function DetailContent({
       for (const f of accepted) await uploadAssrAttachment(id, f, category);
       toast.success(accepted.length > 1 ? `${accepted.length} files uploaded` : "File uploaded");
     } catch (err: any) {
-      toast.error(`Upload failed: ${err?.message || err}`);
+      toast.error(userErrorText(err, "The file did not upload. Check its size and try again."));
     } finally {
       setUploading(false);
       // Reload even on failure — earlier files of a batch may have saved.
@@ -3518,7 +3507,7 @@ function DetailContent({
       );
       setLookupItems(res.items);
     } catch (e: any) {
-      toast.error(`Lookup failed: ${e?.message || e}`);
+      toast.error(userErrorText(e, "Couldn't look that up. Check the number and search again."));
       setLookupItems([]);
     } finally {
       setLookupLoading(false);
@@ -3535,7 +3524,7 @@ function DetailContent({
       );
       setLookupItems(res.items);
     } catch (e: any) {
-      toast.error(`Lookup failed: ${e?.message || e}`);
+      toast.error(userErrorText(e, "Couldn't look that up. Check the number and search again."));
       setLookupItems([]);
     } finally {
       setLookupLoading(false);
@@ -3571,7 +3560,7 @@ function DetailContent({
       closeAddItem();
       detail.reload();
     } catch (e: any) {
-      toast.error(`Failed: ${e?.message || e}`);
+      toast.error(userErrorText(e, "Couldn't save that change. Check the details and try again."));
     }
   }
 
@@ -3580,7 +3569,7 @@ function DetailContent({
       await api.del(`/api/assr/${id}/items/${itemId}`);
       detail.reload();
     } catch (e: any) {
-      toast.error(`Failed: ${e?.message || e}`);
+      toast.error(userErrorText(e, "Couldn't save that change. Check the details and try again."));
     }
   }
 
@@ -3611,7 +3600,7 @@ function DetailContent({
   return (
     <DetailLayout
       breadcrumbs={[
-        { label: "Service Cases", to: "/assr" },
+        { label: "Service cases", to: "/assr" },
         { label: c?.assr_no || "Loading…" },
       ]}
       eyebrow="Service Case"
@@ -3624,7 +3613,7 @@ function DetailContent({
             Customer <b className="font-semibold text-ink">{c.customer_name || "—"}</b>
             {/* Sub-status implies its stage (Nick 2026-07-23: supplier
                 pending return 应该出现在 stage) — show it when present. */}
-            {" · "}Stage <b className="font-semibold text-accent">{caseSubStatus(c)?.label ?? caseStageLabel(c.stage)}</b>
+            {" · "}Stage <b className="font-semibold text-accent">{[caseStageLabel(c.stage), caseSubStatus(c)?.label].filter(Boolean).join(" · ")}</b>
             {reno ? (
               caseProjectOf(c as unknown as Record<string, unknown>)
                 ? <> {" · "}Project <CaseProjectLink row={c as unknown as Record<string, unknown>} className="font-semibold text-primary hover:underline" /></>
@@ -3673,7 +3662,7 @@ function DetailContent({
                     detail.reload();
                     onUpdated();
                   } catch (e: any) {
-                    toast.error(e?.message || "Something went wrong. Please try again.");
+                    toast.error(userErrorText(e, "Something went wrong. Please try again."));
                   }
                 }}
               >
@@ -3690,7 +3679,7 @@ function DetailContent({
                     detail.reload();
                     onUpdated();
                   } catch (e: any) {
-                    toast.error(e?.message || "Something went wrong. Please try again.");
+                    toast.error(userErrorText(e, "Something went wrong. Please try again."));
                   }
                 }}
               >
@@ -3727,7 +3716,7 @@ function DetailContent({
           <div className="font-semibold text-err">Failed to load case</div>
           <div className="mt-1 text-[12px] text-ink-secondary break-words">{detail.error}</div>
           <div className="mt-2 text-[11px] text-ink-muted">
-            If you just added QMS features, make sure migrations 011–013 have been applied.
+            If you just added QMS features, ask IT to finish the system update.
           </div>
         </div>
       )}
@@ -3780,10 +3769,12 @@ function DetailContent({
               currentStage={c.stage}
               stages={activeStages}
               transitioning={transitioning}
-              onChange={(s) => (s === "voided" ? setShowVoidPrompt(true) : transition(s))}
+              onChange={(s) => (s === "voided" ? setShowVoidPrompt(true) : void moveByHand(s))}
+              moved={moved && moved.to === c.stage ? moved.to : null}
+              onUndo={() => void undoMove()}
               disabled={!!c.archived_at}
               subStatus={caseSubStatus(c)}
-              onSubChange={(k) => { patch({ sub_status: k }).catch((e: unknown) => toast.error(e instanceof Error ? e.message : "Couldn't switch sub-status")); }}
+              onSubChange={(value) => { patch({ sub_status: value }).catch((error: unknown) => toast.error(userErrorText(error, "Couldn't switch sub-status"))); }}
               voidReason={c.void_reason ?? null}
             />
             <StatusSummaryBar
@@ -3882,7 +3873,7 @@ function DetailContent({
                               toast.success(visible ? "Now visible to customer" : "Hidden from customer");
                               detail.reload();
                             } catch (e: any) {
-                              toast.error(e?.message || "Something went wrong. Please try again.");
+                              toast.error(userErrorText(e, "Something went wrong. Please try again."));
                             }
                           }}
                           onArchive={c.archived_at ? undefined : async () => {
@@ -3892,7 +3883,7 @@ function DetailContent({
                               toast.success("Archived");
                               detail.reload();
                             } catch (e: any) {
-                              toast.error(e?.message || "Something went wrong. Please try again.");
+                              toast.error(userErrorText(e, "Something went wrong. Please try again."));
                             }
                           }}
                         />
@@ -4173,7 +4164,7 @@ function DetailContent({
                       detail.reload();
                       onUpdated();
                     } catch (e: any) {
-                      toast.error(e?.message || "Failed to generate PO");
+                      toast.error(userErrorText(e, "Failed to generate PO"));
                     }
                   }}
                   className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-accent hover:underline"
@@ -4285,7 +4276,7 @@ function DetailContent({
                 <div className="-mt-1 flex flex-wrap items-center gap-2 rounded-md border border-border-subtle bg-bg/40 px-3 py-2">
                   <span
                     className={cn(
-                      "rounded px-1.5 py-[1px] text-[9px] font-bold uppercase tracking-wider",
+                      "rounded px-1.5 py-[1px] text-[9px] font-bold",
                       chipCls,
                     )}
                   >
@@ -4687,7 +4678,7 @@ function DetailContent({
                 placeholder="Customer name"
               />
               <InlineEdit
-                label="Agent"
+                label="Salesperson"
                 value={c.sales_agent}
                 onSave={async (v) => {
                   // Salesperson stays editable, but changing it reassigns sales
@@ -4897,7 +4888,7 @@ function DetailContent({
             const value = closed
               ? "Closed"
               : !hasSla
-              ? "No SLA set"
+              ? "No deadline set"
               : `${days > 0 ? `${days}d ` : ""}${hours}h`;
             const label = closed
               ? ""
@@ -5077,7 +5068,7 @@ function DetailContent({
               {(
                 [
                   { value: "all" as const, label: "All" },
-                  { value: "system" as const, label: "System" },
+                  { value: "system" as const, label: "Automatic" },
                   { value: "service" as const, label: "Service" },
                   { value: "customer" as const, label: "Customer" },
                   { value: "supplier" as const, label: "Supplier" },
@@ -5343,7 +5334,7 @@ function DetailContent({
                                   toast.success("Archived");
                                   detail.reload();
                                 } catch (e: any) {
-                                  toast.error(e?.message || "Something went wrong. Please try again.");
+                                  toast.error(userErrorText(e, "Something went wrong. Please try again."));
                                 }
                               }}
                               className="ml-auto rounded p-0.5 text-ink-muted opacity-0 transition-opacity hover:text-err group-hover:opacity-100"
@@ -5366,7 +5357,7 @@ function DetailContent({
                         <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-ink-muted">
                           <span
                             className={cn(
-                              "rounded px-1.5 py-[1px] text-[9px] font-bold uppercase tracking-wider",
+                              "rounded px-1.5 py-[1px] text-[9px] font-bold",
                               actorRole === "customer" && "bg-amber-100 text-amber-800",
                               actorRole === "supplier" && "bg-primary/10 text-primary",
                               actorRole === "sales" && "bg-accent-soft text-accent",
@@ -5374,9 +5365,11 @@ function DetailContent({
                               actorRole === "system" && "border border-border-subtle bg-bg text-ink-muted",
                             )}
                           >
-                            {{ service: "Service", customer: "Customer", supplier: "Supplier", sales: "Sales", system: "System" }[actorRole]}
+                            {{ service: "Service", customer: "Customer", supplier: "Supplier", sales: "Sales", system: "Automatic" }[actorRole]}
                           </span>
-                          <span>by {author}</span>
+                          {/* An automatic step names the person whose change set it off, never as its author (W2-35:
+                              it read "System by Lee Wei Siang"). */}
+                          {actorRole !== "system" ? <span>by {author}</span> : a.user_name ? <span>after {author}'s change</span> : null}
                         </div>
                         {body && (
                           <div
@@ -5818,17 +5811,22 @@ function caseSubStatus(c: any): { key: string; label: string } | null {
   return assrSubStatus(c?.stage, c?.sub_status ?? null);
 }
 
-function WorkflowCard({
+export function WorkflowCard({
   currentStage,
   stages,
   transitioning,
   onChange,
+  moved,
+  onUndo,
   disabled,
   subStatus,
   onSubChange,
   voidReason,
 }: {
   currentStage: AssrStage;
+  /** The stage the person just moved the case to, said once with Undo. */
+  moved?: AssrStage | null;
+  onUndo?: () => void;
   // PR 4 — pass the filtered active-stage list. Internal resolution
   // methods drop Supplier Pickup + Item Ready → 5 dots instead of 7.
   stages: typeof DETAIL_STAGES;
@@ -5880,7 +5878,7 @@ function WorkflowCard({
                     the exact drift vendor/scm/lib/assr/stages.ts exists to stop,
                     and mobile (activeAssrStages) never had it. */}
                 {stages.map((s) => (
-                  <option key={s.id} value={s.id}>{s.long}</option>
+                  <option key={s.id} value={s.id}>{s.short}</option>
                 ))}
                 {/* Terminal alt-outcome — not a pipeline step, offered as
                     a final option (Nico 2026-07-29). */}
@@ -5903,6 +5901,16 @@ function WorkflowCard({
           )}
         </div>
       </div>
+      {moved && (
+        <div role="status" className="-mt-2 mb-4 flex flex-wrap items-center gap-x-2 text-[12.5px] text-ink">
+          <span>Moved to {stages.find((s) => s.id === moved)?.short ?? caseStageLabel(moved)}.</span>
+          {onUndo && (
+            <button type="button" onClick={onUndo} disabled={transitioning} className="font-semibold text-primary hover:underline disabled:opacity-60">
+              Undo
+            </button>
+          )}
+        </div>
+      )}
       {isVoided ? (
         <div className="flex items-center gap-3 rounded-lg border border-err/30 bg-err/5 px-4 py-3">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-err/15 text-[15px] font-bold text-err">
@@ -6654,7 +6662,7 @@ function MilestoneAttachmentSlot({
       for (const f of accepted) await uploadAssrAttachment(caseId, f, category);
       toast.success(accepted.length > 1 ? `${accepted.length} files uploaded` : `${label} uploaded`);
     } catch (err: any) {
-      toast.error(err?.message || "Upload failed");
+      toast.error(userErrorText(err, "Upload failed"));
     } finally {
       setUploading(false);
       // Reload even on failure — earlier files of a batch may have saved.
@@ -6687,7 +6695,7 @@ function MilestoneAttachmentSlot({
                     toast.success("Archived");
                     detail.reload();
                   } catch (err: any) {
-                    toast.error(err?.message || "Something went wrong. Please try again.");
+                    toast.error(userErrorText(err, "Something went wrong. Please try again."));
                   }
                 }}
               />
@@ -6803,7 +6811,7 @@ function LogisticsRow({
       detail.reload();
       setEditing(false);
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -6925,7 +6933,7 @@ function LogisticsRow({
                   toast.success("Archived");
                   detail.reload();
                 } catch (e: any) {
-                  toast.error(e?.message || "Something went wrong. Please try again.");
+                  toast.error(userErrorText(e, "Something went wrong. Please try again."));
                 }
               }}
               className="rounded p-1 text-ink-muted opacity-0 transition-opacity hover:text-err group-hover:opacity-100"
@@ -7062,7 +7070,7 @@ function PrintMenu({
     try {
       await api.openHtml(path(v, e));
     } catch (e2: any) {
-      toast.error(e2?.message || "Failed to open print view");
+      toast.error(userErrorText(e2, "Failed to open print view"));
     }
   }
 
@@ -7072,11 +7080,13 @@ function PrintMenu({
      reason — printing an iframe sidesteps the app's global @media print rules,
      which would otherwise put a blank sheet in the tray. */
   const printNow = async (v: PrintVariant, e: PrintEntity) => {
+    // Conts: a hidden frame cannot print in the phone app; the document opens there instead.
+    if (inPhoneAppFrame()) return openInTab(v, e);
     let html: string;
     try {
       html = await api.getHtml(path(v, e));
     } catch (err: any) {
-      toast.error(err?.message || "Failed to load the print view");
+      toast.error(userErrorText(err, "Failed to load the print view"));
       return;
     }
     const frame = document.createElement("iframe");
@@ -7449,7 +7459,7 @@ function CostTrackingPanel({
       );
       setSuggestion(res);
     } catch (e: any) {
-      toast.error(e?.message || "Lookup failed");
+      toast.error(userErrorText(e, "Couldn't look that up. Check the number and search again."));
     } finally {
       setFetching(false);
     }
@@ -7472,7 +7482,7 @@ function CostTrackingPanel({
       toast.success("Cost updated");
       setSuggestion(null);
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setApplying(false);
     }
@@ -7715,7 +7725,7 @@ function PortalLinkRow({
       // The parent reload is async — optimistically tell the user it worked.
       toast.success("Portal link generated.");
     } catch (e: any) {
-      toast.error(e?.message || "Failed to generate link");
+      toast.error(userErrorText(e, "Failed to generate link"));
     } finally {
       setBusy(false);
     }
@@ -7793,7 +7803,7 @@ function SupplierPortalLinkRow({
       setLink(`${window.location.origin}/portal/supplier/${r.token}`);
       toast.success("Supplier link generated.");
     } catch (e: any) {
-      toast.error(e?.message || "Failed to generate link");
+      toast.error(userErrorText(e, "Failed to generate link"));
     } finally {
       setBusy(false);
     }
@@ -7874,7 +7884,7 @@ function SalesPortalLinkRow({
       setLink(`${window.location.origin}/portal/case/${assrSlug(assrNo)}/${r.token}`);
       toast.success("Sales link generated.");
     } catch (e: any) {
-      toast.error(e?.message || "Failed to generate link");
+      toast.error(userErrorText(e, "Failed to generate link"));
     } finally {
       setBusy(false);
     }
@@ -7952,7 +7962,7 @@ function SurveyLinkButton({ id, toast }: { id: number; toast: ReturnType<typeof 
       if (copied) toast.success("Survey link copied to clipboard");
       else toast.info("Survey link ready — copy it from the box below. Your browser wouldn't let us copy it for you.");
     } catch (e: any) {
-      toast.error(e?.message || "We couldn't create the survey link. Please try again.");
+      toast.error(userErrorText(e, "We couldn't create the survey link. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -8147,7 +8157,7 @@ function LogisticsForm({
       });
       onCreated();
     } catch (e: any) {
-      toast.error(`Failed: ${e?.message || e}`);
+      toast.error(userErrorText(e, "Couldn't save that change. Check the details and try again."));
     } finally {
       setSubmitting(false);
     }
@@ -8273,7 +8283,7 @@ function SupplierField({ c, id, detail, toast, onUpdated }: {
       detail.reload();
       onUpdated();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to set supplier");
+      toast.error(userErrorText(e, "Failed to set supplier"));
     } finally {
       setSaving(false);
     }
@@ -8301,7 +8311,7 @@ function SupplierField({ c, id, detail, toast, onUpdated }: {
       detail.reload();
       onUpdated();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to create supplier");
+      toast.error(userErrorText(e, "Failed to create supplier"));
     } finally {
       setSaving(false);
     }
@@ -8356,7 +8366,7 @@ function SupplierField({ c, id, detail, toast, onUpdated }: {
                   detail.reload();
                   onUpdated();
                 } catch (e: any) {
-                  toast.error(`Resolve failed: ${e?.message || e}`);
+                  toast.error(userErrorText(e, "The case was not resolved. Try again."));
                 }
               }}
               className="shrink-0 rounded-md border border-accent/40 bg-accent-soft/40 px-2 py-1 text-[10.5px] font-semibold uppercase tracking-wider text-accent transition-colors hover:bg-accent-soft/70"
@@ -8497,7 +8507,7 @@ function ItemQtyStepper({ caseId, item, disabled, onSaved, toast }: {
       await api.patch(`/api/assr/${caseId}/items/${item.id}`, { qty: clamped });
       onSaved();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to update quantity");
+      toast.error(userErrorText(e, "Failed to update quantity"));
     } finally {
       setSaving(false);
     }
@@ -8507,7 +8517,7 @@ function ItemQtyStepper({ caseId, item, disabled, onSaved, toast }: {
     return <span className="text-[11px] text-ink-muted">&times;{qty}</span>;
   }
   return (
-    <div className="flex items-center gap-0.5 rounded border border-border bg-bg/50">
+    <div className="flex flex-wrap items-center gap-0.5 rounded border border-border bg-bg/50">
       <button
         type="button"
         onClick={() => set(qty - 1)}
@@ -8557,7 +8567,7 @@ function ItemCartonStepper({ caseId, item, disabled, onSaved, toast }: {
       await api.patch(`/api/assr/${caseId}/items/${item.id}`, { qty_carton: clamped });
       onSaved();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to update carton quantity");
+      toast.error(userErrorText(e, "Failed to update carton quantity"));
     } finally {
       setSaving(false);
     }
@@ -8567,7 +8577,7 @@ function ItemCartonStepper({ caseId, item, disabled, onSaved, toast }: {
     return <span className="text-[11px] text-ink-muted">&times;{qtyCarton}</span>;
   }
   return (
-    <div className="flex items-center gap-0.5 rounded border border-border bg-bg/50">
+    <div className="flex flex-wrap items-center gap-0.5 rounded border border-border bg-bg/50">
       <button
         type="button"
         onClick={() => set(qtyCarton - 1)}
@@ -8637,7 +8647,7 @@ function ItemRemarkInput({ caseId, item, field, label, placeholder, disabled, on
       toast.success(`${label} remark saved`);
       onSaved();
     } catch (e: any) {
-      toast.error(e?.message || "Failed to save remark");
+      toast.error(userErrorText(e, "Failed to save remark"));
     }
   }
 
@@ -8880,9 +8890,7 @@ function StaffLightbox({
       .catch((e: unknown) => {
         if (revoked) return;
         setLoadError(
-          e instanceof Error && e.message
-            ? e.message
-            : "We couldn't load this attachment. Please try again.",
+          userErrorText(e, "We couldn't load this attachment. Please try again."),
         );
       });
     return () => { revoked = true; if (url) URL.revokeObjectURL(url); };

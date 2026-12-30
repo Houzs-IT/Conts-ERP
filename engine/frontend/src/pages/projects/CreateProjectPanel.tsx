@@ -8,6 +8,7 @@ import { DateField } from "../../vendor/scm/components/DateField";
 import type { EventType } from "./types";
 import { composeDefaultProjectName } from "./projectHelpers";
 import { OrganizerPicker, VenuePicker } from "./ProjectPickers";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Canonical Malaysian states — aligned to `scm.my_localities` after mig 0172
    (owner 2026-07-22). PMS used to store an UPPERCASE short list (`JOHOR` /
@@ -120,7 +121,7 @@ export function CreateProjectPanel({
       toast.success(`Created ${res.code}`);
       onCreated(res.id);
     } catch (e) {
-      toast.error((e as { message?: string } | null)?.message || "Failed to create");
+      toast.error(userErrorText((e as { message?: string } | null)?.message, "Failed to create"));
     } finally {
       setSubmitting(false);
     }
@@ -210,7 +211,7 @@ export function CreateProjectPanel({
             </select>
             {brands.length === 0 && (
               <div className="mt-1 text-[10px] text-warning-text">
-                No brands configured yet. Add one under Project Maintenance → Brands.
+                No brands added yet. Add one under Project Maintenance → Brands.
               </div>
             )}
           </div>

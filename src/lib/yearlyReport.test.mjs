@@ -43,6 +43,12 @@ test('a fixed-rent unit is charged nothing for cleaning, so the company eats the
   assert.equal(figures(row({ contract: 'LT', ownerPct: 0, ltGrr: 500_000 }), { ...REPORT_RULES, ltOwnerPaysCleaning: true }).cleaningOwner, 100_000);
 });
 
+test('a managed unit let by the month takes its cleaning off the rent it pays the owner, so the cleaning is charged', () => {
+  const f = figures(row({ contract: 'LT', group: 'MANAGE', ownerPct: 0, ltGrr: 500_000 }));
+  assert.equal(f.cleaningOwner, 100_000);
+  assert.equal(f.cleaningEarned, 40_000);
+});
+
 test('owner payout can leave out the owner credits and charges', () => {
   const r = row();
   assert.equal(figures(r).payout - figures(r, { ...REPORT_RULES, ownerPayoutIncludesO2: false }).payout, 20_000);

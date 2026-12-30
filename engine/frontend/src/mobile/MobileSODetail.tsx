@@ -8,7 +8,7 @@ import { fmtAmt } from "../lib/scm";
 import { useQueryClient } from "@tanstack/react-query";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useNotify } from "../vendor/scm/components/NotifyDialog"; import { notifySaveProblems } from "../vendor/scm/components/SaveProblemsList";
-import { usePrompt } from "../vendor/scm/components/PromptDialog"; import { CancelRequestPanel } from "../vendor/scm/components/CancelRequestPanel"; import { useSoCancelAction } from "../pages/scm-v2/use-so-cancel-action"; import { WrongApproverFlagButton } from "../pages/scm-v2/WrongApproverFlagButton";
+import { usePrompt } from "../vendor/scm/components/PromptDialog"; import { CancelRequestPanel } from "../vendor/scm/components/CancelRequestPanel"; import { useSoCancelAction } from "../pages/scm/use-so-cancel-action"; import { WrongApproverFlagButton } from "../pages/scm/WrongApproverFlagButton";
 import { fetchScanSlipImageBlobUrl } from "../vendor/scm/lib/slip"; import { fairLabel } from "../vendor/scm/lib/fair-options-queries"; import { linkedEvent, type LinkedFair } from "../components/fairPick";
 import { MobileLinePhotos } from "./MobileLinePhotos";
 import { useStaff, usePickableStaff } from "../vendor/scm/lib/admin-queries";
@@ -29,8 +29,9 @@ import {
   type SoAuditFieldChange,
 } from "../vendor/scm/lib/sales-order-queries";
 import { overlaySoLineCoverage } from "../vendor/scm/lib/so-coverage-overlay";
-import { confirmDraftQuestion } from "../conts/newContract";
+import { useConfirmRenovationDraft } from "../conts/useConfirmRenovationDraft";
 import { useSoInfoLists } from "../pages/projects/renovation/customerPropertyApi";
+import { soPromoLines } from "../lib/renovation/api";
 import { buildVariantSummary } from "../vendor/shared/variant-summary";
 import { formatPhone } from "../vendor/shared/phone";
 import { orderLineIdentity } from "@2990s/shared";
@@ -72,11 +73,11 @@ import {
   type AmendmentLine,
 } from "../vendor/scm/lib/so-amendment-queries";
 /* Printable amendment document — the SAME shared client-side jsPDF template the
-   desktop AmendmentDetailV2 and the PO mobile detail use (one logic layer). Gives
+   desktop AmendmentDetail and the PO mobile detail use (one logic layer). Gives
    the mobile SO-amendment surface the "Print amendment" the desktop already had,
    closing the desktop/mobile parity gap. */
 import { generateAmendmentPdf } from "../vendor/scm/lib/amendment-pdf";
-import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPreviewModal";
+import { PrintPreviewModal, usePrintPreview } from "../components/scm/PrintPreviewModal";
 import type { PdfAction } from "../vendor/scm/lib/pdf-common";
 import { amendmentPrintedStatus, soAmendmentToPdfInput } from "../vendor/scm/lib/amendment-pdf-map";
 import { useStaffLookup } from "../hooks/useStaffLookup";
@@ -93,6 +94,8 @@ import {
    owns any payment-row markup: that second, read-only copy is exactly what made
    Edit Draft offer LESS than the screen it was opened from. */
 import { AddPaymentSheet, RecordedPaymentsList, type RecordedPayment } from "./RecordedPayments";
+import { carriedPaymentRows } from "../vendor/scm/components/PaymentsTable";
+import type { EarlierReceipt } from "../vendor/scm/lib/earlier-receipts";
 import { OrderMoneyPanel } from "../vendor/scm/components/OrderMoneyPanel"; import type { MobileConvertPrefill } from "./MobileOrderMoney"; // money on a cancelled order (docs/bugs/0933)
 import { owesPaymentReason } from "../vendor/scm/lib/payment-reason";
 import { MobileLineRemark } from "./MobileLineRemark";
@@ -101,6 +104,8 @@ import "./mobile.css";
 import { isFocLine } from '../vendor/scm/lib/foc-line';
 import { formLineOf, qtyText } from '../vendor/scm/lib/so-line-measure';
 import { ADDRESS_LINE_1_LABEL, ADDRESS_LINE_2_LABEL } from '../lib/addressLineCopy';
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
+import { userErrorText } from "../lib/error-sentences";
 /* Shapes are the subset of the /mfg-sales-orders/:docNo + /:docNo/payments
    responses the mobile detail screen reads. The backend camelCases nothing —
    these are the raw snake_case columns. */
@@ -155,6 +160,9 @@ type SoHeader = {
   total_revenue_sen: number | null;
   paid_sen_total: number | null;
   balance_sen: number | null;
+  /* The parts of paid_sen_total no payment row carries: paid in AutoCount before go-live, and on the order's invoices. */
+  paid_before_golive_sen?: number | null; paid_on_invoices_sen?: number | null;
+  paid_before_golive_receipts?: readonly EarlierReceipt[] | null;
   /* Tier 2 downstream-lock + delivery progress — stamped by the detail GET
      (same fields the desktop SO Detail / list read). has_children = a live DO/SI
      references this SO (locks Cancel); downstream_fully_frozen = every line is on one (locks Edit). */
@@ -308,6 +316,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
   const sendAmendment = useSendAmendment();
   const rejectAmendment = useRejectAmendment();
   const withdrawAmendment = useWithdrawAmendment();
+  const confirmRenovationDraft = useConfirmRenovationDraft();
   const updateStatus = useUpdateMfgSalesOrderStatus(); const { cancelSo } = useSoCancelAction();
   const deleteDraft = useDeleteMfgSalesOrder();
 
@@ -336,7 +345,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
   const houzsAuth = useHouzsAuth();
   const h = detail.data?.salesOrder as SoHeader | undefined;
   /* Cancelled lines are dropped here for the SAME reason desktop V2 drops them
-     (SalesOrderDetailV2.tsx `.filter((l) => !l.cancelled)`): GET /:docNo returns
+     (SalesOrderDetail.tsx `.filter((l) => !l.cancelled)`): GET /:docNo returns
      an SO's retired lines along with its live ones, and this screen's `items`
      feeds both the Line items card and generateSalesOrderPdf. Desktop filtered
      and mobile did not — the one-shared-rule divergence this repo keeps paying
@@ -354,6 +363,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
      not. */
   const paymentsKnown = paymentsQ.error === null && Array.isArray(paymentsQ.data);
   const payments = (paymentsKnown ? paymentsQ.data! : []) as SoPayment[];
+  const carried = carriedPaymentRows(h?.paid_before_golive_sen ?? 0, h?.paid_on_invoices_sen ?? 0, h?.paid_before_golive_receipts);
   /* Download the SO PDF — reuses the SAME desktop generator (per-brand letterhead)
      so the phone produces byte-identical output. 'save' = normal download. */
   const deliverPdf = async (action: PdfAction) => {
@@ -369,18 +379,16 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
         body: paymentsQ.isFetching
           ? "Still loading this order's payments. Please try again in a moment."
           : `${
-              paymentsQ.error instanceof Error
-                ? paymentsQ.error.message
-                : "This order's payments could not be read."
+              userErrorText(paymentsQ.error, "This order's payments could not be read.")
             } Printing now would show the customer an empty Payments table.`,
       });
       return;
     }
     try {
       const { generateSalesOrderPdf } = await import("../vendor/scm/lib/sales-order-pdf");
-      await generateSalesOrderPdf(h as never, items as never, payments as never, action, []);
+      await generateSalesOrderPdf(h as never, items as never, payments as never, action, [], { promoLines: await soPromoLines(h) });
     } catch (e) {
-      void notifyTop({ title: "Couldn't generate the PDF", body: e instanceof Error ? e.message : "Please try again." });
+      void notifyTop({ title: "Couldn't generate the PDF", body: userErrorText(e, "Please try again.") });
     }
   };
   const print = usePrintPreview(deliverPdf);
@@ -415,7 +423,9 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
   /* Conts: a renovation order confirmed is a contract and there is no way back, so it is asked first (21 Dec 2026). */
   const isRenovation = useSoInfoLists().data?.ready === true;
   const confirmDraft = async () => {
-    if (!isRenovation || await confirm(confirmDraftQuestion(docNo))) await setStatus("CONFIRMED");
+    if (!h || busy) return;
+    if (isRenovation && !(await confirmRenovationDraft(h))) return;
+    await setStatus("CONFIRMED");
   };
 
   /* Discard draft (owner 2026-07-20) — hard-deletes a junk DRAFT (esp. a bad
@@ -438,7 +448,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
       void notifyTop({ title: "Draft discarded" });
       onBack();
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : "Couldn't discard the draft. Please try again.");
+      setActionError(userErrorText(e, "Couldn't discard the draft. Please try again."));
       setBusy(false);
     }
   };
@@ -511,7 +521,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
   const canSupplierConfirm = houzsAuth.can("scm.amendment.supplier_confirm");
   const canApproveSo = houzsAuth.can("scm.amendment.approve_so");
 
-  /* Reject / Withdraw (desktop AmendmentDetailV2 parity) — the two escape hatches
+  /* Reject / Withdraw (desktop AmendmentDetail parity) - the two escape hatches
      the pending banner was missing. Without them the person who raised a mistaken
      amendment could neither reject nor pull it back, so their only move was to
      raise ANOTHER one — the competing-documents problem (Owner 2026-07-19).
@@ -583,7 +593,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
     } catch (e) {
       void notifyTop({
         title: "Could not reject this VO",
-        body: `${e instanceof Error ? e.message : String(e)} Nothing was changed — please try again.`,
+        body: `${userErrorText(e, "The rejection did not go through.")} Refresh to check before you try again.`,
         tone: "error",
       });
     }
@@ -618,7 +628,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
     } catch (e) {
       void notifyTop({
         title: "Could not withdraw this VO",
-        body: `${e instanceof Error ? e.message : String(e)} It is still open — please try again.`,
+        body: `${userErrorText(e, "The withdrawal did not go through.")} Refresh to check before you try again.`,
         tone: "error",
       });
     }
@@ -652,7 +662,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
           : undefined,
       });
     } catch (e) {
-      void notifyTop({ title: "Could not approve the revision", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+      void notifyTop({ title: "Could not approve the revision", body: userErrorText(e, "Refresh to check, then try again."), tone: "error" });
     } finally {
       setBusy(false);
     }
@@ -664,7 +674,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
      app has no PO editor, so the gate lives on this banner. The PO's line items
      are not loaded here, so a `received_floor` 409 names no specific line — the
      plain-language "raise a Purchase Return first" is still exact. Mirrors desktop
-     PurchaseOrderDetail.handleApprovePo. */
+     PurchaseOrderEdit.handleApprovePo. */
   const handleApprovePo = async () => {
     if (!openAmendment || approvePo.isPending) return;
     if (!(await confirm({
@@ -697,14 +707,14 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
         });
         return;
       }
-      void notifyTop({ title: "Could not approve the PO", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+      void notifyTop({ title: "Could not approve the PO", body: userErrorText(e, "Refresh to check, then try again."), tone: "error" });
     }
   };
 
   /* Send gate (PO_APPROVED -> SENT) — marks the amendment SENT. There is no server
      email (Houzs mirrors 2990): the operator opens the bound PO on desktop to
      download the Revised PO and sends it to the supplier themselves. Mirrors
-     desktop PurchaseOrderDetail.handleSendAmendment. */
+     desktop PurchaseOrderEdit.handleSendAmendment. */
   const handleSendAmendment = async () => {
     if (!openAmendment || sendAmendment.isPending) return;
     if (!(await confirm({
@@ -716,7 +726,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
       await sendAmendment.mutateAsync({ id: openAmendment.id });
       void notifyTop({ title: "VO marked sent" });
     } catch (e) {
-      void notifyTop({ title: "Could not mark sent", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" });
+      void notifyTop({ title: "Could not mark sent", body: userErrorText(e, "Refresh to check, then try again."), tone: "error" });
     }
   };
 
@@ -830,7 +840,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
               <div role="status" style={{ display: "flex", alignItems: "flex-start", gap: 9, background: "var(--amber-bg, #f6efd9)", border: "1px solid #e0cf9e", borderRadius: 12, padding: "11px 13px", marginBottom: 12 }}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--amber, #8a6a2e)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: 1 }}><path d="M12 9v4" /><path d="M12 17h.01" /><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" /></svg>
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: ".08em", textTransform: "uppercase", color: "var(--amber, #8a6a2e)" }}>Draft — not confirmed</div>
+                  <div style={{ fontSize: 11, fontWeight: 800, color: "var(--amber, #8a6a2e)" }}>Draft — not confirmed</div>
                   <div style={{ fontSize: 11.5, color: "#6d5626", marginTop: 2, lineHeight: 1.45 }}>This order is not confirmed yet. Review it and tap Create Sales Order to confirm.</div>
                 </div>
               </div>
@@ -877,7 +887,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                 the current user is permitted across BOTH gates — record supplier
                 confirmation (REQUESTED) / approve SO revision (SUPPLIER_PENDING) /
                 approve the bound PO (SO_APPROVED) / send to supplier (PO_APPROVED)
-                — mirroring the desktop SalesOrderDetail + PurchaseOrderDetail
+                - mirroring the desktop SalesOrderDetail + PurchaseOrderEdit
                 amendment banners so mobile can finish + send the amendment. */}
             <CancelRequestPanel compact docType="so" docKey={docNo} docNumber={docNo} onExecute={() => setStatus("CANCELLED")} executing={busy} />
             {hasOpenAmendment && openAmendment && (
@@ -1046,7 +1056,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
               <div style={{ display: "flex", gap: 9 }}><div style={{ flex: 1, minWidth: 0 }}><RoField label="Processing Date" value={dl(h.processing_date)} mono /></div><div style={{ flex: 1, minWidth: 0 }}><RoField label="Delivery Date" value={dl(h.customer_delivery_date)} mono /></div></div>
               <RoField label="Sales location" value={val(h.sales_location ?? h.customer_state)} />
               {/* Note — a non-empty note is emphasised as an amber callout (desktop
-                  SalesOrderDetailV2 parity), reusing THIS screen's own amber family
+                  SalesOrderDetail parity), reusing THIS screen's own amber family
                   (the --amber-bg / --amber / #e0cf9e / #6d5626 tokens the Draft
                   banner above already uses) and the card's own field font sizes
                   (9px label / 12.5px value). An empty note keeps the plain field. */}
@@ -1107,7 +1117,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                   description: it.description,
                   variant: buildVariantSummary(it.item_group, it.variants) || (it.description2 ?? ""),
                 });
-                /* FOC + discount markers (desktop SalesOrderDetailV2 "Disc"
+                /* FOC + discount markers (desktop SalesOrderDetail "Disc"
                    column). FOC = zero unit price AND zero line total; otherwise a
                    positive discount_sen renders under the unit price. Without
                    these the row hid the discount and an FOC line looked like a
@@ -1134,7 +1144,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                       return (
                         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 6, marginTop: 4 }}>
                           {pill && (
-                            <span style={{ fontSize: 9, fontWeight: 800, letterSpacing: ".4px", textTransform: "uppercase", color: pill.fg, background: pill.bg, border: `1px solid ${pill.bd}`, borderRadius: 5, padding: "1px 6px" }}>
+                            <span style={{ fontSize: 9, fontWeight: 800, color: pill.fg, background: pill.bg, border: `1px solid ${pill.bd}`, borderRadius: 5, padding: "1px 6px" }}>
                               {pill.label}
                             </span>
                           )}
@@ -1201,7 +1211,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                 which is also the per-row delete rule. */}
             <div className="card"><div className="card-h"><span className="card-t">Payments</span>
               <span style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                {!!payments.length && <span className="card-sub">{payments.length}</span>}
+                {payments.length + carried.length > 0 && <span className="card-sub">{payments.length + carried.length}</span>}
                 {/* No-naked-edits toggle (owner 2026-07-13) — on a submitted SO the
                     payments stay view-only until the operator taps Edit here; a
                     DRAFT skips the toggle (always editable). Mirrors the desktop
@@ -1237,6 +1247,7 @@ export function MobileSODetail({ docNo, onBack, onEdit, onAddLine, flowNav, onCo
                   canEdit={canEditPayments}
                   draftUnlocked={isDraftSo}
                   busy={busy}
+                  carried={carried}
                   onChanged={refreshAfterPayment}
                 />
               )}
@@ -1769,7 +1780,7 @@ function SupplierConfirmSheet({
       void notify({ title: "Supplier confirmation recorded" });
       await onDone();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't record the confirmation. Please try again.");
+      setError(userErrorText(e, "Couldn't record the confirmation. Please try again."));
       setBusy(false);
     }
   };
@@ -1797,7 +1808,7 @@ function SupplierConfirmSheet({
             </label>
             <label className="fld">
               <span className="fld-l">Note (optional)</span>
-              <input className="fld-i" value={note} onChange={(e) => setNote(e.target.value)} placeholder="Anything the supplier flagged" />
+              <GrowingTextarea className="fld-i" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Anything the supplier flagged" />
             </label>
             {error && <div style={{ fontSize: 11.5, color: "var(--red)", textAlign: "center" }}>{error}</div>}
           </div>
@@ -1907,7 +1918,7 @@ function AmendmentDiffSheet({ amendmentId, onClose }: { amendmentId: string; onC
   ];
 
   /* Print amendment — reuse the shared jsPDF template + soAmendmentToPdfInput,
-     EXACTLY as desktop AmendmentDetailV2 and MobilePoAmendmentDetail. Status
+     EXACTLY as desktop AmendmentDetail and MobilePoAmendmentDetail. Status
      label collapses the multi-gate backend states to the SIMPLIFIED
      Requested / Approved on the document (SO revision is live from SO_APPROVED
      on). All lines are handed to the mapper (it filters no-op rows itself). */
@@ -1932,7 +1943,7 @@ function AmendmentDiffSheet({ amendmentId, onClose }: { amendmentId: string; onC
       customerName: (data?.salesOrder as { customer_name?: string | null } | null)?.customer_name ?? null,
     });
     return Promise.resolve(generateAmendmentPdf(input, { action })).catch((e: unknown) =>
-      void notify({ title: "PDF generation failed", body: e instanceof Error ? e.message : "Something went wrong.", tone: "error" }));
+      void notify({ title: "PDF generation failed", body: userErrorText(e, "Try again."), tone: "error" }));
   };
   const amendmentPrint = usePrintPreview(deliverAmendmentPdf);
 
@@ -1952,7 +1963,7 @@ function AmendmentDiffSheet({ amendmentId, onClose }: { amendmentId: string; onC
           {isLoading ? (
             <div style={{ fontSize: 11.5, color: "var(--mut2)", padding: "8px 0" }}>Loading changes{"…"}</div>
           ) : error ? (
-            <div style={{ fontSize: 11.5, color: "var(--red)", padding: "8px 0" }}>{error instanceof Error ? error.message : "Couldn't load the changes."}</div>
+            <div style={{ fontSize: 11.5, color: "var(--red)", padding: "8px 0" }}>{userErrorText(error, "Couldn't load the changes.")}</div>
           ) : lines.length === 0 && headerDiffs.length === 0 ? (
             /* "Nothing recorded" vs "every recorded line is a no-op" — the
                latter is a legacy amendment raised before the header half existed
@@ -1975,7 +1986,7 @@ function AmendmentDiffSheet({ amendmentId, onClose }: { amendmentId: string; onC
                       <div style={{ fontSize: 12.5, color: "var(--mut)" }}>{d.from}</div>
                     </div>
                     <div style={{ flex: 1, minWidth: 0, padding: "9px 11px" }}>
-                      <div className="fld-l" style={{ marginBottom: 3 }}>Requesting</div>
+                      <div className="fld-l" style={{ marginBottom: 3 }}>New</div>
                       <div style={{ fontSize: 12.5, fontWeight: 700, color: "var(--ink)" }}>{d.to}</div>
                     </div>
                   </div>
@@ -2024,7 +2035,7 @@ function AmendmentDiffSheet({ amendmentId, onClose }: { amendmentId: string; onC
                       </div>
                       {/* After */}
                       <div style={{ flex: 1, minWidth: 0, padding: "9px 11px" }}>
-                        <div className="fld-l" style={{ marginBottom: 3 }}>Requesting</div>
+                        <div className="fld-l" style={{ marginBottom: 3 }}>New</div>
                         {l.change_type === "REMOVE" ? (
                           <div style={{ fontSize: 11.5, color: "#b23a3a", fontWeight: 600 }}>Removed</div>
                         ) : (

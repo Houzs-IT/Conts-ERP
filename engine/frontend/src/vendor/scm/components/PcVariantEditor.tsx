@@ -23,7 +23,7 @@ import { useSpecialAddons, useModelAllowedOptionsByCode, type MaintenanceConfig,
 import { fabricOptionLabel, type FabricLite } from '../lib/fabric-queries';
 import { sortByNumeric, byText } from '../lib/sort-options';
 import { SpecialOrders } from './SpecialOrders';
-import styles from '../../../pages/scm-v2/SalesOrderDetail.module.css';
+import styles from '../../../pages/scm/SalesOrderDetail.module.css';
 
 /* ACTIVE fabrics only (owner spec 2026-06-12, fabric_trackings.is_active) —
  * a line whose saved fabric was later deactivated still shows it. */

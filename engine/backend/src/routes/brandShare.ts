@@ -36,7 +36,7 @@ async function brandName(c: Context<{ Bindings: Env }>, id: number): Promise<str
 brandShare.post("/:id/share-link", requirePermission("projects.write"), async (c) => {
   const user = c.get("user");
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const name = await brandName(c, id);
   if (!name) return c.json({ error: "Brand not found" }, 404);
   const token = await issueBrandShareToken(c.env, name, user?.id ?? null);
@@ -45,7 +45,7 @@ brandShare.post("/:id/share-link", requirePermission("projects.write"), async (c
 
 brandShare.delete("/:id/share-link", requirePageAccess("projects.maintenance", "full"), async (c) => {
   const id = parseInt(c.req.param("id"), 10);
-  if (isNaN(id)) return c.json({ error: "Invalid ID" }, 400);
+  if (isNaN(id)) return c.json({ error: "That record could not be opened. Refresh the page and try again." }, 400);
   const name = await brandName(c, id);
   if (!name) return c.json({ error: "Brand not found" }, 404);
   await revokeBrandShareTokens(c.env, name);

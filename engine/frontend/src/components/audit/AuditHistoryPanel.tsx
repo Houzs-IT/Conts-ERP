@@ -10,25 +10,29 @@
    from the view layer. Fetching stays with the caller so each module keeps its
    own query key and permission gate. */
 
-import { memo, useState, type ReactNode } from 'react';
+import { memo, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { History, X, ChevronDown, ChevronRight } from 'lucide-react';
 import { fmtSen, fmtDate, fmtDateTime } from '@2990s/shared';
 import { Button } from '../Button';
+import { useEscapeLayer } from '../../lib/escapeStack';
 import {
-  auditActionLabel,
+  auditActionSentence,
   auditFieldLabel,
   type AuditFieldChange,
   type AuditLabelDictionary,
   type AuditLogEntry,
 } from './audit-labels';
+import { historyRows } from './audit-rows';
 import styles from './AuditHistoryPanel.module.css';
+import { userErrorText } from '../../lib/error-sentences';
 
 const SM_ICON = { size: 14, strokeWidth: 1.75 } as const;
 
 const fmtValue = (field: string, val: unknown, dict: AuditLabelDictionary): string => {
   if (val === null || val === undefined || val === '') return '—';
-  if (dict.moneyFields?.has(field) && typeof val === 'number') return fmtSen(val);
+  /* A line's own field is named after its line ("line3.amountSen"). */
+  if (dict.moneyFields?.has(field.slice(field.lastIndexOf('.') + 1)) && typeof val === 'number') return fmtSen(val);
   if (typeof val === 'object') return JSON.stringify(val);
   return String(val).replace(/_/g, ' ');
 };
@@ -67,14 +71,17 @@ const relTime = (iso: string): string => {
    its own string rather than swallowed, because an unrenderable error is still
    better than a blank. */
 const reasonOf = (error: unknown): string => {
-  if (error instanceof Error && error.message) return error.message;
+  if (error instanceof Error && error.message) return userErrorText(error, 'no reason given');
   const s = typeof error === 'string' ? error : String(error ?? '');
-  return s && s !== '[object Object]' ? s : 'no reason given';
+  return userErrorText(s, 'no reason given');
 };
 
 export type AuditHistoryPanelProps = {
   /* Identifies the record in the drawer title, e.g. the SO doc no. */
   recordLabel: string;
+  /* The drawer's heading before the record, "History" unless what is kept is narrower (a SKU keeps only its
+     active / inactive changes, W3-7). */
+  title?: string;
   /* Entity name for the dialog's accessible label, e.g. "Sales order". */
   entityName: string;
   entries: AuditLogEntry[];
@@ -97,12 +104,15 @@ export type AuditHistoryPanelProps = {
   /* Optional per-entry badge, e.g. the SO status pill on a status change.
      Returning null renders nothing. */
   renderBadge?: (entry: AuditLogEntry, changes: AuditFieldChange[]) => ReactNode;
+  /* What a record from before its log was kept says of itself, newest first, under the rows (conts/beforeHistory.ts). */
+  older?: readonly string[];
 };
 
 /* Memoized: once opened, expanding an entry changes internal state that would
    otherwise re-render the whole host page. Callers should keep onClose stable. */
 export const AuditHistoryPanel = memo(({
   recordLabel,
+  title = 'History',
   entityName,
   entries,
   isLoading = false,
@@ -111,8 +121,12 @@ export const AuditHistoryPanel = memo(({
   labelsFor,
   onClose,
   renderBadge,
+  older = [],
 }: AuditHistoryPanelProps) => {
+  /* Esc closes the drawer, not the pop-out it was opened from. */
+  useEscapeLayer(onClose);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const rows = useMemo(() => historyRows(entries), [entries]);
 
   /* Portal-anchored to <body> so the drawer's `position: fixed` latches to the
      VIEWPORT. Rendered in place it did not: Layout wraps every page in
@@ -130,9 +144,9 @@ export const AuditHistoryPanel = memo(({
         <header className={styles.historyPanelHead}>
           <h3 className={styles.historyPanelTitle}>
             <History {...SM_ICON} />
-            History · {recordLabel}
+            {title} · {recordLabel}
             <span className={styles.historyPanelCount}>
-              ({entries.length})
+              ({rows.length})
             </span>
           </h3>
           <Button variant="ghost" onClick={onClose}>
@@ -151,19 +165,21 @@ export const AuditHistoryPanel = memo(({
             </p>
           ) : isLoading ? (
             <p className={styles.historyLoading}>Loading…</p>
-          ) : entries.length === 0 ? (
-            <p className={styles.historyEmpty}>
-              No history yet.
-            </p>
+          ) : rows.length === 0 ? (
+            older.length === 0 && (
+              <p className={styles.historyEmpty}>
+                No history yet.
+              </p>
+            )
           ) : (
-            entries.map((e) => {
-              const name = e.actor_name_snapshot ?? '(unknown)';
+            rows.map((e) => {
+              const name = e.actor_name_snapshot ?? 'Someone';
               const hue = hashHue(name);
-              const fc: AuditFieldChange[] = Array.isArray(e.field_changes) ? e.field_changes : [];
+              const fc: AuditFieldChange[] = e.field_changes;
               const key = String(e.id);
               const isExpanded = !!expanded[key];
               const dict = labelsFor?.(e) ?? labels;
-              const label = auditActionLabel(e.action, dict);
+              const sentence = auditActionSentence(e.action, dict);
               const badge = renderBadge?.(e, fc) ?? null;
               return (
                 <div key={key} className={styles.historyItem}>
@@ -172,13 +188,13 @@ export const AuditHistoryPanel = memo(({
                     style={{ background: `hsl(${hue}, 50%, 60%)` }}
                     aria-hidden
                   >
-                    {initialsFor(name)}
+                    {initialsFor(e.actor_name_snapshot)}
                   </span>
                   <div>
                     <div className={styles.historyLine}>
                       <span className={styles.historyActor}>{name}</span>
-                      {' performed '}
-                      <strong>{label}</strong>
+                      {' '}
+                      <strong>{sentence}</strong>
                       {badge}
                     </div>
                     <div className={styles.historyMeta}>
@@ -228,6 +244,7 @@ export const AuditHistoryPanel = memo(({
               );
             })
           )}
+          {!error && !isLoading && older.map((line) => <p key={line} className={styles.historyOlder}>{line}</p>)}
         </div>
       </aside>
     </>,

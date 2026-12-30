@@ -19,7 +19,7 @@
 // whether a decimal point is allowed (rates/prices) or the field is an integer.
 // ----------------------------------------------------------------------------
 
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import styles from './NumberInput.module.css';
 
@@ -28,7 +28,8 @@ export type NumberSign = 'signed' | 'unsigned';
 /** Keep only the characters the field allows: digits, an optional single leading
  *  minus (signed only), and an optional single dot (decimal only). */
 export const cleanNumericText = (raw: string, sign: NumberSign, decimal: boolean): string => {
-  let s = raw.replace(decimal ? /[^\d.-]/g : /[^\d-]/g, '');
+  /* A whole-number field stops at the dot: dropping only the dot read "2.5" as 25, ten times the qty (CONTS-0149). */
+  let s = (decimal ? raw : raw.split('.')[0]).replace(decimal ? /[^\d.-]/g : /[^\d-]/g, '');
   if (sign === 'signed') {
     const neg = s.startsWith('-');
     s = s.replace(/-/g, '');
@@ -49,6 +50,8 @@ export const parseNumericText = (text: string): number | null => {
   const n = Number(text);
   return Number.isFinite(n) ? n : null;
 };
+
+export const hasFraction = (text: string): boolean => /\.\d*[1-9]/.test(text);
 
 const fmt = (value: number | null): string => (value == null ? '' : String(value));
 
@@ -74,14 +77,24 @@ export type NumberInputProps = {
   step?: number;
   /** Lowest value the stepper goes down to. */
   min?: number;
+  unit?: string;
+  /** A whole-number field was given a decimal point; the box keeps the whole part. */
+  onDecimalRefused?: () => void;
 };
 
 export const NumberInput = ({
   value, onValueChange, sign, decimal,
-  className, style, placeholder, disabled, title, 'aria-label': ariaLabel, onKeyDown, onBlur, onClick, step, min,
+  className, style, placeholder, disabled, title, 'aria-label': ariaLabel, onKeyDown, onBlur, onClick, step, min, unit, onDecimalRefused,
 }: NumberInputProps) => {
   const [draft, setDraft] = useState(() => fmt(value));
   const focused = useRef(false);
+  const unitId = useId();
+  const wholeOnlyId = useId();
+  const [wasDecimalTyped, setWasDecimalTyped] = useState(false);
+  const hasUnit = unit !== undefined;
+  const shouldShowWholeOnly = wasDecimalTyped && !decimal && !onDecimalRefused;
+  const describedBy = [unit ? unitId : '', shouldShowWholeOnly ? wholeOnlyId : ''].filter(Boolean).join(' ') || undefined;
+  const fieldStyle = shouldShowWholeOnly ? { ...style, borderColor: 'var(--c-festive-b)' } : style;
 
   // Sets the draft too: while focused the value -> draft sync is paused.
   const stepBy = (dir: 1 | -1) => {
@@ -89,6 +102,7 @@ export const NumberInput = ({
     let next = (value ?? 0) + dir * step;
     if (min != null && next < min) next = min;
     setDraft(fmt(next));
+    setWasDecimalTyped(false);
     onValueChange(next);
   };
 
@@ -96,15 +110,19 @@ export const NumberInput = ({
   // leading zero survives while focused, and an external change (e.g. a lot pick
   // capping a decrease) still updates the box when it is not.
   useEffect(() => {
-    if (!focused.current) setDraft(fmt(value));
+    if (focused.current) return;
+    setDraft(fmt(value));
+    setWasDecimalTyped(false);
   }, [value]);
 
   const input = (
     <input
       type="text"
       inputMode={decimal ? 'decimal' : 'numeric'}
-      className={className}
-      style={style}
+      className={hasUnit ? styles.unitField : className}
+      style={hasUnit ? undefined : fieldStyle}
+      aria-describedby={describedBy}
+      aria-invalid={shouldShowWholeOnly || undefined}
       value={draft}
       placeholder={placeholder}
       disabled={disabled}
@@ -112,9 +130,12 @@ export const NumberInput = ({
       aria-label={ariaLabel}
       onFocus={() => { focused.current = true; }}
       onChange={(e) => {
-        const text = cleanNumericText(e.target.value, sign, decimal);
-        setDraft(text);
-        onValueChange(parseNumericText(text));
+        const typedText = cleanNumericText(e.target.value, sign, true);
+        const isDecimalTyped = !decimal && hasFraction(typedText);
+        if (isDecimalTyped && !wasDecimalTyped) onDecimalRefused?.();
+        setWasDecimalTyped(isDecimalTyped);
+        setDraft(typedText);
+        onValueChange(parseNumericText(decimal ? typedText : cleanNumericText(typedText, sign, false)));
       }}
       onBlur={() => { focused.current = false; setDraft(fmt(value)); onBlur?.(); }}
       onKeyDown={(e) => {
@@ -128,8 +149,26 @@ export const NumberInput = ({
     />
   );
 
-  if (!step) return input;
+  const wholeOnlyNote = shouldShowWholeOnly && (
+    <span id={wholeOnlyId} role="alert" className={styles.wholeOnly}>
+      Whole numbers only.{value != null && ` Using ${value}.`}
+    </span>
+  );
+
+  if (hasUnit) {
+    return (
+      <>
+      <label className={className ? `${styles.unitBox} ${className}` : styles.unitBox} style={fieldStyle} data-unit-box="">
+        {input}
+        <span id={unitId} className={styles.unitText} title={unit}>{unit}</span>
+      </label>
+      {wholeOnlyNote}
+      </>
+    );
+  }
+  if (!step) return <>{input}{wholeOnlyNote}</>;
   return (
+    <>
     <span className={styles.stepWrap}>
       {input}
       <span className={styles.stepBtns}>
@@ -144,5 +183,7 @@ export const NumberInput = ({
         </button>
       </span>
     </span>
+    {wholeOnlyNote}
+    </>
   );
 };

@@ -1,14 +1,17 @@
 // Conts only (not part of Houzs's code): the Opening balances block of the Ledger setup page (finance phase 1,
-// spec 3.8). The check comes first — do the opening figures agree? — then the three AutoCount lists to import:
-// upload, look at the preview (a bad row is marked red and stops the import), import.
+// spec 3.8). The check comes first — do the opening figures agree? — then the AutoCount lists to import:
+// upload the file or paste its rows, look at the preview (a bad row is marked red and stops the import), import.
 import { useRef, useState } from "react";
 import { Button } from "@2990s/design-system";
 import { SetupCard } from "./SetupCard";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import {
-  AUTOCOUNT_COLUMNS, AUTOCOUNT_OPTIONAL, OPENING_COLUMNS, downloadTemplate, importAutocount, parseAutocountGrid, parseJournalGrid, parsePayablesGrid, parseReceivablesGrid, readWorkbookGrid, useImportOpening,
+  AUTOCOUNT_COLUMNS, AUTOCOUNT_OPTIONAL, OPENING_COLUMNS, downloadTemplate, gridOfText, importAutocount, parseAutocountGrid, parseJournalGrid, parsePayablesGrid, parseReceiptsGrid, parseReceivablesGrid, readWorkbookGrid, useImportOpening,
   useOpeningCheck, useReverseOpening, type ControlLine, type OpeningCheck, type OpeningImportResult, type OpeningKind, type ParsedSheet, type AutocountImport, type AutocountSheet, useRefreshAfterOpening,
 } from "./opening";
+import { fmtDate } from "../vendor/shared/format";
+import { userErrorText } from "../lib/error-sentences";
+import styles from "../pages/scm/SalesOrderDetail.module.css";
 
 const GOOD = "var(--c-secondary-a, #2F5D4F)";
 const BAD = "var(--c-festive-b, #B8331F)";
@@ -35,6 +38,8 @@ export function OpeningBalances({ canSave, ledgerStartDate }: { canSave: boolean
           <UploadPanel kind="payables" canSave={canSave} title="3. Bills the company still owes"
             hint="AutoCount's outstanding creditor list. The supplier code must match a supplier in the system. A minus (a payment not yet knocked off) becomes an opening payment voucher holding an advance that knocks off later bills." />
           <AutocountPanel canSave={canSave} />
+          <UploadPanel kind="receipts" canSave={canSave} title="5. Receipts for what customers had paid before go-live"
+            hint="AutoCount's receipts for each order, all of them together: they must add up to what the order had paid before go-live. They post nothing. The order's page and its print then show each receipt with its date and number, instead of one line for the lot. Method (Bank, Cash) can be added where it is known." />
         </>
       )}
     </SetupCard>
@@ -68,19 +73,19 @@ function CheckPanel({ check, canSave }: { check: OpeningCheck; canSave: boolean 
       confirmLabel: "Reverse it",
     }))) return;
     setNote(null);
-    try { await reverse.mutateAsync(); } catch (e) { setNote(e instanceof Error ? e.message : "The journal could not be reversed."); }
+    try { await reverse.mutateAsync(); } catch (e) { setNote(userErrorText(e, "The journal could not be reversed.")); }
   };
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
       <div style={{ fontWeight: 700, color: check.balanced ? GOOD : BAD }} data-testid="opening-verdict">
         {check.balanced ? "✓ The opening balances agree" : "✗ The opening balances do not agree yet"}
-        <span style={{ fontWeight: 400, color: MUTED }}> — as at {check.documentsDay && check.documentsDay !== check.openingDay ? `${check.documentsDay} (the documents' cut-over; the opening journal on ${check.openingDay})` : check.openingDay}
+        <span style={{ fontWeight: 400, color: MUTED }}> — as at {check.documentsDay && check.documentsDay !== check.openingDay ? `${fmtDate(check.documentsDay)} (the documents' cut-over; the opening journal on ${fmtDate(check.openingDay)})` : fmtDate(check.openingDay)}
           {check.openingJeNo ? `, journal ${check.openingJeNo}` : ", no opening journal yet"}</span>
       </div>
       {note && <p style={{ margin: 0, color: BAD }}>{note}</p>}
       {check.openingJeDate && check.openingJeDate !== check.openingDay && (
         <p style={{ margin: 0, color: BAD }}>
-          The opening journal is dated {check.openingJeDate}, but the books now start the day after {check.openingDay}. Reverse it and import it again, or move the start date back.
+          The opening journal is dated {fmtDate(check.openingJeDate)}, but the books now start the day after {fmtDate(check.openingDay)}. Reverse it and import it again, or move the start date back.
         </p>
       )}
       {erpDocs > 0 && (
@@ -136,34 +141,50 @@ function CheckPanel({ check, canSave }: { check: OpeningCheck; canSave: boolean 
   );
 }
 
-const PARSERS = { journal: parseJournalGrid, receivables: parseReceivablesGrid, payables: parsePayablesGrid };
+const PARSERS = { journal: parseJournalGrid, receivables: parseReceivablesGrid, payables: parsePayablesGrid, receipts: parseReceiptsGrid };
 type AnyRow = Record<string, string | number | undefined>;
 const PREVIEW_ROWS = 50;
+
+/** Rows copied in Excel instead of a file: read as they are pasted, into the same preview. */
+function PasteRows({ title, disabled, onText }: { title: string; disabled: boolean; onText: (text: string) => void }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: "var(--space-1)" }}>
+      <textarea className={styles.fieldInput} aria-label={`${title} rows`} rows={6} wrap="off" autoFocus spellCheck={false} disabled={disabled}
+        onChange={(e) => onText(e.target.value)} />
+      <span style={{ fontSize: "var(--fs-12)", color: MUTED }}>Copy the rows in Excel with the column names on top, and paste them here. Dates day first, as 31/12/2026.</span>
+    </div>
+  );
+}
 
 function UploadPanel({ kind, title, hint, canSave }: { kind: OpeningKind; title: string; hint: string; canSave: boolean }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [sheet, setSheet] = useState<ParsedSheet<AnyRow> | null>(null);
   const [fileName, setFileName] = useState("");
+  const [isPasting, setPasting] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [rowErrors, setRowErrors] = useState<OpeningImportResult["errors"]>([]);
   const imp = useImportOpening();
 
   const onFile = async (f: File | undefined) => {
     if (!f) return;
-    setNote(null); setRowErrors([]); setFileName(f.name);
+    setNote(null); setRowErrors([]); setFileName(f.name); setPasting(false);
     try {
       setSheet(PARSERS[kind](await readWorkbookGrid(f)) as unknown as ParsedSheet<AnyRow>);
     } catch (e) {
       setSheet(null);
-      setNote({ ok: false, text: e instanceof Error ? e.message : "The file could not be read." });
+      setNote({ ok: false, text: userErrorText(e, "The file could not be read.") });
     }
+  };
+  const onText = (text: string) => {
+    setNote(null); setRowErrors([]); setFileName("");
+    setSheet(text.trim() ? PARSERS[kind](gridOfText(text)) as unknown as ParsedSheet<AnyRow> : null);
   };
 
   const rows = sheet?.rows ?? [];
   const bad = rows.filter((r) => r.error);
   const dr = kind === "journal" ? rows.reduce((t, r) => t + Number(r.value.debitSen ?? 0), 0) : 0;
   const cr = kind === "journal" ? rows.reduce((t, r) => t + Number(r.value.creditSen ?? 0), 0) : 0;
-  const total = kind === "journal" ? dr : rows.reduce((t, r) => t + Number(r.value.outstandingSen ?? 0), 0);
+  const total = kind === "journal" ? dr : rows.reduce((t, r) => t + Number(r.value[kind === "receipts" ? "amountSen" : "outstandingSen"] ?? 0), 0);
   const unbalanced = kind === "journal" && dr !== cr;
   const canImport = canSave && !!sheet && !sheet.error && rows.length > 0 && bad.length === 0 && !unbalanced && !imp.isPending;
   // Bad rows first, so a long list shows what to fix without scrolling.
@@ -179,14 +200,16 @@ function UploadPanel({ kind, title, hint, canSave }: { kind: OpeningKind; title:
         setNote({ ok: r.errors.length === 0, text: `${r.created} imported, ${r.skipped} already there${r.errors.length ? `, ${r.errors.length} refused` : ""}.` });
       }
       if (fileRef.current) fileRef.current.value = "";
-      setSheet(null);
+      setSheet(null); setPasting(false);
     } catch (e) {
-      setNote({ ok: false, text: e instanceof Error ? e.message : "The import failed." });
+      setNote({ ok: false, text: userErrorText(e, "The import failed.") });
     }
   };
 
   const cols = kind === "journal"
     ? [["accountCode", "Account"], ["debitSen", "Debit"], ["creditSen", "Credit"]]
+    : kind === "receipts"
+    ? [["soDocNo", "Order"], ["receiptNo", "Receipt no"], ["receivedOn", "Date"], ["method", "Method"], ["amountSen", "Amount"]]
     : [["docNo", kind === "receivables" ? "Invoice no" : "Bill no"],
       ...(kind === "receivables" ? [["debtorCode", "Customer code"], ["debtorName", "Customer"]] : [["supplierCode", "Supplier code"]]),
       ["invoiceDate", "Date"], ["dueDate", "Due"], ["outstandingSen", "Outstanding"]];
@@ -199,10 +222,12 @@ function UploadPanel({ kind, title, hint, canSave }: { kind: OpeningKind; title:
       <div style={{ display: "flex", gap: "var(--space-2)", alignItems: "center", flexWrap: "wrap" }}>
         <Button variant="secondary" size="sm" onClick={() => downloadTemplate(kind)}>Template</Button>
         <Button variant="secondary" size="sm" onClick={() => fileRef.current?.click()} disabled={!canSave}>Upload Excel</Button>
+        <Button variant="secondary" size="sm" onClick={() => { onText(""); setPasting(!isPasting); }} disabled={!canSave}>Paste rows</Button>
         <input ref={fileRef} type="file" accept=".xlsx,.xls" style={{ display: "none" }} aria-label={`${title} file`}
           onChange={(e) => void onFile(e.target.files?.[0])} />
         {fileName && sheet && <span style={{ fontSize: "var(--fs-12)", color: MUTED }}>{fileName}</span>}
       </div>
+      {isPasting && <PasteRows title={title} disabled={imp.isPending} onText={onText} />}
       {sheet?.error && <p style={{ margin: 0, color: BAD }}>{sheet.error}</p>}
       {sheet && !sheet.error && (
         <>
@@ -255,14 +280,19 @@ function AutocountPanel({ canSave }: { canSave: boolean }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [sheet, setSheet] = useState<AutocountSheet | null>(null);
   const [fileName, setFileName] = useState("");
+  const [isPasting, setPasting] = useState(false);
   const [progress, setProgress] = useState<string | null>(null);
   const [result, setResult] = useState<AutocountImport | null>(null);
   const busy = progress != null && result == null;
   const onFile = async (f: File | undefined) => {
     setResult(null); setProgress(null);
     if (!f) return;
-    setFileName(f.name);
+    setFileName(f.name); setPasting(false);
     setSheet(parseAutocountGrid(await readWorkbookGrid(f)));
+  };
+  const onText = (text: string) => {
+    setResult(null); setProgress(null); setFileName("");
+    setSheet(text.trim() ? parseAutocountGrid(gridOfText(text)) : null);
   };
   const go = async () => {
     if (!sheet) return;
@@ -281,9 +311,11 @@ function AutocountPanel({ canSave }: { canSave: boolean }) {
       </span>
       <div style={{ display: "flex", gap: "var(--space-2)", alignItems: "center", flexWrap: "wrap" }}>
         <Button variant="secondary" size="sm" onClick={() => fileRef.current?.click()} disabled={!canSave || busy}>Upload Excel</Button>
+        <Button variant="secondary" size="sm" onClick={() => { onText(""); setPasting(!isPasting); }} disabled={!canSave || busy}>Paste rows</Button>
         <input ref={fileRef} type="file" accept=".xlsx,.xls" style={{ display: "none" }} aria-label="AutoCount ledger file" onChange={(e) => void onFile(e.target.files?.[0])} />
         {fileName && sheet && <span style={{ fontSize: "var(--fs-12)", color: MUTED }}>{fileName}</span>}
       </div>
+      {isPasting && <PasteRows title="AutoCount ledger" disabled={busy} onText={onText} />}
       {sheet?.error && <p style={{ margin: 0, color: BAD }}>{sheet.error}</p>}
       {sheet && !sheet.error && (
         <>

@@ -17,6 +17,7 @@ vi.mock("../vendor/scm/lib/authed-fetch", async (orig) => ({
     if (path === "/mfg-sales-orders/validate") return Promise.resolve({ problems: [] });
     if (path === "/mfg-sales-orders" && method === "POST") return Promise.resolve({ docNo: DOC });
     if (path === `/mfg-sales-orders/${DOC}/status`) return Promise.resolve({ salesOrder: { doc_no: DOC, status: "CONFIRMED" }, version: 2 });
+    if (path === `/mfg-sales-orders/${DOC}/confirm-problems`) return Promise.resolve({ problems: [] });
     if (path === `/mfg-sales-orders/${DOC}`) return Promise.resolve({ salesOrder: draft, items: [] });
     return new Promise(() => undefined);
   }),
@@ -34,7 +35,7 @@ import { MobileNewSO } from "./MobileNewSO";
 import { MobileSODetail } from "./MobileSODetail";
 
 const draft = {
-  doc_no: DOC, status: "DRAFT", so_date: "2026-12-21", debtor_name: "Ada", phone: null, version: 1, currency: "MYR",
+  doc_no: DOC, status: "DRAFT", so_date: "2026-12-21", debtor_name: "Ada", phone: "+60123456789", version: 1, currency: "MYR",
   local_total_sen: 100_000, balance_sen: 100_000, has_children: false, downstream_fully_frozen: false,
 };
 const mount = (page: React.ReactNode) =>
@@ -52,7 +53,7 @@ describe("a new order on the phone", () => {
   it("is saved as a draft when it is a renovation order, checked as one", async () => {
     const onSaved = vi.fn();
     mount(<MobileNewSO mode="new" openAddLine={false} onBack={() => undefined} onSaved={onSaved} />);
-    await screen.findByText("Saved as a draft here. Add its project and payment terms on the computer, then confirm it there.");
+    await screen.findByText("Saved as a draft here. Add its project and payment schedule on the computer, then confirm it there.");
     expect(screen.queryByRole("button", { name: "Create Sales Order" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith(DOC));

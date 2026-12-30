@@ -7,7 +7,7 @@
 // OWNER, 2026-09-14: 「没有品牌的，你可以补到品牌吗？」 — yes, fill them.
 //
 // WHY. The SO list prints `header branding || label derived from the first line`
-// (MfgSalesOrdersListV2.tsx / MobileSalesOrders.tsx `brandOf`), so an order whose
+// (MfgSalesOrdersList.tsx / MobileSalesOrders.tsx `brandOf`), so an order whose
 // header says NONE still shows ZANOTTI. The Branding FILTER (PR #3830) and the
 // free-text search read the HEADER column, so those orders cannot be found by
 // the brand the screen shows them under.

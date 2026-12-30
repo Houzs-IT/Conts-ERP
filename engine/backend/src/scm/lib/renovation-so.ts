@@ -13,14 +13,16 @@
 import { fillSlaDates } from './renovation-sla';
 import { auditEntity, auditSo, mintDocNo, refuse, todayKl, yymmOf, type RenoDb } from './renovation-db';
 import { contractOrderKind, ensureDebtorSql } from '../../conts/parties';
+import { addressProblem, advanceKindOf, convertChecklist, convertProblems, customerProblem, noCustomerControl, unitProblem, type DeliveryAddress } from './renovation-convert-check';
 import { openAdvanceAccountSql } from '../../acc/reno-advance-account';
 import { cloneSections, insertInstalments, insertSections, readInstalments, readSections, totalsOf, toMoneyLine } from './renovation-doc-lines';
 import { lockQuotation, readRevision, type RenoActor } from './renovation-quotation';
 import type { DocHeaderInput, NormSection, PrintFormat } from './renovation-validate';
-import { stampContractFromQuotation } from './renovation-doc-flow';
+import { contractAddress, readProjectParty, stampContractFromQuotation } from './renovation-doc-flow';
 import { formatMeasure, lineCostSen, soMirrorRow } from '../shared/renovation-money';
 import { isStageKey } from '../shared/renovation-stages';
 import { isServiceLine } from '../shared/service-sku';
+import { normalizePhone } from '../shared/phone';
 
 export const RENO_LIVE_STATUSES = ['RENO_CONFIRMED', 'RENO_IN_PROGRESS', 'RENO_COMPLETED'] as const;
 export type RenoSoStatus = (typeof RENO_LIVE_STATUSES)[number] | 'CLOSED' | 'CANCELLED';
@@ -168,7 +170,7 @@ export async function convertQuotationToSo(
   db: RenoDb,
   actor: RenoActor,
   quotationId: string,
-  body: { version: number; soDate?: string | null },
+  body: { version: number; soDate?: string | null; customerName?: string; customerPhone?: string; unitNo?: string; deliveryAddress?: Partial<DeliveryAddress> },
 ): Promise<{ docNo: string; contractSen: number; soDate: string }> {
   const q = await lockQuotation(db, quotationId, actor.companyId);
   if (q.version !== body.version) throw refuse(409, 'stale_version', 'Someone else saved this quotation first. Reload to see their changes.', { version: q.version });
@@ -178,17 +180,26 @@ export async function convertQuotationToSo(
 
   const [revRow] = await db.q<{ id: string }>(`select id from scm.reno_quotation_revisions where quotation_id = $1 and rev_no = $2`, [quotationId, q.acceptedRev]);
   const rev = await readRevision(db, revRow.id);
-  if (rev.instalments.length === 0) throw refuse(422, 'no_payment_terms', 'Add the payment terms before converting.');
-
+  const debtorName = rev.header.customerName.trim() || rev.header.attention.trim() || (body.customerName ?? '').trim();
+  const debtorPhone = rev.header.customerPhone.trim() || normalizePhone(body.customerPhone) || '';
   const priced = rev.sections.flatMap((s) => s.lines.filter((l) => l.kind === 'ITEM' || l.kind === 'CHILD'));
-  const noSku = priced.filter((l) => !l.itemCode);
-  if (noSku.length) {
-    throw refuse(422, 'lines_without_sku', `${noSku.length} priced line(s) have no product picked. Every priced line needs one (use the generic RN- product for free text).`,
-      { lines: noSku.map((l) => l.description).slice(0, 20) });
-  }
-  const products = await productNames(db, actor.companyId, [...new Set(priced.map((l) => l.itemCode!))]);
-  const unknown = [...new Set(priced.map((l) => l.itemCode!).filter((c) => !products.has(c)))];
-  if (unknown.length) throw refuse(422, 'unknown_products', `Products not in the catalog: ${unknown.join(', ')}.`, { codes: unknown });
+  const products = await productNames(db, actor.companyId, [...new Set(priced.flatMap((l) => (l.itemCode ? [l.itemCode] : [])))]);
+  const orderKind = await contractOrderKind(db, q.projectId ?? null, q.brandId ?? null);
+  const missingCustomer = customerProblem(debtorName);
+  const address = await contractAddress(db, { projectId: q.projectId ?? null, companyId: actor.companyId, property: rev.header }, body.deliveryAddress);
+  const missingAddress = addressProblem(address);
+  const project = await readProjectParty(db, q.projectId ?? null, actor.companyId);
+  const unitNo = rev.header.unitNo.trim() || (project?.unitNo.trim() ?? '') || (body.unitNo ?? '').trim();
+  const missingUnit = unitProblem(unitNo);
+  const problems = [
+    ...await convertProblems(db, actor.companyId, { instalmentCount: rev.instalments.length, pricedLines: priced, catalogCodes: products, orderKind }),
+    ...(missingCustomer ? [missingCustomer] : []),
+    ...(missingUnit ? [missingUnit] : []),
+    ...(missingAddress ? [missingAddress] : []),
+  ];
+  if (problems.length) throw refuse(422, problems[0].code, convertChecklist(problems), {
+    ...(missingUnit ? { isUnitMissing: true } : {}), ...(missingAddress ? { deliveryAddress: address } : {}),
+  });
 
   const soDate = body.soDate || todayKl();
   const docNo = await mintDocNo(db, 'mfg_sales_orders', 'doc_no', `${actor.docPrefix}SO-${yymmOf(soDate)}`);
@@ -211,11 +222,10 @@ export async function convertQuotationToSo(
   if (contractSen !== rev.totals.finalSen) throw new Error(`convert ${q.quoteNo}: mirrored rows sum ${contractSen} but the quotation totals ${rev.totals.finalSen}`);
 
   const brand = await contractBrand(db, q.brandId ?? null, q.projectId ?? null);
-  const debtorName = h.customerName || h.attention || 'Customer';
   /* Conts (finance phase 1.5; SOP 2.1): the contract's customer as a debtor under its control — renovation 301-0000
      or inhouse renovation 302-0000, by the project's kind else the brand's (contractOrderKind) — so its invoices and
      payments name the customer and post to its control. The project's customer, when it has one. */
-  const [proj] = q.projectId ? await db.q<{ customer_id: string | null; name: string | null; state: string | null; salesperson_staff_id: string | null }>(`select customer_id, name, state, to_jsonb(p)->>'salesperson_staff_id' as salesperson_staff_id from public.projects p where id = $1`, [q.projectId]) : [];
+  const [proj] = q.projectId ? await db.q<{ customer_id: string | null; name: string | null; salesperson_staff_id: string | null }>(`select customer_id, name, to_jsonb(p)->>'salesperson_staff_id' as salesperson_staff_id from public.projects p where id = $1`, [q.projectId]) : [];
   /* The contract names its salesperson (owner, 24 Nov 2026: the PDF printed none): the project's, else whoever converts it. */
   const projSalesperson = (proj as { salesperson_staff_id: string | null } | undefined)?.salesperson_staff_id ?? null;
   const [converter] = !projSalesperson && actor.userId != null ? await db.q<{ id: string }>(`select id::text as id from scm.staff where user_id = $1 limit 1`, [actor.userId]) : [];
@@ -223,37 +233,34 @@ export async function convertQuotationToSo(
   const customerId = proj?.customer_id ?? null;
   /* One customer account per project and its own advance sub-account (spec 2.5; chew 30 Oct 2026): never reused,
      and no guessing — a kind with no control mapped refuses the conversion until finance maps it. */
-  const orderKind = await contractOrderKind(db, q.projectId ?? null, q.brandId ?? null);
-  const unitLabel = [h.building, h.unitNo].map((s) => (s ?? '').trim()).filter(Boolean).join(' ');
+  const unitLabel = [h.building, unitNo].map((s) => (s ?? '').trim()).filter(Boolean).join(' ');
   const debtorCode = await ensureDebtorSql(db, actor.companyId, {
-    name: debtorName, phone: h.customerPhone || null, email: h.customerEmail || null, customerId, orderKind, perProject: true, unitLabel,
+    name: debtorName, phone: debtorPhone, email: h.customerEmail || null, customerId, orderKind, perProject: true, unitLabel,
   });
   if (!debtorCode) {
-    throw refuse(422, 'no_customer_control',
-      `No customer control account is mapped for ${orderKind === 'INHOUSE_RENOVATION' ? 'inhouse renovation' : 'renovation'} contracts (normally ${orderKind === 'INHOUSE_RENOVATION' ? '302-0000' : '301-0000'}). Ask finance to map it before converting this quotation.`,
-      { orderKind });
+    const unmapped = noCustomerControl(orderKind);
+    throw refuse(422, unmapped.code, unmapped.message);
   }
   const advanceAccountCode = await openAdvanceAccountSql(db, actor.companyId, {
-    kind: orderKind === 'INHOUSE_RENOVATION' ? 'INHOUSE_RENOVATION' : 'RENOVATION',
+    kind: advanceKindOf(orderKind),
     projectName: (proj?.name ?? '').trim() || unitLabel || debtorName,
   });
   /* The warehouse follows the address like any SO (state_warehouse_mappings), else the company's default; a contract
      never skips it (owner, 4 Nov 2026: 地址那边就 set 好了). Its lines take the header's (insertSoItems). */
-  const state = proj?.state?.trim() || null;
   const [wh] = await db.q<{ id: string; code: string }>(
     `select w.id, w.code from scm.warehouses w
        left join scm.state_warehouse_mappings m on m.warehouse_id = w.id and m.company_id = $1 and m.state::text = $2::text
       where w.company_id = $1 and w.is_active and (m.warehouse_id is not null or w.is_default)
       order by (m.warehouse_id is not null) desc, w.code limit 1`,
-    [actor.companyId, state],
+    [actor.companyId, address.state],
   );
   await db.q(
     `insert into scm.mfg_sales_orders (doc_no, so_date, so_kind, status, debtor_name, debtor_code, customer_id, project_id, branding, ref, phone, email,
         address1, address2, note, created_by, company_id, sales_location, warehouse_id, customer_state, salesperson_id)
      values ($1, $2::date, 'RENOVATION', 'RENO_CONFIRMED', $3, $14, $15, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $16, $17, $18, $19::uuid)`,
-    [docNo, soDate, debtorName, q.projectId, brand?.name ?? null, rev.docNo, h.customerPhone || null, h.customerEmail || null,
-      h.building || null, h.unitNo || null, `Renovation contract from quotation ${rev.docNo}`, actor.staffId, actor.companyId, debtorCode, customerId,
-      wh?.code ?? null, wh?.id ?? null, state, salespersonId],
+    [docNo, soDate, debtorName, q.projectId, brand?.name ?? null, rev.docNo, debtorPhone, h.customerEmail || null,
+      address.address1, address.address2, `Renovation contract from quotation ${rev.docNo}`, actor.staffId, actor.companyId, debtorCode, customerId,
+      wh?.code ?? null, wh?.id ?? null, address.state, salespersonId],
   );
   await fillProjectBrand(db, q.projectId ?? null, brand?.name ?? null);
   await insertSoItems(db, docNo, rows, { companyId: actor.companyId, debtorName, lineDate: soDate });
@@ -262,8 +269,8 @@ export async function convertQuotationToSo(
   // A project already started dates the template lines at once (package template SLA).
   await fillSlaDates(db, q.projectId ?? null);
   await stampContractFromQuotation(db, docNo, {
-    projectId: q.projectId, companyId: actor.companyId, building: h.building, unitNo: h.unitNo, sections,
-    property: { siteAddress: h.siteAddress, propertyType: h.propertyType, layoutLabel: h.layoutLabel, bedrooms: h.bedrooms, bathrooms: h.bathrooms, builtUpSqft: h.builtUpSqft, landAreaSqft: h.landAreaSqft, landSize: h.landSize, salespersonId: h.salespersonId, state: h.state, city: h.city, postcode: h.postcode, country: h.country, salesLocation: h.salesLocation },
+    projectId: q.projectId, companyId: actor.companyId, building: h.building, unitNo, sections, address,
+    property: { siteAddress: h.siteAddress, propertyType: h.propertyType, layoutLabel: h.layoutLabel, bedrooms: h.bedrooms, bedroomsText: h.bedroomsText, bathrooms: h.bathrooms, builtUpSqft: h.builtUpSqft, landAreaSqft: h.landAreaSqft, landSize: h.landSize, salespersonId: h.salespersonId, state: h.state, city: h.city, postcode: h.postcode, country: h.country, salesLocation: h.salesLocation },
   });
   await insertInstalments(db, { kind: 'so', id: docNo }, rev.instalments.map(({ id: _id, ...r }) => r), actor.companyId);
   await db.q(
@@ -271,7 +278,7 @@ export async function convertQuotationToSo(
         attention, customer_name, building, unit_no, prepared_by, doc_date, last_amended, intro, terms_note, doc_discount_sen, doc_discount_label,
         promo_lines, discount_so_item_id, original_contract_sen, term_template_id, created_by, advance_account_code)
      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::date, $15::date, $16, $17, $18, $19, $20::text::jsonb, $21, $22, $23, $24, $25)`,
-    [docNo, actor.companyId, q.projectId, quotationId, rev.id, rev.docNo, brand?.id ?? null, h.printFormat, h.attention, debtorName, h.building, h.unitNo,
+    [docNo, actor.companyId, q.projectId, quotationId, rev.id, rev.docNo, brand?.id ?? null, h.printFormat, h.attention, debtorName, h.building, unitNo,
       h.preparedBy, soDate, h.lastAmended, h.intro, h.termsNote, h.docDiscountSen, h.docDiscountLabel, JSON.stringify(h.promoLines), discountItemId,
       revised, h.termTemplateId, actor.name, advanceAccountCode],
   );

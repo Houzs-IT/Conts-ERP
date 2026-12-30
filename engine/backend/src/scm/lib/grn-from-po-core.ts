@@ -18,6 +18,7 @@
    — the CREATE audit row is written there too, AFTER the post clears, so a bucket
    the post rolls back never leaves an orphan CREATE row. Callers of this core
    record their own CREATE at the moment their draft becomes final. */
+import { yymmFor } from '../../services/documentRefs';
 import { unknownProductCodeRefusal } from './validate-item-codes';
 import { lineDiscountShare } from '../shared/line-discount-share';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
@@ -81,6 +82,23 @@ export async function posWithProductionOrder(sb: unknown, poIds: readonly string
   const { data, error } = await (sb as any).from('production_orders').select('source_po_id').in('source_po_id', [...new Set(poIds)]);
   if (error) throw new Error(`production_order_read_failed: ${error.message}`);
   return new Set(((data ?? []) as Array<{ source_po_id: string }>).map((r) => r.source_po_id));
+}
+
+/** The POs among the picker's rows that are received by completing their production order (in-house, with one): the
+    goods-receipt picker leaves their lines out (experience walk W3-21: the PO was offered, then the receipt was refused
+    three screens later). A failed read leaves the lines in, as before; the create paths still refuse them. */
+export async function poIdsReceivedByProduction(
+  sb: unknown,
+  rows: ReadonlyArray<{ purchase_order_id: string; po: { supplier?: { code?: string | null } | null } | null }>,
+): Promise<ReadonlySet<string>> {
+  const inHouse = [...new Set(rows.filter((r) => r.po?.supplier?.code === 'INHOUSE').map((r) => r.purchase_order_id))];
+  if (inHouse.length === 0) return new Set();
+  try {
+    return await posWithProductionOrder(sb, inHouse);
+  } catch (e) {
+    console.error('[grn picker] in-house production order read failed', e);
+    return new Set();
+  }
 }
 
 /** May this receipt be refused as in-house work? A receipt to our own team with no PO behind it, or for a PO with a
@@ -210,8 +228,7 @@ export async function createDraftGrnsFromPoItemsCore(
   }
 
   // Generate GRN numbers sequentially within this batch.
-  const d = new Date();
-  const yymm = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const yymm = yymmFor();
   // Seed from max(suffix), NOT count — count+1 is non-self-healing (a mid-month
   // delete re-mints a surviving number → UNIQUE collision). Derive the next
   // suffix via mintMonthlyDocNo, then counter starts one below it.

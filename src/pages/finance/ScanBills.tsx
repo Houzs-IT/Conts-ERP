@@ -10,20 +10,22 @@ import { MoneyInput, DateField } from '../../components/inputs';
 import { useToast } from '../../components/Toast';
 import { useApi } from '../../lib/useApi';
 import { useUnitRoster } from '../../lib/useUnitRoster';
-import { api, errorMessage } from '../../lib/api';
+import { api, ApiFailure, errorMessage } from '../../lib/api';
 import { monthLabel, rm, todayMyt } from '../../lib/format';
 import { StatusBadge } from '../../components/StatusBadge';
 import { contractSplit, type SplitContract } from '../../lib/utilitySplit';
 import { pdfToJpegs, photoForReader } from '../../lib/pdfPages';
 import { pageFileName } from '../../lib/scanPage';
 import { nextToRead, pagesToSkip } from '../../lib/scanPages';
+import { replacedBy, replaceNotes, replaceProblem, tickReplace, type SentBackBill } from '../../lib/utilityReplace';
 
 /** Scan bills (finance, chew 2 Nov 2026; plan docs/superpowers/plans/2026-11-02-utility-bill-scan.md Task 5): pick a
  *  month's PDFs or photos; every page is read (three at a time, no time limit) and shown as it finishes, with the unit
  *  it is for and how sure that is. Everything can be changed by hand. "Record" saves the ticked rows in one go
  *  (functions/_lib/utilityScan.ts): a period crossing the contract start or end is split by days, "Owner paid this
  *  bill" gives the bill back to the owner, and the bills the company pays go to finance as one payment request per
- *  provider. */
+ *  provider. A page for a bill finance sent back takes that bill's place, and its request goes out again with the new
+ *  file (owner, 30 Dec 2026): the row says which bill first (lib/utilityReplace.ts). */
 type Kind = 'electricity' | 'water' | 'internet' | 'sewerage';
 type Read = {
   kind: string; provider: string | null; billMonth: string | null; periodFrom: string | null; periodTo: string | null;
@@ -34,7 +36,7 @@ type Read = {
   pageNo?: number | null; pageCount?: number | null;
 };
 type Match = { colour: 'green' | 'amber' | 'red'; accountId: string | null; alreadyRecorded: boolean; reasons: string[] };
-type ScanAnswer = { scanId: string; read: Read; match: Match; unitId: string | null; candidates: { accountId: string; unitId: string | null; clues: string[] }[] };
+type ScanAnswer = { scanId: string; read: Read; match: Match; replaces?: SentBackBill | null; unitId: string | null; candidates: { accountId: string; unitId: string | null; clues: string[] }[] };
 type Row = {
   key: string; file: File; fileName: string; pageNo: number; thumb: string;
   state: 'waiting' | 'reading' | 'done' | 'failed' | 'recorded' | 'skipped'; problem?: string;
@@ -50,10 +52,12 @@ type Row = {
   deductOwner?: boolean;
   /** The bill split with other units, an amount typed for each (chew, 25 Nov 2026); this row's unit keeps the rest. */
   shares?: Share[];
+  /** The bill on file this page would replace, one whose payment request came back (lib/utilityReplace.ts). */
+  replaces?: SentBackBill | null;
 };
 type Share = { key: string; unitId: string; amountSen: number | null; deductOwner: boolean; ownerPaid: boolean };
 type Group = { provider: string; count: number; amountSen: number; scanIds: string[] };
-type Sent = Group & { part: number; requestNo?: string; failed?: string };
+type Sent = Group & { part: number; requestNo?: string; again?: boolean; failed?: string };
 type ScanUnit = { id: string; label: string; contracts: SplitContract[] };
 
 const KINDS: { value: Kind; label: string }[] = [
@@ -71,6 +75,16 @@ const monthOptions = (current: string) => {
   return list.map(v => ({ value: v, label: monthLabel(`${v}-01`) }));
 };
 const cell ='px-2 py-2 align-top border-b border-[var(--color-border-muted)]';
+/** The bill a row replaces, while it is still for that unit, kind and month; and what the row now says of its page. */
+const backOf = (r: Row) => replacedBy(r.replaces, r);
+const pageOf = (r: Row) => ({ amountSen: r.amountSen, periodFrom: r.periodFrom || null, periodTo: r.periodTo || null, ownerPaid: r.ownerPaid });
+/** The page a refused save names (scan/record.ts), and the bill on file it could replace; `onFile` when that is why. */
+const refusedPage = (e: unknown): { scanId: string; replaces: SentBackBill | null; onFile: boolean } | null => {
+  if (!(e instanceof ApiFailure)) return null;
+  const err = (e.body as { error?: { fields?: Record<string, string>; replaces?: SentBackBill } } | null)?.error;
+  const scanId = Object.keys(err?.fields ?? {})[0];
+  return scanId ? { scanId, replaces: err?.replaces ?? null, onFile: e.code === 'ALREADY_RECORDED' } : null;
+};
 
 export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; onRecorded: () => void }) {
   const toast = useToast();
@@ -110,8 +124,8 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
     const kind = (KINDS.some(k => k.value === s.read.kind) ? s.read.kind : '') as Kind | '';
     return {
       state: 'done', scan: s, problem: undefined, kind, billMonth: s.read.billMonth ?? '', periodFrom: s.read.periodFrom ?? '', periodTo: s.read.periodTo ?? '', dueDate: s.read.dueDate ?? '',
-      amountSen: s.read.currentChargesSen, unitId: s.unitId ?? '', accountId: s.unitId ? s.match.accountId : null,
-      tick: s.match.colour === 'green' && !s.match.alreadyRecorded,
+      amountSen: s.read.currentChargesSen, unitId: s.unitId ?? '', accountId: s.unitId ? s.match.accountId : null, replaces: s.replaces ?? null,
+      tick: s.match.colour === 'green' && (s.replaces ? tickReplace(s.replaces, { ...s.read, amountSen: s.read.currentChargesSen }) : !s.match.alreadyRecorded),
     };
   };
 
@@ -245,6 +259,11 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
   };
   const chosen = rows.filter(r => r.state === 'done' && r.tick);
   const recordable = chosen.filter(ready);
+  /* What this save replaces, said by the button too: the Check column is off to the right on a smaller screen. */
+  const replacing = recordable.flatMap(r => {
+    const back = backOf(r);
+    return back && !replaceProblem(back, pageOf(r)) ? [{ key: r.key, text: `Page ${r.pageNo} of ${r.fileName}: ${replaceNotes(back, pageOf(r), rm).join(' ')}` }] : [];
+  });
   const total = rows.length, finished = rows.filter(r => r.state !== 'waiting' && r.state !== 'reading').length;
 
   /* A save whose answer never came back can simply be pressed again: pages already recorded are skipped, and the
@@ -254,26 +273,38 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
     if (chosen.length !== recordable.length) return setProblem(chosen.map(sharesProblem).find(Boolean) ?? 'Every ticked row needs its kind, month, amount and unit.');
     setSaving(true);
     try {
-      const res = await api.post<{ recorded: number; alreadyDone: number; rolled: unknown[]; ownerLines: number; notSplit: string[]; toPay: Group[] }>(
+      const res = await api.post<{ recorded: number; alreadyDone: number; rolled: unknown[]; ownerLines: number; notSplit: string[]; toPay: Group[]; replaced: string[]; notices: string[] }>(
         '/expenses/utilities/scan/record', {
-          batchId, rows: recordable.map(r => ({
-            scanId: r.scan!.scanId, unitId: r.unitId, accountId: r.accountId, kind: r.kind, billMonth: r.billMonth, amountSen: r.amountSen,
-            periodFrom: r.periodFrom || null, periodTo: r.periodTo || null, dueDate: r.dueDate || null, ownerPaid: r.ownerPaid,
-            chargeTo: r.deductOwner === false ? 'the_conts' : 'owner',
-            ...(r.ownerPartSen != null && !r.ownerPaid && r.deductOwner !== false ? { ownerPartSen: r.ownerPartSen } : {}),
-            ...((r.shares ?? []).length ? { shares: r.shares!.map(x => ({ unitId: x.unitId, amountSen: x.amountSen, chargeTo: x.deductOwner ? 'owner' : 'the_conts', ownerPaid: x.ownerPaid })) } : {}),
-          })),
+          batchId, rows: recordable.map(r => {
+            const back = backOf(r);
+            return {
+              scanId: r.scan!.scanId, unitId: r.unitId, accountId: r.accountId, kind: r.kind, billMonth: r.billMonth, amountSen: r.amountSen,
+              periodFrom: r.periodFrom || null, periodTo: r.periodTo || null, dueDate: r.dueDate || null, ownerPaid: r.ownerPaid,
+              /* A bill replaced on one unit has no box saying who bears it: it stays with whoever bore the old one. */
+              ...(back && !(r.shares ?? []).length ? {} : { chargeTo: r.deductOwner === false ? 'the_conts' : 'owner' }),
+              ...(r.ownerPartSen != null && !r.ownerPaid && r.deductOwner !== false ? { ownerPartSen: r.ownerPartSen } : {}),
+              ...((r.shares ?? []).length ? { shares: r.shares!.map(x => ({ unitId: x.unitId, amountSen: x.amountSen, chargeTo: x.deductOwner ? 'owner' : 'the_conts', ownerPaid: x.ownerPaid })) } : {}),
+              ...(back && !replaceProblem(back, pageOf(r)) ? { replaces: back.id } : {}),
+            };
+          }),
         });
       const done = new Set(recordable.map(r => r.key));
       commit(rowsRef.current.map(r => (done.has(r.key) ? { ...r, state: 'recorded', tick: false } : r)));
       const n = res.recorded + res.alreadyDone;
       toast({ tone: 'success', title: `${n} bill${n === 1 ? '' : 's'} recorded`,
-        body: [res.rolled.length ? `${res.rolled.length} go on a later statement (late bill).` : '', res.ownerLines ? `${res.ownerLines} owner line${res.ownerLines === 1 ? '' : 's'} added.` : ''].filter(Boolean).join(' ') || undefined });
+        body: [res.replaced.length ? `${res.replaced.length} took the place of ${res.replaced.length === 1 ? 'a bill' : 'bills'} finance sent back.` : '', ...res.notices,
+          res.rolled.length ? `${res.rolled.length} ${res.rolled.length === 1 ? 'goes' : 'go'} on a later statement.` : '', res.ownerLines ? `${res.ownerLines} owner line${res.ownerLines === 1 ? '' : 's'} added.` : ''].filter(Boolean).join(' ') || undefined });
       onRecorded();
       part.current += 1;
       await sendToFinance(res.toPay, part.current);
     } catch (e) {
-      setProblem(errorMessage(e));
+      const hit = refusedPage(e), row = hit && rowsRef.current.find(r => r.scan?.scanId === hit.scanId), back = hit?.replaces;
+      if (!row) return setProblem(errorMessage(e));
+      /* On file already, on a request that came back (its unit or month was corrected by hand, say): the row says which
+         bill it would replace, and the next press replaces it. */
+      if (back) patch(row.key, { replaces: back, ...(hit.onFile ? { tick: tickReplace(back, pageOf(row)) } : {}) });
+      const next = back && hit.onFile ? `. ${replaceProblem(back, pageOf(row)) ?? 'Check which bill it replaces, tick it and record again.'}` : '';
+      setProblem(`Page ${row.pageNo} of ${row.fileName}: ${errorMessage(e)}${next}`);
     } finally {
       setSaving(false);
     }
@@ -290,8 +321,8 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
       form.set('data', JSON.stringify({ batchId, part: n, scanIds: g.scanIds, provider: g.provider }));
       if (sources.length <= 8 && size <= 20 * 1024 * 1024) for (const f of sources) form.append('file', f);
       try {
-        const made = await api.post<{ requestNo: string }>('/expenses/utilities/scan/payment-requests', form);
-        out.push({ ...g, part: n, requestNo: made.requestNo });
+        const made = await api.post<{ requestNo: string; again?: boolean }>('/expenses/utilities/scan/payment-requests', form);
+        out.push({ ...g, part: n, requestNo: made.requestNo, again: made.again });
       } catch (e) {
         out.push({ ...g, part: n, failed: errorMessage(e) });
       }
@@ -356,6 +387,7 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
                   const editable = r.state === 'done';
                   const c = r.scan ? COLOUR[r.scan.match.colour] : null;
                   const split = splitText(r);
+                  const back = backOf(r);
                   return (
                     <tr key={r.key} className={r.state === 'recorded' || r.state === 'skipped' ? 'opacity-60' : undefined}>
                       <td className={cell}>
@@ -467,7 +499,8 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
                         {c && r.state === 'done' && (
                           <div className="flex flex-col gap-1">
                             <span className="self-start"><StatusBadge tone={c.tone} label={c.label} size="sm" /></span>
-                            {r.scan!.match.reasons.map(x => <span key={x} className={x === 'Already recorded' ? 'font-semibold' : 'text-[var(--color-text-muted)]'}>{x}</span>)}
+                            {r.scan!.match.reasons.filter(x => !(back && x === 'Already recorded')).map(x => <span key={x} className={x === 'Already recorded' ? 'font-semibold' : 'text-[var(--color-text-muted)]'}>{x}</span>)}
+                            {back && replaceNotes(back, pageOf(r), rm).map((x, i) => <span key={x} className={i === 0 ? 'font-semibold' : undefined}>{x}</span>)}
                             {r.scan!.read.confidenceNotes && <span className="text-[var(--color-text-muted)]">{r.scan!.read.confidenceNotes}</span>}
                           </div>
                         )}
@@ -479,6 +512,11 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
             </table>
           </div>
           <div className="flex flex-wrap items-center gap-3 p-4 border-t border-[var(--color-border-muted)]">
+            {replacing.length > 0 && (
+              <div className="basis-full flex flex-col gap-1 text-[length:var(--text-small)]">
+                {replacing.map(x => <span key={x.key}>{x.text}</span>)}
+              </div>
+            )}
             <Button variant="primary" disabled={saving || recordable.length === 0} onClick={() => void record()}>
               {saving ? 'Recording…' : `Record ${recordable.length} bill${recordable.length === 1 ? '' : 's'}`}
             </Button>
@@ -493,7 +531,7 @@ export default function ScanBills({ onBack, onRecorded }: { onBack: () => void; 
           {toPay.map((t, i) => (
             <div key={i} className="flex flex-wrap gap-2">
               <span>{t.provider} {rm(t.amountSen)} ({t.count} bill{t.count === 1 ? '' : 's'})</span>
-              {t.requestNo ? <span className="text-[var(--color-text-muted)]">Payment request {t.requestNo}</span>
+              {t.requestNo ? <span className="text-[var(--color-text-muted)]">Payment request {t.requestNo}{t.again ? ', sent again' : ''}</span>
                 : <span className="text-danger">Not sent: {t.failed}</span>}
             </div>
           ))}

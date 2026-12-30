@@ -135,14 +135,14 @@ async function lockVo(db: RenoDb, id: string, companyId: number) {
 }
 
 /** The contract's document discount a VO moves from and to, in sen (both 0 or more); null = the VO leaves it alone. */
-export interface DiscountChange { fromSen: number; toSen: number; label: string }
+export interface DiscountChange { fromSen: number; toSen: number; label: string; remark?: string }
 
 export function discountChangeOf(raw: unknown): DiscountChange | null {
   const value: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
   if (!value || typeof value !== 'object') return null;
-  const { fromSen, toSen, label } = value as { fromSen?: unknown; toSen?: unknown; label?: unknown };
+  const { fromSen, toSen, label, remark } = value as { fromSen?: unknown; toSen?: unknown; label?: unknown; remark?: unknown };
   if (typeof fromSen !== 'number' || typeof toSen !== 'number') return null;
-  return { fromSen, toSen, label: typeof label === 'string' ? label : '' };
+  return { fromSen, toSen, label: typeof label === 'string' ? label : '', ...(typeof remark === 'string' ? { remark } : {}) };
 }
 
 /** What a discount change does to the contract: removing RM 100 of discount raises it by RM 100. */
@@ -477,8 +477,9 @@ async function applyDiscountChange(db: RenoDb, c: {
   } else if (discountItemId) {
     await db.q(
       `update scm.mfg_sales_order_items set qty = 1, unit_price_sen = $2, discount_sen = 0, total_sen = $2, total_inc_sen = $2, balance_sen = $2,
-          line_cost_sen = 0, line_margin_sen = $2 where id = $1`,
-      [discountItemId, discountRowSen],
+          line_cost_sen = 0, line_margin_sen = $2,
+          remark = nullif(coalesce($3::text, remark), '') where id = $1`,
+      [discountItemId, discountRowSen, c.change.remark ?? null],
     );
     await db.q(
       `insert into scm.so_amendment_lines (amendment_id, sales_order_item_id, change_type, new_qty, new_unit_price_sen, new_discount_sen, old_snapshot, company_id)
@@ -490,7 +491,7 @@ async function applyDiscountChange(db: RenoDb, c: {
     discountItemId = crypto.randomUUID();
     await insertSoItems(db, c.soDocNo, [{
       id: discountItemId, line_no: Number(lastLine.n) + 1, item_code: 'RENO-DISCOUNT', description: c.change.label || 'Discount', description2: null,
-      uom: 'LOT', location: '', qty: 1, unit_price_sen: discountRowSen, discount_sen: 0, total_sen: discountRowSen, unit_cost_sen: 0, line_cost_sen: 0,
+      uom: 'LOT', location: '', qty: 1, unit_price_sen: discountRowSen, discount_sen: 0, total_sen: discountRowSen, unit_cost_sen: 0, line_cost_sen: 0, remark: c.change.remark,
     }], { companyId: c.companyId, debtorName: c.debtorName, lineDate: todayKl() });
     await db.q(
       `insert into scm.so_amendment_lines (amendment_id, sales_order_item_id, change_type, new_item_code, new_qty, new_unit_price_sen, new_discount_sen, company_id)
@@ -666,13 +667,13 @@ async function carryAll(db: RenoDb, out: Awaited<ReturnType<typeof applyVo>>, b:
 /** Edit contract lines in place: raise one VO for every change, approve it, and carry each replaced line's options,
     remark and dates onto the line that replaces it. */
 export async function quickVo(
-  db: RenoDb, actor: RenoActor, soDocNo: string, edits: QuickLineEdit[], newLines: QuickLineAdd[], title: string, discountSen?: number,
+  db: RenoDb, actor: RenoActor, soDocNo: string, edits: QuickLineEdit[], newLines: QuickLineAdd[], title: string, discountSen?: number, discountRemark?: string,
 ): Promise<Awaited<ReturnType<typeof applyVo>>> {
   const head = await readContractHead(db, soDocNo, actor.companyId);
   const wantedDiscountSen = requestedDiscountSen(head.discountSoItemId, edits, discountSen);
   const lineEdits = edits.filter((e) => e.soItemId !== head.discountSoItemId);
   const discountChange: DiscountChange | null = wantedDiscountSen === undefined || wantedDiscountSen === head.header.docDiscountSen ? null
-    : { fromSen: head.header.docDiscountSen, toSen: wantedDiscountSen, label: head.header.docDiscountLabel || 'Discount' };
+    : { fromSen: head.header.docDiscountSen, toSen: wantedDiscountSen, label: head.header.docDiscountLabel || 'Discount', ...(discountRemark === undefined ? {} : { remark: discountRemark.trim() }) };
   const b = await buildEditSections(db, actor, soDocNo, lineEdits, newLines);
   if (b.sections.length === 0 && !discountChange) throw refuse(422, 'nothing_changed', 'Nothing on the contract changed.');
   const vo = await createVo(db, actor, soDocNo, { title });

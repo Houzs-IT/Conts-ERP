@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useRef, type ReactNode } from 'react';
+import { Suspense, useEffect, useRef, type ReactNode } from 'react';
+import { lazyPage } from './lib/lazyPage';
 import { readDevice } from './lib/deviceClass';
 import { CrashScreen } from './components/CrashScreen';
 import { Routes, Route, Outlet, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -7,112 +8,113 @@ import { ToastProvider } from './components/Toast';
 import TwoStepPrompt from './components/TwoStepPrompt';
 import AppShell from './components/AppShell';
 import UpdateNotice from './components/UpdateNotice';
-import OwnerShell from './components/OwnerShell';
 // Signed-in visits (nearly all of them) never show it, so it stays out of the entry script.
-const LoginPage = lazy(() => import('./pages/LoginPage'));
-import { HOME, homeFor, screenClosed, switchedOff } from './lib/navigation';
+const LoginPage = lazyPage(() => import('./pages/LoginPage'));
+const ClosedScreen = lazyPage(() => import('./components/ClosedScreen'));
+import { HOME, firstOpenPath, homeFor, screenClosed, switchedOff } from './lib/navigation';
 import { setNavigate } from './lib/go';
 import { BootScreen, PageShown, PageSkeleton } from './components/Loading';
-import { rememberAiConnect } from './lib/aiConnectReturn';
+import { isQuoteAddress, rememberAiConnect } from './lib/aiConnectReturn';
 
 /** react-router (ERP convention) with route-level code splitting — every page is
  *  lazy-loaded so the initial bundle stays small. Plain addresses (/owners/5); main.tsx moves old
  *  `#/...` links to them, and Cloudflare Pages answers any unknown address with index.html. */
-const DashboardPage = lazy(() => import('./pages/DashboardPage'));
-const NotificationsPage = lazy(() => import('./pages/NotificationsPage'));
-const PortfolioPage = lazy(() => import('./pages/PortfolioPage'));
+const DashboardPage = lazyPage(() => import('./pages/DashboardPage'));
+const NotificationsPage = lazyPage(() => import('./pages/NotificationsPage'));
+const PortfolioPage = lazyPage(() => import('./pages/PortfolioPage'));
 // Staging only (it renders nothing elsewhere), so it stays out of the entry script.
-const ViewAs = lazy(() => import('./components/ViewAs'));
-const ViewAsOwnerPage = lazy(() => import('./pages/owners/ViewAsOwnerPage'));
-const OwnerPortalShowcasePage = lazy(() => import('./pages/owners/PortalShowcasePage'));
-const OwnerShowcasePage = lazy(() => import('./pages/showcase/OwnerShowcasePage'));
-const OwnerPortalDemoPage = lazy(() => import('./pages/showcase/OwnerPortalPage'));
-const OwnerOverallReportPage = lazy(() => import('./pages/OwnerOverallReportPage'));
-const CalendarPage = lazy(() => import('./pages/CalendarPage'));
-const BookingsPage = lazy(() => import('./pages/BookingsPage'));
-const GuestsPage = lazy(() => import('./pages/GuestsPage'));
-const OperationsTodayPage = lazy(() => import('./pages/OperationsTodayPage'));
-const CleaningPage = lazy(() => import('./pages/CleaningPage'));
-const EmployeesPage = lazy(() => import('./pages/EmployeesPage'));
-const MaintenancePage = lazy(() => import('./pages/MaintenancePage'));
+const ViewAs = lazyPage(() => import('./components/ViewAs'));
+const ViewAsOwnerPage = lazyPage(() => import('./pages/owners/ViewAsOwnerPage'));
+const OwnerPortalShowcasePage = lazyPage(() => import('./pages/owners/PortalShowcasePage'));
+const OwnerShowcasePage = lazyPage(() => import('./pages/showcase/OwnerShowcasePage'));
+const OwnerPortalDemoPage = lazyPage(() => import('./pages/showcase/OwnerPortalPage'));
+const OwnerOverallReportPage = lazyPage(() => import('./pages/OwnerOverallReportPage'));
+const CalendarPage = lazyPage(() => import('./pages/CalendarPage'));
+const BookingsPage = lazyPage(() => import('./pages/BookingsPage'));
+const GuestsPage = lazyPage(() => import('./pages/GuestsPage'));
+const OperationsTodayPage = lazyPage(() => import('./pages/OperationsTodayPage'));
+const CleaningPage = lazyPage(() => import('./pages/CleaningPage'));
+const EmployeesPage = lazyPage(() => import('./pages/EmployeesPage'));
+const MaintenancePage = lazyPage(() => import('./pages/MaintenancePage'));
 import { armEngineSignIn, loadEngineFrame } from './lib/engineSignIn';
-const SupplyChainEngine = lazy(loadEngineFrame);
-import { engineOpenAddress, engineScreenAt } from './lib/scmEngine';
+const SupplyChainEngine = lazyPage(loadEngineFrame);
+import { engineOpenAddress, engineScreenAt, PNL_MOVED } from './lib/scmEngine';
 import { useScmEngine } from './lib/useScmEngine';
 import { prefetchScreen } from './lib/routePrefetch';
-const UnitsPage = lazy(() => import('./pages/UnitsPage'));
-const AddUnitPage = lazy(() => import('./pages/units/AddUnitPage'));
-const ProductModelsPage = lazy(() => import('./pages/ProductModelsPage'));
-const CategoriesPage = lazy(() => import('./pages/CategoriesPage'));
-const CustomersPage = lazy(() => import('./pages/CustomersPage'));
-const UnbilledDeliveriesPage = lazy(() => import('./pages/UnbilledDeliveriesPage'));
-const DriversPage = lazy(() => import('./pages/DriversPage'));
-const VehiclesPage = lazy(() => import('./pages/VehiclesPage'));
-const ThreePLCompaniesPage = lazy(() => import('./pages/ThreePLCompaniesPage'));
-const DriverLeavePage = lazy(() => import('./pages/DriverLeavePage'));
-const DeliveryZonesPage = lazy(() => import('./pages/DeliveryZonesPage'));
-const DeliveryResidenceRulesPage = lazy(() => import('./pages/DeliveryResidenceRulesPage'));
-const RateCardsPage = lazy(() => import('./pages/RateCardsPage'));
-const FleetHealthPage = lazy(() => import('./pages/FleetHealthPage'));
-const CoverageFleetPage = lazy(() => import('./pages/CoverageFleetPage'));
-const FabricsPage = lazy(() => import('./pages/FabricsPage'));
-const AirbnbReturnPage = lazy(() => import('./pages/AirbnbReturnPage'));
-const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage'));
-const ExpensesPage = lazy(() => import('./pages/ExpensesPage'));
-const UnitPnlPage = lazy(() => import('./pages/UnitPnlPage'));
-const AirbnbReconPage = lazy(() => import('./pages/finance/AirbnbReconPage'));
-const YearlyReportPage = lazy(() => import('./pages/YearlyReportPage'));
-const YgrrReportPage = lazy(() => import('./pages/YgrrReportPage'));
-const StatementDetailPage = lazy(() => import('./pages/StatementDetailPage'));
-const OwnerIncomeReportPage = lazy(() => import('./pages/OwnerIncomeReportPage'));
-const StatementsPrintPage = lazy(async () => ({ default: (await import('./pages/OwnerIncomeReportPage')).StatementsPrintPage }));
-const ApprovalsPage = lazy(() => import('./pages/ApprovalsPage'));
-const OwnersPage = lazy(() => import('./pages/OwnersPage'));
-const StatementsPage = lazy(() => import('./pages/StatementsPage'));
-const PayoutsPage = lazy(() => import('./pages/PayoutsPage'));
-const OwnerProfilePage = lazy(() => import('./pages/OwnerProfilePage'));
-const ContractsPage = lazy(() => import('./pages/ContractsPage'));
-const BanksPage = lazy(() => import('./pages/owners/BanksPage'));
-const LettingsPage = lazy(() => import('./pages/LettingsPage'));
-const DeductionsPage = lazy(() => import('./pages/DeductionsPage'));
-const ScheduledChangesPage = lazy(() => import('./pages/ScheduledChangesPage'));
-const PassKeysPage = lazy(() => import('./pages/PassKeysPage'));
-const UnitSettingsPage = lazy(() => import('./pages/UnitSettingsPage'));
-const PricingPage = lazy(() => import('./pages/PricingPage'));
-const ReviewsPage = lazy(() => import('./pages/ReviewsPage'));
-const InboxPage = lazy(() => import('./pages/InboxPage'));
-const AutomationsPage = lazy(() => import('./pages/AutomationsPage'));
-const UsersPage = lazy(() => import('./pages/UsersPage'));
-const CategoryAccessPage = lazy(() => import('./pages/CategoryAccessPage'));
-const IntegrationsPage = lazy(() => import('./pages/IntegrationsPage'));
-const HostPlatformImportPage = lazy(() => import('./pages/HostPlatformImportPage'));
-const SystemHealthPage = lazy(() => import('./pages/SystemHealthPage'));
-const ItSupportPage = lazy(() => import('./pages/ItSupportPage'));
-const MeetingsPage = lazy(() => import('./pages/MeetingsPage'));
-const MeetingBookPage = lazy(() => import('./pages/MeetingBookPage'));
-const MyClaimsPage = lazy(() => import('./pages/MyClaimsPage'));
-const SettingsPage = lazy(() => import('./pages/SettingsPage'));
-const AiConnectorPage = lazy(() => import('./pages/AiConnectorPage'));
+const UnitsPage = lazyPage(() => import('./pages/UnitsPage'));
+const AddUnitPage = lazyPage(() => import('./pages/units/AddUnitPage'));
+const ProductModelsPage = lazyPage(() => import('./pages/ProductModelsPage'));
+const CategoriesPage = lazyPage(() => import('./pages/CategoriesPage'));
+const CustomersPage = lazyPage(() => import('./pages/CustomersPage'));
+const UnbilledDeliveriesPage = lazyPage(() => import('./pages/UnbilledDeliveriesPage'));
+const DriversPage = lazyPage(() => import('./pages/DriversPage'));
+const VehiclesPage = lazyPage(() => import('./pages/VehiclesPage'));
+const ThreePLCompaniesPage = lazyPage(() => import('./pages/ThreePLCompaniesPage'));
+const DriverLeavePage = lazyPage(() => import('./pages/DriverLeavePage'));
+const DeliveryZonesPage = lazyPage(() => import('./pages/DeliveryZonesPage'));
+const DeliveryResidenceRulesPage = lazyPage(() => import('./pages/DeliveryResidenceRulesPage'));
+const RateCardsPage = lazyPage(() => import('./pages/RateCardsPage'));
+const FleetHealthPage = lazyPage(() => import('./pages/FleetHealthPage'));
+const CoverageFleetPage = lazyPage(() => import('./pages/CoverageFleetPage'));
+const FabricsPage = lazyPage(() => import('./pages/FabricsPage'));
+const AirbnbReturnPage = lazyPage(() => import('./pages/AirbnbReturnPage'));
+const AnalyticsPage = lazyPage(() => import('./pages/AnalyticsPage'));
+const ExpensesPage = lazyPage(() => import('./pages/ExpensesPage'));
+const UnitPnlPage = lazyPage(() => import('./pages/UnitPnlPage'));
+const AirbnbReconPage = lazyPage(() => import('./pages/finance/AirbnbReconPage'));
+const YearlyReportPage = lazyPage(() => import('./pages/YearlyReportPage'));
+const YgrrReportPage = lazyPage(() => import('./pages/YgrrReportPage'));
+const StatementDetailPage = lazyPage(() => import('./pages/StatementDetailPage'));
+const OwnerIncomeReportPage = lazyPage(() => import('./pages/OwnerIncomeReportPage'));
+const StatementsPrintPage = lazyPage(async () => ({ default: (await import('./pages/OwnerIncomeReportPage')).StatementsPrintPage }));
+const ApprovalsPage = lazyPage(() => import('./pages/ApprovalsPage'));
+const OwnersPage = lazyPage(() => import('./pages/OwnersPage'));
+const StatementsPage = lazyPage(() => import('./pages/StatementsPage'));
+const PayoutsPage = lazyPage(() => import('./pages/PayoutsPage'));
+const OwnerProfilePage = lazyPage(() => import('./pages/OwnerProfilePage'));
+const ContractsPage = lazyPage(() => import('./pages/ContractsPage'));
+const BanksPage = lazyPage(() => import('./pages/owners/BanksPage'));
+const LettingsPage = lazyPage(() => import('./pages/LettingsPage'));
+const DeductionsPage = lazyPage(() => import('./pages/DeductionsPage'));
+const ScheduledChangesPage = lazyPage(() => import('./pages/ScheduledChangesPage'));
+const PassKeysPage = lazyPage(() => import('./pages/PassKeysPage'));
+const UnitSettingsPage = lazyPage(() => import('./pages/UnitSettingsPage'));
+const PricingPage = lazyPage(() => import('./pages/PricingPage'));
+const ReviewsPage = lazyPage(() => import('./pages/ReviewsPage'));
+const InboxPage = lazyPage(() => import('./pages/InboxPage'));
+const AutomationsPage = lazyPage(() => import('./pages/AutomationsPage'));
+const UsersPage = lazyPage(() => import('./pages/UsersPage'));
+const CategoryAccessPage = lazyPage(() => import('./pages/CategoryAccessPage'));
+const IntegrationsPage = lazyPage(() => import('./pages/IntegrationsPage'));
+const HostPlatformImportPage = lazyPage(() => import('./pages/HostPlatformImportPage'));
+const SystemHealthPage = lazyPage(() => import('./pages/SystemHealthPage'));
+const ItSupportPage = lazyPage(() => import('./pages/ItSupportPage'));
+const MeetingsPage = lazyPage(() => import('./pages/MeetingsPage'));
+const MeetingBookPage = lazyPage(() => import('./pages/MeetingBookPage'));
+const MyClaimsPage = lazyPage(() => import('./pages/MyClaimsPage'));
+const SettingsPage = lazyPage(() => import('./pages/SettingsPage'));
+const AiConnectorPage = lazyPage(() => import('./pages/AiConnectorPage'));
 /** The AI Connector's ?highlight=<label> outline (src/lib/useHighlightParam.ts): loaded only when a link carries it, so
  *  it adds nothing to the first download. */
-const HighlightOverlay = lazy(() => import('./lib/useHighlightParam').then(m => ({ default: m.HighlightFromUrl })));
+const HighlightOverlay = lazyPage(() => import('./lib/useHighlightParam').then(m => ({ default: m.HighlightFromUrl })));
 function HighlightFromUrl() {
   const { search } = useLocation();
   return new URLSearchParams(search).has('highlight') ? <Suspense fallback={null}><HighlightOverlay /></Suspense> : null;
 }
-const AiConnectPage = lazy(() => import('./pages/AiConnectPage'));
-const DreamCrafterAiConnectPage = lazy(() => import('./pages/DreamCrafterAiConnectPage'));
-const NotDesignedPage = lazy(() => import('./pages/NotDesignedPage'));
+const AiConnectPage = lazyPage(() => import('./pages/AiConnectPage'));
+const DreamCrafterAiConnectPage = lazyPage(() => import('./pages/DreamCrafterAiConnectPage'));
+const NotDesignedPage = lazyPage(() => import('./pages/NotDesignedPage'));
 // The portal's shell carries its four-language strings (src/lib/portalI18n.ts): only cleaners and technicians load it.
-const FieldShell = lazy(() => import('./components/FieldShell'));
-const FieldHome = lazy(() => import('./pages/FieldHome'));
-const FieldClockPage = lazy(() => import('./pages/FieldClockPage'));
-const FieldMePage = lazy(() => import('./pages/FieldMePage'));
-const FieldPayPage = lazy(() => import('./pages/FieldPayPage'));
-const FieldReceiptsPage = lazy(() => import('./pages/FieldReceiptsPage'));
-const OwnerPortalPage = lazy(() => import('./pages/OwnerPortalPage'));
-const AccountPage = lazy(() => import('./pages/AccountPage'));
-const MobileSettingsHub = lazy(() => import('./components/MobileSettingsHub'));
+const FieldShell = lazyPage(() => import('./components/FieldShell'));
+const OwnerShell = lazyPage(() => import('./components/OwnerShell'));
+const FieldHome = lazyPage(() => import('./pages/FieldHome'));
+const FieldClockPage = lazyPage(() => import('./pages/FieldClockPage'));
+const FieldMePage = lazyPage(() => import('./pages/FieldMePage'));
+const FieldPayPage = lazyPage(() => import('./pages/FieldPayPage'));
+const FieldReceiptsPage = lazyPage(() => import('./pages/FieldReceiptsPage'));
+const OwnerPortalPage = lazyPage(() => import('./pages/OwnerPortalPage'));
+const AccountPage = lazyPage(() => import('./pages/AccountPage'));
+const MobileSettingsHub = lazyPage(() => import('./components/MobileSettingsHub'));
 
 /** The phone tab bar's Settings hub; a desktop has the full Settings page instead. */
 function SettingsHome() {
@@ -154,6 +156,9 @@ function AppLayout() {
   useEffect(() => { armEngineSignIn(engine.data?.enabled && user ? user.id : null); }, [engine.data?.enabled, user?.id]);
   if (switchedOff(screenPath)) return <Navigate to={user ? homeFor(user) : '/'} replace />;
   const engineShown = viaEngine && !closed;
+  if (closed && location.pathname === '/' && user) {
+    return !engine.data && engine.loading ? <Fallback /> : <Navigate to={firstOpenPath(user, !!engine.data?.enabled)} replace />;
+  }
   return (
     <AppShell path={screenPath} navigate={(p: string) => navigate(p)} flush={viaEngine}>
       {/* ?highlight=<label> from the AI Connector's links outlines that button for a few seconds (read-only). */}
@@ -163,31 +168,13 @@ function AppLayout() {
           <Suspense fallback={<Fallback />}><SupplyChainEngine enginePath={lastEnginePath.current} active={engineShown} /></Suspense>
         </div>
       )}
-      {closed ? <NoAccess />
+      {closed ? <Suspense fallback={<Fallback />}><ClosedScreen path={screenPath} /></Suspense>
         : viaEngine ? null
         : enginePath && !engine.data && (engine.loading || engine.error) ? <Fallback />
-        : enginePath ? <EngineNotConnected />
+        : enginePath ? <Suspense fallback={<Fallback />}><ClosedScreen /></Suspense>
         // Settings categories share one page, so an unsaved edit in one survives a visit to another.
         : <CrashScreen inline key={location.pathname.replace(/^\/system\/settings\/.*/, '/system/settings')}><Suspense fallback={<Fallback />}><PageShown /><Outlet /></Suspense></CrashScreen>}
     </AppShell>
-  );
-}
-
-function EngineNotConnected() {
-  return (
-    <div className="p-10 text-center">
-      <h1 className="m-0 text-[18px] font-semibold">Supply chain is not connected here</h1>
-      <p className="mt-2 text-[13px] text-muted-ink">This screen opens from the supply chain system, which is not set up for this account or environment.</p>
-    </div>
-  );
-}
-
-function NoAccess() {
-  return (
-    <div className="p-10 text-center">
-      <h1 className="m-0 text-[18px] font-semibold">Your role does not have access to this screen</h1>
-      <p className="mt-2 text-[13px] text-muted-ink">Management sets what each department and position can open, under Users and roles.</p>
-    </div>
   );
 }
 
@@ -279,7 +266,7 @@ function Routed() {
   // A guest booking a meeting room through a link someone sent them: no sign-in, signed in or not (MeetingBookPage).
   if (/^\/book\/[^/]+$/.test(location.pathname)) return <div className="meetings-ui"><Suspense fallback={<BootScreen />}><MeetingBookPage /></Suspense></div>;
   // An AI app's "Allow?" screen opened before signing in comes back after sign-in (lib/aiConnectReturn.ts).
-  if (!user && (location.pathname === '/ai-connect' || location.pathname === '/dream-crafter-ai-connect')) rememberAiConnect(location.pathname + location.search);
+  if (!user && (location.pathname === '/ai-connect' || location.pathname === '/dream-crafter-ai-connect' || isQuoteAddress(location.pathname + location.search))) rememberAiConnect(location.pathname + location.search);
   if (!user) return <Suspense fallback={<BootScreen />}><LoginPage /></Suspense>;
   // A temporary password (invite, or management's Reset password) must be replaced before anything else. Sign-in
   // sends the browser to /change-password, which has no screen of its own, so this holds on every address.
@@ -315,8 +302,8 @@ function Routed() {
       <Routes>
         {/* Their own Owner Income Report (the API checks it is theirs and final), printed without the shell. */}
         <Route path="/finance/statements/:id/report" element={<Suspense fallback={<Fallback />}><OwnerIncomeReportPage /></Suspense>} />
-        <Route path="/account" element={<OwnerShell><Suspense fallback={<Fallback />}><AccountPage /></Suspense></OwnerShell>} />
-        <Route path="*" element={<OwnerShell><Suspense fallback={<Fallback />}><OwnerPortalPage /></Suspense></OwnerShell>} />
+        <Route path="/account" element={<Suspense fallback={<Fallback />}><OwnerShell><Suspense fallback={<Fallback />}><AccountPage /></Suspense></OwnerShell></Suspense>} />
+        <Route path="*" element={<Suspense fallback={<Fallback />}><OwnerShell><Suspense fallback={<Fallback />}><OwnerPortalPage /></Suspense></OwnerShell></Suspense>} />
       </Routes>
     );
   }
@@ -391,6 +378,8 @@ function Routed() {
         <Route path="/finance/statements" element={<Moved to="/owners/statements" />} />
         <Route path="/finance/statements/:id" element={<MovedStatement />} />
         <Route path="/finance/payouts" element={<Moved to="/owners/payouts" />} />
+        {/* Profit and loss is one page, its department picked on it (owner, 29 Dec 2026). */}
+        {PNL_MOVED.map(([from, to]) => <Route key={from} path={from} element={<Navigate replace to={to} />} />)}
         <Route path="/finance/approvals" element={<ApprovalsPage />} />
         {/* The same screens in the supply chain Finance group, so that sidebar stays put (finance phase 1). */}
         <Route path="/supply/finance/payables" element={<ExpensesPage />} />

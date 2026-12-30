@@ -30,6 +30,7 @@
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { settlePiPaidSen } from '../scm/lib/pi-settlement';
 import { settleApInvoicePaidSen } from '../scm/lib/ap-invoice-settlement';
+import { payOnUnitReport } from '../conts/owner-vouchers';
 import { absorbsOrderDeposit } from '../scm/lib/si-order-deposit';
 import { fmtSen } from '../scm/shared/format';
 import {
@@ -63,7 +64,8 @@ const ALLOCATION_COLS = 'id, purchase_invoice_id, ap_invoice_id, sales_invoice_i
 const kindOfRow = (r: Row): CreditTargetKind => (r.purchase_invoice_id ? 'PI' : r.ap_invoice_id ? 'API' : 'SI');
 const docSelect = (kind: CreditTargetKind): string => {
   const t = TABLE[kind];
-  return ['id', t.number, t.owner, t.ref, t.date, 'total_sen', t.paid, 'status'].filter(Boolean).join(', ');
+  /* An AP invoice's owner_month (Conts): what a month owes owners, which only the Unit report pays, unit by unit. */
+  return ['id', t.number, t.owner, t.ref, t.date, 'total_sen', t.paid, 'status', kind === 'API' ? 'owner_month' : null].filter(Boolean).join(', ');
 };
 
 /* A sales invoice takes a credit note's knock-off as the row itself — nothing
@@ -185,7 +187,7 @@ export async function partyOpenDocs(sb: Db, companyId: number, party: CreditPart
     if (error) return { ok: false, reason: error.message };
     for (const r of (data ?? []) as Row[]) {
       const v = openView(kind, r);
-      if (v.outstandingSen <= 0) continue;
+      if (v.outstandingSen <= 0 || r.owner_month) continue;
       out.push(v);
     }
   }
@@ -424,6 +426,7 @@ export async function checkKnockOff(
       return refuse(400, `invoice_not_this_${w.who}`, `That ${w.doc} is not one of this ${w.who}'s here — pick it again.`);
     }
     const doc = openView(t.kind, raw);
+    if (raw.owner_month) return refuse(409, 'owners_bill', payOnUnitReport(doc.number));
     const mine = p.posted ? (p.current.get(t.id)?.sen ?? 0) : 0;
     /* Owing, or PAID by this very note — the one a posted note may still keep. */
     if (!TABLE[t.kind].owing.has(doc.status) && !(mine > 0 && doc.status === 'PAID')) {

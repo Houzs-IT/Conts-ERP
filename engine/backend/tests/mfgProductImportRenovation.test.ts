@@ -54,7 +54,7 @@ function harness() {
   };
   const app = new Hono();
   app.use('*', async (c, next) => {
-    c.set('supabase' as never, { from: (t: string) => new FakeQuery((tables[t] ||= [])) } as never);
+    c.set('supabase' as never, { rpc: async () => ({ data: true, error: null }), from: (table: string) => new FakeQuery((tables[table] ||= [])) } as never);
     c.set('companyId' as never, 1 as never);
     c.set('user' as never, { id: 'u1' } as never);
     c.set('houzsUser' as never, { id: 9, name: 'T', permissions_set: new Set(['*']) } as never);

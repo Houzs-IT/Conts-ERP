@@ -28,7 +28,7 @@ export const GLOSSARY: HowToTerm[] = [
   { term: 'Currently hosting', aliases: ['in house', 'checked in'], keywords: ['在住'], company: 'conts', labels: ['Currently hosting'],
     definition: 'A reservation whose guest has checked in and not yet left.' },
   { term: 'Owner stay', aliases: ['owner block'], keywords: ['业主自住'], company: 'conts', labels: ['Owner stay'], guides: ['create-reservation', 'block-dates-calendar'],
-    definition: 'Nights the owner (or someone they send) uses their own unit: held on the calendar, earns nothing.' },
+    definition: 'Nights the owner (or someone they send) uses their own unit: held on the calendar, earns nothing. A cleaning job is planned for the day they leave; the owner pays for it by an owner adjustment (O2) or directly, not on the owner statement.' },
   { term: 'Blocked nights', aliases: ['block', 'closed dates', 'stop sell'], keywords: ['封房'], company: 'conts', labels: ['Block nights'], page: '/reservations/calendar', guides: ['block-dates-calendar'], // vocab-ok: glossary alias
     definition: 'Nights nobody can book on any channel (repair, owner stay, other).' },
   { term: 'Minimum nights', aliases: ['min stay'], keywords: ['最少晚数'], company: 'conts', labels: ['Minimum nights'], // vocab-ok: glossary alias
@@ -87,6 +87,6 @@ export const GLOSSARY: HowToTerm[] = [
     definition: "The supplier's bill recorded in the ERP: what the company owes them." },
   { term: 'Payment voucher', aliases: ['PV'], keywords: ['付款单'], company: 'both', labels: ['New Payment Voucher'], page: '/finance/payment-vouchers', guides: ['dc-pay-supplier'],
     definition: 'The record of a payment out to a supplier or contractor; checked, approved and posted by Full on the Ledger.' },
-  { term: 'Claim', aliases: ['expense claim', 'reimbursement', 'direct pay'], keywords: ['报销'], company: 'both', labels: ['My claims', 'Hand in'], page: '/my-claims', guides: ['hand-in-claim'],
-    definition: 'Money you paid for the company and want back (Claim to me), or a request for finance to pay a supplier directly (Direct pay).' },
+  { term: 'Claim', aliases: ['expense claim', 'reimbursement', 'direct pay', 'request payment'], keywords: ['报销'], company: 'both', labels: ['My claims', 'Hand in'], page: '/my-claims', guides: ['hand-in-claim'],
+    definition: 'Money you paid for the company and want back (Claim to me), or a request for finance to pay a supplier directly (Request payment).' },
 ];

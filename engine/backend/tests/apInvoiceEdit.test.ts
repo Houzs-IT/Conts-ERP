@@ -76,6 +76,26 @@ async function raise(app: Hono): Promise<string> {
   return ((await res.json()) as { invoice: Row }).invoice.id as string;
 }
 
+describe("a month's bill to owners (conts/owner-invoices.ts)", () => {
+  test('follows the Unit report: not edited, posted or cancelled here; its header counts the units', async () => {
+    const { app, sb } = harness();
+    const id = await raise(app);
+    Object.assign(sb.tables.ap_invoices[0]!, { status: 'POSTED', owner_month: '2026-11', owner_kind: 'PS' });
+    Object.assign(sb.tables.ap_invoice_lines[0]!, { unit_id: 'u-1' });
+    sb.tables.ap_invoice_lines.push({ ...sb.tables.ap_invoice_lines[0]!, id: 'second', line_no: 2, unit_id: 'u-2' });
+    sb.tables.conts_units = [{ id: 'u-1', building: 'TOWER', unit_code: 'A-01' }, { id: 'u-2', building: 'TOWER', unit_code: 'A-02' }];
+    for (const [path, method, body] of [[`/ap-invoices/${id}`, 'PATCH', { notes: 'x' }], [`/ap-invoices/${id}/post`, 'POST'], [`/ap-invoices/${id}/cancel`, 'POST']] as const) {
+      const res = await json(app, path, method, body);
+      expect([res.status, ((await res.json()) as Row).error]).toEqual([409, 'follows_unit_report']);
+    }
+    expect(sb.tables.ap_invoices[0]).toMatchObject({ status: 'POSTED', notes: 'Rent Sept' });
+    const listed = (await (await json(app, '/ap-invoices?kind=API', 'GET')).json()) as { rows: Row[] };
+    expect(listed.rows[0]).toMatchObject({ ownerMonth: '2026-11', units: ['2 units'] });
+    const opened = (await (await json(app, `/ap-invoices/${id}`, 'GET')).json()) as Row;
+    expect([opened.units, opened.lines.map((l: Row) => l.unit_label)]).toEqual([['2 units'], ['TOWER A-01', 'TOWER A-02']]);
+  });
+});
+
 describe('editing a draft', () => {
   test('every header field and the lines change; no journal is touched', async () => {
     const { app, sb } = harness();

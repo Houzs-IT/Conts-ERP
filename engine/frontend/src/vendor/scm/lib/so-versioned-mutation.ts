@@ -36,7 +36,7 @@ const leaseToken = (): string => {
  */
 const knownVersionKey = (docNo: string) => ['mfg-sales-order-known-version', docNo];
 
-const rememberSoVersion = (qc: QueryClient, docNo: string, raw: unknown): void => {
+export const rememberSoVersion = (qc: QueryClient, docNo: string, raw: unknown): void => {
   const version = Number(raw);
   if (!Number.isInteger(version) || version < 1) return;
   const known = Number(qc.getQueryData(knownVersionKey(docNo)) ?? 0);

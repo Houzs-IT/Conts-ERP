@@ -37,6 +37,21 @@ describe('the contract discount row', () => {
   it('a positive price on it is the new discount too', () => {
     expect(contractDiscountSen([{ salesOrderItemId: 'd', changeType: 'SPEC', newUnitPriceSen: 156000 }], withDiscount).discountSen).toBe(156000);
   });
+  it('a remark typed with a new amount goes with the discount', () => {
+    expect(contractDiscountSen([{ salesOrderItemId: 'd', changeType: 'SPEC', newUnitPriceSen: -500000, newRemark: 'Showroom offer' }], withDiscount))
+      .toEqual({ discountSen: 500000, discountRemark: 'Showroom offer', lineChanges: [] });
+    expect(contractDiscountSen([{ changeType: 'ADD', newItemCode: 'RENO-DISCOUNT', newUnitPriceSen: 1000, newRemark: 'Showroom offer' }], items).discountRemark).toBe('Showroom offer');
+  });
+  it('a remark alone saves on the line and leaves the amount', () => {
+    const { discountSen, lineChanges } = contractDiscountSen([{ salesOrderItemId: 'd', changeType: 'SPEC', newUnitPriceSen: -897900, newRemark: 'Showroom offer' }], withDiscount);
+    expect(discountSen).toBeUndefined();
+    expect(lineChanges).toEqual([{ salesOrderItemId: 'd', changeType: 'SPEC', newRemark: 'Showroom offer' }]);
+  });
+  it('the same amount retyped without the minus sign is no new discount', () => {
+    const { discountSen, lineChanges } = contractDiscountSen([{ salesOrderItemId: 'd', changeType: 'SPEC', newUnitPriceSen: 897900, newRemark: 'Showroom offer' }], withDiscount);
+    expect(discountSen).toBeUndefined();
+    expect(lineChanges).toEqual([{ salesOrderItemId: 'd', changeType: 'SPEC', newRemark: 'Showroom offer' }]);
+  });
   it('a qty change on it is refused', () => {
     expect(() => contractDiscountSen([{ salesOrderItemId: 'd', changeType: 'QTY', newQty: 2 }], withDiscount)).toThrow(/only takes a new amount/);
   });

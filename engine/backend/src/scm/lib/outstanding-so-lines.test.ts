@@ -111,8 +111,8 @@ describe('the read that feeds the From-SO picker', () => {
     // The consequence, in the operator's terms: this order can be turned into a
     // purchase order again.
     expect((data ?? []).some((r) => r.id === `${OLDEST}-L1`)).toBe(true);
-    // 2,700 live rows in 1,000-row windows is three requests, the last short.
-    expect(counter.reads).toBe(3);
+    // 2,700 live rows: the first 1,000-row window, then the next four asked for together.
+    expect(counter.reads).toBe(5);
   });
 
   test('CONTROL — the pre-fix shape drops that same order from the same fixture', async () => {
@@ -149,7 +149,7 @@ describe('the read that feeds the From-SO picker', () => {
     const seen: number[] = [];
     const scoped = <T>(q: T): T => { seen.push(1); return q; };
     await loadOutstandingSoLines<Row>(fakeSb(LINES, { reads: 0 }), scoped);
-    expect(seen).toHaveLength(3);              // once per page, not once per call
+    expect(seen).toHaveLength(5);              // once per page, not once per call
   });
 });
 

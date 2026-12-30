@@ -8,7 +8,7 @@ import { customerRefOf } from "../../lib/customer-ref";
 import { resolveSoLocation } from "../../lib/soLocation";
 import { money } from "../projects/renovation/renovationModel";
 import { soListStatusWord } from "../../vendor/scm/lib/so-line-export-columns";
-import { fetchSoExportRows } from "../../vendor/scm/lib/so-list-export";
+import { fetchSoHeaderRows } from "../../vendor/scm/lib/so-list-export";
 
 export type ProjectSo = Parameters<typeof resolveSoLocation>[0] & Parameters<typeof customerRefOf>[0] & {
   doc_no: string; so_date: string | null; debtor_name: string | null; debtor_code: string | null; agent: string | null;
@@ -22,7 +22,7 @@ export type ProjectSo = Parameters<typeof resolveSoLocation>[0] & Parameters<typ
   delivery_state?: "none" | "partial" | "full" | null; lifecycle_state?: "none" | "delivered" | "invoiced" | "returned" | null; on_hold?: boolean | null;
 };
 
-export const fetchProjectSos = (): Promise<ProjectSo[]> => fetchSoExportRows<ProjectSo>({});
+export const fetchProjectSos = (): Promise<ProjectSo[]> => fetchSoHeaderRows<ProjectSo>();
 
 /** `outstandingSen`: what the project board says is still to collect (it counts AutoCount's collections on the
     contracts it carried, which the order's own paid figure does not); null when the board has no payment figure. */
@@ -39,10 +39,10 @@ const FIELDS: readonly Field[] = [
   { key: "so_doc_no", label: "SO No.", group: "Basic", value: (s) => s.ac_doc_no ?? s.doc_no },
   { key: "so_date", label: "Date", group: "Basic", value: (s) => s.so_date, kind: "date" },
   { key: "so_reference", label: "Ref No.", group: "Basic", value: (s) => customerRefOf(s) },
-  { key: "so_agent", label: "Agent", group: "Basic", value: (s) => s.ac_agent ?? s.agent },
-  { key: "so_debtor_name", label: "Debtor Name", group: "Basic", value: (s) => s.debtor_name },
-  { key: "so_debtor_code", label: "Debtor Code", group: "Basic", value: (s) => s.ac_debtor_code ?? s.debtor_code },
-  { key: "so_branding", label: "Branding", group: "Basic", value: (s) => s.branding ?? s.ac_branding, projectValue: (p) => p.brand },
+  { key: "so_agent", label: "Salesperson", group: "Basic", value: (s) => s.ac_agent ?? s.agent },
+  { key: "so_debtor_name", label: "Customer", group: "Basic", value: (order) => order.debtor_name },
+  { key: "so_debtor_code", label: "Customer Code", group: "Basic", value: (s) => s.ac_debtor_code ?? s.debtor_code },
+  { key: "so_branding", label: "Brand", group: "Basic", value: (s) => s.branding ?? s.ac_branding, projectValue: (p) => p.brand },
   { key: "so_exemption", label: "Sales Exemption Expiry Date", group: "Basic", value: (s) => s.sales_exemption_expiry, kind: "date" },
   { key: "so_status", label: "Status", group: "Basic", value: (s) => soListStatusWord(s.status, s.delivery_state ?? null, s.lifecycle_state ?? null, s.on_hold ?? null) },
   { key: "so_note", label: "Note", group: "Basic", value: (s) => s.note },

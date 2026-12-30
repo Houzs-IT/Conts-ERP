@@ -1,6 +1,7 @@
 import { type Env, all, json, mytToday } from '../../_lib/db';
 import { requireSession, hasColumn } from '../../_lib/auth';
 import { can } from '../../_lib/access';
+import { isPayHidden, maySeeCleanerPay } from '../../_lib/cleaningPowers';
 import { layoutKey } from '../../_lib/cleaningPrices';
 import { bedPricingMode, hasDatedUnitPrices, hasPriceByBed, hasServicePrices, serviceBook } from '../../_lib/servicePrices';
 import { statementSettings } from '../../_lib/ownerStatement';
@@ -21,6 +22,8 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const byBed = service && (await hasPriceByBed(env)) ? 's.by_bed' : '0';
   const bedPricing = service ? await bedPricingMode(env) : 'size';
   const seePrices = !!session.manage, seeContracts = !!session.manage || can(session, 'finance', 'view');
+
+  const costFor = (domain: string, cost: unknown) => (isPayHidden(session, domain) ? null : cost);
 
   const layout = (await hasColumn(env, 'units', 'layout_type')) ? 'u.layout_type' : 'NULL::text';
   const own = dated ? await all<any>(env, `
@@ -50,7 +53,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       return {
         id: `own:${r.unit_id}:${r.item_id}:${r.effective_from}`, kind: r.domain, scope: 'unit', unitId: r.unit_id, unitLabel: `${r.building} ${r.unit_code || r.unit_number}`, ownerName: r.owner_name,
         itemId: r.item_id, what: r.name, cleanKind: r.clean_kind, effectiveFrom: r.effective_from, setBy: r.set_by ?? null, setAt: r.updated_at,
-        now: seePrices ? figures(now.owner, now.internal) : null, next: seePrices ? figures(r.owner_price, r.internal_cost) : null,
+        now: seePrices ? figures(now.owner, costFor(r.domain, now.internal)) : null, next: seePrices ? figures(r.owner_price, costFor(r.domain, r.internal_cost)) : null,
       };
     }),
     ...list.map(r => {
@@ -60,7 +63,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
         itemId: r.id, what: r.name, cleanKind: r.clean_kind, effectiveFrom: r.effective_from, setBy: r.set_by ?? null, setAt: r.set_at,
         // A price per layout has no one figure to show.
         layouts: r.by_layout ? r.layouts : null, byBed: !!r.by_bed, bedPricing: r.by_bed ? bedPricing : null,
-        now: seePrices && !r.by_layout ? figures(now.owner, now.internal) : null, next: seePrices && !r.by_layout ? figures(r.owner_price, r.internal_cost) : null,
+        now: seePrices && !r.by_layout ? figures(now.owner, costFor(r.domain, now.internal)) : null, next: seePrices && !r.by_layout ? figures(r.owner_price, costFor(r.domain, r.internal_cost)) : null,
       };
     }),
     ...waiting.map(r => {
@@ -73,5 +76,5 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
       };
     }),
   ].sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom) || a.unitLabel.localeCompare(b.unitLabel));
-  return json({ dated, mayEdit: seePrices, money: seeContracts, rows });
+  return json({ dated, mayEdit: seePrices, money: seeContracts, showPay: maySeeCleanerPay(session), rows });
 };

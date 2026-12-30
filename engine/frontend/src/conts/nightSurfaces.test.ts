@@ -47,11 +47,18 @@ function bareColoursIn(path: string, selectorPattern: RegExp): string[] {
 
 describe("night surfaces the engine paints with fixed light colours", () => {
   it("shared cards, their header and title take night-aware colours", () => {
-    expect(bareColoursIn("pages/scm-v2/SalesOrderDetail.module.css", /^\.card(Header|Title)?$/)).toEqual([]);
+    expect(bareColoursIn("pages/scm/SalesOrderDetail.module.css", /^\.card(Header|Title)?$/)).toEqual([]);
+  });
+
+  it("a dialog's main button text reads on its night mint fill", () => {
+    expect(readSource("vendor/design-system/tokens.css")).toMatch(/--fg-on-orange:\s*var\(--c-cream\);/);
+    expect(contrast(nightValue("--c-cream") ?? "#000000", nightValue("--c-orange") ?? "#000000")).toBeGreaterThanOrEqual(4.5);
+    const dialogs = ["ActionResult", "AmendmentSubmit", "Choice", "Confirm", "Notify", "Prompt"].map((name) => `vendor/scm/components/${name}Dialog.tsx`);
+    expect(dialogs.filter((path) => /background: 'var\(--c-orange\)', color: '#fff'/.test(readSource(path)))).toEqual([]);
   });
 
   it("the Outstanding module tiles are not fixed white", () => {
-    const tileStyles = readSource("pages/scm-v2/Outstanding.tsx").split("\n").filter((line) => /background:|border:|boxShadow:/.test(line));
+    const tileStyles = readSource("pages/scm/Outstanding.tsx").split("\n").filter((line) => /background:|border:|boxShadow:/.test(line));
     expect(tileStyles.filter((line) => /#ffffff|'#16695f'|px #16695f/.test(line))).toEqual([]);
   });
 
@@ -65,26 +72,26 @@ describe("night surfaces the engine paints with fixed light colours", () => {
   });
 
   it("shared field and select text follows the night ink", () => {
-    expect(bareColoursIn("pages/scm-v2/SalesOrderDetail.module.css", /^\.fieldInput,\s*\.fieldSelect$|\.fieldInput:disabled|\.fieldLabel$|\.selectChevron$/)).toEqual([]);
+    expect(bareColoursIn("pages/scm/SalesOrderDetail.module.css", /^\.fieldInput,\s*\.fieldSelect$|\.fieldInput:disabled|\.fieldLabel$|\.selectChevron$/)).toEqual([]);
   });
 
   it("filter pills and their chosen state are not white and near-black on night", () => {
     expect([
-      ...bareColoursIn("pages/scm-v2/Inventory.module.css", /\.(chip|whFilterButton|codeChip)\b/),
+      ...bareColoursIn("pages/scm/Inventory.module.css", /\.(chip|whFilterButton|codeChip)\b/),
       ...bareColoursIn("vendor/scm/components/DeliveryPlanningBoard.module.css", /\.regionChip/),
     ]).toEqual([]);
-    const creditNoteTabs = /role="tablist" aria-label="Note kind"[\s\S]*?<\/div>/.exec(readSource("pages/scm-v2/CreditNotes.tsx"))?.[0] ?? "";
+    const creditNoteTabs = /role="tablist" aria-label="Note kind"[\s\S]*?<\/div>/.exec(readSource("pages/scm/CreditNotes.tsx"))?.[0] ?? "";
     expect(creditNoteTabs).toContain("--badge-pill-chosen-bg");
     expect(bareColours(creditNoteTabs)).toEqual([]);
   });
 
   it("the product suppliers drawer and every part it shows paint no fixed colour, so night turns all of it dark", () => {
     const withoutComments = (source: string): string => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
-    const products = readSource("pages/scm-v2/Products.tsx");
+    const products = readSource("pages/scm/Products.tsx");
     const drawerStart = products.indexOf("const ProductSuppliersDrawer");
     const drawer = products.slice(drawerStart, products.indexOf("\nconst ", drawerStart + 1));
     expect(drawer.length).toBeGreaterThan(1000);
-    const parts = ["pages/scm-v2/ProductPriceTimeline.tsx", "pages/scm-v2/SkuHistoryTabs.tsx", "pages/scm-v2/AddSupplierBinding.tsx", "pages/scm-v2/CostAnchorCard.tsx", "vendor/scm/components/CategorySwapSelect.tsx"];
+    const parts = ["pages/scm/ProductPriceTimeline.tsx", "pages/scm/SkuHistoryTabs.tsx", "pages/scm/AddSupplierBinding.tsx", "pages/scm/CostAnchorCard.tsx", "vendor/scm/components/CategorySwapSelect.tsx"];
     const offenders = [["ProductSuppliersDrawer", drawer] as const, ...parts.map((path) => [path, readSource(path)] as const)]
       .flatMap(([name, source]) => bareColours(withoutComments(source)).map((colour) => `${name} ${colour}`));
     expect(offenders).toEqual([]);
@@ -106,10 +113,10 @@ describe("night surfaces the engine paints with fixed light colours", () => {
     }
   });
   it("the settlement label cell's hover fill is a theme colour, so night does not turn it pale", () => {
-    expect(bareColoursIn("pages/scm-v2/SettlementSetup.module.css", /\.row:hover > \.label/)).toEqual([]);
+    expect(bareColoursIn("pages/scm/SettlementSetup.module.css", /\.row:hover > \.label/)).toEqual([]);
   });
   it("warehouse rack stat values read on the dark card", () => {
-    const statInk = /const STAT_INK[^}]+\}/.exec(readSource("pages/scm-v2/WarehouseRacks.tsx"))?.[0] ?? "";
+    const statInk = /const STAT_INK[^}]+\}/.exec(readSource("pages/scm/WarehouseRacks.tsx"))?.[0] ?? "";
     expect(statInk).not.toBe("");
     expect(bareColours(statInk)).toEqual([]);
   });
@@ -162,13 +169,13 @@ describe("night surfaces the engine paints with fixed light colours", () => {
   });
 
   it("statement and ledger errors use the night error ink and the account range fields get an edge", () => {
-    const errorLines = ["pages/scm-v2/Reports.tsx", "pages/scm-v2/GeneralLedger.tsx"].flatMap((path) =>
+    const errorLines = ["pages/scm/Reports.tsx", "pages/scm/GeneralLedger.tsx"].flatMap((path) =>
       readSource(path).split("\n").filter((line) => line.includes("did not load")),
     );
     expect(errorLines.length).toBe(3);
     expect(errorLines.filter((line) => !line.includes("--badge-error-fg"))).toEqual([]);
     expect(nightValue("--badge-error-fg")).toBe("#FF9B90");
-    const ledger = readSource("pages/scm-v2/GeneralLedger.tsx");
+    const ledger = readSource("pages/scm/GeneralLedger.tsx");
     for (const label of ["From account", "To account"]) {
       const rangeField = ledger.split("\n").find((line) => line.includes(`aria-label="${label}"`)) ?? "";
       expect(rangeField).toContain("var(--input-border-width,0px)");

@@ -47,6 +47,7 @@ import {
 import { deliveryStatus } from "../lib/mail-delivery";
 import { MY_READ_JOIN, MY_UNREAD_SQL, isThreadUnreadFor, setThreadRead, threadReaders } from "../lib/mail-reads";
 import { maskLoginLinks } from "./lib/mail-outbox-mask";
+import { mayReadSignInLinks } from "./lib/sign-in-links";
 import { acksForMessages, myOwedOnThread, requestAcks, staffRecipients } from "../lib/mail-acks";
 
 const app = new Hono<{ Bindings: Env }>();
@@ -933,12 +934,12 @@ app.get("/threads/:id", async (c) => {
   )
     .bind(id)
     .first<ThreadRow>();
-  if (!thread) return c.json({ error: "Thread not found" }, 404);
+  if (!thread) return c.json({ error: "This thread could not be found. Refresh the page and try again." }, 404);
   if (
     !scope.isAdmin &&
     !scope.addresses.includes((thread.mailbox_address ?? "").toLowerCase())
   ) {
-    return c.json({ error: "Thread not found" }, 404);
+    return c.json({ error: "This thread could not be found. Refresh the page and try again." }, 404);
   }
 
   const msgs = await c.env.DB.prepare(
@@ -1156,8 +1157,8 @@ app.get("/outbox", async (c) => {
       .bind(...binds, limit, offset)
       .all<OutboxRow>();
 
-    // Sign-in links (invite / reset) only for a Mail Center admin (lib/mail-outbox-mask.ts).
-    const admin = isMailAdmin(c.get("user"));
+    // Sign-in links (invite / reset) only for someone who manages accounts (lib/sign-in-links.ts).
+    const canReadLinks = mayReadSignInLinks(c.get("user"));
     const rows = (res.results ?? []).map((r) => ({
       id: r.id,
       toAddress: r.to_address ?? "",
@@ -1167,7 +1168,7 @@ app.get("/outbox", async (c) => {
       lastError: r.last_error ?? null,
       sentAt: r.sent_at ?? null,
       createdAt: r.created_at ?? "",
-      snippet: admin ? outboxSnippet(r.body_text, r.body_html) : maskLoginLinks(outboxSnippet(r.body_text, r.body_html)),
+      snippet: canReadLinks ? outboxSnippet(r.body_text, r.body_html) : maskLoginLinks(outboxSnippet(r.body_text, r.body_html)),
       attachmentNames: [] as string[],
     }));
 
@@ -1196,7 +1197,7 @@ app.get("/outbox", async (c) => {
 app.get("/outbox/:id", async (c) => {
   const scope = await getMailScope(c);
   if (!isMailAdmin(c.get("user")) && scope.addresses.length === 0) {
-    return c.json({ error: "not found" }, 404);
+    return c.json({ error: "Not found. Refresh the page and try again." }, 404);
   }
   const id = c.req.param("id");
   try {
@@ -1206,7 +1207,7 @@ app.get("/outbox/:id", async (c) => {
     )
       .bind(id, ...outboxCo.binds)
       .first<OutboxRow>();
-    if (!r) return c.json({ error: "not found" }, 404);
+    if (!r) return c.json({ error: "Not found. Refresh the page and try again." }, 404);
     return c.json({
       id: r.id,
       toAddress: r.to_address ?? "",
@@ -1216,13 +1217,13 @@ app.get("/outbox/:id", async (c) => {
       lastError: r.last_error ?? null,
       sentAt: r.sent_at ?? null,
       createdAt: r.created_at ?? "",
-      bodyText: isMailAdmin(c.get("user")) ? r.body_text ?? "" : maskLoginLinks(r.body_text),
-      bodyHtml: isMailAdmin(c.get("user")) ? r.body_html ?? "" : maskLoginLinks(r.body_html),
+      bodyText: mayReadSignInLinks(c.get("user")) ? r.body_text ?? "" : maskLoginLinks(r.body_text),
+      bodyHtml: mayReadSignInLinks(c.get("user")) ? r.body_html ?? "" : maskLoginLinks(r.body_html),
       attachmentNames: [] as string[],
     });
   } catch (e) {
     console.error("[mail-center] outbox detail read failed:", e);
-    return c.json({ error: "not found" }, 404);
+    return c.json({ error: "Not found. Refresh the page and try again." }, 404);
   }
 });
 
@@ -1274,13 +1275,13 @@ app.get("/labels", async (c) => {
 // POST /api/mail-center/labels {name,color} — create a catalogue label.
 app.post("/labels", async (c) => {
   if (!(await canManageLabels(c))) {
-    return c.json({ error: "no mailbox in scope" }, 403);
+    return c.json({ error: "You don't have a mailbox to use here. Ask an admin for access." }, 403);
   }
   const body = await c.req
     .json<{ name?: string; color?: string }>()
     .catch(() => ({}) as { name?: string; color?: string });
   const name = (body.name ?? "").trim().slice(0, 60);
-  if (!name) return c.json({ error: "name is required" }, 400);
+  if (!name) return c.json({ error: "Enter a name." }, 400);
   const color = normalizeColor(body.color);
 
   const existing = await c.env.DB.prepare(
@@ -1330,7 +1331,7 @@ app.post("/labels", async (c) => {
 // cascades to every thread carrying the OLD name.
 app.patch("/labels/:id", async (c) => {
   if (!(await canManageLabels(c))) {
-    return c.json({ error: "no mailbox in scope" }, 403);
+    return c.json({ error: "You don't have a mailbox to use here. Ask an admin for access." }, 403);
   }
   const id = c.req.param("id");
   const body = await c.req
@@ -1342,7 +1343,7 @@ app.patch("/labels/:id", async (c) => {
   )
     .bind(id)
     .first<LabelRow>();
-  if (!current) return c.json({ error: "label not found" }, 404);
+  if (!current) return c.json({ error: "This label could not be found. Refresh the page and try again." }, 404);
 
   const sets: string[] = [];
   const binds: (string | null)[] = [];
@@ -1350,14 +1351,14 @@ app.patch("/labels/:id", async (c) => {
   let renameTo = "";
   if (body.name !== undefined) {
     const name = body.name.trim().slice(0, 60);
-    if (!name) return c.json({ error: "name cannot be empty" }, 400);
+    if (!name) return c.json({ error: "The name cannot be empty. Enter a name." }, 400);
     if (name.toLowerCase() !== current.name.toLowerCase()) {
       const clash = await c.env.DB.prepare(
         `SELECT id FROM email_labels WHERE lower(name) = lower(?) AND id <> ?${activeCompanySql(c)} LIMIT 1`,
       )
         .bind(name, id)
         .first<{ id: string }>();
-      if (clash) return c.json({ error: "a label with that name exists" }, 409);
+      if (clash) return c.json({ error: "A label with that name already exists. Use a different name." }, 409);
       renameFrom = current.name;
       renameTo = name;
     }
@@ -1368,7 +1369,7 @@ app.patch("/labels/:id", async (c) => {
     sets.push("color = ?");
     binds.push(normalizeColor(body.color));
   }
-  if (sets.length === 0) return c.json({ error: "no fields to update" }, 400);
+  if (sets.length === 0) return c.json({ error: "Nothing to save. Change something first." }, 400);
 
   await c.env.DB.prepare(
     `UPDATE email_labels SET ${sets.join(", ")} WHERE id = ?${activeCompanySql(c)}`,
@@ -1392,7 +1393,7 @@ app.patch("/labels/:id", async (c) => {
 // from every thread that carried it.
 app.delete("/labels/:id", async (c) => {
   if (!(await canManageLabels(c))) {
-    return c.json({ error: "no mailbox in scope" }, 403);
+    return c.json({ error: "You don't have a mailbox to use here. Ask an admin for access." }, 403);
   }
   const id = c.req.param("id");
   const current = await c.env.DB.prepare(
@@ -1400,7 +1401,7 @@ app.delete("/labels/:id", async (c) => {
   )
     .bind(id)
     .first<LabelRow>();
-  if (!current) return c.json({ error: "label not found" }, 404);
+  if (!current) return c.json({ error: "This label could not be found. Refresh the page and try again." }, 404);
 
   await c.env.DB.prepare(`DELETE FROM email_labels WHERE id = ?${activeCompanySql(c)}`)
     .bind(id)
@@ -1534,7 +1535,7 @@ app.post("/addresses", async (c) => {
 
   const address = (body.address ?? "").trim().toLowerCase();
   if (!address || !EMAIL_RE.test(address)) {
-    return c.json({ error: "invalid email address" }, 400);
+    return c.json({ error: "Enter a valid email address." }, 400);
   }
   // Enforce the ACTIVE company's domain from its Branding (not a literal, and
   // not the HOUZS row — a 2990 mailbox must be on 2990's own domain). The
@@ -1544,12 +1545,12 @@ app.post("/addresses", async (c) => {
   const domains = await allowedMailboxDomains(c);
   if (domains.length === 0) {
     return c.json(
-      { error: "Set this company's email in Settings -> Branding first; it defines the mailbox domain." },
+      { error: "Set this company's email in Settings, Branding first. Mailbox addresses use its domain." },
       400,
     );
   }
   if (!domains.some((d) => address.endsWith(`@${d}`))) {
-    return c.json({ error: `address must end with ${domains.map((d) => `@${d}`).join(" or ")}` }, 400);
+    return c.json({ error: `The address must end with ${domains.map((d) => `@${d}`).join(" or ")}` }, 400);
   }
 
   const owned = body.assignedUserId != null;
@@ -1592,10 +1593,10 @@ app.post("/addresses", async (c) => {
       .bind(address)
       .first<AddressRow>();
     if (existing) {
-      return c.json({ error: "address already exists" }, 409);
+      return c.json({ error: "That address already exists. Use a different one." }, 409);
     }
     console.error("[mail-center] address insert failed:", e);
-    return c.json({ error: "failed to create address" }, 500);
+    return c.json({ error: "The address was not created. Try again." }, 500);
   }
 
   const row = await c.env.DB.prepare(
@@ -1660,7 +1661,7 @@ app.patch("/addresses/:id", async (c) => {
     binds.push(body.active ? 1 : 0);
   }
   if (sets.length === 0) {
-    return c.json({ error: "no fields to update" }, 400);
+    return c.json({ error: "Nothing to save. Change something first." }, 400);
   }
 
   // Scope the mutation to the active company so an admin can't edit another
@@ -1672,7 +1673,7 @@ app.patch("/addresses/:id", async (c) => {
     .bind(...binds, id)
     .run();
   if (!res.meta?.changes) {
-    return c.json({ error: "address not found" }, 404);
+    return c.json({ error: "This address could not be found. Refresh the page and try again." }, 404);
   }
 
   const row = await c.env.DB.prepare(
@@ -1717,7 +1718,7 @@ app.post("/access", async (c) => {
   const addressId = (body.addressId ?? "").toString().trim();
   const userId = body.userId;
   if (!addressId || userId == null) {
-    return c.json({ error: "addressId and userId are required" }, 400);
+    return c.json({ error: "Choose an address and a person." }, 400);
   }
   const grantedBy = c.get("userId") ?? null;
   // Stamp the active company on the grant. Guarded — omitted when unresolved,
@@ -1761,7 +1762,7 @@ app.delete("/access", async (c) => {
   const userIdRaw = body.userId ?? c.req.query("userId");
   const userId = userIdRaw == null ? null : Number(userIdRaw);
   if (!addressId || userId == null || Number.isNaN(userId)) {
-    return c.json({ error: "addressId and userId are required" }, 400);
+    return c.json({ error: "Choose an address and a person." }, 400);
   }
   await c.env.DB.prepare(
     `DELETE FROM email_address_access WHERE address_id = ? AND user_id = ?${activeCompanySql(c)}`,
@@ -1806,11 +1807,11 @@ app.put("/scope-level", async (c) => {
   const userId = body.userId;
   const level = (body.level ?? "").trim().toLowerCase();
   if (userId == null) {
-    return c.json({ error: "userId is required" }, 400);
+    return c.json({ error: "Choose a person." }, 400);
   }
   if (!(MAIL_SCOPE_LEVELS as readonly string[]).includes(level)) {
     return c.json(
-      { error: "level must be 'personal', 'department', 'department_all' or 'company'" },
+      { error: "Choose a sharing level: Personal, Department, All departments or Company." },
       400,
     );
   }
@@ -1895,7 +1896,7 @@ app.post("/threads/:id/reply", async (c) => {
   const text = (body.text ?? "").trim();
   const html = body.html?.trim() || "";
   if (!text && !html) {
-    return c.json({ error: "reply body is empty" }, 400);
+    return c.json({ error: "Type a reply before sending." }, 400);
   }
 
   const attachments = body.attachments ?? [];
@@ -1909,12 +1910,12 @@ app.post("/threads/:id/reply", async (c) => {
   )
     .bind(id)
     .first<ThreadRow>();
-  if (!thread) return c.json({ error: "Thread not found" }, 404);
+  if (!thread) return c.json({ error: "This thread could not be found. Refresh the page and try again." }, 404);
   if (
     !scope.isAdmin &&
     !scope.addresses.includes((thread.mailbox_address ?? "").toLowerCase())
   ) {
-    return c.json({ error: "Thread not found" }, 404);
+    return c.json({ error: "This thread could not be found. Refresh the page and try again." }, 404);
   }
 
   const strictAfter = body.strictAfter === true;
@@ -1970,11 +1971,11 @@ app.post("/threads/:id/reply", async (c) => {
   const bccList = recipientList(body.bcc);
   const to = toList.join(", ");
   if (!to) {
-    return c.json({ error: "thread has no counterparty email to reply to" }, 400);
+    return c.json({ error: "This thread has no email address to reply to. Start a new message instead." }, 400);
   }
   const badReplyAddress = [...toList, ...ccList, ...bccList].find((a) => !EMAIL_RE.test(a));
   if (badReplyAddress) {
-    return c.json({ error: `not a valid email address: ${badReplyAddress}` }, 400);
+    return c.json({ error: `${badReplyAddress} is not a valid email address. Check it and try again.` }, 400);
   }
 
   // Resolve the From: an explicit fromAddress is honoured only when the caller
@@ -2101,23 +2102,23 @@ app.post("/compose", async (c) => {
   const attachments = body.attachments ?? [];
 
   if (!fromAddress) {
-    return c.json({ error: "fromAddress is required" }, 400);
+    return c.json({ error: "Choose the address to send from." }, 400);
   }
   /* Validate EVERY address, and name the bad one. The old check ran the
      single-address regex over the whole field, so a list failed with "a valid
      recipient is required" and no clue which entry was wrong. */
   if (toList.length === 0) {
-    return c.json({ error: "a valid recipient (to) is required" }, 400);
+    return c.json({ error: "Add at least one valid recipient." }, 400);
   }
   const badAddress = [...toList, ...ccList, ...bccList].find((a) => !EMAIL_RE.test(a));
   if (badAddress) {
-    return c.json({ error: `not a valid email address: ${badAddress}` }, 400);
+    return c.json({ error: `${badAddress} is not a valid email address. Check it and try again.` }, 400);
   }
   if (!subject) {
-    return c.json({ error: "subject is required" }, 400);
+    return c.json({ error: "Enter a subject." }, 400);
   }
   if (!text) {
-    return c.json({ error: "message body is required" }, 400);
+    return c.json({ error: "Type a message before sending." }, 400);
   }
 
   const attachCheck = validateMailAttachments(attachments);
@@ -2131,7 +2132,7 @@ app.post("/compose", async (c) => {
   const ackPeople = body.needsAck ? await staffRecipients(c.env.DB, [...toList, ...ccList], scope.userId) : [];
   if (body.needsAck && ackPeople.length === 0) return c.json({ error: NO_STAFF_TO_ACK }, 400);
   if (!(await canSendFrom(c, scope, fromAddress))) {
-    return c.json({ error: "not allowed to send from " + fromAddress }, 403);
+    return c.json({ error: "You are not allowed to send from " + fromAddress }, 403);
   }
 
   const htmlBody = `<p>${escapeHtml(text).replace(/\n/g, "<br/>")}</p>`;
@@ -2245,19 +2246,19 @@ app.patch("/threads/:id", async (c) => {
   )
     .bind(id)
     .first<{ mailbox_address?: string | null }>();
-  if (!owned) return c.json({ error: "Thread not found" }, 404);
+  if (!owned) return c.json({ error: "This thread could not be found. Refresh the page and try again." }, 404);
   if (
     !scope.isAdmin &&
     !scope.addresses.includes((owned.mailbox_address ?? "").toLowerCase())
   ) {
-    return c.json({ error: "Thread not found" }, 404);
+    return c.json({ error: "This thread could not be found. Refresh the page and try again." }, 404);
   }
 
   const sets: string[] = [];
   const binds: (string | number | null)[] = [];
   if (body.status !== undefined) {
     if (body.status !== "open" && body.status !== "closed") {
-      return c.json({ error: "status must be 'open' or 'closed'" }, 400);
+      return c.json({ error: "Choose Open or Closed." }, 400);
     }
     sets.push("status = ?");
     binds.push(body.status);
@@ -2288,7 +2289,7 @@ app.patch("/threads/:id", async (c) => {
     binds.push(body.trashed ? new Date().toISOString() : null);
   }
   if (sets.length === 0 && body.unread === undefined) {
-    return c.json({ error: "no fields to update" }, 400);
+    return c.json({ error: "Nothing to save. Change something first." }, 400);
   }
   if (sets.length) await c.env.DB.prepare(`UPDATE email_threads SET ${sets.join(", ")} WHERE id = ?${activeCompanySql(c)}`).bind(...binds, id).run();
 

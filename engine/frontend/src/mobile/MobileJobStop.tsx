@@ -4,11 +4,12 @@ import { JOB_PROGRESS_KEY } from "../vendor/scm/lib/job-progress-queries";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { uploadSlipFull, ALLOWED_SLIP_MIMES } from "../vendor/scm/lib/slip";
 import "./mobile.css";
-import { PodPhotoAlbum } from "../components/scm-v2/PodPhotoAlbum";
+import { PodPhotoAlbum } from "../components/scm/PodPhotoAlbum";
 import {
   jobKey, LEG_LABEL, detailRows, str, hm,
   type JobRef, type JobProgress, type JobResponse,
 } from "../vendor/scm/lib/delivery-job";
+import { userErrorText } from "../lib/error-sentences";
 export { useJobProgressMap } from "../vendor/scm/lib/job-progress-queries";
 export { jobRefOf, jobKey, jobLabelOf, type JobRef, type JobProgress } from "../vendor/scm/lib/delivery-job";
 
@@ -48,7 +49,7 @@ export function MobileJobStop({ jobRef, seq, onBack, onDone }: {
       await refresh();
       return true;
     } catch (e) {
-      setError((e as Error).message || "Could not save. Check your connection and try again.");
+      setError(userErrorText(e, "Could not save. Check your connection and try again."));
       return false;
     } finally { setBusy(false); }
   };
@@ -77,7 +78,7 @@ export function MobileJobStop({ jobRef, seq, onBack, onDone }: {
       await refresh();
       onDone();
     } catch (e) {
-      setError((e as Error).message || "Could not complete the job. Nothing was saved; try again.");
+      setError(userErrorText(e, "Could not complete the job. Nothing was saved; try again."));
     } finally { setBusy(false); }
   };
 
@@ -99,7 +100,7 @@ export function MobileJobStop({ jobRef, seq, onBack, onDone }: {
 
       <div style={{ flex: 1, overflowY: "auto", padding: "12px 16px 16px" }}>
         {q.isPending && <div className="list-note">Loading…</div>}
-        {q.error && <div style={{ color: "var(--red)", fontSize: 12 }}>{(q.error as Error).message}</div>}
+        {q.error && <div style={{ color: "var(--red)", fontSize: 12 }}>{userErrorText(q.error, "This did not load. Try again.")}</div>}
         {ctx && (
           <>
             {str(ctx.contact_phone) && (

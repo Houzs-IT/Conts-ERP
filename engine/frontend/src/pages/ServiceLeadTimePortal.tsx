@@ -18,6 +18,7 @@ import { useToast } from "../hooks/useToast";
 import { usePageAccess } from "../auth/PageGuard";
 import { Button } from "../components/Button";
 import { ListSkeleton } from "../components/Skeleton";
+import { userErrorText } from "../lib/error-sentences";
 
 // ── Stage display order — mirrors backend mig 074. `short` is used by
 // the matrix column headers so the priorities × stages grid stays
@@ -97,7 +98,7 @@ function PriorityTargetsSection({
         </h2>
         <p className="mt-0.5 text-[12px] leading-relaxed text-ink-secondary">
           Per-priority stage targets in days. The priority a case is created with
-          drives its per-stage SLA snapshot. Edit a cell to flex how aggressive
+          drives its own copy of the stage targets. Edit a cell to flex how aggressive
           that priority is — changes affect new cases and future stages of
           in-flight cases. Leave a cell blank to fall back to the system default.
         </p>
@@ -209,7 +210,7 @@ function PriorityCell({
       });
       onSaved();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
       setDraft(original);
     } finally {
       setSaving(false);

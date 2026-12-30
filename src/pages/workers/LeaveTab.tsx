@@ -1,5 +1,6 @@
-import { useMemo, useState, lazy, Suspense } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useMemo, useState, Suspense } from 'react';
+import { lazyPage } from '../../lib/lazyPage';
+import { useStepParams } from '../../lib/useStepParams';
 import { StatusBadge } from '../../components/StatusBadge';
 import { Button } from '../../components/Button';
 import Icon from '../../components/Icon';
@@ -21,7 +22,7 @@ import { LEAVE_TYPE_LABEL, type AllowanceType } from '../../../functions/_lib/le
 import { TableSkeleton } from '../../components/DataState';
 // Loaded when shown: imported directly by both Pricing and HR it became a chunk every page's preload list names
 // (scripts/checks/entry-bundle.mjs).
-const HolidayList = lazy(() => import('../../components/HolidayList').then(m => ({ default: m.HolidayList })));
+const HolidayList = lazyPage(() => import('../../components/HolidayList').then(m => ({ default: m.HolidayList })));
 
 /* ------------------------------------------------------------------ *
  * HR > Workers > Leave: requests waiting for a decision, each person's
@@ -37,7 +38,7 @@ const days = (n: number): string => `${n} ${n === 1 ? 'day' : 'days'}`;
 const isAllowance = (t: string): t is AllowanceType => t === 'annual' || t === 'medical';
 
 export default function LeaveTab() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const asked = Number(params.get('year'));
   const { data, loading, error, reload } = useApi<LeavesPayload>(`/leaves${Number.isInteger(asked) && asked > 2000 ? `?year=${asked}` : ''}`);
   const { user } = useSession();
@@ -49,7 +50,7 @@ export default function LeaveTab() {
   const leaves = data?.leaves ?? [];
   const pending = leaves.filter(l => l.status === 'pending');
   const personOf = (employeeId: string): LeavePerson | undefined => data?.people.find(p => p.employee.id === employeeId);
-  const setYear = (y: number) => setParams(p => { const n = new URLSearchParams(p); n.set('year', String(y)); return n; }, { replace: true });
+  const setYear = (nextYear: number) => setParams(current => { const next = new URLSearchParams(current); next.set('year', String(nextYear)); return next; });
 
   const balanceColumns = useMemo<Column<LeavePerson>[]>(() => [
     { key: 'name', label: 'Name', value: p => p.employee.name, hideable: false, width: 200, render: p => <span className="font-semibold">{p.employee.name}</span> },

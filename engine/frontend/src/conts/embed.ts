@@ -6,7 +6,10 @@
 // its own side menu: Property OS's menu is the one people use.
 import { tokenStore, passStore } from "../api/client";
 import "./embed.css";
+import { clearQuerySnapshots } from "../lib/query-persist";
 import { isFinanceScreen } from "./financeScreens";
+import { startPhoneFiles } from "./phoneFiles";
+import { requestTimes, startFrameTimings } from "./pageTiming";
 
 /** Pages allowed to hold this app in a frame and steer it. */
 const PARENTS = [
@@ -53,6 +56,10 @@ export function consumeContsSignIn(): void {
     if (t && sp) passStore.set(sp, false);
     const path = isOwnPath(p) ? p : "/";
     window.history.replaceState(null, "", path);
+    // Not after the sign-in check: New PO sat on grey boxes while its files waited for it (24 Dec 2026).
+    void import("../lib/prefetch-routes").then((m) => m.loadOpeningPage(path)).catch(() => {});
+    if (t && path.startsWith("/scm/sales-orders")) void import("./openingRequests").then((m) => m.startOpeningRequest(path)).catch(() => {});
+    if (t && /^\/renovation\/projects(\?|$)/.test(path)) void import("./openingProjects").then((m) => m.startOpeningProjects()).catch(() => {});
   } catch {
     window.history.replaceState(null, "", "/");
   }
@@ -67,12 +74,23 @@ let parentOrigin = (() => {
   } catch { return ""; }
 })();
 const propertyOsOrigin = (): string => (CONTS_EMBEDDED ? parentOrigin : "");
-export const publicLinkOrigin = (): string => propertyOsOrigin() || window.location.origin;
+/** The store review copy's screens (functions/_middleware.ts marks its pages when the site has DEMO_COPY set). */
+const isDemoCopy = (): boolean => typeof document !== "undefined" && document.querySelector('meta[name="conts-demo-copy"]') !== null;
+/** The origin of a link that is printed or sent. In the review copy it is the copy's own: the main site would send the
+ *  link to the live screens, which do not hold the copy's documents. */
+export const publicLinkOrigin = (): string => (isDemoCopy() ? "" : propertyOsOrigin()) || window.location.origin;
 const here = () => window.location.pathname + window.location.search;
 const tellLocation = () => {
   if (!parentOrigin) return;
   try { window.parent.postMessage({ type: "conts:location", path: here() }, parentOrigin); } catch { /* no parent */ }
 };
+
+/** Tells Property OS the record on screen was not found ({ type: "conts:missing", path }), so it forgets it as the
+ *  place its menu was left (experience walk W8-42). */
+export function tellMissing(): void {
+  if (!parentOrigin) return;
+  try { window.parent.postMessage({ type: "conts:missing", path: here() }, parentOrigin); } catch { /* no parent */ }
+}
 
 export function tellSignedOut(): void {
   if (!CONTS_EMBEDDED) return;
@@ -153,14 +171,28 @@ export function listenForContsNavigation(): void {
   window.addEventListener("message", (e: MessageEvent) => {
     if (!trusted(e.origin)) return;
     parentOrigin = e.origin;
-    const parentMessage = e.data as { type?: string; path?: string; theme?: unknown; side?: unknown } | null;
+    const parentMessage = e.data as { type?: string; path?: string; theme?: unknown; side?: unknown; app?: unknown } | null;
     // Property OS's light or dark theme: the Beta screens read it as data-beta-skin on <html> (renovationBetaTheme.ts).
     // Opened on its own this app never hears it, so it stays light.
     if (parentMessage?.type === "conts:theme") {
+      // Property OS is the phone app: files and printing go through it (phoneFiles.ts).
+      if (parentMessage.app === true) startPhoneFiles((m) => window.parent.postMessage(m, parentOrigin));
       const skin = betaSkinFor(parentMessage.theme);
       if (skin) document.documentElement.dataset.betaSkin = skin;
       const side = contsSideFor(parentMessage.side);
       if (side) document.documentElement.dataset.contsSide = side;
+      return;
+    }
+    // Asked for by hand, when someone looks into a slow screen: this app's own requests cannot be timed from outside it.
+    if (parentMessage?.type === "conts:request-times") {
+      window.parent.postMessage({ type: "conts:request-times", now: Math.round(performance.now()), requests: requestTimes() }, parentOrigin);
+      return;
+    }
+    // Property OS signed out: this frame's own sign-in and kept copies go too, before the next person signs in.
+    if (parentMessage?.type === "conts:sign-out") {
+      tokenStore.clear();
+      clearQuerySnapshots();
+      window.parent.postMessage({ type: "conts:cleared" }, parentOrigin);
       return;
     }
     if (parentMessage?.type !== "conts:navigate" || !isOwnPath(parentMessage.path)) return;
@@ -179,6 +211,7 @@ export function listenForContsNavigation(): void {
   }
   window.addEventListener("popstate", () => { markArea(); tellLocation(); });
   markArea();
+  startFrameTimings((rows, _leaving, requests) => { if (parentOrigin) window.parent.postMessage({ type: "conts:page-speed", rows, requests }, parentOrigin); });
   // Lets Property OS know the frame is ready to be steered, and when the session has ended.
   try { window.parent.postMessage({ type: "conts:ready" }, "*"); } catch { /* no parent */ }
   // And when a screen is on view: until then the frame is blank while it signs in and loads, so Property OS keeps

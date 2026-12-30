@@ -127,7 +127,7 @@ const zoneCreateSchema = z.object({
   prefixEnd: prefixField,
   label: z.string().trim().max(120).nullable().optional(),
   isActive: z.boolean().optional(),
-}).refine((v) => v.prefixStart <= v.prefixEnd, { message: 'prefixStart must be <= prefixEnd' });
+}).refine((range) => range.prefixStart <= range.prefixEnd, { message: 'The postcode range start must not be after its end. Correct the range.' });
 
 // ── POST / — add a zone rule. ─────────────────────────────────────────────────
 deliveryZones.post('/', async (c) => {
@@ -204,7 +204,7 @@ deliveryZones.patch('/:id', async (c) => {
   const nextStart = updates.prefix_start ?? undefined;
   const nextEnd = updates.prefix_end ?? undefined;
   if (nextStart !== undefined && nextEnd !== undefined && Number(nextStart) > Number(nextEnd)) {
-    return c.json({ error: 'invalid_range', reason: 'prefixStart must be <= prefixEnd' }, 400);
+    return c.json({ error: 'invalid_range', reason: 'The postcode range start must not be after its end. Correct the range.' }, 400);
   }
   updates.updated_by = user?.id ?? null;
   updates.updated_at = new Date().toISOString();
@@ -246,7 +246,7 @@ deliveryZones.delete('/:id', async (c) => {
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const proposeSchema = z.object({
   soDocNos: z.array(z.string().trim().min(1)).min(1).max(2000),
-  depotWarehouseId: z.string().uuid().nullable().optional(),
+  depotWarehouseId: z.guid().nullable().optional(),
   startDate: z.string().regex(ISO_DATE).optional(),
   defaultMaxSets: z.number().int().min(1).max(1000).optional(),
   defaultMaxRevenueSen: z.number().int().min(1).optional(),
@@ -467,7 +467,7 @@ deliveryZones.post('/propose', async (c) => {
    ─────────────────────────────────────────────────────────────────────────*/
 const sequenceAssignSchema = z.object({
   soDocNos: z.array(z.string().trim().min(1)).min(1).max(2000),
-  depotWarehouseId: z.string().uuid().nullable().optional(),
+  depotWarehouseId: z.guid().nullable().optional(),
   startDate: z.string().regex(ISO_DATE).optional(),
   departTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'departTime must be HH:MM').optional(),
   defaultMaxSets: z.number().int().min(1).max(1000).optional(),
@@ -742,7 +742,7 @@ deliveryZones.get('/locks', async (c) => {
 
 const lockSchema = z.object({
   deliveryDate: z.string().regex(ISO_DATE),
-  warehouseId: z.string().uuid().nullable().optional(),
+  warehouseId: z.guid().nullable().optional(),
   notes: z.string().trim().max(500).nullable().optional(),
 });
 

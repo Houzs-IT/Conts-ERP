@@ -33,6 +33,6 @@ describe('one sub-status list for the server and the screens', () => {
 
   test('the desktop sub-status select tells the user when a save is refused', () => {
     const page = stripComments(read('src/pages/ServiceCases.tsx'));
-    expect(/onSubChange=\{\(k\) => \{ patch\(\{ sub_status: k \}\)\.catch\(\(e: unknown\) => toast\.error\(/.test(page)).toBe(true);
+    expect(/onSubChange=\{\((\w+)\) => \{ patch\(\{ sub_status: \1 \}\)\.catch\(\(\w+: unknown\) => toast\.error\(/.test(page)).toBe(true);
   });
 });

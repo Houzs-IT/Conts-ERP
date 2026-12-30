@@ -1918,3 +1918,21 @@ export const settlementExport = guard(async (c) => {
     },
   });
 });
+
+/* GET /rows/:id — one settlement line as it is now, with its matched payments (AI connector gap brief, 16 Dec 2026:
+   the connector shows a record before it changes it and checks it again at approval). The same read permission and
+   company as the batch screen that lists it; registered in accounting-record-reads.ts. */
+export const settlementRowDetail = readGuard(async (c) => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  const id = Number(c.req.param('id'));
+  if (!Number.isInteger(id)) return c.json({ error: 'bad_id' }, 400);
+  const sb = c.get('supabase');
+  const { data: row, error } = await sb.from('acc_settlement_rows').select('*').eq('id', id).eq('company_id', co.companyId).maybeSingle();
+  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+  if (!row) return c.json({ error: 'not_found' }, 404);
+  const { data: matches, error: mErr } = await sb.from('acc_settlement_matches')
+    .select('id, settlement_row_id, payment_source, payment_id, doc_no').eq('company_id', co.companyId).eq('settlement_row_id', id).order('id');
+  if (mErr) return c.json({ error: 'load_failed', reason: mErr.message }, 500);
+  return c.json({ row, matches });
+});

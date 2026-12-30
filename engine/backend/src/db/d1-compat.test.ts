@@ -1,5 +1,7 @@
+import type { Sql } from "postgres";
 import { describe, it, expect } from "vitest";
-import { toPgPlaceholders, rewriteDialect, d1Compat, TRANSIENT_CONN_RE } from "./d1-compat";
+import { toPgPlaceholders, rewriteDialect, d1Compat } from "./d1-compat";
+import { TRANSIENT_CONN_RE } from "./retryingSql";
 
 describe("toPgPlaceholders", () => {
   it("rewrites sequential ? to $1,$2,...", () => {
@@ -107,4 +109,52 @@ describe("a full session pool is retried (3 Nov 2026)", () => {
     expect([...(r.results as Array<{ n: number }>)]).toEqual([{ n: 1 }]);
     expect(calls).toBe(2);
   });
+});
+
+describe("a save whose answer is lost", () => {
+  const LOST = "write CONNECTION_CLOSED";
+  const REFUSED = "too many clients already";
+
+  function databaseFailingOnce(message: string) {
+    const sent: string[] = [];
+    let opened = 0;
+    const db = d1Compat(() => {
+      const isFirst = opened++ === 0;
+      return {
+        unsafe: async (text: string) => {
+          sent.push(text);
+          if (isFirst) throw new Error(message);
+          return Object.assign([{ id: 7 }], { count: 1 });
+        },
+      } as unknown as Sql;
+    });
+    return { db, sent };
+  }
+
+  it.each([
+    "INSERT INTO payments (amount) VALUES (1)",
+    "UPDATE payments SET amount = 1",
+    "DELETE FROM payments",
+    "WITH u AS (UPDATE payments SET amount = 1 RETURNING id) SELECT id FROM u",
+    "WITH e AS (INSERT INTO payments (amount) VALUES (1) RETURNING id) SELECT id FROM e",
+  ])("is not sent a second time: %s", async (statement) => {
+    const { db, sent } = databaseFailingOnce(LOST);
+    await expect(db.prepare(statement).run()).rejects.toThrow(LOST);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("is sent again when the connection was refused before it ran", async () => {
+    const { db, sent } = databaseFailingOnce(REFUSED);
+    expect((await db.prepare("INSERT INTO payments (amount) VALUES (1)").run()).meta.last_row_id).toBe(7);
+    expect(sent).toHaveLength(2);
+  });
+
+  it.each(["SELECT id FROM payments", "WITH p AS (SELECT id, updated_at FROM payments) SELECT id FROM p"])(
+    "does not stop a read from being asked again: %s",
+    async (statement) => {
+      const { db, sent } = databaseFailingOnce(LOST);
+      expect(await db.prepare(statement).first("id")).toBe(7);
+      expect(sent).toHaveLength(2);
+    },
+  );
 });

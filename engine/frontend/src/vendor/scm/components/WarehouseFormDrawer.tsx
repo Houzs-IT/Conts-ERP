@@ -1,7 +1,7 @@
 // ----------------------------------------------------------------------------
 // WarehouseFormDrawer — shared create/edit warehouse form.
 //
-// Extracted from pages/scm-v2/Warehouses.tsx so the SAME form can be opened
+// Extracted from pages/scm/Warehouses.tsx so the SAME form can be opened
 // from more than one place (the Warehouses master page today; a Racks & Bins
 // page later, which groups racks by warehouse, so creating a warehouse there
 // is the natural entry point). onSaved fires after a successful create/update
@@ -25,7 +25,7 @@ import {
 } from '../lib/localities-queries';
 import { StatePicker } from './StatePicker';
 import { useNotify } from './NotifyDialog';
-import styles from '../../../pages/scm-v2/Suppliers.module.css';
+import styles from '../../../pages/scm/Suppliers.module.css';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -256,7 +256,7 @@ export const WarehouseFormDrawer = ({
               follows the type — warehouse / others → customer, showroom /
               display → display, service → service. */}
           <label style={{ display: 'block', marginBottom: 'var(--space-3)' }}>
-            <div className={styles.eyebrow}>Closing stock bucket</div>
+            <div className={styles.eyebrow}>Closing stock group</div>
             <select className={styles.searchInput} style={{ width: '100%' }} aria-label="Closing stock bucket"
               value={form.stockBucket}
               onChange={(e) => setForm((s) => ({ ...s, stockBucket: e.target.value }))}

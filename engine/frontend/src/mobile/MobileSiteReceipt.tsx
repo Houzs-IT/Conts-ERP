@@ -15,6 +15,7 @@ import { errorText } from "../pages/projects/renovation/renovationModel";
 import { SignaturePad, canvasBlob, readGps, type GpsFix } from "../pages/projects/renovation/renovationUi";
 import { useQuery } from "../hooks/useQuery";
 import { HEIC_ACCEPT, toUploadableImage } from "../lib/heicToJpeg";
+import { userErrorText } from "../lib/error-sentences";
 
 export type PhotoKind = "in_place" | "supplier_do" | "after" | "before" | "defect";
 
@@ -70,7 +71,7 @@ export function MobileSiteReceipt({ projectId, projectName, onBack, onDone }: { 
         const file = await toUploadableImage(f);
         ready.push({ id: `${Date.now()}-${i}-${file.name}`, kind, file, room });
       } catch (e) {
-        failures.push(e instanceof Error ? e.message : String(e));
+        failures.push(userErrorText(e, `${f.name} could not be read as a photo.`));
       }
     }
     if (ready.length > 0) setPhotos((xs) => [...xs, ...ready]);

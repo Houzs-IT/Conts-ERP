@@ -2,6 +2,7 @@
 // conts/project-limit-routes.ts under /accounting).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
+import type { PickUnit } from "./pickerRows";
 
 export type ProjectOption = {
   id: number; code: string | null; name: string; funding: "customer" | "internal";
@@ -27,7 +28,7 @@ export type LimitRequest = {
 };
 
 /* One list, read under the right of the page it is on: the purchaser who raises a PO need not hold the Ledger. */
-const PROJECT_LISTS = { ledger: "/accounting/projects", purchaseOrders: "/mfg-purchase-orders/project-options" };
+const PROJECT_LISTS = { ledger: "/accounting/projects", purchaseOrders: "/mfg-purchase-orders/project-options", productionOrders: "/production-orders/project-options" };
 export type ProjectList = keyof typeof PROJECT_LISTS;
 
 export const useProjectOptions = (list: ProjectList = "ledger") => useQuery({
@@ -92,6 +93,6 @@ export const useSaveLimitSettings = () => {
 /** The Property OS units, for a voucher's Rental lines (chew 2 Nov 2026). */
 export const useUnitOptions = () => useQuery({
   queryKey: ["conts-units"],
-  queryFn: () => authedFetch<{ units: Array<{ id: string; building: string; unitNumber: string }> }>("/accounting/units"),
+  queryFn: () => authedFetch<{ units: PickUnit[] }>("/accounting/units"),
   staleTime: 300_000,
 });

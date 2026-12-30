@@ -37,6 +37,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api/client";
+import { userErrorText } from "./error-sentences";
 
 export type TotpStatus = { enabled: boolean; backup_codes_remaining: number };
 export type TotpSetup = { secret: string; otpauth_uri: string };
@@ -71,7 +72,7 @@ export type TotpEnrollment = {
 };
 
 const messageOf = (e: unknown, fallback: string): string =>
-  (e as { message?: string } | null)?.message || fallback;
+  userErrorText((e as { message?: string } | null)?.message, fallback);
 
 export function useTotpEnrollment(): TotpEnrollment {
   const [status, setStatus] = useState<TotpStatus | null>(null);

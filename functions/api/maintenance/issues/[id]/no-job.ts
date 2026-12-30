@@ -11,7 +11,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (isFieldRole(session.role) || session.role === 'owner') return fail('FORBIDDEN', 'Only the office can close a report.', 403);
-  if (!(await hasOfficeReason(env))) return fail('NOT_CONFIGURED', 'Waiting for office needs a database update (migration 0462) that is not applied yet.', 501);
+  if (!(await hasOfficeReason(env))) return fail('NOT_CONFIGURED', 'Waiting for office needs a system update from IT.', 501);
 
   const id = String(params.id);
   const cur = await one<{ state: string; unit_id: string | null; office_reason: string | null; blocks_unit: number }>(env,

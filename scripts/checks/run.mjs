@@ -17,8 +17,10 @@ import { def as entryBundle } from './entry-bundle.mjs';
 import { def as vocabulary } from './vocabulary.mjs';
 import { def as sharedPaths } from './shared-paths.mjs';
 import { def as enginePalette } from './engine-palette.mjs';
+import { def as engineSettings } from './engine-settings.mjs';
+import { def as plainErrors } from './plain-errors.mjs';
 
-const checks = [sharedPaths, enginePalette, formatting, colours, dialogs, cjk, emoji, pills, session, audit, rawInputs, mytDates, csvFormula, permission, queryLoops, entryBundle, vocabulary];
+const checks = [sharedPaths, engineSettings, enginePalette, formatting, colours, dialogs, cjk, emoji, pills, session, audit, rawInputs, mytDates, csvFormula, permission, queryLoops, entryBundle, vocabulary, plainErrors];
 let total = 0;
 for (const p of permissionSelfTest()) { console.log(`FAIL require-permission self-test: ${p}`); total++; }
 for (const c of checks) total += runCheck(c);

@@ -2,7 +2,7 @@ import { maySee, can } from '../../_lib/access';
 import { type Env, all, one, run, json, fail, audit, nowIso } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { todayMyt } from '../../_lib/ops';
-import { loadInputs, withYearToDate, computeMonth, statementSettings, type Query, type UnitRow } from '../../_lib/ownerStatement';
+import { loadInputs, withYearToDate, computeMonth, statementSettings, incomeKind, type Query, type UnitRow } from '../../_lib/ownerStatement';
 import { contractView } from '../../_lib/unitContract';
 import { DEDUCTION_WORDS } from '../../_lib/unitCosts';
 import { monthEndExclusive } from '../../_lib/revenue';
@@ -10,6 +10,8 @@ import { checkPhone } from '../../_lib/validate';
 import { addressOf, altContactOf, ownerDetailsReady } from '../../_lib/ownerDetails';
 import { purposeReady, codeOf } from '../../_lib/unitPurpose';
 import { contractTypes } from '../../_lib/contractTypes';
+import { finalCarry, withCarry } from '../../_lib/carryOver';
+import { secondListings } from '../../_lib/unitReport';
 
 const READ_ROLES = ['management']; // everyone else follows the area's level (mayWork / maySee / mayRun)
 /** Last four characters, ignoring spaces and dashes ("680606-08-5101" -> "5101"). */
@@ -53,7 +55,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const q: Query = (sql, ...args) => all(env, sql, ...args);
   const settingsRead = statementSettings(q);
   const inputsRead = loadInputs(q, `${month}-01`, monthEndExclusive(month), id ? { ownerIds: [id] } : {});
-  const [owners, settings, inputs, monthInputs, contracts, statements, detailsReady, portalOf, contractCodes, unitProperties, types] = await Promise.all([
+  const [owners, settings, inputs, monthInputs, contracts, statements, detailsReady, portalOf, contractCodes, unitProperties, types, finals, mainOf] = await Promise.all([
     ownersRead, settingsRead, inputsRead,
     Promise.all([inputsRead, settingsRead]).then(([i, st]) => withYearToDate(q, i, month, st)),
     all<any>(env, `SELECT * FROM owner_contracts ${id ? 'WHERE owner_id = ?' : ''} ORDER BY starts_on DESC`, ...(id ? [id] : [])),
@@ -64,9 +66,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     ownersRead.then(o => portalStates(env, o)),
     purposeReady(env).then(ready => ready ? all<{ id: string; contract_code: string | null }>(env, 'SELECT id, contract_code FROM owner_contracts WHERE contract_code IS NOT NULL') : []),
     all<any>(env, `SELECT id, property_id FROM units ${id ? 'WHERE owner_id = ?' : ''}`, ...(id ? [id] : [])),
-    contractTypes(env),
+    contractTypes(env), finalCarry(q, month, month), inputsRead.then(i => secondListings(env, i.units)),
   ]);
-  const months = new Map(computeMonth(month, monthInputs, settings, 'dated').map(m => [m.unitId, m]));
+  const months = new Map(withCarry(month, computeMonth(month, monthInputs, settings, 'dated'), { units: monthInputs.units, mainOf, finals }).map(m => [m.unitId, m]));
   const statementOf = new Map(statements.map(s => [s.owner_id, s]));
   const unitsOf = new Map<string, UnitRow[]>();
   for (const u of inputs.units) { const l = unitsOf.get(u.owner_id); if (l) l.push(u); else unitsOf.set(u.owner_id, [u]); }
@@ -109,7 +111,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
             // model: the two-way split older screens filter on; revenueModel: the five models.
             model: m.terms.model === 'grr' ? 'grr' : 'management', revenueModel: m.terms.model, termsLabel: view.termsLabel,
             contractCode: u.contract_id ? codeOf(types, m.terms.model, codeById.get(u.contract_id)) : null,
-            ...(fixed ? { grrAmount: m.terms.fixedRent } : { feePct: 100 - (m.ownerPct ?? 0) }),
+            ...(fixed ? { grrAmount: m.terms.fixedRent } : { feePct: m.terms.rentFeePct ?? 100 - (m.ownerPct ?? 0) }),
             feeSource: unitPct != null ? 'unit' : ownerDefault != null ? 'owner-default' : 'fallback',
             occupancy: Math.min(100, Math.round(m.occupancy * 100)), adr: m.nights ? Math.round(m.gross / m.nights) : 0,
             gross: m.gross, net: m.netPayout,
@@ -117,6 +119,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
               figures: {
                 income: m.gross, costs: m.deductions, operatorShare: m.operatorShare, guarantee: m.guarantee, topUp: m.topUp, fixedRent: m.terms.model === 'master_lease' ? 0 : m.fixedRent,
                 payoutBeforeAdjustments: m.payoutBeforeAdjustments, adjustments: m.adjustmentsTotal, netPayout: m.netPayout, nights: m.nights,
+                incomeKind: incomeKind(m.terms),
                 costLines: m.deductionGroups.filter(g => g.amount).map(g => ({ label: DEDUCTION_WORDS[g.category] ?? g.label, amount: g.amount })),
               },
             } : {}),

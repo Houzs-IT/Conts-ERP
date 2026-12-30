@@ -1,3 +1,4 @@
+import { dayInMalaysia } from './format';
 import { tablesFor, sampleOf, type Tables } from './demo';
 import {
   nativeOverall, nativeCategory, categoryKey, categoryLabel, tagInfo, LOW_CLEANLINESS_BELOW, AIRBNB_CATEGORIES,
@@ -70,7 +71,7 @@ export function reviewOut(r: any) {
     native: nativeOverall(r.channel, Number(r.rating)),
     guestName: r.guest_name || 'Guest', unitId: r.unit_id ?? null, unitNumber: r.unit_number ?? null, propertyId: r.property_id ?? null, propertyName: r.property_name ?? null,
     reservationId: r.reservation_id ?? null, checkIn: r.check_in ?? null, checkOut: r.check_out ?? null, bookingRef: r.external_ref ?? null,
-    reply: r.reply ?? null, repliedAt: r.replied_at ? String(r.replied_at).slice(0, 10) : null,
+    reply: r.reply ?? null, repliedAt: r.replied_at ? dayInMalaysia(String(r.replied_at)) : null,
     // The reply as it stands on the channel's site, when it differs from the one kept here.
     channelReply: r.channel_reply && r.channel_reply !== r.reply ? r.channel_reply : null,
     scores: categories.map(c => ({ category: c.label, score: c.score10 })),
@@ -81,6 +82,7 @@ export function reviewOut(r: any) {
     lowCleanliness: !!clean && clean.outOf5 < LOW_CLEANLINESS_BELOW,
     cleanJobs: Array.isArray(jobs) ? jobs as CleanJob[] : null,
     linked: !!r.channex_review_id,
+    isImported: r.is_imported === true,
     replyPost: r.reply_push_state ? { state: r.reply_push_state as 'sent' | 'failed', reason: r.reply_push_error ?? null } : null,
   };
 }

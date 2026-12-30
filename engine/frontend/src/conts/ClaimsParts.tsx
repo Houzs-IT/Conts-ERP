@@ -14,8 +14,8 @@ export type PettyOptions = {
   /** Cash-in-hand accounts a float may book to, with the active float already on each (null: free). */
   floatAccounts: { code: string; name: string; floatId: string | null }[];
 };
-export const usePettyOptions = () => useQuery({
-  queryKey: ["petty-options"], queryFn: () => authedFetch<PettyOptions>("/accounting/petty-cash/options"), staleTime: 120_000,
+export const usePettyOptions = (enabled = true) => useQuery({
+  queryKey: ["petty-options"], queryFn: () => authedFetch<PettyOptions>("/accounting/petty-cash/options"), staleTime: 120_000, enabled,
 });
 
 /** RM with two decimals, right-aligned; below zero in the danger colour. */
@@ -60,9 +60,9 @@ export function FileButtons({ files, open, compact = false }: { files: { id: str
 /** Asks which bank a payment comes from; null when cancelled. */
 export function useChooseBank() {
   const choose = useChoice();
-  return async (banks: { code: string; name: string }[], title: string) => {
+  return async (banks: { code: string; name: string }[], title: string, body?: string) => {
     if (banks.length === 0) return null;
-    return choose({ title, options: banks.map((b) => ({ value: b.code, label: `${b.code} ${b.name}` })) });
+    return choose({ title, body, options: banks.map((b) => ({ value: b.code, label: `${b.code} ${b.name}` })) });
   };
 }
 

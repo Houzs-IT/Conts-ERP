@@ -44,6 +44,7 @@ import { reportInBandFailure } from "../vendor/scm/lib/mutation-error";
 import { notifyAcNotSent } from "../vendor/scm/lib/ac-not-sent";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
 import { MoneyInput } from "../vendor/scm/components/MoneyInput";
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 import { DateField } from "../vendor/scm/components/DateField";
 import { useIdempotencyKey } from "../lib/idempotency";
 import { ProjectPicker } from "../conts/Pickers";
@@ -60,6 +61,7 @@ import {
   type PurchaseHeaderDraft,
   type PurchaseLineDraft,
 } from "./mobile-purchase-doc";
+import { userErrorText } from "../lib/error-sentences";
 
 let seq = 0;
 const newKey = () => `pl${seq++}`;
@@ -70,7 +72,7 @@ type Created = { id: string; number: string };
 function errorText(err: unknown): string {
   const zc = zeroCostRefusalFrom(err);
   if (zc) return zeroCostRefusalText(zc);
-  return err instanceof Error && err.message ? err.message : "Something went wrong.";
+  return userErrorText(err, "The document was not saved. Refresh to check, then try again.");
 }
 
 function PurchaseLine({
@@ -115,10 +117,11 @@ function PurchaseLine({
           />
         </label>
       </div>
-      <input
+      <GrowingTextarea
         className="cal-sel"
+        style={{ cursor: "text" }}
         value={line.remark}
-        onChange={(e) => onRemark(e.target.value)}
+        onChange={(event) => onRemark(event.target.value)}
         placeholder="Line remark (optional)"
         aria-label={`Remark ${line.itemCode}`}
       />
@@ -347,8 +350,8 @@ export function MobilePurchaseDocNew({
           <ProjectPicker list="purchaseOrders" value={header.projectId} onChange={(projectId) => set({ projectId })} inputClass="cal-sel" placeholder="For every line, unless it names its own" />
         ))}
 
-        {field("column", "Notes", (
-          <input className="cal-sel" value={header.notes} onChange={(e) => set({ notes: e.target.value })} aria-label="Notes" placeholder="Optional" />
+        {field("column", "Remarks", (
+          <GrowingTextarea className="cal-sel" style={{ cursor: "text" }} value={header.notes} onChange={(event) => set({ notes: event.target.value })} aria-label="Remarks" placeholder="Optional" />
         ))}
 
         <div className="sc-sl"><span className="t">Items</span><span className="ln" /></div>

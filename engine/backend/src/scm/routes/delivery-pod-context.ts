@@ -6,34 +6,13 @@ import { pickStopPerKey } from '../shared/trip-stop-pick';
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { scopeToAllowedCompanies } from '../lib/companyScope';
-import { resolveDeliveryScope, scopeMatchesAssignment, type CrewAssignment } from '../lib/deliveryScope';
+import { fetchDoCrewAssignment, resolveDeliveryScope, scopeMatchesAssignment } from '../lib/deliveryScope';
+import { deliveryOrderHidden } from '../lib/sales-doc-scope';
 import { ASSR_LEG_BY_STOP } from '../lib/assr-board-scope';
 
 const NOT_YOUR_JOB = "You can only update a delivery job assigned to you.";
 
-export async function fetchDoCrewAssignment(
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  sb: any,
-  doId: string,
-): Promise<CrewAssignment> {
-  const [doRes, crewRes] = await Promise.all([
-    sb.from('delivery_orders').select('driver_id').eq('id', doId).maybeSingle(),
-    sb.from('delivery_order_crew').select('driver_1_id, driver_2_id, helper_1_id, helper_2_id').eq('do_id', doId).maybeSingle(),
-  ]);
-  const d = (doRes?.data ?? {}) as Record<string, unknown>;
-  const cr = (crewRes?.data ?? {}) as Record<string, unknown>;
-  return {
-    driverIds: [
-      (d.driverId ?? d.driver_id) as string | null,
-      (cr.driver1Id ?? cr.driver_1_id) as string | null,
-      (cr.driver2Id ?? cr.driver_2_id) as string | null,
-    ],
-    helperIds: [
-      (cr.helper1Id ?? cr.helper_1_id) as string | null,
-      (cr.helper2Id ?? cr.helper_2_id) as string | null,
-    ],
-  };
-}
+export { fetchDoCrewAssignment };
 
 /* GET /delivery-planning/do/:doId/pod — the proof-of-delivery screen's read for a
    field-crew caller. The DO list/detail routes sit behind scm.sales.delivery,
@@ -160,10 +139,13 @@ export async function productionProofKeys(sb: any, doId: string): Promise<string
 export const doPodPhotoHandler = async (c: Context<{ Bindings: Env; Variables: Variables }>) => {
   const sb = c.get('supabase');
   const { data, error } = await scopeToAllowedCompanies(
-    sb.from('delivery_orders').select('pod_r2_key, pod_photo_keys').eq('id', c.req.param('id') ?? ''), c,
+    sb.from('delivery_orders').select('pod_r2_key, pod_photo_keys, so_doc_no').eq('id', c.req.param('id') ?? ''), c,
   ).maybeSingle();
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
-  const row = data as { pod_r2_key: string | null; pod_photo_keys: string[] | null } | null;
+  const row = data as { pod_r2_key: string | null; pod_photo_keys: string[] | null; so_doc_no: string | null } | null;
+  if (row && await deliveryOrderHidden(c, String(c.req.param('id')), row.so_doc_no)) {
+    return c.json({ error: 'not_found', reason: 'This delivery order has no POD photo.' }, 404);
+  }
   const keys = row?.pod_photo_keys?.length ? row.pod_photo_keys : row?.pod_r2_key ? [row.pod_r2_key] : [];
   const proof = await productionProofKeys(sb, String(c.req.param('id')));
   const key = [...keys, ...proof][Number(c.req.param('n') ?? 0)];

@@ -65,7 +65,7 @@ describe("badge tones on the night skin", () => {
   it("schedule statuses, the outstanding filter and POD chips take their ink from badge variables", () => {
     const inksByScreen: Record<string, string[]> = {
       "pages/ScheduleReconcile.tsx": ["changed", "missing", "new", "match", "failed"].map((key) => `--badge-schedule-${key}-fg`),
-      "pages/scm-v2/ConsignmentOrders.tsx": ["fg", "bg", "line"].map((part) => `--badge-filter-outstanding-${part}`),
+      "pages/scm/ConsignmentOrders.tsx": ["fg", "bg", "line"].map((part) => `--badge-filter-outstanding-${part}`),
       "vendor/scm/components/DeliveryPlanningBoard.tsx": ["done", "missing"].flatMap((key) => [`--badge-pod-${key}-fg`, `--badge-pod-${key}-line`]),
     };
     const missing = Object.entries(inksByScreen).flatMap(([screen, inks]) => {

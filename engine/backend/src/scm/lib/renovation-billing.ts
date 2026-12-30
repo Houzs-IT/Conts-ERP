@@ -3,7 +3,9 @@
    billingView(db, soDocNo) is THE read of what each customer instalment has
    billed and received; phase 3's billing prompts and payment condition call it
    (or read scm.reno_instalment_bills + the SO's sales invoices with the same
-   rule) and never store their own copy of an amount.
+   rule) and never store their own copy of an amount. Every instalment also
+   carries voShareSen, how much of its amount is approved variation-order money,
+   so a screen can say why a later instalment grew after a VO (owner, 27 Dec 2026).
 
    billInstalment bills the lowest unbilled instalment:
      amount = cumulative % x revised contract sum - already billed
@@ -25,6 +27,15 @@
    a credit applied; acc/receipts awaitsConfirmation). Money recorded but not confirmed yet is waitingSen: shown as
    waiting for finance, never as paid.
 
+   Paid past an invoice (owner, 29 Dec 2026): what a customer pays on an invoice beyond its amount is their credit
+   (customer-credits reconcileSiOverpay), and the next invoice takes it as a payment. It is one sum of money, so once
+   the credit is spent it no longer counts on the invoice it was paid on: counted on both, RM 5,000 paid ahead read as
+   RM 10,000 received and the system would have invoiced instalments nobody had paid.
+
+   A customer's credit is received only as far as confirmed money stands behind it. Cancelling an invoice turns all it
+   was paid into credit, what finance has not confirmed included, and the invoice billed in its place takes that: it
+   stays waitingSen until finance confirms the payment.
+
    Paid before go-live (chew, 23 Nov 2026): a contract AutoCount carried was invoiced, and partly or wholly paid, in
    AutoCount. What it was paid there is what it was invoiced less what its customer still owed at go-live on the
    opening invoices (acc/reno-paid-before-golive). It counts in receivedSen and fills the instalments that invoicing
@@ -36,8 +47,9 @@
 import { auditSo, mintDocNo, refuse, todayKl, yymmOf, type RenoDb, type UnsafeRunner, renoDbOf } from './renovation-db';
 import { readContractHead, recomputeSoHeader, RENO_LIVE_STATUSES } from './renovation-so';
 import type { RenoActor } from './renovation-quotation';
-import { BP_SCALE, instalmentBillRange, instalmentPreview, nextInstalmentAmount } from '../shared/renovation-money';
+import { BP_SCALE, instalmentBillRange, instalmentPreview, instalmentVoShares, hasAgreedAmounts, nextInstalmentAmount, type VoMoney } from '../shared/renovation-money';
 import { fmtSen } from '../shared/format';
+import { creditNotMoney } from './credit-once';
 import { renderRenoDescription } from './reno-invoice-description';
 import { DEFAULT_RENO_DESCRIPTION_CONTS, isContsBranding } from '../../acc/einvoice-settings';
 import { MAX_DESCRIPTION } from '../../acc/einvoice-build';
@@ -54,7 +66,7 @@ export interface BillRow {
 }
 
 export interface BillingInstalment {
-  id: string; seq: number; label: string; pctBp: number; cumBp: number; description: string; stageCode: string | null;
+  id: string; seq: number; label: string; pctBp: number; agreedSen: number | null; cumBp: number; description: string; stageCode: string | null;
   trigger: string; bill: BillRow | null; isNext: boolean;
   /** Covered by what AutoCount invoiced before go-live: shown as billed before go-live, never billed here. */
   billedBeforeGoLive: boolean;
@@ -66,6 +78,14 @@ export interface BillingInstalment {
   paidBeforeGoLive: boolean;
   /** Amount if billed now (next instalment) or projected from today's contract sum (later ones). */
   amountSen: number;
+  /** The part of amountSen that is approved variation-order money, and the VOs it comes from
+      (shared/renovation-money instalmentVoShares): why a later instalment grew. On a contract AutoCount billed, the VOs
+      since go-live (vosSinceGoLive): which of the older ones its invoices already held is not known. */
+  voShareSen: number;
+  voNos: string[];
+  /** Not billed now because its invoice (or credit note) was cancelled: that document's number. A person cancelled it, so
+      the system never issues it again by itself (lib/renovation-auto-bill). */
+  cancelledDocNo: string | null;
 }
 
 /** A credit note that lowered the contract (creditContract). */
@@ -77,7 +97,8 @@ export interface BillingView {
   soDocNo: string; status: string; originalContractSen: number; revisedContractSen: number; voTotalSen: number;
   /** Net of contract credits, what AutoCount invoiced before go-live included. */
   billedSen: number; billedBeforeGoLiveSen: number; creditedSen: number; credits: ContractCredit[];
-  /** Confirmed money: on the order and on its invoices, and what AutoCount was paid before go-live. */
+  /** Confirmed money: on the order and on its invoices, and what AutoCount was paid before go-live. Money paid past an
+      invoice counts once, where its credit went. */
   receivedSen: number;
   /** What the contract was paid in AutoCount before go-live (invoiced before go-live less what its customer still
       owed at go-live; acc/reno-paid-before-golive). Inside receivedSen. */
@@ -97,15 +118,42 @@ export interface BillingView {
   nextSeq: number | null; instalments: BillingInstalment[];
 }
 
-// The uploaded invoiced figure wins: the cut-over contract sum would mark every instalment billed on a part-invoiced contract.
-const INVOICED_BEFORE_GOLIVE_SQL = `(case when coalesce(c.billed_before_golive_sen, 0) > 0 then c.billed_before_golive_sen else coalesce(c.golive_contract_sen, 0) end)`;
+// acc/reno-paid-before-golive billedBeforeGoLiveOf as SQL: the figure given wins, 0 included; blank, the whole contract.
+const INVOICED_BEFORE_GOLIVE_SQL = 'coalesce(c.billed_before_golive_sen, c.golive_contract_sen, 0)';
 
 /* Is the payment row `p` (of `source`) money finance has confirmed? acc/receipts confirmedPaymentIds and
    awaitsConfirmation, as one SQL condition. */
-const confirmedSql = (p: string, source: 'SOPAY' | 'SIPAY'): string =>
+export const confirmedSql = (p: string, source: 'SOPAY' | 'SIPAY'): string =>
   `(coalesce(${p}.method::text, '') in ('converted', 'imported', 'credit') or ${p}.amount_sen <= 0
      or exists (select 1 from scm.acc_official_receipts r where r.payment_source = '${source}' and r.payment_id = ${p}.id::text and r.status = 'FORMAL')
      or exists (select 1 from scm.journal_entries j where j.source_type = '${source}' and j.source_doc_no = ${p}.id::text and j.posted and not j.reversed))`;
+
+/* The credit of the customer of the invoice `si`, read only where it matters: the invoice is paid past its amount, or was
+   paid with credit. Read from the invoices and their payments; customer-credits writes its ledger after them, and a row lost
+   in between must not make credit read unspent.
+   taken_sen: what this invoice took.
+   used_sen: what the customer's invoices took and what was paid back, less the confirmed money of this contract's own
+   cancelled invoices, which is what such credit is first taken to be.
+   waits_sen: money finance has not confirmed that became credit: on a cancelled invoice, or past another contract's.
+   missing_sen: credit taken beyond all the customer was given, its payment having been deleted afterwards. */
+const customerCreditSql = (si: string): string => `
+  select inv.taken as taken_sen, greatest(0, inv.taken_live + led.paid_back - inv.own_back)::bigint as used_sen, inv.waits as waits_sen, greatest(0, inv.taken_ever - led.given)::bigint as missing_sen
+    from (select coalesce(sum(p.credit) filter (where i.id = ${si}.id), 0)::bigint as taken,
+                 coalesce(sum(p.credit) filter (where i.status::text <> 'CANCELLED'), 0) as taken_live,
+                 coalesce(sum(p.credit), 0) as taken_ever,
+                 coalesce(sum(p.money - p.waits) filter (where i.status::text = 'CANCELLED' and i.so_doc_no = ${si}.so_doc_no), 0) as own_back,
+                 coalesce(sum(case when i.status::text = 'CANCELLED' then p.waits
+                                   when i.so_doc_no is distinct from ${si}.so_doc_no then least(p.waits, greatest(0, i.paid_sen - i.total_sen)) end), 0)::bigint as waits
+            from scm.sales_invoices i
+           cross join lateral (select coalesce(sum(sp.amount_sen) filter (where sp.method::text = 'credit'), 0) as credit,
+                                      coalesce(sum(sp.amount_sen) filter (where sp.method::text is distinct from 'credit'), 0) as money,
+                                      coalesce(sum(sp.amount_sen) filter (where not ${confirmedSql('sp', 'SIPAY')}), 0) as waits
+                                 from scm.sales_invoice_payments sp where sp.sales_invoice_id = i.id) p
+           where i.company_id = ${si}.company_id and i.debtor_code = ${si}.debtor_code) inv
+   cross join (select coalesce(sum(cc.amount_sen), 0) as given,
+                      coalesce(-sum(cc.amount_sen) filter (where cc.source_type in ('CUSTOMER_REFUND', 'CUSTOMER_REFUND_REVERSAL')), 0) as paid_back
+                 from scm.customer_credits cc where cc.company_id = ${si}.company_id and cc.debtor_code = ${si}.debtor_code and cc.source_type <> 'APPLIED_TO_SI') led
+   where ${si}.paid_sen > ${si}.total_sen or exists (select 1 from scm.sales_invoice_payments own where own.sales_invoice_id = ${si}.id and own.method::text = 'credit')`;
 
 export async function billingView(runner: RenoDb | UnsafeRunner, soDocNo: string, companyId?: number): Promise<BillingView> {
   const view = (await billingViews(runner, [soDocNo], companyId)).get(soDocNo);
@@ -113,7 +161,7 @@ export async function billingView(runner: RenoDb | UnsafeRunner, soDocNo: string
   return view;
 }
 
-/** billingView for many contracts in five queries sent together (the project board reads every
+/** billingView for many contracts, its reads sent together in one round trip (the project board reads every
     project's contract at once). SOs that do not exist are absent from the map. */
 export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: readonly string[], companyId?: number): Promise<Map<string, BillingView>> {
   const db = renoDbOf(runner);
@@ -121,34 +169,37 @@ export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: read
   const docs = [...new Set(soDocNos)];
   if (docs.length === 0) return out;
   const docsJson = JSON.stringify(docs);
-  /* The five reads are independent: sent together, one round trip instead of five. */
-  const [sos, instRows, bills, creditRows, orderPaid, preGoLive] = await Promise.all([
-    db.q<{ doc_no: string; status: string; original_contract_sen: number | null; revised_sen: number; billed_before_golive_sen: number | string | null }>(
-      `select o.doc_no, o.status::text as status, c.original_contract_sen, ${INVOICED_BEFORE_GOLIVE_SQL} as billed_before_golive_sen,
+  /* The reads are independent: sent together, one round trip instead of one each. */
+  const [sos, instRows, bills, creditRows, orderPaid, preGoLive, voRows] = await Promise.all([
+    db.q<{ doc_no: string; status: string; original_contract_sen: number | null; revised_sen: number; billed_before_golive_sen: number | string | null; golive_contract_sen?: number | string | null }>(
+      `select o.doc_no, o.status::text as status, c.original_contract_sen, ${INVOICED_BEFORE_GOLIVE_SQL} as billed_before_golive_sen, c.golive_contract_sen,
               (select coalesce(sum(i.total_sen), 0)::int from scm.mfg_sales_order_items i where i.doc_no = o.doc_no and not i.cancelled) as revised_sen
          from scm.mfg_sales_orders o
          left join scm.reno_so_contracts c on c.so_doc_no = o.doc_no
         where o.doc_no in (select jsonb_array_elements_text($1::text::jsonb)) and ($2::bigint is null or o.company_id = $2)`,
       [docsJson, companyId ?? null],
     ),
-    db.q<{ id: string; so_doc_no: string; seq: number; label: string; pct_bp: number; description: string; stage_code: string | null; trigger: string }>(
-      `select id, so_doc_no, seq, label, pct_bp, description, stage_code, trigger from scm.reno_doc_instalments
+    db.q<{ id: string; so_doc_no: string; seq: number; label: string; pct_bp: number; amount_sen?: number | string | null; description: string; stage_code: string | null; trigger: string }>(
+      `select id, so_doc_no, seq, label, pct_bp, amount_sen, description, stage_code, trigger from scm.reno_doc_instalments
         where so_doc_no in (select jsonb_array_elements_text($1::text::jsonb)) order by so_doc_no, seq`,
       [docsJson],
     ),
     db.q<{
-      so_doc_no: string; instalment_id: string; seq: number; kind: BillRow['kind']; amount_sen: number; invoice_date: string; invoice_number: string | null;
+      so_doc_no: string; instalment_id: string; seq: number; kind: BillRow['kind']; amount_sen: number; billed_at: string | null; invoice_date: string; invoice_number: string | null;
       sales_invoice_id: string | null; note_number: string | null; credit_note_id: string | null; paid_sen: number | null; waiting_sen: number | string | null;
-      si_status: string | null; cn_status: string | null;
+      si_status: string | null; cn_status: string | null; si_total_sen: number | null;
+      credit_taken_sen: number | string | null; credit_used_sen: number | string | null; credit_waits_sen: number | string | null; credit_missing_sen: number | string | null;
     }>(
       /* paid_sen is every payment taken on the invoice; what finance has not confirmed comes off it into waiting_sen. */
-      `select b.so_doc_no, b.instalment_id, b.seq, b.kind, b.amount_sen, b.invoice_date::text as invoice_date, b.invoice_number, b.sales_invoice_id,
+      `select b.so_doc_no, b.instalment_id, b.seq, b.kind, b.amount_sen, b.created_at::text as billed_at, b.invoice_date::text as invoice_date, b.invoice_number, b.sales_invoice_id,
               b.note_number, b.credit_note_id, si.paid_sen, si.status::text as si_status, cn.status as cn_status,
               (select coalesce(sum(sp.amount_sen), 0) from scm.sales_invoice_payments sp
-                where si.id is not null and sp.sales_invoice_id = si.id and not ${confirmedSql('sp', 'SIPAY')})::bigint as waiting_sen
+                where si.id is not null and sp.sales_invoice_id = si.id and not ${confirmedSql('sp', 'SIPAY')})::bigint as waiting_sen,
+              si.total_sen as si_total_sen, cr.taken_sen as credit_taken_sen, cr.used_sen as credit_used_sen, cr.waits_sen as credit_waits_sen, cr.missing_sen as credit_missing_sen
          from scm.reno_instalment_bills b
          left join scm.sales_invoices si on si.id = b.sales_invoice_id
          left join scm.acc_credit_notes cn on cn.id = b.credit_note_id
+         left join lateral (${customerCreditSql('si')}) cr on true
         where b.so_doc_no in (select jsonb_array_elements_text($1::text::jsonb)) order by b.so_doc_no, b.seq`,
       [docsJson],
     ),
@@ -201,24 +252,36 @@ export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: read
          from mine m`,
       [docsJson, companyId ?? null],
     ),
+    db.q<{ so_doc_no: string; vo_no: string; net_sen: number | string; approved_at: string | null }>(
+      /* The approved variation orders that moved the contract sum. net_sen is what each added to the SO total when it
+         was approved (lib/renovation-vo applyVo), so it is the contract sum's own measure of the change, not a second
+         one; a VO that came to nothing is left out, having nothing to explain. */
+      `select so_doc_no, vo_no, net_sen, approved_at::text as approved_at from scm.reno_variation_orders
+        where so_doc_no in (select jsonb_array_elements_text($1::text::jsonb)) and status = 'APPROVED' and net_sen <> 0
+        order by so_doc_no, seq`,
+      [docsJson],
+    ),
   ]);
   if (sos.length === 0) return out;
   const orderPaidOf = new Map(orderPaid.map((r) => [r.so_doc_no, { paidSen: Number(r.paid_sen), waitingSen: Number(r.waiting_sen), beforeSen: Number(r.before_golive_sen ?? 0) }]));
   const paidBeforeOf = paidBeforeGoLiveOfRows(preGoLive);
-  const autocountCollected = new Set(preGoLive.filter((r) => r.kind === 'C' && r.doc_no && r.received_sen != null).map((r) => String(r.doc_no)));
+  const inAutoCount = preGoLive.filter((r) => r.kind === 'C' && r.doc_no);
+  const autocountCollected = new Set(inAutoCount.filter((r) => r.received_sen != null).map((r) => String(r.doc_no)));
+  const autocountBooked = new Set(inAutoCount.filter((r) => Number(r.sen ?? 0) > 0).map((r) => String(r.doc_no)));
   for (const so of sos) {
     const instalments = instRows
       .filter((r) => r.so_doc_no === so.doc_no)
-      .map((r) => ({ id: r.id, seq: Number(r.seq), label: r.label, pctBp: Number(r.pct_bp), description: r.description, stageCode: r.stage_code, trigger: r.trigger }));
+      .map((r) => ({ id: r.id, seq: Number(r.seq), label: r.label, pctBp: Number(r.pct_bp), amountSen: r.amount_sen == null ? null : Number(r.amount_sen), description: r.description, stageCode: r.stage_code, trigger: r.trigger }));
     const soBills = bills.filter((b) => b.so_doc_no === so.doc_no);
     const credits: ContractCredit[] = creditRows.filter((r) => r.so_doc_no === so.doc_no).map((r) => ({
       creditNoteId: r.credit_note_id, noteNumber: r.note_number, amountSen: Number(r.amount_sen), noteDate: r.note_date, reason: r.reason, noteStatus: r.cn_status,
     }));
     const creditedSen = credits.reduce((s, c) => s + c.amountSen, 0);
     const paid = orderPaidOf.get(so.doc_no);
+    const vos = voRows.filter((v) => v.so_doc_no === so.doc_no).map((v) => ({ voNo: v.vo_no, netSen: Number(v.net_sen), approvedAt: v.approved_at ? Date.parse(v.approved_at) : null }));
     out.set(so.doc_no, assembleView(so.doc_no, so.status, so.original_contract_sen, Number(so.revised_sen ?? 0), instalments, soBills, creditedSen, credits,
       Number(so.billed_before_golive_sen ?? 0), paid?.paidSen ?? 0, paid?.waitingSen ?? 0, paidBeforeOf.get(so.doc_no) ?? 0, paid?.beforeSen ?? 0,
-      autocountCollected.has(so.doc_no)));
+      autocountCollected.has(so.doc_no), autocountBooked.has(so.doc_no), vos, so.golive_contract_sen == null ? null : Number(so.golive_contract_sen)));
   }
   return out;
 }
@@ -243,6 +306,17 @@ export function paidBeforeGoLiveOfRows(rows: readonly PreGoLiveRow[]): Map<strin
   })), owed);
 }
 
+/** The VOs approved since go-live on a contract AutoCount billed: the newest ones that together make up exactly what its
+    sum has moved by since (`movedSen`), those before them being in the go-live sum already. None when no run of them does. */
+export function vosSinceGoLive(vos: readonly VoMoney[], movedSen: number): readonly VoMoney[] {
+  let sum = 0;
+  for (let i = vos.length; i >= 0; i--) {
+    if (sum === movedSen) return vos.slice(i);
+    if (i > 0) sum += vos[i - 1]!.netSen;
+  }
+  return [];
+}
+
 /** Exported for tests. `creditedSen` (contract credit notes) comes off what is billed; `billedBeforeGoLiveSen` (what
     AutoCount invoiced before the ledger start) counts as billed, and the instalments it covers are skipped. */
 export function assembleView(
@@ -250,12 +324,15 @@ export function assembleView(
   status: string,
   originalContractSen: number | null,
   revised: number,
-  instalments: Array<{ id: string; seq: number; label: string; pctBp: number; description: string; stageCode: string | null; trigger: string }>,
+  instalments: Array<{ id: string; seq: number; label: string; pctBp: number; amountSen?: number | null; description: string; stageCode: string | null; trigger: string }>,
   bills: Array<{
-    instalment_id: string; seq: number; kind: BillRow['kind']; amount_sen: number; invoice_date: string; invoice_number: string | null;
+    instalment_id: string; seq: number; kind: BillRow['kind']; amount_sen: number; billed_at?: string | null; invoice_date: string; invoice_number: string | null;
     sales_invoice_id: string | null; note_number: string | null; credit_note_id: string | null; paid_sen: number | null; si_status: string | null; cn_status: string | null;
     /** The part of paid_sen finance has not confirmed yet. */
     waiting_sen?: number | string | null;
+    si_total_sen?: number | null;
+    /** On an invoice paid past its amount or with credit: customerCreditSql. */
+    credit_taken_sen?: number | string | null; credit_used_sen?: number | string | null; credit_waits_sen?: number | string | null; credit_missing_sen?: number | string | null;
   }>,
   creditedSen = 0,
   credits: ContractCredit[] = [],
@@ -264,7 +341,8 @@ export function assembleView(
   orderPaidSen = 0,
   /** Unconfirmed money recorded on the order. */
   orderWaitingSen = 0,
-  /** What the contract was paid in AutoCount before go-live (acc/reno-paid-before-golive); held to [0, billedBeforeGoLiveSen]. */
+  /** What the contract was paid in AutoCount before go-live (acc/reno-paid-before-golive); held to the contract, and to 0 on one
+      AutoCount never had. */
   paidBeforeGoLiveSen = 0,
   /** The confirmed order payments dated before go-live (inside orderPaidSen). */
   orderPaidBeforeGoLiveSen = 0,
@@ -272,34 +350,56 @@ export function assembleView(
       counted whole even past the contract (chew, 25 Nov 2026: "我现在看的是收钱哦"; FORESTA 19-05 RM 103,768 on a
       RM 96,399 contract), as the SO list counts it. */
   autocountCollected = false,
+  /** AutoCount booked this contract: what was paid there counts though AutoCount had taken none of it to income yet, so
+      none of it counts as billed (chew, 21 Dec 2026). */
+  autocountBooked = billedBeforeGoLiveSen > 0,
+  /** The approved variation orders, oldest first. */
+  vos: readonly VoMoney[] = [],
+  /** The contract sum at go-live (reno_so_contracts.golive_contract_sen), on a contract AutoCount had. */
+  goLiveContractSen: number | null = null,
 ): BillingView {
-  const waitingOf = (b: { waiting_sen?: number | string | null }) => Math.max(0, Number(b.waiting_sen ?? 0));
-  const paidOf = (b: { paid_sen: number | null; waiting_sen?: number | string | null }) => Math.max(0, Number(b.paid_sen ?? 0) - waitingOf(b));
   /* A cancelled invoice or credit note billed nothing: its instalment is due again and its amount does not count. */
   const live = bills.filter((b) => b.si_status !== 'CANCELLED' && b.cn_status !== 'CANCELLED');
+  /* Money paid past an invoice counts there until its credit is spent (see the header; the rule is credit-once creditNotMoney). */
+  const paidPastSen = live.reduce((s, b) => s + (b.kind === 'INVOICE' && b.si_total_sen != null ? Math.max(0, Number(b.paid_sen ?? 0) - Number(b.si_total_sen)) : 0), 0);
+  const ofCredit = (key: 'credit_used_sen' | 'credit_waits_sen' | 'credit_missing_sen') => Math.max(0, ...live.map((b) => Number(b[key] ?? 0)));
+  const { spentSen, unbackedSen } = creditNotMoney({ paidPastSen, usedSen: ofCredit('credit_used_sen'), waitsSen: ofCredit('credit_waits_sen'), missingSen: ofCredit('credit_missing_sen') });
+  /* What no confirmed money stands behind waits on the last invoices that took credit. */
+  let unbacked = unbackedSen;
+  const unbackedOf = new Map<string, number>();
+  for (const b of [...live].sort((x, y) => Number(y.seq) - Number(x.seq))) {
+    const sen = Math.min(unbacked, Number(b.credit_taken_sen ?? 0));
+    unbackedOf.set(b.instalment_id, sen);
+    unbacked -= sen;
+  }
+  const waitingOf = (b: { instalment_id: string; waiting_sen?: number | string | null }) => Math.max(0, Number(b.waiting_sen ?? 0)) + (unbackedOf.get(b.instalment_id) ?? 0);
+  const paidOf = (b: { instalment_id: string; paid_sen: number | null; waiting_sen?: number | string | null }) => Math.max(0, Number(b.paid_sen ?? 0) - waitingOf(b));
   const billByInst = new Map(live.map((b) => [b.instalment_id, b]));
+  const cancelledByInst = new Map(bills.filter((b) => !live.includes(b)).map((b) => [b.instalment_id, b.invoice_number ?? b.note_number]));
   const billedMap = new Map<number, number>();
   for (const i of instalments) {
     const b = billByInst.get(i.id);
     if (b) billedMap.set(i.seq, Number(b.amount_sen));
   }
-  const preview = instalmentPreview(instalments.map((i) => ({ seq: i.seq, pctBp: i.pctBp })), revised, billedMap, creditedSen, billedBeforeGoLiveSen);
+  const schedule = instalments.map((i) => ({ seq: i.seq, pctBp: i.pctBp, amountSen: i.amountSen ?? null }));
+  const hasAgreed = hasAgreedAmounts(schedule);
+  const preview = instalmentPreview(schedule, revised, billedMap, creditedSen, billedBeforeGoLiveSen);
   const covered = new Set(preview.filter((p) => p.beforeGoLive).map((p) => p.seq));
   const nextSeq = [...instalments].sort((a, b) => a.seq - b.seq).find((i) => !billByInst.has(i.id) && !covered.has(i.seq))?.seq ?? null;
   /* A covered instalment's share of what AutoCount invoiced: its cumulative target (the one instalmentPreview tested
      against it) less the previous instalment's; what was paid before go-live fills those shares oldest first. */
   /* Never past the contract: what AutoCount invoiced, or the contract sum when money was paid ahead of its invoicing
-     (acc/reno-paid-before-golive; chew, 25 Nov 2026). A contract AutoCount never invoiced has none. */
+     (acc/reno-paid-before-golive; chew, 25 Nov 2026). A contract AutoCount never had has none. */
   const paidBeforeRaw = Math.max(0, Math.trunc(Number(paidBeforeGoLiveSen) || 0));
-  const paidBefore = autocountCollected ? paidBeforeRaw : Math.min(paidBeforeRaw, billedBeforeGoLiveSen > 0 ? Math.max(billedBeforeGoLiveSen, revised) : 0);
+  const paidBefore = autocountCollected ? paidBeforeRaw : Math.min(paidBeforeRaw, autocountBooked ? Math.max(billedBeforeGoLiveSen, revised) : 0);
   const shareOf = new Map<number, number>();
   const paidOfSeq = new Map<number, number>();
   if (billedBeforeGoLiveSen > 0) {
-    const sched = [...instalments].sort((a, b) => a.seq - b.seq).map((i) => ({ seq: i.seq, pctBp: i.pctBp }));
+    const sched = [...schedule].sort((a, b) => a.seq - b.seq);
     let prevTarget = 0;
     let left = paidBefore;
     for (const r of sched) {
-      const target = nextInstalmentAmount({ instalments: sched, seq: r.seq, revisedContractSen: revised, billedSen: 0 }).targetSen;
+      const target = nextInstalmentAmount({ instalments: sched, seq: r.seq, revisedContractSen: hasAgreed ? revised + creditedSen : revised, billedSen: 0 }).targetSen;
       if (covered.has(r.seq)) {
         const share = Math.max(0, target - prevTarget);
         const take = Math.min(left, share);
@@ -316,6 +416,16 @@ export function assembleView(
       prevTarget = target;
     }
   }
+  /* An invoice whose time was not kept is read as holding no VO: the VO then shows on the next instalment. So does one
+     approved after go-live, on the instalments AutoCount's invoices cover. */
+  const billedAt = new Map([
+    ...[...covered].map((seq) => [seq, 0] as const),
+    ...live.map((b) => [Number(b.seq), b.billed_at ? Date.parse(b.billed_at) : 0] as const),
+  ]);
+  const agreedTotalSen = schedule.reduce((s, i) => s + (i.amountSen ?? 0), 0);
+  const vosHere = hasAgreed ? vosSinceGoLive(vos, revised + creditedSen - agreedTotalSen)
+    : billedBeforeGoLiveSen <= 0 ? vos : goLiveContractSen === null ? [] : vosSinceGoLive(vos, revised + creditedSen - goLiveContractSen);
+  const voShareOf = new Map(instalmentVoShares(schedule, vosHere, billedAt).map((v) => [v.seq, v]));
   let cum = 0;
   const rows: BillingInstalment[] = instalments.map((i) => {
     cum += i.pctBp;
@@ -324,13 +434,16 @@ export function assembleView(
     const share = shareOf.get(i.seq) ?? 0;
     const paidHere = paidOfSeq.get(i.seq) ?? 0;
     return {
-      id: i.id, seq: i.seq, label: i.label, pctBp: i.pctBp, cumBp: cum, description: i.description, stageCode: i.stageCode, trigger: i.trigger,
+      id: i.id, seq: i.seq, label: i.label, pctBp: i.pctBp, agreedSen: i.amountSen ?? null, cumBp: cum, description: i.description, stageCode: i.stageCode, trigger: i.trigger,
       isNext: i.seq === nextSeq,
       billedBeforeGoLive: before,
       beforeGoLiveSen: share,
       paidBeforeGoLiveSen: paidHere,
       paidBeforeGoLive: before && share > 0 && paidHere >= share,
       amountSen: preview.find((p) => p.seq === i.seq)?.amountSen ?? 0,
+      voShareSen: voShareOf.get(i.seq)?.voShareSen ?? 0,
+      voNos: voShareOf.get(i.seq)?.voNos ?? [],
+      cancelledDocNo: b ? null : cancelledByInst.get(i.id) ?? null,
       bill: b ? {
         instalmentId: i.id, seq: Number(b.seq), kind: b.kind, amountSen: Number(b.amount_sen), invoiceDate: b.invoice_date,
         invoiceNumber: b.invoice_number, salesInvoiceId: b.sales_invoice_id, noteNumber: b.note_number, creditNoteId: b.credit_note_id,
@@ -344,7 +457,8 @@ export function assembleView(
   /* No longer taken out of what was paid before go-live (see the header); kept on the view, as 0. */
   void orderPaidBeforeGoLiveSen;
   const onOrderBefore = 0;
-  const receivedSen = orderPaidSen + (paidBefore - onOrderBefore) + live.reduce((s, b) => s + (b.kind === 'INVOICE' ? paidOf(b) : 0), 0);
+  const onInvoicesSen = live.reduce((s, b) => s + (b.kind === 'INVOICE' ? paidOf(b) : 0), 0);
+  const receivedSen = orderPaidSen + (paidBefore - onOrderBefore) + Math.max(0, onInvoicesSen - spentSen);
   const waitingSen = orderWaitingSen + live.reduce((s, b) => s + (b.kind === 'INVOICE' ? Math.min(waitingOf(b), Number(b.paid_sen ?? 0)) : 0), 0);
   const original = originalContractSen === null ? revised : Number(originalContractSen);
   return {
@@ -395,11 +509,13 @@ export async function billInstalment(
   if (inst.bill) throw refuse(409, 'already_billed', `Instalment ${inst.seq} is already billed.`);
   if (!inst.isNext) throw refuse(409, 'not_next', `Bill instalment ${view.nextSeq} first: instalments are billed in order.`, { nextSeq: view.nextSeq });
   const billedBefore = billedBeforeInstalment(view, inst.seq);
+  const schedule = view.instalments.map((i) => ({ seq: i.seq, pctBp: i.pctBp, amountSen: i.agreedSen }));
   const n = nextInstalmentAmount({
-    instalments: view.instalments.map((i) => ({ seq: i.seq, pctBp: i.pctBp })),
+    instalments: schedule,
     seq: inst.seq,
     revisedContractSen: view.revisedContractSen,
     billedSen: billedBefore,
+    creditedSen: view.creditedSen,
   });
   if (n.amountSen !== body.expectedAmountSen) {
     throw refuse(409, 'stale_amount', 'The amount changed since this screen was opened (a variation order moved the contract sum). Check the new amount and bill again.',
@@ -429,7 +545,7 @@ export async function billInstalment(
     ? (tpl?.reno_invoice_description_conts ?? DEFAULT_RENO_DESCRIPTION_CONTS)
     : (tpl?.reno_invoice_description ?? null);
   /* A raised amount prints the share of the contract it is, e.g. 20% where the schedule said 15%. */
-  const scheduled = nextInstalmentAmount({ instalments: view.instalments.map((i) => ({ seq: i.seq, pctBp: i.pctBp })), seq: inst.seq, revisedContractSen: view.revisedContractSen, billedSen: billedBefore }).amountSen;
+  const scheduled = nextInstalmentAmount({ instalments: schedule, seq: inst.seq, revisedContractSen: view.revisedContractSen, billedSen: billedBefore, creditedSen: view.creditedSen }).amountSen;
   const pctBp = n.amountSen !== scheduled && view.revisedContractSen > 0 ? Math.round((n.amountSen * BP_SCALE) / view.revisedContractSen) : inst.pctBp;
   const label = renderRenoDescription(template, { seq: inst.seq, pctBp, label: inst.label, soDocNo });
   const creditLabel = `Credit: ${label}`.length > MAX_DESCRIPTION ? `Credit: ${label}`.slice(0, MAX_DESCRIPTION - 1) + '…' : `Credit: ${label}`;

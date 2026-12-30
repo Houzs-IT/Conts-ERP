@@ -2,13 +2,15 @@
 // templates, terms and letterheads) on a phone. The owner wants the same functions as on a computer (14 Oct
 // 2026), and the desktop screens already lay themselves out for a narrow window, so the phone mounts those
 // very screens under their own addresses instead of keeping a second copy that would drift from them.
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { lazyPage as lazy } from "../conts/pageTiming";
 import { Navigate, Route, Routes } from "react-router-dom";
-import Scm2990Shell from "../pages/scm-v2/Scm2990Shell";
+import Scm2990Shell from "../pages/scm/Scm2990Shell";
 import { CONTS_EMBEDDED } from "../conts/embed";
 import { MobileCrashBoundary } from "./MobileCrashBoundary";
 
 const QuotationsList = lazy(() => import("../pages/renovation/QuotationsList").then((m) => ({ default: m.QuotationsList })));
+const SalesOrderNew = lazy(() => import("../pages/scm/SalesOrderNew").then((page) => ({ default: page.SalesOrderNew })));
 const QuotationEditor = lazy(() => import("../pages/renovation/QuotationEditor").then((m) => ({ default: m.QuotationEditor })));
 const QuotationTemplates = lazy(() => import("../pages/renovation/QuotationTemplates").then((m) => ({ default: m.QuotationTemplates })));
 const OldTemplateAddress = lazy(() => import("../pages/renovation/QuotationTemplates").then((m) => ({ default: m.OldTemplateAddress })));
@@ -37,6 +39,7 @@ export function MobileRenovationDocs({ onBack }: { onBack: () => void }) {
           <Suspense fallback={<div style={{ padding: 24, textAlign: "center", fontSize: 13, color: "#8a8f86" }}>Loading…</div>}>
             <Routes>
               <Route path="/scm/renovation/quotations" element={<QuotationsList />} />
+              <Route path="/scm/renovation/quotations/new" element={<SalesOrderNew asQuotation />} />
               <Route path="/scm/renovation/quotations/:id" element={<QuotationEditor />} />
               <Route path="/scm/renovation/templates" element={<QuotationTemplates />} />
               <Route path="/scm/renovation/templates/:id" element={<OldTemplateAddress />} />
@@ -46,7 +49,8 @@ export function MobileRenovationDocs({ onBack }: { onBack: () => void }) {
               <Route path="/scm/renovation/contracts/:docNo" element={<RenovationSalesOrder />} />
               <Route path="/scm/renovation/variation-orders/:id" element={<VariationOrderEditor />} />
               <Route path="/scm/renovation/settings" element={<RenovationSettings />} />
-              <Route path="*" element={<Navigate to="/scm/renovation/quotations" replace />} />
+              <Route path="/scm/renovation/*" element={<Navigate to="/scm/renovation/quotations" replace />} />
+              <Route path="*" element={null} />
             </Routes>
           </Suspense>
           </MobileCrashBoundary>

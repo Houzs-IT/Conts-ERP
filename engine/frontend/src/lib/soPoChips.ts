@@ -1,5 +1,5 @@
 /* ONE derivation of the Sales-Order list's "PO No." cell, shared by the desktop
-   column (pages/scm-v2/MfgSalesOrdersListV2.tsx) and the mobile Orders card
+   column (pages/scm/MfgSalesOrdersList.tsx) and the mobile Orders card
    (mobile/MobileSalesOrders.tsx). Desktop and mobile are one product: the two
    surfaces may DRESS the chips differently (the desktop cell caps and shows a
    "+N", the phone card wraps) but they must never disagree about WHICH purchase

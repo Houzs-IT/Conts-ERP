@@ -10,6 +10,8 @@ import { rmFromText } from "../lib/money";
 import { useMemo, useState } from "react";
 import { api } from "../api/client";
 import { formatCurrency } from "../lib/utils";
+import { fmtDate } from "../vendor/shared/format";
+import { userErrorText } from "../lib/error-sentences";
 
 type Item = { description: string; amountRM: number };
 type Proj = { id: number; code: string; name: string; startDate: string | null };
@@ -38,7 +40,7 @@ export function SetupInvoiceFill() {
       setVendor(res.vendor ?? "");
       setAmount(res.totalRM ? String(res.totalRM) : "");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not read the invoice.");
+      setError(userErrorText(e, "Could not read the invoice."));
     } finally { setBusy(false); }
   }
 
@@ -53,7 +55,7 @@ export function SetupInvoiceFill() {
       const p = projects.find((x) => String(x.id) === projectId);
       setDone({ ok: true, msg: `Added ${rm(amt)} setup cost to ${p?.code ?? "the project"}.` });
     } catch (e) {
-      setDone({ ok: false, msg: e instanceof Error ? e.message : "Apply failed." });
+      setDone({ ok: false, msg: userErrorText(e, "Apply failed.") });
     } finally { setApplying(false); }
   }
 
@@ -91,7 +93,7 @@ export function SetupInvoiceFill() {
               <select value={projectId} onChange={(e) => setProjectId(e.target.value)}
                 style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid var(--border,#ccc)", fontSize: 13, minWidth: 240 }}>
                 <option value="">— pick a project —</option>
-                {projects.map((p) => <option key={p.id} value={p.id}>{p.code} · {p.name}{p.startDate ? ` (${p.startDate})` : ""}</option>)}
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.code} · {p.name}{p.startDate ? ` (${fmtDate(p.startDate)})` : ""}</option>)}
               </select>
             </label>
             <button onClick={apply} disabled={applying}

@@ -16,7 +16,7 @@ import { useUnitRoster } from '../lib/useUnitRoster';
 import { useToast } from '../components/Toast';
 import { api, ApiFailure, errorMessage } from '../lib/api';
 import { rm, monthLabel, todayMyt, plural, buildingName, personName } from '../lib/format';
-import { MODEL, isTenancy, type RevenueModel } from '../lib/revenueModel';
+import { MODEL, type RevenueModel } from '../lib/revenueModel';
 import { PayoutDetails } from './owners/PayoutDetails';
 import { OwnerDetails } from './owners/OwnerDetails';
 import { OwnerCostsCard } from './owners/Costs';
@@ -32,7 +32,7 @@ import {
   FALLBACK, terms, Section, StatementHistory, LinkUnitModal,
 } from './owners/shared';
 import { statusLabel } from '../lib/status';
-import { TERMS, toOperator } from '../lib/statementTerms';
+import { GROSS_TERM, TERMS, operatorTerm, operatorTermOf } from '../lib/statementTerms';
 import { PhoneText } from '../components/PhoneText';
 import { OwnerPayouts, StatementSteps } from './owners/OwnerMoney';
 import { useSession } from '../lib/session';
@@ -320,7 +320,6 @@ function OwnerCombined({ o, month }: { o: Owner; month: string }) {
   const fixed = units.filter(u => u.revenueModel === 'grr' || u.revenueModel === 'master_lease');
   const share = units.filter(u => !fixed.includes(u));
   const add = (us: UnitLine[], k: 'income' | 'costs' | 'operatorShare' | 'topUp' | 'fixedRent' | 'adjustments' | 'netPayout') => us.reduce((n, u) => n + Number(u.figures![k] ?? 0), 0);
-  const pcts = [...new Set(share.map(u => u.feePct))];
   const Line = ({ label, sen, strong, sub }: { label: string; sen: number; strong?: boolean; sub?: boolean }) => (
     <div className={cx('flex items-baseline justify-between gap-3 py-2 [border-bottom:1px_solid_var(--color-line-soft)]', strong && 'font-semibold')}>
       <span className={cx('text-copy min-w-0', sub ? 'text-muted-ink pl-3' : 'text-ink')}>{label}</span>
@@ -337,7 +336,7 @@ function OwnerCombined({ o, month }: { o: Owner; month: string }) {
         {share.length > 0 && <>
           <Line label={TERMS.grossIncome} sen={add(share, 'income')} />
           <Line label={TERMS.totalDeduction} sen={-add(share, 'costs')} sub />
-          <Line label={pcts.length === 1 && pcts[0] != null ? toOperator(pcts[0]) : TERMS.toOperator} sen={-add(share, 'operatorShare')} sub />
+          <Line label={operatorTermOf(share.map(u => ({ kind: u.figures!.incomeKind, pct: u.feePct })))} sen={-add(share, 'operatorShare')} sub />
           {add(share, 'topUp') !== 0 && <Line label={TERMS.topUp} sen={add(share, 'topUp')} sub />}
         </>}
         {fixed.length > 0 && <Line label={TERMS.fixedRent} sen={add(fixed, 'fixedRent')} />}
@@ -345,7 +344,7 @@ function OwnerCombined({ o, month }: { o: Owner; month: string }) {
         <Line label={TERMS.netPayout} sen={add(units, 'netPayout')} strong />
         <div className="mt-3 text-meta font-semibold text-muted-ink">By unit</div>
         {units.map(u => {
-          const f = u.figures!, none = f.nights === 0 && f.income === 0 && !fixed.includes(u);
+          const f = u.figures!, none = f.incomeKind === 'stays' && f.nights === 0 && f.income === 0 && !fixed.includes(u);
           return (
             <div key={u.unitId} className="flex items-baseline justify-between gap-3 py-2 [border-bottom:1px_solid_var(--color-line-soft)] last:border-b-0">
               <span className="flex flex-col min-w-0">
@@ -373,7 +372,6 @@ function UnitCard({ u, reportHref }: { u: UnitLine; reportHref: string | null })
     </div>
   );
   const after = (sen: number) => sen !== 0 && <Row label={sen < 0 ? 'Owner Adjustments (charges), after the split' : 'Owner Adjustments (credits), after the split'} sen={sen} sign />;
-  const operatorPct = u.feePct;
   return (
     <section className="bg-card border border-solid border-line rounded-card p-4 flex flex-col gap-2 min-w-0">
       <div className="flex items-start justify-between gap-2">
@@ -388,13 +386,13 @@ function UnitCard({ u, reportHref }: { u: UnitLine; reportHref: string | null })
         {after(f.adjustments)}
         <Row label="Unit income (The Conts')" sen={f.income} muted />
       </> : <>
-        {!isTenancy(model) && f.nights === 0 && f.income === 0
+        {f.incomeKind === 'stays' && f.nights === 0 && f.income === 0
           ? <div className="text-meta text-muted-ink">No reservations this month.</div>
-          : <Row label={isTenancy(model) ? 'Gross Income (rent from tenant)' : `Gross Income (${f.nights} ${f.nights === 1 ? 'night' : 'nights'})`} sen={f.income} />}
+          : <Row label={f.incomeKind === 'stays' ? `Gross Income (${f.nights} ${f.nights === 1 ? 'night' : 'nights'})` : GROSS_TERM[f.incomeKind]} sen={f.income} />}
         {f.costLines.length === 0
           ? <Row label="Deductions" sen={0} muted />
           : f.costLines.map(c => <Row key={c.label} label={c.label} sen={-c.amount} indent />)}
-        <Row label={isTenancy(model) ? `${operatorPct ?? 0}% To Operator` : `${operatorPct != null ? `${Number(operatorPct.toFixed(2))}% ` : ''}To Operator`} sen={-f.operatorShare} />
+        <Row label={operatorTerm(f.incomeKind, u.feePct)} sen={-f.operatorShare} />
         {f.guarantee > 0 && (f.topUp > 0
           ? <Row label={`Below the ${rm(f.guarantee)} minimum: top-up`} sen={f.topUp} sign />
           : <div className="text-meta text-muted-ink">Above the {rm(f.guarantee)} minimum</div>)}

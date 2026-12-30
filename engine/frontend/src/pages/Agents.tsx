@@ -31,6 +31,7 @@ import { StatCard } from "../components/StatCard";
 import { ListSkeleton } from "../components/Skeleton";
 import { EmptyState } from "../components/EmptyState";
 import { cn, formatCurrency, relativeTime } from "../lib/utils";
+import { userErrorText } from "../lib/error-sentences";
 
 // ── Types (mirror the /api/agents contract, docs/agent-console-api.md) ────────
 
@@ -202,7 +203,7 @@ export function Agents() {
       toast.success(ok);
       status.reload();
     } catch (e) {
-      toast.error(`Failed: ${e instanceof Error ? e.message : "Something went wrong."}`);
+      toast.error(`Failed: ${userErrorText(e, "Refresh to check, then try again.")}`);
     } finally {
       setBusy(null);
     }
@@ -288,7 +289,7 @@ export function Agents() {
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <StatCard label="Families live" value={`${liveCount} / ${FAMILIES.length}`} />
             <StatCard
-              label="LLM spend this month"
+              label="AI cost this month"
               value={formatCurrency(monthSpend)}
               subtitle={
                 data.llm ? `Budget ${formatCurrency(data.llm.budgetMyrPerAgent)} per agent` : undefined
@@ -479,7 +480,7 @@ function FamilyTile({
                     : s === 1
                       ? "Propose only — a human approves"
                       : s === 2
-                        ? "Auto-tune config + self-approve reversible actions within policy"
+                        ? "Self-adjusting settings + self-approve reversible actions within policy"
                         : "Full auto (closed-loop)"
                 }
                 className={cn(
@@ -672,7 +673,7 @@ function ProposalsPanel({ meta }: { meta: FamilyMeta }) {
       toast.success(action === "approve" ? "Approved" : "Rejected");
       q.reload();
     } catch (e) {
-      toast.error(`Failed: ${e instanceof Error ? e.message : "Something went wrong."}`);
+      toast.error(`Failed: ${userErrorText(e, "Refresh to check, then try again.")}`);
     } finally {
       setBusy(null);
     }
@@ -747,7 +748,7 @@ function FindingsPanel({ meta }: { meta: FamilyMeta }) {
       toast.success("Dismissed");
       q.reload();
     } catch (e) {
-      toast.error(`Failed: ${e instanceof Error ? e.message : "Something went wrong."}`);
+      toast.error(`Failed: ${userErrorText(e, "Refresh to check, then try again.")}`);
     } finally {
       setBusy(null);
     }
@@ -811,7 +812,7 @@ function ConfigPanel({ family }: { family: Family }) {
       toast.success(action === "approve" ? "Applied" : "Rejected");
       q.reload();
     } catch (e) {
-      toast.error(`Failed: ${e instanceof Error ? e.message : "Something went wrong."}`);
+      toast.error(`Failed: ${userErrorText(e, "Refresh to check, then try again.")}`);
     } finally {
       setBusy(null);
     }
@@ -875,7 +876,7 @@ function FeedbackPanel({ meta }: { meta: FamilyMeta }) {
       toast.success("Saved to the agent's notebook");
       q.reload();
     } catch (e) {
-      toast.error(`Failed: ${e instanceof Error ? e.message : "Something went wrong."}`);
+      toast.error(`Failed: ${userErrorText(e, "Refresh to check, then try again.")}`);
     } finally {
       setBusy(false);
     }
@@ -886,7 +887,7 @@ function FeedbackPanel({ meta }: { meta: FamilyMeta }) {
       await api.post(`/api/agents/feedback/${id}/retire`, {});
       q.reload();
     } catch (e) {
-      toast.error(`Failed: ${e instanceof Error ? e.message : "Something went wrong."}`);
+      toast.error(`Failed: ${userErrorText(e, "Refresh to check, then try again.")}`);
     }
   }
 

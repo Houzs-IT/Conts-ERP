@@ -2,6 +2,7 @@ import { FileText, Image as ImageIcon, Paperclip } from "lucide-react";
 import { api } from "../../api/client";
 import { useToast } from "../../hooks/useToast";
 import { openLoadedTab } from "../../lib/openLoadedTab";
+import { userErrorText } from "../../lib/error-sentences";
 
 export interface ThreadFilePreview {
   id: string;
@@ -37,7 +38,7 @@ export function ThreadFileChips({
         OPENED_FILE_URL_LIFETIME_MILLISECONDS,
       );
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : `Couldn't open ${file.filename}.`);
+      toast.error(userErrorText(error, `Couldn't open ${file.filename}.`));
     }
   };
 

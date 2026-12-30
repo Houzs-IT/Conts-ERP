@@ -14,12 +14,14 @@
 // Answers { ready: false } outside renovation mode or before 0116 is applied;
 // the pages then show nothing new.
 // ----------------------------------------------------------------------------
+import { salesRecordHidden } from '../lib/sales-doc-scope';
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { activeCompanySql } from '../lib/companyScope';
 import type { Env, Variables } from '../env';
 import type { Db } from '../../services/renovation/load';
 import { renovationMode } from '../../services/renovation/customerProperty';
+import { projectNameFrom } from '../shared/renovation-property';
 
 type C = Context<{ Bindings: Env; Variables: Variables }>;
 export type RenoDocKind = 'do' | 'si' | 'po' | 'gr' | 'pro';
@@ -35,6 +37,7 @@ export interface RenoDocInfo {
     projectId: number | null;
     projectCode: string | null;
     projectName: string | null;
+    projectTitle: string | null;
     building: string;
     unitNo: string;
     soDocNos: string[];
@@ -89,7 +92,9 @@ const SQL: Record<RenoDocKind, { head: (co: string) => string; lines: string; so
   },
   pro: {
     head: (co) => `SELECT project_id::int AS project_id, NULL::text AS building, NULL::text AS unit_no, NULL::text AS so_doc_no, category_group, sub_category FROM scm.production_orders WHERE id = ?::uuid${co}`,
-    lines: `SELECT id::text AS id, room, category_group, sub_category FROM scm.production_order_items WHERE production_order_id = ?::uuid`,
+    lines: `SELECT i.id::text AS id, i.room, i.category_group, i.sub_category, ${LINE_PROJECT} FROM scm.production_order_items i
+              JOIN scm.v_production_line_projects l ON l.production_item_id = i.id
+              LEFT JOIN projects p ON p.id = l.project_id AND p.project_kind = 'renovation' WHERE i.production_order_id = ?::uuid`,
     so: `SELECT DISTINCT i.doc_no FROM scm.production_order_items x JOIN scm.mfg_sales_order_items i ON i.id = x.so_item_id WHERE x.production_order_id = ?::uuid`,
     po: null,
   },
@@ -120,18 +125,19 @@ export async function readRenoDocInfo(db: Db, kind: RenoDocKind, id: string, com
     q.po ? db.prepare(q.po).bind(id).all<{ po_number: string }>() : Promise.resolve({ results: [] as Array<{ po_number: string }> }),
   ]);
   const rows = lines.results ?? [];
-  /* What a PO or GR is for is what its lines are for while they all say the same; its own project is the default they
+  /* What a PO, production order or GR is for is what its lines are for while they all say the same; its own project is the default they
      follow, so it speaks for the document only when they differ, or while it has none. */
   const shared = rows.at(0)?.project_id;
   const projectId = shared !== undefined && rows.every((l) => l.project_id === shared) ? shared : head.project_id;
   const project = projectId == null ? null : await db.prepare(
-    `SELECT code, name FROM projects WHERE id = ? AND project_kind = 'renovation'`,
-  ).bind(projectId).first<{ code: string | null; name: string | null }>();
+    `SELECT code, name, building, unit_no FROM projects WHERE id = ? AND project_kind = 'renovation'`,
+  ).bind(projectId).first<{ code: string | null; name: string | null; building: string | null; unit_no: string | null }>();
   const soDocNos = [...new Set([...(head.so_doc_no ? [head.so_doc_no] : []), ...(sos.results ?? []).map((r) => r.doc_no)])].sort();
   const out: RenoDocInfo = {
     ready: true,
     info: {
       projectId: project ? Number(projectId) : null, projectCode: project?.code ?? null, projectName: project?.name ?? null,
+      projectTitle: project ? projectNameFrom(project.building, project.unit_no, project.name) || null : null,
       building: t(head.building), unitNo: t(head.unit_no), soDocNos, poNumbers: (pos.results ?? []).map((r) => r.po_number).sort(),
       categoryGroup: t(head.category_group), subCategory: t(head.sub_category),
     },
@@ -155,6 +161,9 @@ function router(kind: RenoDocKind) {
     const db = dbOf(c);
     const id = c.req.param('id') ?? '';
     if (!UUID.test(id)) return c.json({ error: 'invalid_id' }, 400);
+    if ((kind === 'do' || kind === 'si') && await salesRecordHidden(c, kind === 'do' ? 'delivery_order' : 'sales_invoice', id)) {
+      return c.json({ error: 'not_found' }, 404);
+    }
     const on = (await renovationMode(db).catch(() => false)) && (await docFlowColumnsReady(db).catch(() => false));
     if (!on) return c.json({ ready: false, info: null, lines: {} } satisfies RenoDocInfo);
     const out = await readRenoDocInfo(db, kind, id, activeCompanySql(c));

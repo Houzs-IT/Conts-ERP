@@ -1,6 +1,7 @@
 // /grns — Goods Receipt Notes (procurement receiving step).
 // PO → GRN → Purchase Invoice. On POST, qty_received rolls up to PO items.
 
+import { yymmFor } from '../../services/documentRefs';
 import { readStatusMoney } from '../lib/status-money';
 import { lineDiscountShare } from '../shared/line-discount-share';
 import { poPriceByPoItemId, poRefByPoItemId, stampGrnLinePoRefs, type LinePoRef } from '../lib/line-po-ref';
@@ -13,7 +14,7 @@ import { voChangeWaiting } from '../lib/renovation-po-change-guard';
 import type { Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
-import { createDraftGrnsFromPoItemsCore, IN_HOUSE_PO_REFUSAL, inHouseReceiptRefused, type GrnFromPoItemsContext } from '../lib/grn-from-po-core';
+import { createDraftGrnsFromPoItemsCore, IN_HOUSE_PO_REFUSAL, inHouseReceiptRefused, poIdsReceivedByProduction, type GrnFromPoItemsContext } from '../lib/grn-from-po-core';
 import { getSupabaseService } from '../../db/supabase';
 import { noteGrnScanAccepted } from '../lib/grn-scan-review';
 import { writeMovements, defaultWarehouseId, reconcileDropshipBatches } from '../lib/inventory-movements';
@@ -52,6 +53,7 @@ import {
 } from '../lib/outstanding-po-lines';
 import { checkReceiptCosts, refuseZeroCostReceipt, zeroCostAckColumns, ZERO_COST_RECEIPT_ERROR, type ReceiptCostLine } from '../lib/zero-cost-receipt-guard';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
+import { supplierDoKey, supplierDoReceivedTwice } from '../lib/supplier-do-twice';
 import { unknownProductCodeRefusal } from '../lib/validate-item-codes';
 import { grnInheritedFieldChanges, grnInheritedLockedRefusal, grnHeaderInheritedChanges, grnHeaderInheritedRefusal, type GrnLinePrev, type GrnLinePatch } from '../lib/grn-inherited-lock';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
@@ -73,10 +75,11 @@ import { GOODS_RECEIVED_DOC, resolveDocId } from '../lib/doc-ref';
    (/from-pos, /from-po-items) no longer use it: they scope their source reads,
    so a cross-company PO is not visible to them at all. */
 import { assertSourceLinesInCompany } from '../lib/ref-in-company';
+import { assertPoLinesFromSupplier, assertSupplierChangeFitsLines } from '../lib/grn-po-supplier';
 import { parseLineNumbers, invalidLineNumberBody } from '../shared/line-numbers';
 import { mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
 import { todayMyt } from '../lib/my-time';
-import { paginateAll } from '../lib/paginate-all';
+import { paginateAll, chunkIn } from '../lib/paginate-all';
 import { parseDocPageQuery, readDocPage } from '../lib/doc-batch-page';
 import { makeDocBatchReader, poSearchMatches, receivablePoBase } from '../lib/purchase-picker-docs';
 import { readStatusCounts } from '../lib/status-counts';
@@ -723,8 +726,7 @@ const ITEM =
   'zero_cost_ack, zero_cost_reason, zero_cost_ack_by, zero_cost_ack_at';
 
 const nextNumber = async (sb: ReturnType<Variables['supabase']['valueOf']> extends never ? never : any, prefix: string, table: string, col: string, c: any): Promise<string> => {
-  const d = new Date();
-  const yymm = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const yymm = yymmFor();
   const p = companyDocPrefix(c);
   return mintMonthlyDocNo(sb, table, col, `${p}${prefix}-${yymm}`);
 };
@@ -997,7 +999,56 @@ export async function recomputePoReceived(
 /* Filter-pill bucket → the raw grns.status values it covers. Single source of truth for BOTH the status-count queries and
    the list `status` filter; the FE sends the BUCKET NAME (a raw DB status still works). EVERY VALUE IS AN ENUM MEMBER AND
    EVERY MEMBER IS IN A BUCKET — pinned by tests/statusBucketsEnumMembership.test.mjs. CLOSED joined `posted` on 2026-08-17
-   out of NO bucket (it counted in `all`, showed in no tab). SAY IT PLAINLY: unlike the SI and DO maps, nothing here was ever a NON-member, so no GRN tab 500d and no GRN count was wrong — this half is a COVERAGE JUDGMENT and it MOVES A NUMBER an operator reads as fact. The Posted pill rises by the number of CLOSED GRNs and ?status=posted returns rows it never returned before. `posted` rather than a fourth `closed` pill because a CLOSED GRN's stock IN stands where a CANCELLED one's receipt was reversed, and it is the bucket GoodsReceivedListV2's statusFor() already fell back to — so the tab and the row chip stop disagreeing. If the owner wants CLOSED separated, the change is a `closed` entry here plus a StatusTab arm; nothing else depends on the pairing. */
+   out of NO bucket (it counted in `all`, showed in no tab). SAY IT PLAINLY: unlike the SI and DO maps, nothing here was ever a NON-member, so no GRN tab 500d and no GRN count was wrong - this half is a COVERAGE JUDGMENT and it MOVES A NUMBER an operator reads as fact. The Posted pill rises by the number of CLOSED GRNs and ?status=posted returns rows it never returned before. `posted` rather than a fourth `closed` pill because a CLOSED GRN's stock IN stands where a CANCELLED one's receipt was reversed, and it is the bucket GoodsReceivedList's statusFor() already fell back to - so the tab and the row chip stop disagreeing. If the owner wants CLOSED separated, the change is a `closed` entry here plus a StatusTab arm; nothing else depends on the pairing. */
+
+type ListedGrn = { id: string } & Record<string, unknown>;
+/** The listed receipts' lines and what was billed or returned against them, for the lock flags and "Transfer To". */
+async function readGrnLineUsage(sb: Parameters<typeof grnLineDownstream>[0], ids: string[]) {
+  const downstreamByGrn = new Map<string, Map<string, { docNumber: string; docType: 'PI' | 'PR'; qty: number }>>();
+  // Migration 0106 — collect each GRN's lines for the lock/convert flags.
+  const linesByGrn = new Map<string, Array<{ qty_accepted: number | null; invoiced_qty: number | null; returned_qty: number | null }>>();
+  // Owner 2026-07-02 — "Transfer To" list column: map each grn_item → its GRN so
+  // the per-line downstream (PI/PR) can be rolled up to a per-GRN doc-number set.
+  const grnByItem = new Map<string, string>();
+  /* The per-GRN line-code roll-up (Assigned-SO / Delivered) moved to the deferred
+     enrichment endpoint (grns-list-enrichment.ts), which rebuilds codesByGrn
+     itself — so this read no longer fetches item_code. It still feeds linesByGrn
+     (lock/convert flags) and grnByItem (downstream PI/PR roll-up). */
+  if (ids.length > 0) {
+    const { data: lineRows, error: lineErr } = await paginateAll<{ id: string; grn_id: string; qty_accepted: number | null; invoiced_qty: number | null; returned_qty: number | null }>((from, to) => sb
+      .from('grn_items')
+      .select('id, grn_id, qty_accepted, invoiced_qty, returned_qty')
+      .in('grn_id', ids)
+      .order('id')
+      .range(from, to));
+    if (lineErr) return { error: lineErr.message, linesByGrn, downstreamByGrn };
+    for (const li of (lineRows ?? []) as Array<{ id: string; grn_id: string; qty_accepted: number | null; invoiced_qty: number | null; returned_qty: number | null }>) {
+      const arr = linesByGrn.get(li.grn_id) ?? [];
+      arr.push({ qty_accepted: li.qty_accepted, invoiced_qty: li.invoiced_qty, returned_qty: li.returned_qty });
+      linesByGrn.set(li.grn_id, arr);
+      if (li.id) grnByItem.set(li.id, li.grn_id);
+    }
+  }
+  // Per-GRN downstream: aggregate the per-line PI/PR breakdown into one deduped
+  // doc-number list per GRN (qty summed across lines of the same PI/PR). Reuses
+  // the same helper the detail page uses; cancelled PIs/PRs are already excluded.
+  if (grnByItem.size > 0) {
+    const { byLine, error: linkErr } = await grnLineDownstream(sb, [...grnByItem.keys()]);
+    if (linkErr) return { error: linkErr.message, linesByGrn, downstreamByGrn };
+    for (const [itemId, entries] of byLine.entries()) {
+      const grnId = grnByItem.get(itemId);
+      if (!grnId) continue;
+      const acc = downstreamByGrn.get(grnId) ?? new Map();
+      for (const e of entries) {
+        const prev = acc.get(e.docNumber);
+        if (prev) prev.qty += e.qty;
+        else acc.set(e.docNumber, { docNumber: e.docNumber, docType: e.docType, qty: e.qty });
+      }
+      downstreamByGrn.set(grnId, acc);
+    }
+  }
+  return { error: null, linesByGrn, downstreamByGrn };
+}
 
 grns.get('/', async (c) => {
   const sb = c.get('supabase');
@@ -1022,6 +1073,9 @@ grns.get('/', async (c) => {
   let statusMoneySen: Record<string, number> | undefined;
   let countError: string | null = null; // held, not returned here, so the LIST read's own error still wins the report
 
+  let usageRead: Promise<() => Awaited<ReturnType<typeof readGrnLineUsage>>> | null = null;
+  let linesRead: Promise<() => Awaited<ReturnType<typeof attachGrnLines<ListedGrn>>>> | null = null;
+
   if (!paginate) {
     /* --- LEGACY PATH (unchanged) --- */
     let q = sb.from('grns').select(GRN_LIST_SELECT).order('received_at', { ascending: false }).limit(500);
@@ -1044,6 +1098,8 @@ grns.get('/', async (c) => {
     const supplierId = filters.supplierId;
     let q = orderGrnList(filterGrnList(sb.from('grns').select(grnListSelect(filters), { count: 'exact' }), filters, c), filters.sort);
     q = q.range(page * pageSize, page * pageSize + pageSize - 1);
+    // Sent before the counts: a Worker holds six connections, and the page is what the rest of the list waits for.
+    const pageRead = eager((async () => q)());
 
     /* Status counts mirror the FE filter-pill buckets (draft / posted /
        cancelled) over the SAME company + supplier filters but WITHOUT status /
@@ -1068,10 +1124,16 @@ grns.get('/', async (c) => {
       countBase().in('status', GRN_STATUS_BUCKETS.cancelled),
       countBase().or(HELD_OR_TERM),
     ]));
-    const res = await q;
+    const res = (await pageRead)();
     data = res.data;
     error = res.error;
     total = res.count ?? (res.data?.length ?? 0);
+    if (!error) {
+      // The page's lines need only its receipts, so they do not wait for the counts.
+      const listed = (data ?? []) as ListedGrn[];
+      usageRead = eager(readGrnLineUsage(sb, listed.map((g) => g.id)));
+      linesRead = eager(attachGrnLines(sb, c, listed));
+    }
     const [allC, draftC, postedC, cancelledC, onHoldC] = (await countsProm)();
     // A count that could not be READ is reported, never served as 0; an empty bucket still answers 0 (lib/status-counts.ts).
     const counted = readStatusCounts({ all: allC, draft: draftC, posted: postedC, cancelled: cancelledC, on_hold: onHoldC });
@@ -1089,50 +1151,10 @@ grns.get('/', async (c) => {
   // header value instead. We still fetch the lines (ONE round trip) to derive the
   // convert-eligibility / lock flags (has_children / fully_invoiced /
   // fully_returned).
-  const rows = (data ?? []) as Array<{ id: string } & Record<string, unknown>>;
-  const ids = rows.map((g) => g.id);
-  // Migration 0106 — collect each GRN's lines for the lock/convert flags.
-  const linesByGrn = new Map<string, Array<{ qty_accepted: number | null; invoiced_qty: number | null; returned_qty: number | null }>>();
-  // Owner 2026-07-02 — "Transfer To" list column: map each grn_item → its GRN so
-  // the per-line downstream (PI/PR) can be rolled up to a per-GRN doc-number set.
-  const grnByItem = new Map<string, string>();
-  /* The per-GRN line-code roll-up (Assigned-SO / Delivered) moved to the deferred
-     enrichment endpoint (grns-list-enrichment.ts), which rebuilds codesByGrn
-     itself — so this read no longer fetches item_code. It still feeds linesByGrn
-     (lock/convert flags) and grnByItem (downstream PI/PR roll-up). */
-  if (ids.length > 0) {
-    const { data: lineRows, error: lineErr } = await paginateAll<{ id: string; grn_id: string; qty_accepted: number | null; invoiced_qty: number | null; returned_qty: number | null }>((from, to) => sb
-      .from('grn_items')
-      .select('id, grn_id, qty_accepted, invoiced_qty, returned_qty')
-      .in('grn_id', ids)
-      .order('id')
-      .range(from, to));
-    if (lineErr) return c.json({ error: 'load_failed', reason: lineErr.message }, 500);
-    for (const li of (lineRows ?? []) as Array<{ id: string; grn_id: string; qty_accepted: number | null; invoiced_qty: number | null; returned_qty: number | null }>) {
-      const arr = linesByGrn.get(li.grn_id) ?? [];
-      arr.push({ qty_accepted: li.qty_accepted, invoiced_qty: li.invoiced_qty, returned_qty: li.returned_qty });
-      linesByGrn.set(li.grn_id, arr);
-      if (li.id) grnByItem.set(li.id, li.grn_id);
-    }
-  }
-  // Per-GRN downstream: aggregate the per-line PI/PR breakdown into one deduped
-  // doc-number list per GRN (qty summed across lines of the same PI/PR). Reuses
-  // the same helper the detail page uses; cancelled PIs/PRs are already excluded.
-  const downstreamByGrn = new Map<string, Map<string, { docNumber: string; docType: 'PI' | 'PR'; qty: number }>>();
-  if (grnByItem.size > 0) {
-    const perItem = await grnLineDownstream(sb, [...grnByItem.keys()]);
-    for (const [itemId, entries] of perItem.entries()) {
-      const grnId = grnByItem.get(itemId);
-      if (!grnId) continue;
-      const acc = downstreamByGrn.get(grnId) ?? new Map();
-      for (const e of entries) {
-        const prev = acc.get(e.docNumber);
-        if (prev) prev.qty += e.qty;
-        else acc.set(e.docNumber, { docNumber: e.docNumber, docType: e.docType, qty: e.qty });
-      }
-      downstreamByGrn.set(grnId, acc);
-    }
-  }
+  const rows = (data ?? []) as ListedGrn[];
+  const usage = (await (usageRead ?? eager(readGrnLineUsage(sb, rows.map((g) => g.id)))))();
+  if (usage.error !== null) return c.json({ error: 'load_failed', reason: usage.error }, 500);
+  const { linesByGrn, downstreamByGrn } = usage;
   /* Assigned SO / Delivered columns (owner 2026-07-31) are MRP-DERIVED and now
      OMITTED here — not blanked (C16). Resolving them ran a company-wide
      computeMrp on this critical path (resolvePoSoCoveragePerSkuForPos), the
@@ -1147,9 +1169,9 @@ grns.get('/', async (c) => {
     downstream: [...(downstreamByGrn.get(g.id)?.values() ?? [])],
     ...computeGrnFlags(linesByGrn.get(g.id) ?? []),
   }));
-  if (!paginate) return c.json({ grns }); // lines (the export's own attach, lib/grn-export-rows.ts) only on the paged grid
-  const withLines = await attachGrnLines(sb, c, grns); if (withLines.error !== null) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
-  return c.json({ grns: withLines.rows, total, page, pageSize, statusCounts, statusMoneySen });
+  if (!linesRead) return c.json({ grns }); // lines (the export's own attach, lib/grn-export-rows.ts) only on the paged grid
+  const withLines = (await linesRead)(); if (withLines.error !== null) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
+  return c.json({ grns: grns.map((g, i) => ({ ...g, ac_doc_no: withLines.rows[i].ac_doc_no, lines: withLines.rows[i].lines })), total, page, pageSize, statusCounts, statusMoneySen });
 });
 
 /* ── GET /outstanding-po-items ──────────────────────────────────────────
@@ -1206,7 +1228,8 @@ grns.get('/outstanding-po-items', async (c) => {
         const ids = docs.map((d) => reader.idOf.get(d)).filter((x): x is string => !!x);
         const got = await loadOutstandingPoLines({ sb, scopeQuery, requestedPoIds: ids, isReceivable: isReceivablePo });
         if (got.error !== null) return { lines: [], error: got.error };
-        return { lines: await toOutstandingPoItems(sb, got.rows, effectiveDelivery), error: null };
+        const viaProduction = await poIdsReceivedByProduction(sb, got.rows);
+        return { lines: await toOutstandingPoItems(sb, got.rows.filter((r) => !viaProduction.has(r.purchase_order_id)), effectiveDelivery), error: null };
       },
       docOf: (l) => l.poDocNo,
     });
@@ -1229,7 +1252,14 @@ grns.get('/outstanding-po-items', async (c) => {
   // `!== null`, not truthiness: an empty-string message is falsy, so TS cannot
   // discriminate the union on `if (loaded.error)` and neither can a reader.
   if (loaded.error !== null) return c.json({ error: 'load_failed', reason: loaded.error }, 500);
-  const { rows, scope } = loaded;
+  /* An in-house PO with a production order is received by completing that order: its lines are left out, and a PO the
+     operator scoped to says so (scope.pos[].inHouse) instead of reading as fully received. */
+  const viaProduction = await poIdsReceivedByProduction(sb, loaded.rows);
+  const rows = loaded.rows.filter((r) => !viaProduction.has(r.purchase_order_id));
+  const scope = viaProduction.size === 0 ? loaded.scope : {
+    ...loaded.scope,
+    pos: loaded.scope.pos.map((p) => (viaProduction.has(p.poId) ? { ...p, receivable: false, inHouse: true } : p)),
+  };
 
   /* The wire shape, including the second round trip that resolves each line's
      effective warehouse. Lives beside the read, in the same module, so the
@@ -1252,31 +1282,39 @@ export type GrnLineDownstream = { docNumber: string; docType: 'PI' | 'PR'; qty: 
 export async function grnLineDownstream(
   sb: any,
   grnItemIds: string[],
-): Promise<Map<string, GrnLineDownstream[]>> {
+): Promise<{ byLine: Map<string, GrnLineDownstream[]>; error: { message: string } | null }> {
   const out = new Map<string, GrnLineDownstream[]>();
   const ids = [...new Set(grnItemIds.filter((x): x is string => Boolean(x)))];
-  if (ids.length === 0) return out;
+  if (ids.length === 0) return { byLine: out, error: null };
 
   const [piLinesRes, prLinesRes] = await Promise.all([
-    sb.from('purchase_invoice_items').select('grn_item_id, qty, purchase_invoice_id').in('grn_item_id', ids),
-    sb.from('purchase_return_items').select('grn_item_id, qty_returned, purchase_return_id').in('grn_item_id', ids),
+    chunkIn<{ grn_item_id: string | null; qty: number; purchase_invoice_id: string }>(ids, (part, from, to) =>
+      sb.from('purchase_invoice_items').select('grn_item_id, qty, purchase_invoice_id').in('grn_item_id', part).order('id').range(from, to)),
+    chunkIn<{ grn_item_id: string | null; qty_returned: number; purchase_return_id: string }>(ids, (part, from, to) =>
+      sb.from('purchase_return_items').select('grn_item_id, qty_returned, purchase_return_id').in('grn_item_id', part).order('id').range(from, to)),
   ]);
-  const piLines = (piLinesRes.data ?? []) as Array<{ grn_item_id: string | null; qty: number; purchase_invoice_id: string }>;
-  const prLines = (prLinesRes.data ?? []) as Array<{ grn_item_id: string | null; qty_returned: number; purchase_return_id: string }>;
+  const lineError = piLinesRes.error ?? prLinesRes.error;
+  if (lineError) return { byLine: out, error: lineError };
+  const piLines = piLinesRes.data;
+  const prLines = prLinesRes.data;
 
   const piIds = [...new Set(piLines.map((r) => r.purchase_invoice_id).filter(Boolean))];
   const prIds = [...new Set(prLines.map((r) => r.purchase_return_id).filter(Boolean))];
   const [piHeadRes, prHeadRes] = await Promise.all([
-    piIds.length > 0 ? sb.from('purchase_invoices').select('id, invoice_number, status').in('id', piIds) : Promise.resolve({ data: [] }),
-    prIds.length > 0 ? sb.from('purchase_returns').select('id, return_number, status').in('id', prIds) : Promise.resolve({ data: [] }),
+    chunkIn<{ id: string; invoice_number: string | null; status: string | null }>(piIds, (part, from, to) =>
+      sb.from('purchase_invoices').select('id, invoice_number, status').in('id', part).order('id').range(from, to)),
+    chunkIn<{ id: string; return_number: string | null; status: string | null }>(prIds, (part, from, to) =>
+      sb.from('purchase_returns').select('id, return_number, status').in('id', part).order('id').range(from, to)),
   ]);
+  const headError = piHeadRes.error ?? prHeadRes.error;
+  if (headError) return { byLine: out, error: headError };
   const piMeta = new Map<string, { docNumber: string; status: string }>();
-  for (const p of (piHeadRes.data ?? []) as Array<{ id: string; invoice_number: string | null; status: string | null }>) {
+  for (const p of piHeadRes.data) {
     if ((p.status ?? '').toUpperCase() === 'CANCELLED') continue;
     piMeta.set(p.id, { docNumber: p.invoice_number ?? '—', status: (p.status ?? '').toUpperCase() });
   }
   const prMeta = new Map<string, { docNumber: string; status: string }>();
-  for (const p of (prHeadRes.data ?? []) as Array<{ id: string; return_number: string | null; status: string | null }>) {
+  for (const p of prHeadRes.data) {
     if ((p.status ?? '').toUpperCase() === 'CANCELLED') continue;
     prMeta.set(p.id, { docNumber: p.return_number ?? '—', status: (p.status ?? '').toUpperCase() });
   }
@@ -1297,7 +1335,7 @@ export async function grnLineDownstream(
     if (!meta) continue; // cancelled PR — excluded
     push(r.grn_item_id, { docNumber: meta.docNumber, docType: 'PR', qty: Number(r.qty_returned ?? 0), status: meta.status });
   }
-  return out;
+  return { byLine: out, error: null };
 }
 
 grns.get('/:id', async (c) => {
@@ -1352,7 +1390,8 @@ grns.get('/:id', async (c) => {
      round trip that already resolves the PO number — just carry `qty` too.
      Manual lines (no purchase_order_item_id) stay null → the page shows "—". */
   const poQtyByItemId = new Map<string, number>();
-  const downstreamMap = await grnLineDownstream(sb, lineItems.map((it) => it.id));
+  const { byLine: downstreamMap, error: linkErr } = await grnLineDownstream(sb, lineItems.map((it) => it.id));
+  if (linkErr) return c.json({ error: 'load_failed', reason: linkErr.message }, 500);
   if (poItemIds.length > 0) {
     const { data: poiRows } = await sb.from('purchase_order_items')
       .select('id, qty, unit_price_sen, purchase_order_id, po:purchase_orders ( po_number )')
@@ -1497,6 +1536,8 @@ grns.post('/', async (c) => {
     if (acceptedByPoItem.size > 0) {
       const xl = await assertSourceLinesInCompany(sb, c, 'purchase_order_items', [...acceptedByPoItem.keys()], { lines: items, linkField: 'purchaseOrderItemId', source: 'Purchase Order line' });
       if (!xl.ok) return refuseWithoutWriting(c, xl.body, xl.status);
+      const sup = await assertPoLinesFromSupplier(sb, c, [...acceptedByPoItem.keys()], String(body.supplierId));
+      if (!sup.ok) return refuseWithoutWriting(c, sup.body, sup.status);
       const { data: poItems } = await sb.from('purchase_order_items')
         .select('id, qty, received_qty, po:purchase_orders!inner ( status, on_hold )').in('id', [...acceptedByPoItem.keys()]);
       /* Receivable-PO guard (audit gap #5) — a PO-linked line may only be
@@ -1581,6 +1622,11 @@ grns.post('/', async (c) => {
   );
   if (!headerWarehouseId) {
     return refuseWithoutWriting(c, { error: 'warehouse_required', message: 'Select a warehouse to receive the goods into.' }, 400);
+  }
+
+  if (body.receiveAnyway !== true) {
+    const twice = await supplierDoReceivedTwice(sb, c, body.supplierId, body.deliveryNoteRef);
+    if (twice) return refuseWithoutWriting(c, twice.body, twice.status);
   }
 
   /* AUDIT PRE-FLIGHT — the ordering rationale for all nine in this file.
@@ -1765,7 +1811,7 @@ grns.post('/', async (c) => {
    cannot run in the vitest harness. The registration below is unchanged. */
 export const createGrnFromPosHandler = async (c: Context<{ Bindings: Env; Variables: Variables }>) => {
   const sb = c.get('supabase'); const user = c.get('user');
-  let body: { purchaseOrderIds?: string[]; deliveryNoteRef?: string; notes?: string };
+  let body: { purchaseOrderIds?: string[]; deliveryNoteRef?: string; notes?: string; receiveAnyway?: boolean };
   try { body = (await c.req.json()) as typeof body; } catch { return refuseWithoutWriting(c, { error: 'invalid_json' }, 400); }
   const poIds = body.purchaseOrderIds ?? [];
   if (poIds.length === 0) return refuseWithoutWriting(c, { error: 'po_ids_required' }, 400);
@@ -1847,12 +1893,16 @@ export const createGrnFromPosHandler = async (c: Context<{ Bindings: Env; Variab
     return refuseWithoutWriting(c, { error: 'warehouse_required', message: 'These purchase orders have no single receive-into warehouse. Set the warehouse on the PO lines, or receive them per warehouse.' }, 400);
   }
 
+  if (body.receiveAnyway !== true) {
+    const twice = await supplierDoReceivedTwice(sb, c, supplierId, body.deliveryNoteRef);
+    if (twice) return refuseWithoutWriting(c, twice.body, twice.status);
+  }
+
   const pf = await assertAuditWritable(sb, { entityType: 'GRN', action: 'CREATE', companyId: activeCompanyId(c) });
   if (!pf.ok) return refuseWithoutWriting(c, auditUnavailableBody(), 409);
 
   // Generate GRN number using same pattern as the single-POST endpoint.
-  const d = new Date();
-  const yymm = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const yymm = yymmFor();
   const cp = companyDocPrefix(c);
   let grnNumber = await mintMonthlyDocNo(sb, 'grns', 'grn_number', `${cp}GRN-${yymm}`);
 
@@ -2572,6 +2622,16 @@ grns.patch('/:id', async (c) => {
     return refuseWithoutWriting(c, grnHeaderInheritedRefusal(grnHeaderLocked), 409);
   }
 
+  /* A new supplier must still be the one whose PO lines this receipt holds (grn-po-supplier.ts). */
+  const sup = await assertSupplierChangeFitsLines(sb, c, id, body.supplierId, before.supplier_id);
+  if (!sup.ok) return refuseWithoutWriting(c, sup.body, sup.status);
+
+  // Asked only about a number that changes: a receipt already saved with a shared one is not asked again.
+  if (body.receiveAnyway !== true && supplierDoKey(body.deliveryNoteRef) !== supplierDoKey(before.delivery_note_ref)) {
+    const twice = await supplierDoReceivedTwice(sb, c, body.supplierId ?? before.supplier_id, body.deliveryNoteRef, id);
+    if (twice) return refuseWithoutWriting(c, twice.body, twice.status);
+  }
+
   /* Before the relocation block below, which writes inventory movements — those
      are a real stock change, so the last honest refusal point is above them, not
      above the header UPDATE further down. */
@@ -2862,6 +2922,10 @@ grns.post('/:id/items', async (c) => {
   if (addLinePoItemId) {
     const xl = await assertSourceLinesInCompany(sb, c, 'purchase_order_items', [addLinePoItemId], { lines: [it], linkField: 'purchaseOrderItemId', source: 'Purchase Order line' });
     if (!xl.ok) return refuseWithoutWriting(c, xl.body, xl.status);
+    const { data: own, error: ownErr } = await scopeToCompanyId(sb.from('grns').select('supplier_id').eq('id', grnId), co.companyId).maybeSingle();
+    if (ownErr) return refuseWithoutWriting(c, { error: 'lookup_failed', reason: ownErr.message }, 500);
+    const sup = await assertPoLinesFromSupplier(sb, c, [addLinePoItemId], String((own as { supplier_id?: string | null } | null)?.supplier_id ?? ''));
+    if (!sup.ok) return refuseWithoutWriting(c, sup.body, sup.status);
     const capLock = await qtyCapRefusal(sb, {
       table: 'purchase_order_items', id: addLinePoItemId,
       capColumn: 'qty', drawnColumns: ['received_qty'],

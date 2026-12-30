@@ -232,7 +232,7 @@ export default function AirbnbReconPage() {
             on the Unit report; both are the same locks. */}
         {data?.ready && <LockBars month={month} stages={['income']} onChange={reload} />}
         {loading && !data ? <TableSkeleton rows={8} cols={6} />
-          : data && !data.ready ? <EmptyState title="Airbnb reconciliation is not set up yet." body="It is waiting for a database update (migration 0258)." />
+          : data && !data.ready ? <EmptyState title="Airbnb reconciliation is not set up yet." body="It is waiting for a system update from IT." />
           : data && !(data.files?.length || lines.length) ? (
             <EmptyState title={`No Airbnb files for ${monthLabel(month)} yet.`} icon="FileSpreadsheet"
               body={<>Download the transaction history from Airbnb (Earnings › Transaction history › Export CSV) for each account, then upload the files here. A line already uploaded is never recorded twice.{data.months?.length ? <> Months with lines: {data.months.map(m => monthLabel(m.month)).join(', ')}.</> : null}</>}
@@ -261,7 +261,7 @@ export default function AirbnbReconPage() {
                   { value: 'bank', label: `Bank transfers (${count(data.payouts?.length ?? 0)})` },
                 ]} />
               {!data.confirmReady && data.mayUpload && (
-                <p className="m-0 text-meta text-muted-ink">Confirming starts after a database update (migration 0259). Until then this page only shows.</p>
+                <p className="m-0 text-meta text-muted-ink">Confirming starts after a system update from IT. Until then this page only shows.</p>
               )}
               {view === 'income' ? <IncomeTable rows={income} kinds={data.incomeKinds} typeName={typeName} ready={!!data.confirmReady} ruleText={ruleText} month={month}
                   onTypes={data.confirmReady ? () => setTypesOpen(true) : undefined} />
@@ -775,18 +775,31 @@ function TypeForm({ value, onClose, onSaved }: {
 
 function BankTable({ payouts, loose, month, onPosted }: { payouts: NonNullable<Payload['payouts']>; loose: NonNullable<Payload['loose']>; month: string; onPosted: () => void }) {
   const [open, setOpen] = useState<NonNullable<Payload['payouts']>[number] | null>(null);
+  /* Whether each transfer's journal entry is made yet (finance, 21 Dec 2026: "display a status if the journal entry is
+     created for that payout"), and a switch to see only the ones still to do. */
+  const [toDoOnly, setToDoOnly] = useState(false);
   const total = payouts.reduce((n, p) => n + p.paidOut, 0);
+  const made = payouts.filter(p => p.journal).length;
+  const toDo = payouts.length - made;
+  const shown = toDoOnly ? payouts.filter(p => !p.journal) : payouts;
   const columns: Column<NonNullable<Payload['payouts']>[number]>[] = [
     { key: 'date', label: 'Date', type: 'date', value: p => p.date, phone: 'title', width: 110 },
     { key: 'arrivingBy', label: 'Arriving by', type: 'date', value: p => p.arrivingBy, width: 110 },
     { key: 'details', label: 'Details', value: p => p.details, width: 260 },
     { key: 'reference', label: 'Reference', value: p => p.referenceCode, width: 160 },
+    { key: 'journal', label: 'Journal entry', value: p => p.journal?.jeNo ?? 'Not created', width: 140,
+      render: p => p.journal ? <StatusBadge tone="success" label={p.journal.jeNo} size="sm" /> : <StatusBadge tone="neutral" outline label="Not created" size="sm" /> },
     { key: 'paidOut', label: 'Paid out (RM)', type: 'money', align: 'right', value: p => p.paidOut, phone: 'right', width: 120 },
   ];
   return (
     <div className="flex flex-col gap-3">
-      <DataTable id="airbnb-recon.bank" urlPrefix="p" columns={columns} rows={payouts} rowKey={p => p.id} exportName={`airbnb-bank-transfers-${month}`}
-        above={<div className="px-4 py-2 text-meta text-muted-ink">{plural(payouts.length, 'transfer')}, total <span className="font-semibold text-ink tabular-nums">{rm(total)}</span>.</div>}
+      <DataTable id="airbnb-recon.bank" urlPrefix="p" columns={columns} rows={shown} rowKey={p => p.id} exportName={`airbnb-bank-transfers-${month}`}
+        above={<div className="px-4 py-2 text-meta text-muted-ink flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span>{plural(payouts.length, 'transfer')}, total <span className="font-semibold text-ink tabular-nums">{rm(total)}</span>.
+            {payouts.length > 0 && <> Journal entry made for <span className="font-semibold text-ink tabular-nums">{count(made)}</span>, <span className="font-semibold text-ink tabular-nums">{count(toDo)}</span> still to do.</>}</span>
+          {(toDo > 0 || toDoOnly) && <Button size="sm" variant={toDoOnly ? 'primary' : 'secondary'} onClick={() => setToDoOnly(v => !v)}>
+            {toDoOnly ? 'Show every transfer' : 'Show only the ones still to do'}</Button>}
+        </div>}
         noun={['transfer', 'transfers']} empty={{ title: 'No bank transfers this month.' }} onRowClick={setOpen} />
       {open && <PayoutJournal payout={open} onClose={() => setOpen(null)} onPosted={onPosted} />}
       {loose.length > 0 && (
@@ -804,11 +817,13 @@ interface JournalPlan {
   payoutId: string; date: string; paidOut: number; docNo: string; mayPost: boolean;
   journal: { jeNo: string; totalSen: number; postedAt: string } | null;
   ready: boolean; reason: string | null;
-  lines: { accountCode: string; debitSen: number; creditSen: number; notes: string; key: string }[];
+  lines: { accountCode: string; debitSen: number; creditSen: number; notes: string; key: string; unit: string | null }[];
 }
 
-/** One bank transfer's journal entry (finance, 18 Dec 2026: the button in the payout's popup): the lines it posts, and
- *  the button, once every line in the transfer is settled; the entry's number once it is made. */
+/** One bank transfer's journal entry (finance, 18 Dec 2026: the button in the payout's popup): the lines it posts, each
+ *  booking's with its unit, and the button, once every line in the transfer is settled; the entry's number once it is
+ *  made. The system makes it by itself at the next confirm or upload in the month (finance, 21 Dec 2026), so the button
+ *  is for one that has to go at once. */
 function PayoutJournal({ payout, onClose, onPosted }: { payout: NonNullable<Payload['payouts']>[number]; onClose: () => void; onPosted: () => void }) {
   const toast = useToast();
   const { data, loading, error, reload } = useApi<JournalPlan>(`/airbnb-recon/journal?payoutId=${encodeURIComponent(payout.id)}`);
@@ -848,13 +863,14 @@ function PayoutJournal({ payout, onClose, onPosted }: { payout: NonNullable<Payl
             ? <p className="m-0 text-copy">In the books as <span className="font-semibold">{posted.jeNo}</span>, made {dateTime(posted.postedAt)}.</p>
             : !data.ready
               ? <p className="m-0 text-copy text-muted-ink">No journal entry yet. {data.reason}</p>
-              : <p className="m-0 text-copy text-muted-ink">The journal entry this transfer makes, dated {date(data.date)}. Nothing is posted until you create it.</p>}
+              : <p className="m-0 text-copy text-muted-ink">The journal entry this transfer makes, dated {date(data.date)}. The system makes it at the next confirm or upload in this month, or create it now.</p>}
           {data.ready && !posted && (
             <div className="overflow-x-auto">
               <table className="w-full text-copy border-collapse">
                 <thead>
                   <tr className="text-meta text-muted-ink text-left [border-bottom:1px_solid_var(--color-line-soft)]">
                     <th className="py-2 pr-3 font-medium">Account</th>
+                    <th className="py-2 pr-3 font-medium">Unit</th>
                     <th className="py-2 pr-3 font-medium">Description</th>
                     <th className="py-2 pr-3 font-medium text-right">Debit</th>
                     <th className="py-2 font-medium text-right">Credit</th>
@@ -864,6 +880,7 @@ function PayoutJournal({ payout, onClose, onPosted }: { payout: NonNullable<Payl
                   {data.lines.map((l, n) => (
                     <tr key={n} className="[border-bottom:1px_solid_var(--color-line-soft)] align-top">
                       <td className="py-2 pr-3 font-semibold whitespace-nowrap">{l.accountCode}</td>
+                      <td className="py-2 pr-3 whitespace-nowrap">{l.unit ?? ''}</td>
                       <td className="py-2 pr-3">{l.notes}</td>
                       <td className="py-2 pr-3 text-right tabular-nums whitespace-nowrap">{l.debitSen ? rm(l.debitSen) : ''}</td>
                       <td className="py-2 text-right tabular-nums whitespace-nowrap">{l.creditSen ? rm(l.creditSen) : ''}</td>
@@ -872,7 +889,7 @@ function PayoutJournal({ payout, onClose, onPosted }: { payout: NonNullable<Payl
                 </tbody>
                 <tfoot>
                   <tr className="font-semibold">
-                    <td className="py-2 pr-3" colSpan={2}>Total</td>
+                    <td className="py-2 pr-3" colSpan={3}>Total</td>
                     <td className="py-2 pr-3 text-right tabular-nums whitespace-nowrap">{rm(debit)}</td>
                     <td className="py-2 text-right tabular-nums whitespace-nowrap">{rm(credit)}</td>
                   </tr>

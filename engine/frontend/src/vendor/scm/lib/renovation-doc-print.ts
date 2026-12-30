@@ -17,6 +17,7 @@ export interface RenoDocInfo {
     projectId: number | null;
     projectCode: string | null;
     projectName: string | null;
+    projectTitle?: string | null;
     building: string;
     unitNo: string;
     soDocNos: string[];
@@ -67,7 +68,7 @@ export function renoDetailRows(d: RenoDocInfo | null | undefined, opts: { short?
     ...projectRows,
     ['Category', cat],
     ['Building', d.info.building || null],
-    ['Unit', d.info.unitNo || null],
+    ['Unit No.', d.info.unitNo || null],
   ];
 }
 

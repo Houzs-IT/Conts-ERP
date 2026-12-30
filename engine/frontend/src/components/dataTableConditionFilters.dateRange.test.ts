@@ -39,3 +39,31 @@ describe("a server-paged list asks the server for the range", () => {
     expect(conditionDateRange(undefined, NOW)).toEqual({});
   });
 });
+
+describe("a row is judged by its Malaysian day", () => {
+  const JAN_1_0900 = Date.parse("2027-01-01T01:00:00Z"); // 09:00 on 1 January in Malaysia
+  const col = { getValue: (r: { v: string }) => r.v };
+  const jan1 = { kind: "dateRange" as const, from: "2027-01-01", to: "2027-01-01" };
+
+  it("one minute before midnight is 31 December, midnight is 1 January", () => {
+    expect(dateMatchesPreset("2026-12-31T15:59:00Z", "today", JAN_1_0900)).toBe(false);
+    expect(dateMatchesPreset("2026-12-31T15:59:00Z", "lastMonth", JAN_1_0900)).toBe(true);
+    expect(dateMatchesPreset("2026-12-31T16:00:00Z", "today", JAN_1_0900)).toBe(true);
+    expect(dateMatchesPreset("2026-12-31T16:00:00Z", "thisMonth", JAN_1_0900)).toBe(true);
+  });
+  it("07:59 and 08:00 are the same Malaysian day, however the offset is written", () => {
+    for (const v of ["2026-12-31T23:59:00Z", "2026-12-31 23:59:00+00", "2026-12-31T23:59:00+00:00", "2027-01-01T00:00:00Z"]) {
+      expect(dateMatchesPreset(v, "today", JAN_1_0900)).toBe(true);
+      expect(rowMatchesCondition({ v }, jan1, col)).toBe(true);
+    }
+  });
+  it("a plain date, or a timestamp with no offset, is the day it says", () => {
+    expect(rowMatchesCondition({ v: "2027/01/01" }, jan1, col)).toBe(true);
+    expect(rowMatchesCondition({ v: "2026-12-31" }, jan1, col)).toBe(false);
+    expect(rowMatchesCondition({ v: "2026-12-31T23:30:00" }, jan1, col)).toBe(false);
+  });
+  it("a value that is not a date matches nothing", () => {
+    expect(dateMatchesPreset("31/12/2026", "overdue", JAN_1_0900)).toBe(false);
+    expect(dateMatchesPreset(null, "today", JAN_1_0900)).toBe(false);
+  });
+});

@@ -57,6 +57,11 @@ export const ENTITY_TYPES = [
   /* Conts (chew, 4 Dec 2026): Charge owner on what finance paid itself on 650-0120 (conts/finance-payments.ts): which
      units' owners pay how much of a ledger line, from -> to. Write-only so far; entity_id is the ledger line's id. */
   'LEDGER_OWNER_CHARGE',
+  /* Conts (owner, 28 Dec 2026): an AP invoice and a hand-written journal, so an odd entry can be asked about with the
+     person who entered it (conts/books-history.ts). Who may read them is as on their own pages. */
+  'AP_INVOICE',
+  'JOURNAL_ENTRY',
+  'MFG_PRODUCT',
 ] as const;
 export type EntityType = (typeof ENTITY_TYPES)[number];
 

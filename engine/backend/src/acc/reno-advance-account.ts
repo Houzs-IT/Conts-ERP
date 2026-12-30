@@ -23,11 +23,8 @@ export function projectLetter(name: string): string {
   return /[0-9]/.test(first) ? '0' : first;
 }
 
-/** Open the project's advance sub-account and return its code: parent prefix + the project's letter + the next running
-    number (three digits at least, unbounded), named after the project, its type and section copied from the parent.
-    A code taken a moment ago is skipped and the next tried, so the transaction never aborts on a clash. */
-export async function openAdvanceAccountSql(db: Db, companyId: number, p: { kind: AdvanceKind; projectName: string }): Promise<string> {
-  const parent = ADVANCE_PARENT[p.kind];
+export async function advanceParent(db: Db, companyId: number, kind: AdvanceKind): Promise<{ account_type: string; section: string | null }> {
+  const parent = ADVANCE_PARENT[kind];
   const [row] = await db.q<{ account_code: string; account_type: string; section: string | null; is_active: boolean }>(
     'select account_code, account_type, section, is_active from scm.accounts where company_id = $1 and account_code = $2', [companyId, parent.code]);
   if (!row || row.is_active === false) {
@@ -35,6 +32,15 @@ export async function openAdvanceAccountSql(db: Db, companyId: number, p: { kind
       `Account ${parent.code} (advances for ${parent.label}) is ${row ? 'deactivated' : 'not in the chart of accounts'}. Finance must ${row ? 'reactivate' : 'add'} it before this quotation can be converted.`,
       { account: parent.code });
   }
+  return row;
+}
+
+/** Open the project's advance sub-account and return its code: parent prefix + the project's letter + the next running
+    number (three digits at least, unbounded), named after the project, its type and section copied from the parent.
+    A code taken a moment ago is skipped and the next tried, so the transaction never aborts on a clash. */
+export async function openAdvanceAccountSql(db: Db, companyId: number, p: { kind: AdvanceKind; projectName: string }): Promise<string> {
+  const parent = ADVANCE_PARENT[p.kind];
+  const row = await advanceParent(db, companyId, p.kind);
   /* Project names often carry a leading "SO - " (chew, 30 Oct 2026): not part of the project's letter or name. */
   const name = p.projectName.trim().replace(/^so\s*-\s*/i, '').trim();
   if (!name) throw refuse(422, 'no_project_name', 'The project has no name to open its advance account with.');

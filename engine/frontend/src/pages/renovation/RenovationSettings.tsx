@@ -112,7 +112,7 @@ export function PaymentTermsSection() {
   return (
     <div className="space-y-4">
       {(['CUSTOMER', 'PO'] as const).map((kind) => (
-        <Card key={kind} title={kind === 'CUSTOMER' ? 'Customer payment terms' : 'PO payment schedules'} actions={canEdit ? <Button variant="secondary" icon={<Plus size={15} />} onClick={() => setEditing(blank(kind))}>New template</Button> : null}>
+        <Card key={kind} title={kind === 'CUSTOMER' ? 'Customer payment schedules' : 'PO payment schedules'} actions={canEdit ? <Button variant="secondary" icon={<Plus size={15} />} onClick={() => setEditing(blank(kind))}>New template</Button> : null}>
           <div className="space-y-2">
             {editing && editing.kind === kind && !editing.id && <TermEditor tpl={editing} canEdit={canEdit} brands={brandList} onDone={() => setEditing(null)} />}
             {list.filter((t) => t.kind === kind).map((t) => (editing?.id === t.id

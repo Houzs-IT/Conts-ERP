@@ -7,8 +7,9 @@
 // in is unique per voucher, and every other step only moves rows still in the state it expects. Best effort, like the
 // refund hooks beside it: a failure is logged and never undoes the voucher.
 import { linkedRequestStatus, requestStatus } from './payment-requests';
+import { partsAsOne, requestOfParts, splitBillsOf } from './request-bills';
 import { postedPaid } from './request-vouchers';
-import { utilityAccrualBestEffort } from './utility-accrual';
+import { syncUtilityCostBestEffort } from './utility-accrual';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the voucher routes */
 type Db = any;
@@ -51,14 +52,18 @@ export async function settleRequest(sb: Db, requestId: string): Promise<void> {
   if (req.ap_invoice_id) {
     const bill = must(await sb.from('ap_invoices').select('status, paid_sen').eq('id', req.ap_invoice_id).maybeSingle()) as { status: string; paid_sen: number | null } | null | undefined;
     if (bill) ap = { status: String(bill.status), paidSen: Number(bill.paid_sen ?? 0) };
+    /* Split into two bills (finance, 24 Dec 2026): paid when both are. */
+    const parts = req.type === 'PAYMENT' ? (await splitBillsOf(sb, [requestId])).get(requestId) ?? [] : [];
+    if (parts.length > 1) ap = partsAsOne(parts);
   }
   const next = req.ap_invoice_id
     ? linkedRequestStatus({ type: String(req.type ?? 'PAYMENT'), amountSen: Number(req.amount_sen), current: String(req.status), ownPaidSen: paid, ap, apPaidBeforeSen: Number(req.ap_paid_before_sen ?? 0) })
     : requestStatus(Number(req.amount_sen), paid, String(req.status));
   const was = String(req.status);
   if (next !== was) must(await sb.from('payment_requests').update({ status: next, updated_at: stamp() }).eq('id', requestId));
-  /* A utility bill's expense, against its accrual on the bill's own date, once it is paid (utility-accrual.ts). */
-  if (next === 'PAID' || was === 'PAID') await utilityAccrualBestEffort(sb, requestId, was, next);
+  /* A utility bill's cost stands from the day it is sent, paid or not (utility-accrual.ts): a payment, or a cancelled one,
+     changes nothing there, and a request from before that rule is brought in line. */
+  if (next !== was) await syncUtilityCostBestEffort(sb, requestId);
 }
 
 /** Every request paid through this AP invoice, settled again: its paid, status or total just moved (a voucher allocating
@@ -67,7 +72,9 @@ export async function settleRequest(sb: Db, requestId: string): Promise<void> {
 export async function settleRequestsOfBillBestEffort(sb: Db, apInvoiceId: string): Promise<void> {
   try {
     const rows = (must(await sb.from('payment_requests').select('id').eq('ap_invoice_id', apInvoiceId)) ?? []) as Array<{ id: string }>;
-    for (const r of rows) await settleRequest(sb, r.id);
+    /* The other half of a split request: the request's own ap_invoice_id is on one of its two bills. */
+    const partOf = (await requestOfParts(sb, [apInvoiceId])).get(apInvoiceId);
+    for (const id of new Set([...rows.map(r => r.id), ...(partOf ? [partOf] : [])])) await settleRequest(sb, id);
   } catch (e) {
     // eslint-disable-next-line no-console
     console.error(`[claims] settling the requests of AP invoice ${apInvoiceId} failed:`, (e as Error).message);

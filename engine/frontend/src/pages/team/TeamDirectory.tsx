@@ -29,7 +29,9 @@ import {
   FIELD_SELECT_CLS,
 } from "./teamShared";
 import { TeamMemberProfile } from "./TeamMemberProfile";
+import { useMemberSignIn } from "./useMemberSignIn";
 import { TeamInviteModal } from "./TeamInviteModal";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Directory — the redesigned Team home (design handoff screen 01).
  * Department tree pinned left, dense member table right, dark bulk-action
@@ -60,6 +62,7 @@ export function TeamDirectory({
   const { user: me, can } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
+  const { resendInvite } = useMemberSignIn(() => members.reload());
   const canManage = can("users.manage");
   const [params, setParams] = useSearchParams();
 
@@ -241,16 +244,7 @@ export function TeamDirectory({
       tokenStore.set(res.token, true);
       window.location.assign("/");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not log in as this member");
-    }
-  }
-
-  async function resendInvite(u: TeamMember) {
-    try {
-      await api.post(`/api/users/${u.id}/resend-invite`, {});
-      toast.success(`Invite re-sent to ${u.email}`);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not resend the invite");
+      toast.error(userErrorText(e, "Could not log in as this member"));
     }
   }
 
@@ -295,12 +289,12 @@ export function TeamDirectory({
     }
     setBulkBusy(true);
     const results = await allSettledBounded(
-      pending.map((u) => () => api.post(`/api/users/${u.id}/resend-invite`, {})),
+      pending.map((u) => () => api.post<{ email_sent?: boolean }>(`/api/users/${u.id}/resend-invite`, {})),
     );
     setBulkBusy(false);
-    const failed = results.filter((r) => r.status === "rejected").length;
-    if (failed) toast.error(`Resend: ${failed} of ${results.length} failed`);
-    else toast.success(`Invites re-sent to ${results.length} member${results.length === 1 ? "" : "s"}`);
+    const failed = results.filter((r) => r.status === "rejected" || !r.value.email_sent).length;
+    if (failed) toast.error(`${failed} of ${results.length} invitations were not emailed. Resend invite on a person's row copies their link.`);
+    else toast.success(`Invitations emailed to ${results.length} member${results.length === 1 ? "" : "s"}`);
     setSelectedIds(new Set());
   }
 
@@ -756,7 +750,7 @@ export function TeamDirectory({
             emptyLabel={
               searchQ || statusPill !== "all"
                 ? "No members match the current filters."
-                : "No members in this scope yet."
+                : "No members here yet."
             }
             getRowKey={(u) => String(u.id)}
             onRowClick={(u) => setProfileId(u.id)}

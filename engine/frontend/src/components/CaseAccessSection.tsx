@@ -3,6 +3,7 @@ import { useToast } from "../hooks/useToast";
 import { api } from "../api/client";
 import { UserMultiSelect, type UserOptionItem } from "./UserMultiSelect";
 import { PanelSection } from "./Panel";
+import { userErrorText } from "../lib/error-sentences";
 
 /** Access rows arrive snake_case from our SQL; the PG driver may camelCase them, so read both. */
 type AccessRow = { user_id?: number; userId?: number; user_name?: string | null; userName?: string | null };
@@ -46,7 +47,7 @@ export function CaseAccessSection({
       for (const uid of toAdd) await api.post(`/api/assr/${caseId}/access`, { user_id: uid });
       for (const uid of toRemove) await api.del(`/api/assr/${caseId}/access/${uid}`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't update access");
+      toast.error(userErrorText(e, "Couldn't update access"));
     }
     onChanged();
   }

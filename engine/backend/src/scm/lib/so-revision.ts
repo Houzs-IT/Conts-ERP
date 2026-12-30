@@ -1367,12 +1367,12 @@ export async function reviseBoundPo(
 
   const { data: poHeaders, error: poHeadErr } = await sb
     .from('purchase_orders')
-    .select('id, po_number, status, revision, supplier_id, purchase_location_id, company_id')
+    .select('id, po_number, status, revision, supplier_id, purchase_location_id, company_id, expected_asap')
     .in('id', candidatePoIds);
   if (poHeadErr) throw new Error(`reviseBoundPo: PO headers load failed: ${poHeadErr.message}`);
   // Exclude cancelled POs — a cancelled PO is not a live obligation (nor billing).
   const livePos = ((poHeaders ?? []) as Array<{
-    id: string; po_number: string; status: string; revision: number | null;
+    id: string; po_number: string; status: string; revision: number | null; expected_asap: boolean | null;
     supplier_id: string | null; purchase_location_id: string | null; company_id: number | null;
   }>).filter((p) => String(p.status).toUpperCase() !== 'CANCELLED');
   if (livePos.length === 0) return noop();
@@ -1638,7 +1638,7 @@ export async function reviseBoundPo(
     const { error: bumpErr } = await sb.from('purchase_orders').update({
       subtotal_sen: subtotal,
       total_sen:    subtotal,
-      expected_at:    dates[0] ?? null,
+      ...(dates[0] && !po.expected_asap ? { expected_at: dates[0] } : {}), // an ASAP PO keeps no date, whatever its lines carry
       revision:       nextRevision,
       updated_at:     new Date().toISOString(),
     }).eq('id', po.id);

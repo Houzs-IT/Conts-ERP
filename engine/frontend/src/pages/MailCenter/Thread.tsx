@@ -95,6 +95,7 @@ import {
   Paperclip,
 } from "lucide-react";
 import { fmtDateTime } from "../../vendor/shared/format";
+import { userErrorText } from "../../lib/error-sentences";
 
 type UserOption = {
   id: number;
@@ -465,9 +466,7 @@ export function MailThread({ id: idProp, embedded = false }: MailThreadProps = {
         return;
       }
       toast.error(
-        e?.message
-          ? String(e.message).replace(/^\d+:\s*/, "")
-          : "Failed to send reply. Check your connection and try again.",
+        userErrorText(String(e?.message ?? "").replace(/^\d+:\s*/, ""), "Failed to send reply. Check your connection and try again."),
       );
     } finally {
       setSending(false);

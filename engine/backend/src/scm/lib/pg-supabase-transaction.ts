@@ -4,6 +4,7 @@ import {
 import type { Sql } from 'postgres';
 import { parsePgrestInList } from './pgrest-in-list';
 import { getSql, resolveDatabaseUrl } from '../../db/pg';
+import { isConnFailure, retryingSql } from '../../db/retryingSql';
 
 type QueryResult<T = unknown> = { data: T | null; error: { message: string } | null; count?: number | null };
 type Predicate = { sql: string; values: unknown[] };
@@ -510,10 +511,12 @@ export async function runScmPgCommand(
       message: 'This operation requires the PostgreSQL command transaction service.',
     }, 503);
   }
-  const sql = getSql(url);
+  const sql = retryingSql(() => getSql(url));
+  let hasBegun = false as boolean;
   try {
     (c as any)[AFTER_COMMIT] = [];
     const response = await sql.begin(async (tx) => {
+      hasBegun = true;
       if (options?.docNo) {
         const lease = await lockSoCommandLease(
           tx as unknown as Sql,
@@ -542,6 +545,9 @@ export async function runScmPgCommand(
   } catch (error) {
     if (error instanceof CommandRollback) return error.response;
     console.error('[scm-command] transaction rolled back:', error);
+    if (!hasBegun && isConnFailure(error)) {
+      return c.json({ error: 'database_busy', message: 'The database is busy right now, so this change was not made. Please try again.' }, 503);
+    }
     return c.json({ error: 'command_failed', message: 'The operation was rolled back. Please try again.' }, 500);
   } finally {
     delete (c as any)[AFTER_COMMIT];

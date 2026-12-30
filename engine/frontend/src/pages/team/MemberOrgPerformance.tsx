@@ -37,8 +37,9 @@ import { api } from "../../api/client";
 import { useAuth } from "../../auth/AuthContext";
 import { usePageAccess } from "../../auth/PageGuard";
 import { isDirectorUser, isSalesStaff } from "../../auth/salesAccess";
-import { classifyLoadError, errMsg } from "../../components/scm-v2/PhotoGallery";
-import { PrintPreviewModal, usePrintPreview } from "../../components/scm-v2/PrintPreviewModal";
+import { classifyLoadError } from "../../components/scm/PhotoGallery";
+import { userErrorText } from "../../lib/error-sentences";
+import { PrintPreviewModal, usePrintPreview } from "../../components/scm/PrintPreviewModal";
 import { cn } from "../../lib/utils";
 import { ACCESS_RANK, type TeamMember } from "../../types";
 import { fmtSen } from "@2990s/shared";
@@ -407,8 +408,8 @@ function AttainmentHero({
     if (status === "not-configured" || !perf) {
       return (
         <DarkNotConfigured
-          title="Attainment not yet wired"
-          message="Needs GET /api/sales/team-perf/:userId — see BACKEND-CHECKLIST · C2."
+          title="Attainment is not switched on yet"
+          message="Team figures are not switched on yet."
           onRetry={onRetry}
           onOpenSetup={onOpenSetup}
         />
@@ -418,7 +419,7 @@ function AttainmentHero({
       <div className="rounded-xl border border-err/40 bg-err/10 p-4 text-[12px] text-err">
         <div className="flex items-start gap-2">
           <AlertCircle size={14} className="mt-0.5 shrink-0" />
-          <span className="flex-1">Couldn't load attainment: {errMsg(error)}</span>
+          <span className="flex-1">Couldn't load attainment: {userErrorText(error, "Try again.")}</span>
           <Button variant="secondary" icon={<RotateCw size={12} />} onClick={onRetry}>
             Retry
           </Button>
@@ -601,9 +602,9 @@ function MonthlySalesCard({
           <div className="mx-auto mt-3 flex h-10 w-10 items-center justify-center rounded-[10px] border border-amber-300 bg-warning-bg text-warning-text">
             <TrendingUp size={18} />
           </div>
-          <div className="mt-2 text-[13px] font-bold text-ink">Chart not yet wired</div>
+          <div className="mt-2 text-[13px] font-bold text-ink">This chart is not switched on yet</div>
           <p className="mx-auto mt-1 max-w-[260px] text-[11.5px] text-ink-muted">
-            Needs <span className="font-money">GET /api/sales/by-rep/:userId</span> — see
+            Needs <span className="font-money">Figures not switched on yet</span> — see
             C2.
           </p>
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
@@ -623,7 +624,7 @@ function MonthlySalesCard({
     }
     return (
       <div className="rounded-md border border-err/40 bg-err/5 p-3 text-[12px] text-err">
-        Couldn't load monthly sales: {errMsg(q.error)}
+        Couldn't load monthly sales: {userErrorText(q.error, "Try again.")}
       </div>
     );
   }
@@ -725,12 +726,11 @@ function LeaderboardCard({
             <Users size={18} />
           </div>
           <div className="mt-2 text-[13px] font-bold text-ink">
-            Leaderboard not yet wired
+            Team ranking is not switched on yet
           </div>
           <p className="mx-auto mt-1 max-w-[260px] text-[11.5px] text-ink-muted">
-            Needs <span className="font-money">GET /api/sales/team-leaderboard</span> —
-            see C2.
-          </p>
+            Ask IT if you need it.
+            </p>
           <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
             <Button variant="primary" onClick={onOpenSetup}>
               Setup notes
@@ -748,7 +748,7 @@ function LeaderboardCard({
     }
     return (
       <div className="rounded-md border border-err/40 bg-err/5 p-3 text-[12px] text-err">
-        Couldn't load leaderboard: {errMsg(q.error)}
+        Couldn't load leaderboard: {userErrorText(q.error, "Try again.")}
       </div>
     );
   }

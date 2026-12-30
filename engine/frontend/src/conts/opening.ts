@@ -2,22 +2,29 @@
 // three Excel lists and talking to /accounting/opening/* (backend/src/acc/opening.ts).
 //   · the trial balance on the day before the books start: Account / Debit / Credit (RM);
 //   · the invoices customers still owe: Invoice no / Customer code / Customer / Invoice date / Due date / Outstanding;
-//   · the bills the company still owes: Bill no / Supplier code / Bill date / Due date / Outstanding.
+//   · the bills the company still owes: Bill no / Supplier code / Bill date / Due date / Outstanding;
+// and the receipts behind what customers had paid before go-live: Order / Receipt no / Date / Amount, with Method where it
+// is known (backend/src/acc/so-autocount-receipts.ts; owner, 29 Dec 2026).
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as XLSX from "xlsx";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
+import { userErrorText } from "../lib/error-sentences";
 
-export type OpeningKind = "journal" | "receivables" | "payables";
+export type OpeningKind = "journal" | "receivables" | "payables" | "receipts";
 
 export const OPENING_COLUMNS: Record<OpeningKind, readonly string[]> = {
   journal: ["Account", "Debit", "Credit"],
   receivables: ["Invoice no", "Customer code", "Customer", "Invoice date", "Due date", "Outstanding"],
   payables: ["Bill no", "Supplier code", "Bill date", "Due date", "Outstanding"],
+  receipts: ["Order", "Receipt no", "Date", "Amount"],
 };
+/** Read when the sheet has it: how a receipt's money came in. */
+export const RECEIPT_METHOD_COLUMN = "Method";
 
 export type JournalRow = { accountCode: string; debitSen: number; creditSen: number };
 export type ArRow = { docNo: string; debtorCode: string; debtorName: string; invoiceDate: string; dueDate: string; outstandingSen: number };
 export type ApRow = { docNo: string; supplierCode: string; invoiceDate: string; dueDate: string; outstandingSen: number };
+export type ReceiptRow = { soDocNo: string; receiptNo: string; receivedOn: string; method: string; amountSen: number };
 /** One sheet row as read: what it says, and what is wrong with it (null when nothing). */
 export type Parsed<T> = { line: number; value: T; error: string | null };
 export type ParsedSheet<T> = { rows: Parsed<T>[]; error: string | null };
@@ -96,8 +103,10 @@ export function parseJournalGrid(grid: unknown[][]): ParsedSheet<JournalRow> {
   return { rows, error: g.error };
 }
 
-function parseDocs<T>(grid: unknown[][], kind: "receivables" | "payables", make: (c: Record<string, unknown>) => { value: T; problem: string | null }): ParsedSheet<T> {
-  const g = readGrid(grid, OPENING_COLUMNS[kind]);
+function parseDocs<T>(
+  grid: unknown[][], kind: Exclude<OpeningKind, "journal">, make: (c: Record<string, unknown>) => { value: T; problem: string | null }, optional: readonly string[] = [],
+): ParsedSheet<T> {
+  const g = readGrid(grid, OPENING_COLUMNS[kind], optional);
   return { error: g.error, rows: g.rows.map(({ line, cells }) => { const m = make(cells); return { line, value: m.value, error: m.problem }; }) };
 }
 
@@ -129,6 +138,20 @@ export function parsePayablesGrid(grid: unknown[][]): ParsedSheet<ApRow> {
   });
 }
 
+/** The receipts behind what customers had paid before go-live. Whether an order's add up is the server's to say. */
+export function parseReceiptsGrid(grid: unknown[][]): ParsedSheet<ReceiptRow> {
+  return parseDocs(grid, "receipts", (c) => {
+    const sen = toSen(c.Amount);
+    const value = {
+      soDocNo: String(c.Order ?? "").trim(), receiptNo: String(c["Receipt no"] ?? "").trim(), receivedOn: toDay(c.Date) ?? "",
+      method: String(c[RECEIPT_METHOD_COLUMN] ?? "").trim(), amountSen: sen ?? 0,
+    };
+    const problem = !value.soDocNo ? "No order." : !value.receiptNo ? "No receipt number." : !value.receivedOn ? "The date is not a date."
+      : !sen ? "The amount must be a plain RM figure, not zero." : null;
+    return { value, problem };
+  }, [RECEIPT_METHOD_COLUMN]);
+}
+
 /** The first sheet of an uploaded workbook as a grid: dates as dates, numbers as numbers. */
 export async function readWorkbookGrid(file: File): Promise<unknown[][]> {
   const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
@@ -136,10 +159,30 @@ export async function readWorkbookGrid(file: File): Promise<unknown[][]> {
   return sheet ? XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: "" }) : [];
 }
 
+/** Rows copied in Excel and pasted, as a grid: a tab between the cells, a line per row. A cell Excel put in quotes (it holds
+ *  a tab, a line break or a quote) is read back whole. */
+export function gridOfText(text: string): string[][] {
+  const grid: string[][] = [[""]];
+  let isQuoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i], row = grid[grid.length - 1], at = row.length - 1;
+    if (isQuoted) {
+      if (ch !== '"') row[at] += ch;
+      else if (text[i + 1] === '"') { row[at] += '"'; i++; }
+      else isQuoted = false;
+    } else if (ch === '"' && row[at] === "") isQuoted = true;
+    else if (ch === "\t") row.push("");
+    else if (ch === "\n") grid.push([""]);
+    else if (ch !== "\r") row[at] += ch;
+  }
+  return grid;
+}
+
 /** An empty workbook with the template's columns, to fill from AutoCount. */
 export function downloadTemplate(kind: OpeningKind): void {
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[...OPENING_COLUMNS[kind]]]), "Opening");
+  const columns = [...OPENING_COLUMNS[kind], ...(kind === "receipts" ? [RECEIPT_METHOD_COLUMN] : [])];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([columns]), "Opening");
   XLSX.writeFile(wb, `opening-${kind}.xlsx`);
 }
 
@@ -201,8 +244,9 @@ export function invalidateOpening(qc: ReturnType<typeof useQueryClient>): void {
 
 /* ── AutoCount's books after the ledger start, as journals (backend/src/acc/autocount-journals.ts; chew, 17 Nov 2026) ── */
 export const AUTOCOUNT_COLUMNS = ["Doc no", "Date", "Account", "Debit", "Credit"] as const;
-export const AUTOCOUNT_OPTIONAL = ["Kind", "Description", "Department", "Unit", "Project"] as const;
-export type AutocountLine = { accountCode: string; debitSen: number; creditSen: number; notes?: string; department?: string; unitId?: string; projectId?: number };
+export const AUTOCOUNT_OPTIONAL = ["Kind", "Description", "Department", "Team", "Unit", "Project"] as const;
+/** `team`: a sub-department by its name on Ledger setup (Cleaning); the server knows the list and gives the line its department. */
+export type AutocountLine = { accountCode: string; debitSen: number; creditSen: number; notes?: string; department?: string; team?: string; unitId?: string; projectId?: number };
 export type AutocountDoc = { docNo: string; date: string; kind?: string; narration?: string; lines: AutocountLine[] };
 export type AutocountSheet = { docs: AutocountDoc[]; lines: number; debitSen: number; creditSen: number; problems: string[]; error: string | null };
 export type AutocountImport = { posted: number; already: number; errors: { docNo: string; error: string }[] };
@@ -228,6 +272,7 @@ export function parseAutocountGrid(grid: unknown[][]): AutocountSheet {
     const notes = String(cells.Description ?? "").trim();
     if (!doc.narration && notes) doc.narration = notes.slice(0, 120);
     doc.lines.push({ accountCode, debitSen: dr!, creditSen: cr!, ...(notes ? { notes: notes.slice(0, 200) } : {}), ...(dept ? { department: dept } : {}),
+      ...(String(cells.Team ?? "").trim() ? { team: String(cells.Team).trim() } : {}),
       ...(String(cells.Unit ?? "").trim() ? { unitId: String(cells.Unit).trim() } : {}), ...(project ? { projectId: Number(project) } : {}) });
     byNo.set(docNo, doc);
     out.lines += 1; out.debitSen += dr!; out.creditSen += cr!;
@@ -249,7 +294,7 @@ export async function importAutocount(docs: AutocountDoc[], onBatch: (done: numb
       const r = await authedFetch<AutocountImport>("/accounting/opening/autocount-journals", { method: "POST", body: JSON.stringify({ docs: part }) });
       out.posted += r.posted; out.already += r.already; out.errors.push(...r.errors);
     } catch (e) {
-      out.errors.push(...part.map((d) => ({ docNo: d.docNo, error: e instanceof Error ? e.message : "The batch failed." })));
+      out.errors.push(...part.map((d) => ({ docNo: d.docNo, error: userErrorText(e, "The batch failed.") })));
     }
     onBatch(Math.min(i + 100, docs.length), docs.length);
   }

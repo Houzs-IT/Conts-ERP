@@ -143,6 +143,8 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
   mayMove?: boolean; onChanged?: () => void;
 }) {
   const r = row, lt = r.contract === 'LT', st = unitStatus(r), w = reportWords(r.group);
+  // The agent's part: a % of GP, or on a managed unit let by the month a % of the rent (out of our fee).
+  const agentOf = lt ? 'their % of the rent' : `GP × ${r.agentPct ?? 0}%`;
   // The lines opened to list what is in them; they stay open from unit to unit (Previous, Next).
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const toggle = (key: string) => () => setOpen(o => { const n = new Set(o); if (n.has(key)) n.delete(key); else n.add(key); return n; });
@@ -163,7 +165,7 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
   const biggest = Math.max(1, ...deductionItems.map(d => d.value));
   const income = it?.income ?? [];
   // The split bar: what the deductions took, what the owner is owed, and what is left (nothing when losing).
-  const scale = Math.max(r.revenue, r.deductions + r.ownerBase + r.topUp, 1);
+  const scale = Math.max(r.revenue, r.deductions + Math.max(r.ownerBase + r.topUp, 0), 1);
   const width = (v: number) => `${(Math.max(v, 0) / scale) * 100}%`;
 
   const peers = all.filter(x => x.group === r.group);
@@ -247,7 +249,7 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
           )}
           <Line label={w.result} value={signed(r.gainLoss)} tone={r.gainLoss < 0 ? 'text-danger' : 'text-success'} />
           {/* Gain / Loss split (part 3): the agent's part of the operator's share, and what the company keeps. */}
-          {r.agent !== 0 && <Line label="Agent" value={money(r.agent)} note={`GP × ${r.agentPct ?? 0}%`} />}
+          {r.agent !== 0 && <Line label="Agent" value={money(r.agent)} note={agentOf} />}
           <Line label={w.company} value={signed(r.company)} tone={r.company < 0 ? 'text-danger' : 'text-success'} note={r.agent !== 0 ? `${w.result} less the agent` : undefined} />
         </Section>
         <Section title="Itemized deductions" level={1}>
@@ -286,11 +288,11 @@ export function OwnerOverallDetail({ row, all, level, onLevel, onClose, onStep, 
               ...deductionItems.map((d): LedgerRow => ['−', d.label, money(d.value)]),
               ['=', w.net, money(r.gp), true],
               ...(lt ? [] : [['×', `Owner share ${r.ownerPct}% gives O1`, money(r.o1)] as LedgerRow]),
-              ['−', lt ? `Owner base = ${OWNER_BASE_NAME[r.group].toLowerCase()}` : r.o1 >= r.ltGrr ? `Owner base = O1 (GRR is ${money(r.ltGrr)})` : `Owner base = GRR (O1 is ${money(r.o1)})`, money(r.ownerBase)],
+              ['−', lt ? `Owner base = ${OWNER_BASE_NAME[r.group].toLowerCase()}` : r.o1 >= r.ltGrr || r.ownerBase < r.ltGrr ? `Owner base = O1 (GRR is ${money(r.ltGrr)})` : `Owner base = GRR (O1 is ${money(r.o1)})`, money(r.ownerBase)],
               ...(r.topUp ? [['−', 'GRR top-up (yearly guarantee tracker)', money(r.topUp)] as LedgerRow] : []),
               ...(r.late ? [['+', 'Late changes from locked months', signed(r.late)] as LedgerRow] : []),
               ['=', w.result, signed(r.gainLoss), true],
-              ...(r.agent ? [['−', `Agent: GP × ${r.agentPct ?? 0}%`, money(r.agent)] as LedgerRow, ['=', w.company, signed(r.company), true] as LedgerRow] : []),
+              ...(r.agent ? [['−', `Agent: ${agentOf}`, money(r.agent)] as LedgerRow, ['=', w.company, signed(r.company), true] as LedgerRow] : []),
             ]} />
             <p className="mt-3 rounded-control px-3 py-2 text-meta text-muted-ink [border:1px_dashed_var(--color-line)]">
               Owner payout = owner base {money(r.ownerBase)}{r.topUp ? ` + top-up ${money(r.topUp)}` : ''} {r.o2 < 0 ? '−' : '+'} O2 {money(Math.abs(r.o2))} = <span className="font-semibold text-ink">{money(r.payout)}</span>.

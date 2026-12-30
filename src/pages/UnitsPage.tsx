@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import { color, channel as CH } from '../theme';
 import { cx } from '../lib/design-tokens';
 import { Card } from '../components/Card';
@@ -39,6 +40,7 @@ import { UnitCostsCard, BillModal } from './owners/Costs';
 import ContractTab, { ModelChip } from './units/ContractTab';
 import { PaysTo } from './units/PaysTo';
 import { bankName } from '../lib/vocabulary';
+import { isOpenJob } from '../lib/maintenanceOrder';
 import { PROPERTIES_FALLBACK, DETAIL_FALLBACK, mkUnit } from './units/fallback';
 import { RecordHistory } from '../components/RecordHistory';
 import {
@@ -109,7 +111,7 @@ type Modal = null | { kind: 'building' } | { kind: 'editBuilding'; building: Bui
 export default function UnitsPage({ unitId }: { unitId: string }) {
   const types = useContractTypes();
   const navigate = useNavigate();
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const toast = useToast();
   const { user } = useSession();
   const canEdit = mayEditUnits(user);
@@ -133,7 +135,7 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
     // A tab's own filters and page do not carry over to another tab.
     for (const k of TAB_PARAMS) n.delete(k);
     return n;
-  }, { replace: true });
+  });
 
   const buildings = props.data?.buildings ?? [];
   const units = useMemo(() => (props.data?.units ?? []).map(u => ({ ...u, ...edits[u.id] })), [props.data, edits]);
@@ -278,7 +280,7 @@ export default function UnitsPage({ unitId }: { unitId: string }) {
 
   // ?view=list shows every unit as one table instead of the tree and one record.
   const listMode = params.get('view') === 'list';
-  const setListMode = (on: boolean) => setParams(p => { const n = new URLSearchParams(on ? '' : p); if (on) n.set('view', 'list'); else n.delete('view'); return n; }, { replace: true });
+  const setListMode = (isListMode: boolean) => setParams(current => { const next = new URLSearchParams(isListMode ? '' : current); if (isListMode) next.set('view', 'list'); else next.delete('view'); return next; });
   const header = (
     <PageHeader title="Units" sub={props.data ? `${plural(units.length, 'unit')} · ${plural(buildings.length, 'building')}` : 'Loading units…'}
       actions={<>
@@ -419,7 +421,7 @@ function UnitRecord({ d, form, buildings, building, unitLabel, tab, setTab, canE
   const money = !!d.pnl;
   // A showroom or warehouse is never on the channels (0125): no channel card, no nightly price, no occupancy.
   const rental = (u.purpose ?? form?.purpose ?? 'rental') === 'rental';
-  const openIssues = d.openMaintenanceCount ?? d.maintenance.filter(m => m.state !== 'resolved').length;
+  const openIssues = d.openMaintenanceCount ?? d.maintenance.filter(isOpenJob).length;
   // Financial sections are absent from the payload for roles without access, so that tab is not offered.
   const tabs = TABS.filter(([k]) => k !== 'financials' || money);
   const shown: Tab = tabs.some(([k]) => k === tab) ? tab : 'overview';
@@ -560,7 +562,7 @@ function UnitRecord({ d, form, buildings, building, unitLabel, tab, setTab, canE
             : <Card><SectionTitle title="Channels" /><div className="py-4 px-5 text-copy text-muted-ink [border-top:1px_solid_var(--color-line-soft)]">A {u.purpose} unit is not connected to Airbnb, Booking.com or any other channel, and takes no reservations.</div></Card>}
           {d.pnl && (
             <Card>
-              <SectionTitle title={`${periodLabel} P and L`} />
+              <SectionTitle title={`${periodLabel} P&L`} />
               <div className="[border-top:1px_solid_var(--color-line-soft)]"><PnlTable rows={d.pnl} hideZero /></div>
             </Card>
           )}

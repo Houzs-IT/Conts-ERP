@@ -46,6 +46,7 @@ import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
 import { scopeToCompany } from '../lib/companyScope';
+import { salesRecordHidden } from '../lib/sales-doc-scope';
 import { signSoItemPhotoUrl, soItemPhotoBindings } from '../lib/r2';
 import { baseKeyOf, thumbKeyFor } from '../../services/photoThumbs';
 import { proxyFallbackPayload, type PhotoUrlPayload } from '../lib/photoProxyFallback';
@@ -77,6 +78,7 @@ async function loadOwnedLine(c: Ctx, doId: string, itemId: string): Promise<
   if (line.delivery_order_id !== doId) {
     return { ok: false, res: c.json({ error: 'item_doc_mismatch' }, 400) };
   }
+  if (await salesRecordHidden(c, 'delivery_order', doId)) return { ok: false, res: c.json({ error: 'item_not_found' }, 404) };
   return { ok: true, line };
 }
 

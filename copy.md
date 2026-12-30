@@ -107,6 +107,14 @@ SYSTEM          Users and roles · Integrations · Settings
 | `auth.change.sub` | Your invitation used a temporary password. Choose a new one to continue. |
 | `auth.change.field` | New password |
 | `auth.change.submit` | Save and continue |
+| `auth.pin.sub` | Your employee ID and 6-digit PIN. |
+| `auth.pin.forgot` | Forgot your PIN? |
+| `auth.pin.ask.sub` | Enter your employee ID to get a new one. Your ID stays the same. |
+| `auth.pin.ask.submit` | Get a new PIN |
+| `auth.pin.choose.heading` | Choose your PIN |
+| `auth.pin.choose.submit` | Save and sign in |
+| `auth.pin.expired` | Links work once, for 60 minutes. Ask for a new one and use the newest email. |
+| `staff.pin.reset` | Reset PIN |
 | `auth.policy.title` | Password requirements |
 | `auth.policy.length` | At least 8 characters |
 | `auth.policy.upper` | At least 1 uppercase letter |
@@ -306,7 +314,7 @@ Lower density, simpler language, no internal shorthand (guide 15).
 | Destructive | Consequence plus recovery | Cancel this reservation? This releases the dates and notifies the guest. |
 | Empty state | Reason plus next action | No maintenance jobs match these filters. Clear filters. |
 | Error | What failed plus recovery | Statement could not be generated. Check the date range and try again. |
-| Success | Completed action and result | Cleaner assigned. Nurul has been notified. |
+| Success | Completed action and result | Cleaner assigned. Nurul sees it when they open the app. |
 | Permission | Restriction plus route | You can view this owner payout but cannot edit it. Ask a Finance Admin for access. |
 | Disabled action | Explain why | Cannot send. This statement is still a draft. |
 

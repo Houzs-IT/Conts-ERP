@@ -22,12 +22,20 @@ test("the company's share of a late change from a locked month: its own line, in
   assert.equal(b.company - a.company, 2500);
   assert.equal(b.operating, a.operating);
   assert.equal(b.owner, a.owner);
-  assert.deepEqual(LINE_KEYS.slice(-3), ['owner', 'late', 'company']);
+  assert.deepEqual(LINE_KEYS.slice(-4), ['owner', 'late', 'companyPaid', 'company']);
   const r = row({ late: 2500 });
   const o = overallFigures({ contract: r.contract, revenue: r.gross, cleaning: r.cleaning, utilities: r.electricity + r.water + r.internet + r.sewerage,
     electricity: r.electricity, water: r.water, internet: r.internet, sewerage: r.sewerage, additional: r.other, misc: r.misc,
     ownerPct: r.ownerPct, ltGrr: r.ltGrr, o2: 0, nights: r.nights, days: r.days, late: r.late });
   assert.equal(b.company, o.gainLoss);
+});
+test('a cost the company bears itself: its own line below the owner, off what the company keeps, the owner the same', () => {
+  const a = pnl(row()), b = pnl(row({ companyPaid: 8500 }));
+  assert.equal(a.companyPaid, 0);
+  assert.equal(b.companyPaid, 8500);
+  assert.equal(a.company - b.company, 8500);
+  assert.equal(b.operating, a.operating);
+  assert.equal(b.owner, a.owner);
 });
 test('operating profit equals the statement GP (gross less deductions)', () => {
   const r = row(); const p = pnl(r);
@@ -36,6 +44,16 @@ test('operating profit equals the statement GP (gross less deductions)', () => {
 test('a fixed-rent unit whose rent is above its profit: the company keeps a loss', () => {
   const p = pnl(row({ contract: 'LT', ownerPct: 0, ltGrr: 800_000 }));
   assert.equal(p.owner, 800_000); assert.equal(p.company, -150_000);
+});
+test('a managed unit let by the month: the owner has their part of the rent, the company the operator share, no gaps for nights', () => {
+  // Rent 4,000.00 at 5%, internet 90.00, 3,710.00 to the owner; then a rent the owner collects, 300.00 of it ours.
+  const let_ = { contract: 'MANAGE', nights: 0, days: 0, cleaning: 0, electricity: 0, water: 0, internet: 0, other: 0 };
+  const ours = row({ ...let_, guestPaid: 400_000, gross: 400_000, internet: 9_000, ltGrr: 371_000 });
+  const theirs = row({ ...let_, unitId: 'u2', guestPaid: 30_000, gross: 30_000, ltGrr: 0 });
+  assert.deepEqual([pnl(ours).fees, pnl(ours).operating, pnl(ours).owner, pnl(ours).company], [0, 391_000, 371_000, 20_000]);
+  assert.deepEqual([pnl(theirs).owner, pnl(theirs).company], [0, 30_000]);
+  assert.deepEqual(gaps([ours, theirs]), []);
+  assert.deepEqual(gaps([row({ nights: 0, guestPaid: 0, gross: 0 })]).map(g => g.kind), ['no_nights']);
 });
 test('lines add across units', () => {
   const t = sumPnl([pnl(row()), pnl(row({ unitId: 'u2' }))]);

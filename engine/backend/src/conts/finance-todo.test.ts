@@ -2,7 +2,7 @@
 // facts raise which job, whose desk it is on, how long it has waited, and the month's checklist.
 
 import { describe, it, expect } from 'vitest';
-import { addDays, bankName, buildFinanceTodo, raiseJobs, BUILT_IN_RULES, type TodoFacts, type TodoViewer } from './finance-todo';
+import { addDays, bankName, buildFinanceTodo, raiseJobs, voucherDone, BUILT_IN_RULES, type TodoFacts, type TodoViewer } from './finance-todo';
 
 const TODAY = '2026-11-02';
 
@@ -10,7 +10,7 @@ const facts = (over: Partial<TodoFacts> = {}): TodoFacts => ({
   today: TODAY,
   requests: [], claims: [], vouchers: [], bills: [], limits: [],
   bankAccounts: [], lastStatementTo: {}, bankLines: [], lockedLastMonth: [],
-  receipts: [], deposits: [], einvoices: [],
+  receipts: [], renoStages: [], deposits: [], einvoices: [],
   trialBalanceDiffSen: null, done: [], problems: [], rulesOff: [],
   ...over,
 });
@@ -168,6 +168,17 @@ describe('money in', () => {
     expect(mine[1]).toMatchObject({ title: 'Fix 2 e-invoices', tone: 'err', detail: '1 rejected · missing buyer TIN · state · INV-1 · CN-1', since: '2026-10-29', action: { to: '/scm/einvoice' } });
   });
 
+  it('renovation instalments paid in full with no invoice are one job, listed on Self-check', () => {
+    const stage = (project: string | null, paidOn: string, needsPerson = false) => ({ contract: 'TC-SO-1', project, amountSen: 100_000, paidOn, needsPerson });
+    const { mine } = raiseJobs(facts({ renoStages: [stage('VISTA A-1-1', '2026-10-31'), stage('VISTA A-1-1', '2026-11-01'), stage(null, '2026-10-30')] }), FINANCE);
+    expect(mine).toEqual([expect.objectContaining({
+      rule: 'reno-invoices', group: 'in', title: 'Bill 3 renovation instalments paid in full', detail: 'VISTA A-1-1 · TC-SO-1',
+      amountSen: 300_000, since: '2026-10-30', action: { label: 'Open', to: '/scm/accounting?tab=check', primary: false },
+    })]);
+    expect(raiseJobs(facts({ renoStages: [stage('VISTA A-1-1', '2026-10-31', true)] }), FINANCE).mine[0])
+      .toMatchObject({ title: 'Bill 1 renovation instalment paid in full', detail: '1 to decide · VISTA A-1-1' });
+  });
+
   it('someone who does not work Finance sees its jobs waiting on Finance', () => {
     const { mine, others } = raiseJobs(facts({ receipts: [{ no: 'DR-1', customer: 'A', amountSen: 1, paidOn: TODAY }] }), { ...FINANCE, finance: false });
     expect(mine).toEqual([]);
@@ -211,6 +222,17 @@ describe('the page', () => {
     const tb = (d: number) => buildFinanceTodo(facts({ trialBalanceDiffSen: d }), FINANCE).checklist.items.find((c) => c.key === 'trial-balance');
     expect(tb(0)).toMatchObject({ value: '0.00', state: 'ok', detail: 'Debits equal credits' });
     expect(tb(-1_250)).toMatchObject({ value: '12.50', state: 'late', detail: 'Debits and credits differ' });
+  });
+
+  it('a voucher counts once in done today, however many of its steps were today (walk W5-42)', () => {
+    const today = (at: unknown) => String(at ?? '').startsWith(TODAY);
+    const clock = (at: unknown) => String(at).slice(11, 16);
+    const pv = { id: 'pv-1', pvNumber: 'TC-PV-2611-001', payee: 'Kian', checkedAt: `${TODAY}T09:05`, approvedAt: `${TODAY}T10:00`, postedAt: `${TODAY}T11:40` };
+    expect(voucherDone(pv, today, clock)).toEqual({ key: 'pv:pv-1', text: 'Checked, approved and posted Kian', ref: 'TC-PV-2611-001', at: '11:40' });
+    expect(voucherDone({ ...pv, checkedAt: '2026-11-01T17:00' }, today, clock)?.text).toBe('Approved and posted Kian');
+    expect(voucherDone({ ...pv, approvedAt: null, postedAt: null }, today, clock)).toMatchObject({ text: 'Checked Kian', at: '09:05' });
+    expect(voucherDone({ ...pv, checkedAt: null, approvedAt: null, postedAt: '2026-11-01T17:00' }, today, clock)).toBeNull();
+    expect(voucherDone({ ...pv, payee: null }, today, clock)?.text).toBe('Checked, approved and posted voucher');
   });
 
   it('done today is newest first, and a failed read is carried to the page', () => {

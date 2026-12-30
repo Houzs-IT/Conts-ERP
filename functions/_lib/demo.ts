@@ -14,6 +14,8 @@ export const DEMO_COOKIE = 'tc_demo';
 const DEMO_DEPARTMENTS = ['sales'];
 
 export async function demoAllowed(env: Env, session: Pick<Session, 'role' | 'departmentId'>): Promise<boolean> {
+  // Demo mode reads real rows, so the store reviewer never has it.
+  if (env.REVIEW) return false;
   if (session.role === 'management') return true;
   if (session.role !== 'operations_staff' || !session.departmentId) return false;
   const d = await one<{ name: string }>(env, 'SELECT name FROM departments WHERE id = ?', session.departmentId);

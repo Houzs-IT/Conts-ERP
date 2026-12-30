@@ -62,7 +62,7 @@ const je = (id: string, jeNo: string, paymentId: string, date: string): Row => (
   entry_date: date, posted: true, narration: `Payment on ${paymentId}`, total_debit_sen: 0, total_credit_sen: 0,
 });
 
-function harness(tables: Record<string, Row[]> = {}) {
+function harness(tables: Record<string, Row[]> = {}, perms: string[] | Set<string> = ['*']) {
   const sb = fakeSb(
     {
       accounts: CHART.map((r) => ({ ...r })),
@@ -117,11 +117,13 @@ function harness(tables: Record<string, Row[]> = {}) {
     c.set('supabase' as never, sb as never);
     c.set('companyId' as never, CO as never);
     c.set('user' as never, { id: 'u1', user_metadata: { name: 'Sales A' } } as never);
-    c.set('houzsUser' as never, { id: 9, name: 'Sales A', permissions_set: ['*'] } as never);
+    c.set('houzsUser' as never, { id: 9, name: 'Sales A', permissions_set: perms } as never);
     c.set('allowedCompanyIds' as never, [CO] as never);
     c.set('companies' as never, [{ id: CO, code: '2990' }] as never);
     c.set('companyCode' as never, '2990' as never);
     c.set('env' as never, {} as never);
+    /* The reporting-line reads answer with the caller alone. */
+    c.env = { DB: { prepare: () => { const q = { bind: () => q, all: async () => ({ results: [{ id: 9 }] }) }; return q; } } };
     await next();
   });
   app.get('/mfg-sales-orders/cancelled-with-money', cancelledWithMoneyHandler as never);
@@ -384,6 +386,25 @@ describe('a LIVE order (owner 2026-09-16) — money may leave it above its depos
     expect(h).toMatchObject({ keepFraction: 0.3, keepSen: 45_000, movableSen: 55_000 });
   });
 
+  /* Conts, owner 29 Dec 2026: the box said less was paid than the payments above it, and let less of it move. What
+     AutoCount collected before go-live stays on the order, so it counts toward what the order keeps. */
+  test('money paid in AutoCount before go-live is shown and counts toward the floor; it is never refunded or moved itself', async () => {
+    const contract = (receivedSen: number, status = 'RENO_CONFIRMED') => harness({
+      mfg_sales_orders: [order(NEW, 'CONFIRMED'), order(LIVE, status, { debtor_name: 'Lim Ah Lian', debtor_code: '301-L900', customer_id: 'cust-3', phone: '0777', local_total_sen: 150_000, so_kind: 'RENOVATION' })],
+      reno_so_contracts: [{ so_doc_no: LIVE, company_id: CO, golive_contract_sen: 150_000, billed_before_golive_sen: 0, autocount_received_sen: receivedSen }],
+    });
+    const { app } = contract(40_000);
+    const { money: m } = await money(app, LIVE);
+    expect(m).toMatchObject({ bookedSen: 100_000, beforeGoLiveSen: 40_000, remainingSen: 100_000, keepSen: 75_000, movableSen: 65_000 });
+    expect((await convert(app, NEW, LIVE, 65_001)).status).toBe(409);
+    expect((await app.request(`/mfg-sales-orders/${LIVE}/money/refund`, json({ amountSen: 100_001 }))).status).toBe(409);
+    expect((await (await app.request('/mfg-sales-orders/with-money')).json() as { orders: Row[] }).orders).toMatchObject([{ docNo: LIVE, movableSen: 65_000 }]);
+    /* It covers the floor by itself: all of what was paid here may move, and no more. */
+    expect((await money(contract(90_000).app, LIVE)).money).toMatchObject({ remainingSen: 100_000, movableSen: 100_000 });
+    /* Cancelled: it keeps nothing, and AutoCount's money is not this ledger's to give back. */
+    expect((await money(contract(40_000, 'CANCELLED').app, LIVE)).money).toMatchObject({ beforeGoLiveSen: 0, keepSen: 0, movableSen: 100_000 });
+  });
+
   test('convert: more than the floor allows is refused with the figures; up to it moves, and the order MIRRORS the money that left', async () => {
     const { app, sb } = harness();
     const over = await convert(app, NEW, LIVE, 25_001);
@@ -453,5 +474,18 @@ describe('a LIVE order (owner 2026-09-16) — money may leave it above its depos
     expect((await convert(app, NEW, LIVE, 25_000)).status).toBe(201);
     const atFloor = await (await app.request(`/mfg-sales-orders/${NEW}/convert-sources?also=${LIVE}`)).json() as { sources: Row[] };
     expect(atFloor.sources.some((x) => x.docNo === LIVE)).toBe(false);
+  });
+
+  test('a salesperson is offered money from their own orders only', async () => {
+    const mine = { salesperson_id: 'staff-9', access_staff_ids: ['staff-9'], open_to_all: false };
+    const theirs = { salesperson_id: 'staff-1', access_staff_ids: ['staff-1'], open_to_all: false };
+    const { app } = harness({
+      staff: [{ id: 'staff-9', user_id: 9 }],
+      mfg_sales_orders: [order(OLD, 'CANCELLED', mine), order(OLD2, 'CANCELLED', theirs), order(NEW, 'CONFIRMED', mine)],
+    }, new Set<string>());
+    for (const path of ['with-money', 'cancelled-with-money']) {
+      const body = await (await app.request(`/mfg-sales-orders/${path}`)).json() as { orders: Row[] };
+      expect(body.orders.map((o) => o.docNo)).toEqual([OLD]);
+    }
   });
 });

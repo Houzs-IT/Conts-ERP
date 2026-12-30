@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { DO_DEFAULT_COLUMNS, DO_LABELS, DO_STATUS_WORDS, doStatusWord, type DoListLine } from './do-line-export-columns';
-import { statusFor } from '../../../pages/scm-v2/do-list-status';
+import { statusFor } from '../../../pages/scm/do-list-status';
 import { DO_STATUSES } from '../../shared/do-shipped-states';
 
 describe('the two copies of this module are the same file', () => {

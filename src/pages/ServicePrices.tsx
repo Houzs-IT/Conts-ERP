@@ -28,13 +28,15 @@ export interface ServiceItem {
   current: Record<string, Cell>; next: { effectiveFrom: string; rows: Record<string, Cell> } | null;
 }
 interface ListPayload {
-  ready: boolean; mayEdit: boolean; mayPrice: boolean; today: string; layouts: string[]; uoms: string[]; cleanTypes: string[];
+  ready: boolean; mayEdit: boolean; mayPrice: boolean; today: string;
+  /** False without the Cleaner pay grant: a cleaning item's internal cost (the cleaner's pay) is not sent or shown. */
+  showPay: boolean; layouts: string[]; uoms: string[]; cleanTypes: string[];
   /** The unit Types' names, staff-kept since 0161 (functions/_lib/layoutTypes.ts). */
   layoutLabels?: Record<string, string>;
   categories: Record<Domain, string[]>; items: ServiceItem[];
 }
 interface Detail extends ServiceItem {
-  today: string; jobs: number;
+  today: string; jobs: number; showPay: boolean;
   history: { effectiveFrom: string; status: 'scheduled' | 'current' | 'past'; note: string | null; setBy: string | null; setAt: string; rows: { layout: string; ownerPrice: number | null; internalCost: number | null }[] }[];
 }
 
@@ -50,6 +52,7 @@ export const LAYOUT_LABEL: Record<string, string> = {
 const UOM_LABEL: Record<string, string> = { job: 'Per job', unit: 'Per unit', hour: 'Per hour', visit: 'Per visit', set: 'Per set' };
 const CLEAN_TYPE_LABEL: Record<string, string> = { turnover: 'Basic clean', deep_clean: 'Deep clean', light_clean: 'Light clean' };
 
+const costShown = (showPay: boolean, domain: string) => showPay || domain !== 'cleaning';
 const layoutsOf = (i: { byLayout: boolean; layouts?: string[] }, all: string[]) => i.layouts ?? (i.byLayout ? all : ['all']);
 const inUseOf = (i: ServiceItem, all: string[]) => (i.byBed && !i.bedPricesStarted ? all : layoutsOf(i, all));
 const byBedCount = (i: { byBed?: boolean; bedPricing?: string | null }) => !!i.byBed && i.bedPricing === 'count';
@@ -90,6 +93,7 @@ export function ServicePrices({ domain, above, onChanged }: { domain?: Domain; a
   if (d?.layoutLabels) for (const [k, v] of Object.entries(d.layoutLabels)) if (k !== 'all') LAYOUT_LABEL[k] = v;
   const items = useMemo(() => (d?.items ?? []).filter(i => (showRetired || i.active) && (domain || type === 'all' || i.domain === type)), [d, showRetired, type, domain]);
   const layouts = d?.layouts ?? [];
+  const showPay = d?.showPay !== false;
 
   const columns = useMemo<Column<ServiceItem>[]>(() => [
     { key: 'code', label: 'Code', type: 'ref', value: i => i.code, width: 130, phone: 'badge' },
@@ -101,22 +105,22 @@ export function ServicePrices({ domain, above, onChanged }: { domain?: Domain; a
     { key: 'owner', label: 'Owner price', type: 'money', width: 150, align: 'right', phone: 'right',
       value: i => Math.min(...inUseOf(i, layouts).map(l => i.current[l]?.ownerPrice ?? Infinity)) === Infinity ? null : Math.min(...inUseOf(i, layouts).map(l => i.current[l]?.ownerPrice ?? Infinity)),
       render: i => { const t = range(inUseOf(i, layouts).map(l => i.current[l]?.ownerPrice ?? null)); return t ? <span className="tabular-nums">{t}</span> : <span className="text-warning">Not set</span>; } },
-    { key: 'internal', label: 'Internal cost', type: 'money', width: 150, align: 'right',
-      value: i => { const v = inUseOf(i, layouts).map(l => i.current[l]?.internalCost).filter((x): x is number => x != null); return v.length ? Math.min(...v) : null; },
-      render: i => { const t = range(inUseOf(i, layouts).map(l => i.current[l]?.internalCost ?? null)); return t ? <span className="tabular-nums">{t}</span> : <span className="text-warning">Not set</span>; } },
-    { key: 'margin', label: 'Margin', type: 'money', width: 150, align: 'right', title: 'Owner price less internal cost: what The Conts keeps.',
-      value: i => { const v = inUseOf(i, layouts).map(l => margin(i.current[l]?.ownerPrice ?? null, i.current[l]?.internalCost ?? null)).filter((x): x is number => x != null); return v.length ? Math.min(...v) : null; },
-      render: i => {
+    ...(domain && !costShown(showPay, domain) ? [] : [{ key: 'internal', label: 'Internal cost', type: 'money' as const, width: 150, align: 'right' as const,
+      value: (i: ServiceItem) => { const v = inUseOf(i, layouts).map(l => i.current[l]?.internalCost).filter((x): x is number => x != null); return v.length ? Math.min(...v) : null; },
+      render: (i: ServiceItem) => { if (!costShown(showPay, i.domain)) return <span className="text-muted-ink">–</span>; const t = range(inUseOf(i, layouts).map(l => i.current[l]?.internalCost ?? null)); return t ? <span className="tabular-nums">{t}</span> : <span className="text-warning">Not set</span>; } },
+    { key: 'margin', label: 'Margin', type: 'money' as const, width: 150, align: 'right' as const, title: 'Owner price less internal cost: what The Conts keeps.',
+      value: (i: ServiceItem) => { const v = inUseOf(i, layouts).map(l => margin(i.current[l]?.ownerPrice ?? null, i.current[l]?.internalCost ?? null)).filter((x): x is number => x != null); return v.length ? Math.min(...v) : null; },
+      render: (i: ServiceItem) => {
         const v = inUseOf(i, layouts).map(l => margin(i.current[l]?.ownerPrice ?? null, i.current[l]?.internalCost ?? null));
         const t = range(v);
         return t ? <span className={cx('tabular-nums', v.some(x => x != null && x < 0) && 'text-danger')}>{t}</span> : <span className="text-muted-ink">–</span>;
-      } },
+      } }]),
     { key: 'next', label: 'Next change', type: 'date', width: 130, value: i => i.next?.effectiveFrom ?? null,
       render: i => (i.next ? <StatusBadge tone="gold" size="sm" label={`From ${dayText(i.next.effectiveFrom)}`} /> : <span className="text-muted-ink">None</span>) },
     { key: 'active', label: 'Status', type: 'status', width: 100, value: i => (i.active ? 'active' : 'retired'), status: i => ({ label: i.active ? 'Active' : 'Retired', tone: i.active ? 'success' : 'warning' }) },
-  ], [domain, layouts]);
+  ], [domain, layouts, showPay]);
 
-  if (d && !d.ready) return <EmptyState icon="Tag" title="Service prices are not switched on yet." body="They need a database update (migration 0127). Until then the old cleaning price table and maintenance catalog are used." />;
+  if (d && !d.ready) return <EmptyState icon="Tag" title="Service prices are not switched on yet." body="Ask IT to finish the system update. Until then the old cleaning price table and maintenance catalog are used." />;
   const unset = items.filter(i => i.active && !priced(inUseOf(i, layouts).map(l => i.current[l] ?? { ownerPrice: null, internalCost: null, effectiveFrom: null })).length).length;
 
   return (
@@ -138,7 +142,7 @@ export function ServicePrices({ domain, above, onChanged }: { domain?: Domain; a
                 {owner ? <span className="text-copy font-semibold tabular-nums">{owner}</span> : <span className="text-warning text-meta">Not set</span>}
               </span>
               <span className="text-meta text-muted-ink">{i.code} · {SUB_LABEL[i.category] ?? i.category} · {UOM_LABEL[i.uom] ?? i.uom}{pricedByText(i) ? ` · ${pricedByText(i)}` : ''}</span>
-              <span className="text-meta text-muted-ink tabular-nums">Internal cost {cost ?? 'not set'}{marg ? ` · margin ${marg}` : ''}{i.next ? ` · changes ${dayText(i.next.effectiveFrom)}` : ''}{i.active ? '' : ' · retired'}</span>
+              <span className="text-meta text-muted-ink tabular-nums">{[costShown(showPay, i.domain) ? `Internal cost ${cost ?? 'not set'}${marg ? ` · margin ${marg}` : ''}` : null, i.next ? `changes ${dayText(i.next.effectiveFrom)}` : null, i.active ? null : 'retired'].filter(Boolean).join(' · ')}</span>
             </span>
           );
         }}
@@ -192,7 +196,7 @@ function ItemDrawer({ id, list, onClose, onChanged }: { id: string; list: ListPa
         <div className="p-5 flex flex-col gap-6">
           <section className="flex flex-col gap-2">
             <h3 className="m-0 text-copy font-semibold">Prices today</h3>
-            <PriceTable heading={gridHeading(i, layoutsOf(i, list.layouts).length)} layouts={layoutsOf(i, list.layouts)} cells={i.current} />
+            <PriceTable heading={gridHeading(i, layoutsOf(i, list.layouts).length)} layouts={layoutsOf(i, list.layouts)} cells={i.current} showCost={costShown(i.showPay, i.domain)} />
             {i.byBed && (byBedCount(i)
               ? <span className="text-meta text-muted-ink">A unit's clean takes the price for its number of beds: King, Queen and Single beds count, floor mattresses and sofa beds do not. A unit with no beds recorded takes the last row. With the owner price empty, the owner is charged the unit's own cleaning price (the unit's costs), as before.</span>
               : <span className="text-meta text-muted-ink">A unit's clean costs each bed size price times how many of that bed the unit has, added up. A unit with no beds recorded takes the last row.</span>)}
@@ -202,7 +206,7 @@ function ItemDrawer({ id, list, onClose, onChanged }: { id: string; list: ListPa
             {i.byBed && !i.bedPricesStarted && priced(inUseOf(i, list.layouts).map(l => i.current[l] ?? { ownerPrice: null, internalCost: null, effectiveFrom: null })).length > 0 && (
               <div className="flex flex-col gap-1.5 mt-2">
                 <span className="text-meta font-semibold text-muted-ink">Until then, jobs use the old prices by unit type</span>
-                <PriceTable heading="Unit type" layouts={inUseOf(i, list.layouts)} cells={i.current} />
+                <PriceTable heading="Unit type" layouts={inUseOf(i, list.layouts)} cells={i.current} showCost={costShown(i.showPay, i.domain)} />
               </div>
             )}
             {i.next && <span className="text-meta text-gold-ink">A change is scheduled from {dayText(i.next.effectiveFrom)}: see the history below.</span>}
@@ -218,13 +222,15 @@ function ItemDrawer({ id, list, onClose, onChanged }: { id: string; list: ListPa
   );
 }
 
-function PriceTable({ heading, layouts, cells }: { heading: string; layouts: string[]; cells: Record<string, Cell> }) {
+function PriceTable({ heading, layouts, cells, showCost }: { heading: string; layouts: string[]; cells: Record<string, Cell>; showCost: boolean }) {
   return (
-    <div className="grid grid-cols-[minmax(0,1.1fr)_repeat(3,minmax(0,1fr))] gap-x-3 text-copy">
+    <div className={cx('grid gap-x-3 text-copy', showCost ? 'grid-cols-[minmax(0,1.1fr)_repeat(3,minmax(0,1fr))]' : 'grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]')}>
       <span className="text-meta font-semibold text-muted-ink pb-1.5">{heading}</span>
       <span className="text-meta font-semibold text-muted-ink pb-1.5 text-right">Owner price</span>
-      <span className="text-meta font-semibold text-muted-ink pb-1.5 text-right">Internal cost</span>
-      <span className="text-meta font-semibold text-muted-ink pb-1.5 text-right">Margin</span>
+      {showCost && <>
+        <span className="text-meta font-semibold text-muted-ink pb-1.5 text-right">Internal cost</span>
+        <span className="text-meta font-semibold text-muted-ink pb-1.5 text-right">Margin</span>
+      </>}
       {layouts.map(l => {
         const c = cells[l] ?? { ownerPrice: null, internalCost: null, effectiveFrom: null };
         const m = margin(c.ownerPrice, c.internalCost);
@@ -232,8 +238,8 @@ function PriceTable({ heading, layouts, cells }: { heading: string; layouts: str
           <div key={l} className="contents">
             <span className="py-1.5 [border-top:1px_solid_var(--color-line-soft)]">{LAYOUT_LABEL[l] ?? l}</span>
             <span className="py-1.5 [border-top:1px_solid_var(--color-line-soft)] text-right tabular-nums">{c.ownerPrice != null ? rm(c.ownerPrice) : <span className="text-warning">Not set</span>}</span>
-            <span className="py-1.5 [border-top:1px_solid_var(--color-line-soft)] text-right tabular-nums">{c.internalCost != null ? rm(c.internalCost) : <span className="text-warning">Not set</span>}</span>
-            <span className={cx('py-1.5 [border-top:1px_solid_var(--color-line-soft)] text-right tabular-nums', m != null && m < 0 ? 'text-danger' : m == null && 'text-muted-ink')}>{marginText(c.ownerPrice, c.internalCost) ?? '–'}</span>
+            {showCost && <><span className="py-1.5 [border-top:1px_solid_var(--color-line-soft)] text-right tabular-nums">{c.internalCost != null ? rm(c.internalCost) : <span className="text-warning">Not set</span>}</span>
+            <span className={cx('py-1.5 [border-top:1px_solid_var(--color-line-soft)] text-right tabular-nums', m != null && m < 0 ? 'text-danger' : m == null && 'text-muted-ink')}>{marginText(c.ownerPrice, c.internalCost) ?? '–'}</span></>}
           </div>
         );
       })}
@@ -243,6 +249,8 @@ function PriceTable({ heading, layouts, cells }: { heading: string; layouts: str
 
 function PriceChange({ item, layouts, today, onSaved }: { item: Detail; layouts: string[]; today: string; onSaved: () => void }) {
   const toast = useToast();
+  const showCost = costShown(item.showPay, item.domain);
+  const cols = showCost ? 'grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]';
   const [from, setFrom] = useState(today);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
@@ -253,7 +261,7 @@ function PriceChange({ item, layouts, today, onSaved }: { item: Detail; layouts:
   async function save() {
     setBusy(true);
     try {
-      await api.post(`/operations/service-prices/${item.id}/prices`, { effectiveFrom: from, note: note.trim() || undefined, rows: changed.map(l => ({ layout: l, ...grid[l] })) });
+      await api.post(`/operations/service-prices/${item.id}/prices`, { effectiveFrom: from, note: note.trim() || undefined, rows: changed.map(l => ({ layout: l, ownerPrice: grid[l].ownerPrice, ...(showCost ? { internalCost: grid[l].internalCost } : {}) })) });
       onSaved();
     } catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e) }); setBusy(false); }
   }
@@ -263,15 +271,15 @@ function PriceChange({ item, layouts, today, onSaved }: { item: Detail; layouts:
         <h3 className="m-0 text-copy font-semibold">Change prices</h3>
         <span className="text-meta text-muted-ink">The new prices apply to jobs on or after the date. Jobs before it, and every finished job, keep the prices they had.</span>
       </div>
-      <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-2 items-center text-copy">
+      <div className={cx('grid gap-x-3 gap-y-2 items-center text-copy', cols)}>
         <span className="text-meta font-semibold text-muted-ink">{gridHeading(item, layouts.length)}</span>
         <span className="text-meta font-semibold text-muted-ink">Owner price</span>
-        <span className="text-meta font-semibold text-muted-ink">Internal cost</span>
+        {showCost && <span className="text-meta font-semibold text-muted-ink">Internal cost</span>}
         {layouts.map(l => (
           <div key={l} className="contents">
             <span>{LAYOUT_LABEL[l] ?? l}</span>
             <MoneyInput className={INPUT_CX} valueSen={grid[l].ownerPrice} onChangeSen={v => set(l, { ownerPrice: v })} placeholder="Not set" aria-label={`${LAYOUT_LABEL[l]} owner price`} />
-            <MoneyInput className={INPUT_CX} valueSen={grid[l].internalCost} onChangeSen={v => set(l, { internalCost: v })} placeholder="Not set" aria-label={`${LAYOUT_LABEL[l]} internal cost`} />
+            {showCost && <MoneyInput className={INPUT_CX} valueSen={grid[l].internalCost} onChangeSen={v => set(l, { internalCost: v })} placeholder="Not set" aria-label={`${LAYOUT_LABEL[l]} internal cost`} />}
           </div>
         ))}
       </div>
@@ -308,7 +316,7 @@ function History({ item }: { item: Detail }) {
                 {h.rows.map(r => (
                   <span key={r.layout} className="tabular-nums">
                     {r.layout !== 'all' && <span className="text-muted-ink">{LAYOUT_LABEL[r.layout] ?? r.layout}: </span>}
-                    Owner {r.ownerPrice != null ? rm(r.ownerPrice) : 'not set'} · Internal {r.internalCost != null ? rm(r.internalCost) : 'not set'}
+                    Owner {r.ownerPrice != null ? rm(r.ownerPrice) : 'not set'}{costShown(item.showPay, item.domain) && ` · Internal ${r.internalCost != null ? rm(r.internalCost) : 'not set'}`}
                     {marginText(r.ownerPrice, r.internalCost) && <span className="text-muted-ink"> · margin {marginText(r.ownerPrice, r.internalCost)}</span>}
                   </span>
                 ))}
@@ -403,6 +411,8 @@ function NewItemModal({ list, domain, onClose, onSaved }: { list: ListPayload; d
   const [notes, setNotes] = useState('');
   const [from, setFrom] = useState(list.today);
   const layouts = byLayout ? list.layouts : ['all'];
+  const showCost = costShown(list.showPay, kind);
+  const cols = showCost ? 'grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1fr)]' : 'grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]';
   const [grid, setGrid] = useState<Record<string, { ownerPrice: number | null; internalCost: number | null }>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -438,13 +448,13 @@ function NewItemModal({ list, domain, onClose, onSaved }: { list: ListPayload; d
       {list.mayPrice ? (
         <div className="flex flex-col gap-2 p-3 rounded-control bg-page border border-solid border-line">
           <span className={LABEL_CX}>Prices (optional, can be set later)</span>
-          <div className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-2 items-center text-copy">
-            <span className="text-meta text-muted-ink">{byLayout ? 'Layout' : ''}</span><span className="text-meta text-muted-ink">Owner price</span><span className="text-meta text-muted-ink">Internal cost</span>
+          <div className={cx('grid gap-x-3 gap-y-2 items-center text-copy', cols)}>
+            <span className="text-meta text-muted-ink">{byLayout ? 'Layout' : ''}</span><span className="text-meta text-muted-ink">Owner price</span>{showCost && <span className="text-meta text-muted-ink">Internal cost</span>}
             {layouts.map(l => (
               <div key={l} className="contents">
                 <span>{LAYOUT_LABEL[l]}</span>
                 <MoneyInput className={INPUT_CX} valueSen={grid[l]?.ownerPrice ?? null} onChangeSen={v => setGrid(g => ({ ...g, [l]: { ownerPrice: v, internalCost: g[l]?.internalCost ?? null } }))} placeholder="Not set" aria-label={`${LAYOUT_LABEL[l]} owner price`} />
-                <MoneyInput className={INPUT_CX} valueSen={grid[l]?.internalCost ?? null} onChangeSen={v => setGrid(g => ({ ...g, [l]: { ownerPrice: g[l]?.ownerPrice ?? null, internalCost: v } }))} placeholder="Not set" aria-label={`${LAYOUT_LABEL[l]} internal cost`} />
+                {showCost && <MoneyInput className={INPUT_CX} valueSen={grid[l]?.internalCost ?? null} onChangeSen={v => setGrid(g => ({ ...g, [l]: { ownerPrice: g[l]?.ownerPrice ?? null, internalCost: v } }))} placeholder="Not set" aria-label={`${LAYOUT_LABEL[l]} internal cost`} />}
               </div>
             ))}
           </div>

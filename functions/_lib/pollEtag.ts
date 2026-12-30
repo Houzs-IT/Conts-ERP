@@ -1,8 +1,8 @@
 /** ETag and 304 on the GETs the screens ask for on a timer, so an unchanged poll costs headers, not the list (Houzs
  *  26fd7139b, Hookka 0d17520ad). The browser keeps the last answer and sends its tag back as If-None-Match by itself;
  *  a match gets an empty 304 and the page is handed the kept copy as a 200, so no screen changes. Who polls what:
- *    /api/notifications/count   the bell, every minute (NotificationBell.tsx)
- *    /api/nav/badges            the side menu's counts, every minute (lib/navBadges.ts)
+ *    /api/notifications/count   the bell in the field app and the owner portal (NotificationBell.tsx)
+ *    /api/nav/badges            the side menu's counts and the office bell, every minute (lib/navBadges.ts)
  *    /api/housekeeping/board    the Cleaning board, every 30 s (CleaningPage.tsx)
  *    /api/field/tasks           the cleaner's Today list, every 30 s (FieldTodayPage.tsx)
  *    /api/field/repairs         the technician's repairs, every minute (FieldRepairsPage.tsx)

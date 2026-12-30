@@ -1,4 +1,5 @@
 import { rmFromText } from "../lib/money";
+import { FullPageButton } from "./FullPageButton";
 import { useMemo, useState, type ReactElement } from "react";
 import { siCreditNotesSen, siDepositAppliedSen, siOutstandingSen } from "../vendor/scm/lib/si-outstanding";
 import { offersRecordPayment, piPaymentHint } from "./doc-payment";
@@ -24,6 +25,7 @@ import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { usePrompt } from "../vendor/scm/components/PromptDialog";
 import { askActionReason, DO_CANCEL_PROMPT, PO_CANCEL_PROMPT, type ActVariant, type DocAction } from "./doc-actions";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
+import { copyInviteLink } from "../lib/invitations";
 import { MODULE_CONFIGS } from "./MobileModuleList";
 import { invalidateModuleShared } from "./sharedInvalidate";
 import { todayMyt } from "../vendor/scm/lib/dates";
@@ -34,9 +36,10 @@ import {
 import { fmtSen } from "../lib/scm";
 import { formatDate } from "../lib/utils";
 import { PAYMENT_METHOD_CODES, PAYMENT_METHOD_DEFAULT_LABELS } from "../vendor/scm/lib/payment-methods";
-import { PrintPreviewModal, usePrintPreview } from "../components/scm-v2/PrintPreviewModal";
+import { PrintPreviewModal, usePrintPreview } from "../components/scm/PrintPreviewModal";
 import type { PdfAction } from "../vendor/scm/lib/pdf-common";
 import { humaniseStatusKey, statusLabel, type StatusDocType } from "../vendor/scm/lib/status-pill";
+import { PROPERTY_OS_SIGN_IN, signsInThroughPropertyOs } from "../pages/team/useMemberSignIn";
 import "./mobile.css";
 
 // ---------------------------------------------------------------------------
@@ -171,7 +174,7 @@ function StatusPill({ status, statusDoc }: { status: unknown; statusDoc: StatusD
  *  a `.pkv-v` value (money-monospaced when `mono`). Verbatim SO-detail idiom. */
 function Kv({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div>
+    <div style={{ whiteSpace: "pre-wrap" }}>
       <div className="pkv-l">{label}</div>
       <div className={mono ? "pkv-v money" : "pkv-v"} style={{ wordBreak: "break-word" }}>{value || "—"}</div>
     </div>
@@ -273,7 +276,7 @@ function LineItem({ name, sub, remark, qty, unitSen, amountSen, assigned, source
             const stock = !a.so_doc_no;
             /* Slices are procurement provenance (soft-until-DO Decision,
                docs/modules/purchase-order.md 2026-08-06) — muted like the
-               desktop PurchaseOrderDetailV2 twin, "bought for", never
+               desktop PurchaseOrderDetail twin, "bought for", never
                "assigned". Stock slices keep the dashed look. */
             return (
               <span
@@ -307,6 +310,7 @@ function DetailHeader({ eyebrow, title, subtitle, status, statusDoc, onBack, onE
         </span>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
           <StatusPill status={status} statusDoc={statusDoc} />
+          <FullPageButton />
           {onMap && (
             <button className="tinybtn" onClick={onMap} style={{ background: "#f4f6f3", border: "1px solid var(--line2)", color: "var(--ink)" }}>
               Map
@@ -487,7 +491,7 @@ const DOC_MODULES: Record<string, DocMap> = {
     status: (h) => h.status, statusDoc: "po",
     meta: (h) => [
       ["PO Date", dmy(h.po_date)],
-      ["Expected", dmy(h.expected_at)],
+      ["Delivery date", dmy(h.expected_at)],
       ["Supplier", firstOf(nested(h.supplier)?.code)],
       ["Contact", firstOf(nested(h.supplier)?.contact_person, nested(h.supplier)?.phone)],
       ["Currency", firstOf(h.currency)],
@@ -1165,7 +1169,7 @@ function PaymentSheet({ id, header, onClose, onDone }: {
         idempotentInit(idemKey, { method: "POST", body: JSON.stringify(body) }));
     },
     onSuccess: () => { onDone(); onClose(); void notify({ title: "Payment recorded" }); },
-    onError: (e) => setError(e instanceof Error ? e.message : "Couldn't record the payment. Please try again."),
+    onError: (error) => setError(userErrorText(error, "Couldn't record the payment. Please try again.")),
   });
 
   const inputStyle: React.CSSProperties = {
@@ -1175,7 +1179,7 @@ function PaymentSheet({ id, header, onClose, onDone }: {
   const labelStyle: React.CSSProperties = { fontSize: 9.5, fontWeight: 700, letterSpacing: ".14em", textTransform: "uppercase", color: "#9aa093", marginBottom: 5, display: "block" };
 
   return (
-    <div onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 2500, background: "rgba(0,0,0,0.32)", display: "flex", alignItems: "flex-end" }}>
+    <div role="dialog" onClick={onClose} style={{ position: "fixed", inset: 0, zIndex: 2500, background: "rgba(0,0,0,0.32)", display: "flex", alignItems: "flex-end" }}>
       <div onClick={(e) => e.stopPropagation()} className="hz-m" style={{ width: "100%", background: "#fff", borderRadius: "18px 18px 0 0", padding: "18px 16px calc(env(safe-area-inset-bottom) + 16px)", boxShadow: "0 -8px 28px rgba(0,0,0,0.16)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14 }}>
           <div style={{ fontSize: 16, fontWeight: 800, color: "var(--ink)" }}>Record Payment</div>
@@ -1247,7 +1251,7 @@ function DocActionFooter({ moduleKey, id, header, invalidate, onPOD, onDeleted }
 
   const mayOperate = useMayOperateDoc(moduleKey);
   /* POD confirms a delivery (stock + SO sync) → an operate action, gated on the
-     SAME helper as the status actions (mirrors DeliveryOrderDetailV2's
+     SAME helper as the status actions (mirrors DeliveryOrderDetail's
      canWriteDo). MobileApp already withholds onPOD for a view-only user; this is
      defence-in-depth so the button, the early-return, the error offset and the
      scroll padding all agree. */
@@ -1297,7 +1301,7 @@ function DocActionFooter({ moduleKey, id, header, invalidate, onPOD, onDeleted }
     onError: (e) => {
       setRunningKey(null);
       if (zeroCost.capture(e)) { setError(null); return; }
-      setError(e instanceof Error ? e.message : "Something went wrong. Please try again.");
+      setError(userErrorText(e, "Something went wrong. Please try again."));
     },
   });
 
@@ -1404,7 +1408,7 @@ function PoAmendmentHistory({ poId, onOpen }: { poId: string; onOpen: (row: Amen
   );
 }
 
-function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, onOpenPoAmendment }: { map: DocMap; row: unknown; moduleKey: string; onBack: () => void; onEdit?: () => void; onPOD?: () => void; flowNav?: FlowNav; onOpenPoAmendment: (row: AmendmentHistoryRow) => void }) {
+function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, onOpenPoAmendment }: { map: DocMap; row: unknown; moduleKey: string; onBack: () => void; onEdit?: () => void; onPOD?: (deliveryOrderNo: string) => void; flowNav?: FlowNav; onOpenPoAmendment: (row: AmendmentHistoryRow) => void }) {
   const id = docId(row);
   const qc = useQueryClient();
   const detailNotify = useNotify();
@@ -1435,6 +1439,8 @@ function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, o
   // While loading / on error, keep the header populated from the list `row` so
   // the screen never flashes empty.
   const header = (data?.[map.headerKey] as any) ?? row ?? {};
+  const deliveryOrderNo = header.do_number ?? header.doNumber;
+  const openPod = onPOD && deliveryOrderNo ? () => onPOD(String(deliveryOrderNo)) : undefined;
   const items = (data?.items as any[]) ?? [];
   const meta = map.meta(header).filter(([, v]) => v && v !== "—");
   const stats = map.stats(header);
@@ -1461,7 +1467,7 @@ function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, o
   };
   /* One deliver step per printable doc type; the preview dialog picks which of
      its three exits (view / print / download) runs. Phone and desktop now open
-     the SAME Print preview — see components/scm-v2/PrintPreviewModal. */
+     the SAME Print preview - see components/scm/PrintPreviewModal. */
   const printableDocTitle =
     moduleKey === "delivery-orders-mfg"
       ? "Delivery Order"
@@ -1488,7 +1494,7 @@ function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, o
         await generateSalesInvoicePdf(header as never, items as never, { action });
       }
     } catch (e) {
-      void detailNotify({ title: "Couldn't generate the PDF", body: e instanceof Error ? e.message : "Please try again." });
+      void detailNotify({ title: "Couldn't generate the PDF", body: userErrorText(e, "Please try again.") });
     }
   };
   const print = usePrintPreview(deliverPdf);
@@ -1505,7 +1511,7 @@ function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, o
   const mayOperate = useMayOperateDoc(moduleKey);
   // POD entry is gated on the operate helper (same as DocActionFooter) so a
   // view-only user gets no POD button — and the footer/scroll padding agree.
-  const podEnabled = !!onPOD && mayOperate;
+  const podEnabled = !!openPod && mayOperate;
   const hasStatusActions = !!id && (statusActionsFor(moduleKey, id, header, mayOperate).length > 0 || offersRecordPayment(moduleKey, header) || piPaymentHint(moduleKey, header) !== null);
   const hasFooter = hasStatusActions || podEnabled;
   const invalidate = () => { void qc.invalidateQueries({ queryKey: ["mobile-module-detail", map.path, id] }); };
@@ -1621,7 +1627,7 @@ function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, o
         )}
         {!!id && moduleKey === PURCHASE_ORDER_MODULE_KEY && <PoAmendmentHistory poId={id} onOpen={onOpenPoAmendment} />}
       </div>
-      {/* Collected on the ORDER — desktop parity (DeliveryOrderDetailV2's aside
+      {/* Collected on the ORDER - desktop parity (DeliveryOrderDetail's aside
           card). Read-only on both surfaces: the order is the one place a
           payment is taken. */}
       {moduleKey === "delivery-orders-mfg" && s(header?.so_doc_no) && (
@@ -1630,7 +1636,7 @@ function DocumentDetail({ map, row, moduleKey, onBack, onEdit, onPOD, flowNav, o
       {/* CANCELLED = no lifecycle bar (spec); only the desktop-parity recovery
           actions (Reopen / Delete, the sole actions statusActionsFor returns for
           a cancelled doc) survive so a mis-cancel is still recoverable. */}
-      {hasFooter && <DocActionFooter moduleKey={moduleKey} id={id} header={header} invalidate={invalidate} onPOD={onPOD} onDeleted={onBack} />}
+      {hasFooter && <DocActionFooter moduleKey={moduleKey} id={id} header={header} invalidate={invalidate} onPOD={openPod} onDeleted={onBack} />}
       {mapOpen && mapAnchor && !!id && (
         <MobileRelationshipMap
           type={mapAnchor}
@@ -1737,27 +1743,18 @@ const SIMPLE_DOC_PATHS: Record<string, { path: string; headerKey: string }> = {}
 // mobile (single-logic-layer rule) against the SAME endpoints — no new backend.
 // Gated on users.manage (the manage tier the desktop actions use); the endpoints
 // enforce it too, so a stray render still 403s. A pending (status "invited")
-// member gets Resend invitation (+ the returned invite link copied); an active
+// member gets Resend invitation (the new link is copied when the email did not go); an active
 // member gets Reset password (link emailed + copied).
 function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
   const { can } = useAuth();
   const notify = useNotify();
   const confirm = useConfirm();
-  const [busy, setBusy] = useState<null | "reset" | "resend">(null);
+  const [busy, setBusy] = useState<null | "reset" | "resend" | "two-step">(null);
+  const [twoStepOn, setTwoStepOn] = useState(!!row?.totp_enabled);
   const id = s(row?.id);
   const email = s(row?.email);
   const status = String(row?.status ?? "").toLowerCase();
   if (!can("users.manage") || !id) return null;
-
-  const copyLink = async (link: string): Promise<boolean> => {
-    if (!link) return false;
-    try {
-      await navigator.clipboard.writeText(link);
-      return true;
-    } catch {
-      return false;
-    }
-  };
 
   const resendInvite = async () => {
     setBusy("resend");
@@ -1768,17 +1765,17 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
         email_sent?: boolean;
         email_status?: string;
       }>(`/api/users/${id}/resend-invite`);
-      const copied = await copyLink(res.invite_url ?? "");
+      const why = `Email not sent (${res.email_status || "check Settings, Email"}).`;
       if (res.email_sent) {
-        await notify({ title: "Invitation sent", body: copied ? `Emailed to ${email} — the invite link is also copied.` : `Emailed to ${email}.` });
-      } else if (copied) {
-        await notify({ title: "Invite link copied", body: `Email not sent (${res.email_status || "check Settings, Email"}) — paste the copied link to the member.` });
+        await notify({ title: "Invitation sent", body: `Emailed to ${email}.` });
+      } else if (res.invite_url && (await copyInviteLink(res.invite_url))) {
+        await notify({ title: "Invite link copied", body: `${why} Paste the copied link to the member.` });
       } else {
-        await notify({ title: "Couldn't send", body: `Email not sent (${res.email_status || "check Settings, Email"}).` });
+        await notify({ title: "Couldn't send", body: res.invite_url ? `${why} Send them this link yourself: ${res.invite_url}` : why });
       }
       onDone();
     } catch (e) {
-      await notify({ title: "Couldn't resend", body: e instanceof Error ? e.message : "Please try again." });
+      await notify({ title: "Couldn't resend", body: userErrorText(e, "Please try again.") });
     } finally {
       setBusy(null);
     }
@@ -1801,7 +1798,23 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
         await notify({ title: "Couldn't send", body: `Email not sent (${res.email_status || "check Settings, Email"}). Nothing was changed on the account.` });
       }
     } catch (e) {
-      await notify({ title: "Couldn't send", body: e instanceof Error ? e.message : "Please try again." });
+      await notify({ title: "Couldn't send", body: userErrorText(e, "Please try again.") });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // For a lost authenticator, as on the desktop Team screen.
+  const resetTwoStep = async () => {
+    if (!(await confirm({ title: "Reset two-step sign-in?", body: `Use this when ${email} lost their phone. Their authenticator code and backup codes stop working, and they sign in with their password alone until they set it up again.`, confirmLabel: "Reset" }))) return;
+    setBusy("two-step");
+    try {
+      await api.post(`/api/users/${id}/totp/disable`);
+      setTwoStepOn(false);
+      await notify({ title: "Two-step sign-in is off", body: `${email} can sign in with their password.` });
+      onDone();
+    } catch (e) {
+      await notify({ title: "Couldn't reset", body: userErrorText(e, "Please try again.") });
     } finally {
       setBusy(null);
     }
@@ -1816,9 +1829,16 @@ function MemberActions({ row, onDone }: { row: any; onDone: () => void }) {
           <button className="btn" disabled={busy !== null} onClick={resendInvite} style={{ opacity: busy !== null ? 0.6 : 1 }}>
             {busy === "resend" ? "Working…" : "Resend invitation"}
           </button>
+        ) : signsInThroughPropertyOs(row ?? {}) ? (
+          <div style={{ fontSize: 12.5, color: "var(--mut)" }}>{PROPERTY_OS_SIGN_IN}</div>
         ) : (
           <button className="btn" disabled={busy !== null} onClick={resetPassword} style={{ opacity: busy !== null ? 0.6 : 1 }}>
             {busy === "reset" ? "Working…" : "Reset password"}
+          </button>
+        )}
+        {twoStepOn && (
+          <button className="btn" disabled={busy !== null} onClick={resetTwoStep} style={{ opacity: busy !== null ? 0.6 : 1 }}>
+            {busy === "two-step" ? "Working…" : "Reset two-step sign-in"}
           </button>
         )}
       </div>
@@ -1963,7 +1983,7 @@ function SimpleDetail({ moduleKey, row, title, onBack, onEdit }: { moduleKey: st
 // ---------------------------------------------------------------------------
 
 export function MobileModuleDetail({ moduleKey, row, title, onBack, onPOD, onEdit, flowNav, onOpenPoAmendment }: {
-  moduleKey: string; row: any; title: string; onBack: () => void; onPOD?: () => void;
+  moduleKey: string; row: any; title: string; onBack: () => void; onPOD?: (deliveryOrderNo: string) => void;
   onOpenPoAmendment: (row: AmendmentHistoryRow) => void;
   /** Wired by the parent when the module's form supports edit (updatePath).
    *  The header "Edit" button calls this. MobileApp passes the current row's
@@ -1992,3 +2012,4 @@ import { MobileCollectedOnOrder } from "./MobileCollectedOnOrder";
 import { MobileAmendmentHistory } from "./MobileAmendmentHistory";
 import { usePoAmendmentsForOrder } from "../vendor/scm/lib/po-amendment-queries";
 import { poAmendmentHistoryRowOf, type AmendmentHistoryRow } from "../vendor/scm/lib/amendment-history-rows";
+import { userErrorText } from "../lib/error-sentences";

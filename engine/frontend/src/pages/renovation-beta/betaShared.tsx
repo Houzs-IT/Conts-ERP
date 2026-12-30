@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 import { api } from "../../api/client";
 import { errorText } from "../projects/renovation/renovationModel";
-import { simpleApi, type ProjectDetailV2 } from "../projects/renovation/simpleApi";
+import { simpleApi, type RenovationProjectDetail } from "../projects/renovation/simpleApi";
 import { WS, WsDialog, WsPhoto } from "./BetaWsUi";
 import { betaApi, type BetaTrade, type BetaWorkspace, type DesignRecords, type ReminderKind } from "./renovationBetaApi";
 import type { BetaDialog } from "./BetaForms";
@@ -18,7 +18,7 @@ export interface BoardView { m: BoardModel; p: DesignProject; raw: BetaBoardProj
 
 export interface BetaTabProps {
   projectId: number;
-  detail: ProjectDetailV2;
+  detail: RenovationProjectDetail;
   workspace: BetaWorkspace;
   records: DesignRecords;
   canWrite: boolean;

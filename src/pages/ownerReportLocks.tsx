@@ -27,7 +27,7 @@ const PERMISSION: Record<Stage, string> = { income: 'Lock income', cleaning: 'Lo
 /** Make final generates the statement again first (spec: Make final regenerates first), which is Finance edit work. */
 const NO_GENERATE = 'Make final generates the statement again first, which needs Finance edit access. Ask management for it.';
 
-export interface LockMay { lock: Record<Stage, boolean>; unlock: boolean; makeFinal: boolean; unlockFinal: boolean; generate: boolean }
+export interface LockMay { lock: Record<Stage, boolean>; unlock: boolean; makeFinal: boolean; unlockFinal: boolean; generate: boolean; books: boolean }
 /** The owner's statement for the month (functions/api/portfolio/owner-report.ts OwnerFinal). */
 export interface OwnerFinal {
   statementId: string | null; state: 'none' | 'draft' | 'final'; waiting: string | null; by: string | null; at: string | null; paid: boolean; transferring: boolean;

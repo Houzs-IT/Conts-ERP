@@ -122,7 +122,7 @@ describe("the phone screen", () => {
     await mount();
     await screen.findByText(/not wired up yet/i);
 
-    await userEvent.click(screen.getByRole("button", { name: /Generate API key/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Make access key/i }));
 
     expect(await screen.findByText(SECRET)).toBeTruthy();
     expect(apiPost).toHaveBeenCalledWith("/api/scm/venture-portal-feed/secret/generate", {});
@@ -199,7 +199,7 @@ describe("the phone screen", () => {
     await screen.findByText(/could not be delivered/);
 
     await userEvent.click(screen.getByRole("button", { name: /Save address/i }));
-    expect(await screen.findByText(/Not saved: url_must_be_https/)).toBeTruthy();
+    expect(await screen.findByText(/Not saved: The web address must start with https\. Check it and try again\./)).toBeTruthy();
   });
 
   it("counts the filter chips from the server's totals", async () => {

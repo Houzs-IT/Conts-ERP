@@ -1,4 +1,4 @@
-import { maySetServicePrices } from '../../_lib/cleaningPowers';
+import { isPayHidden, maySetServicePrices } from '../../_lib/cleaningPowers';
 import { type Env, all, one, run, json, fail, audit, nowIso, mytToday, transaction } from '../../_lib/db';
 import { requireSession, hasColumn } from '../../_lib/auth';
 import { layoutKey } from '../../_lib/cleaningPrices';
@@ -88,14 +88,20 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!maySetServicePrices(session)) return fail('FORBIDDEN', 'Setting prices is not in your access.', 403);
-  if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a database update (migration 0127) that is not applied yet.', 501);
+  if (!(await hasServicePrices(env))) return fail('NOT_CONFIGURED', 'Service prices need a system update from IT.', 501);
   const asked = readRequest(await request.json().catch(() => null), mytToday());
   if (asked instanceof Response) return asked;
-  const { cleanKind, itemId, unitId, effectiveFrom, effectiveTo, backOn, raise, includeOwn, dryRun } = asked;
-  if ((unitId || includeOwn) && !(await hasDatedUnitPrices(env))) return fail('NOT_CONFIGURED', 'Dated unit prices need a database update (migration 0186) that is not applied yet.', 501);
+  const { cleanKind, itemId, unitId, effectiveFrom, effectiveTo, backOn, includeOwn, dryRun } = asked;
+  let { raise } = asked;
+  if ((unitId || includeOwn) && !(await hasDatedUnitPrices(env))) return fail('NOT_CONFIGURED', 'Dated unit prices need a system update from IT.', 501);
   const book = await serviceBook(env, unitId ? [unitId] : []);
   const item = itemId ? book.items.find(candidate => candidate.id === itemId && candidate.active) ?? null : book.itemForKind(cleanKind ?? '');
   if (!item) return fail('NOT_FOUND', 'There is no active item for that in Service prices.', 404);
+  // Cleaner pay is not this person's to change or read: its percent is ignored, and the answer carries no cost.
+  const hidden = isPayHidden(session, item.domain);
+  if (hidden) raise = { ...raise, internalBasisPoints: null };
+  if (hidden && !raise.ownerBasisPoints) return fail('FORBIDDEN', 'Cleaner pay is not in your access. Change the owner price only.', 403);
+  const sent = (figures: PriceFigures): PriceFigures => (hidden ? { ...figures, internal_cost: null } : figures);
   const note = effectiveTo ? `Changed by percent to ${effectiveTo}` : 'Changed by percent';
   const actor = { actorId: session.userId, actorLabel: session.fullName };
   const window = { effectiveFrom, effectiveTo, backOn };
@@ -113,7 +119,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     const internal = raisedOrKept(merged.internal, own?.internal_cost ?? null, raise.internalBasisPoints);
     if (owner === undefined || internal === undefined) return fail('VALIDATION', 'This unit has no price on that date to change by a percent.', 422);
     const before = { owner_price: merged.owner, internal_cost: merged.internal }, after = raiseFigures(before, raise);
-    if (dryRun) return json({ ...window, unit: { before, after } });
+    const answer = { before: sent(before), after: sent(after) };
+    if (dryRun) return json({ ...window, unit: answer });
     const saved = { owner_price: owner, internal_cost: internal };
     const ownBefore = { owner_price: own?.owner_price ?? null, internal_cost: own?.internal_cost ?? null };
     await transaction(env, async tx => {
@@ -121,7 +128,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       if (backOn && !ownDates.includes(backOn)) await writeOwnRows(tx, item.id, backOn, [{ unit_id: unitId, figures: ownBefore }], session.userId);
       await audit(tx, { ...actor, action: `${item.domain}.unit_price_raise`, entityTable: 'units', entityId: unitId, before: { itemId: item.id, ...before }, after: { itemId: item.id, ...window, ...saved, ...raise } });
     });
-    return json({ ok: true, ...window, unit: { before, after } });
+    return json({ ok: true, ...window, unit: answer });
   }
 
   const rows = await all<PriceRow>(env, 'SELECT id, item_id, layout, effective_from, owner_price, internal_cost FROM service_item_prices WHERE item_id = ? ORDER BY effective_from DESC', item.id);
@@ -130,7 +137,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   if (backOn && (hasChangeInside(listDates, effectiveFrom, backOn) || hasChangeInside(ownDates, effectiveFrom, backOn))) return fail('CONFLICT', WINDOW_TAKEN, 409);
   const list = await listChanges(env, rows, effectiveFrom, raise);
   const own = includeOwn ? await ownChanges(env, item.id, effectiveFrom, raise) : [];
-  if (dryRun) return json({ ...window, list, ownPrices: own.length });
+  const shown = list.map(change => ({ ...change, before: sent(change.before), after: sent(change.after) }));
+  if (dryRun) return json({ ...window, list: shown, ownPrices: own.length });
   if (!list.length && !own.length) return fail('VALIDATION', 'There is no price in force on that date to change.', 422);
   const listSetOnBack = new Set(rows.filter(({ effective_from }) => backOn && String(effective_from).slice(0, 10) === backOn).map(({ layout }) => layout));
   const listBack = list.filter(({ key }) => !listSetOnBack.has(key));
@@ -144,5 +152,5 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
     await audit(tx, { ...actor, action: 'service_item.price_raise', entityTable: 'service_items', entityId: item.id,
       after: { code: item.code, ...window, ...raise, listRows: list.length, ownPrices: own.length } });
   });
-  return json({ ok: true, ...window, list, ownPrices: own.length });
+  return json({ ok: true, ...window, list: shown, ownPrices: own.length });
 };

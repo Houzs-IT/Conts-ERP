@@ -121,7 +121,7 @@ export const onRequestPatch: PagesFunction<Env> = async ({ request, env, params 
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!mayWork(session, CONTACT_ROLES)) return fail('FORBIDDEN', 'Only operations and management can change guest details.', 403);
-  if (!(await hasGuestColumns(env))) return fail('NOT_READY', 'Guest details are not set up on this database yet (migration 0091).', 503);
+  if (!(await hasGuestColumns(env))) return fail('NOT_READY', 'Guest details are not set up on this system yet.', 503);
 
   const id = String(params.id);
   const g = await one<any>(env, 'SELECT * FROM guests WHERE id = ?', id);

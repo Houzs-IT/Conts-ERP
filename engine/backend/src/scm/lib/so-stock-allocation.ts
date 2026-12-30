@@ -1,11 +1,4 @@
 // ----------------------------------------------------------------------------
-// company-scope-file: the `lock_key` writes in this file target
-// scm.stock_allocation_recompute_lock, which carries NO company_id — mig 0083
-// stamped 116 tables and left this one alone, deliberately. It is global
-// infrastructure: ONE recompute runs at a time across the whole system, which is
-// the entire point of the lock. There is no company to scope to, and adding one
-// would let two companies recompute concurrently over shared inventory.
-//
 // so-stock-allocation — auto-allocate live inventory to PENDING SO lines
 // (Commander 2026-05-30, B2C READY-when-stock-on-hand model).
 //
@@ -58,6 +51,8 @@ import { paginateAll, chunkIn } from './paginate-all';
 import { recordSoAudit } from './so-audit';
 import { advanceSoGeneration } from './so-generation';
 import { enqueueStockAllocationRecompute } from './stock-allocation-queue';
+import { AllocationLockLost, claimAllocationLock, type AllocationLock } from './allocation-lock';
+import { isDocumentHeld } from './document-hold';
 import { SO_TERMINAL_STATES_PGREST } from '../shared/so-terminal-states';
 import { SO_PROCESSING_DATE_COLUMN } from '../shared/so-processing-date';
 import { exceptOnSite, loadNonSellingWarehouses, warehouseCanPromise } from './non-selling-warehouse';
@@ -157,8 +152,7 @@ export type AllocationResult = {
  * full sweep when creating a single order — but still respects older orders'
  * claims because we deduct ALL outstanding qty from the bucket first).
  */
-const ALLOCATION_LOCK_ROW = 'GLOBAL';
-const ALLOCATION_LOCK_MS = 15 * 60_000;
+const ANOTHER_IS_RUNNING: AllocationResult = { ok: true, linesFlipped: 0, ordersAdvanced: 0, ordersRegressed: 0, reason: 'another_recompute_in_progress' };
 
 /* SKIP LEAVES A TRACE (owner-visible defect, 2026-08-17).
    ─────────────────────────────────────────────────────────────────────────────
@@ -221,38 +215,17 @@ async function runSoStockAllocation(
   sb: any,
   scopeToDocNo?: string,
 ): Promise<AllocationResult> {
-  /* Edge #F — single-flight guard. PostgREST does not retain one PostgreSQL
-     session across the recompute's reads/writes, so a session advisory lock is
-     not a lock here. Claim the durable singleton lease row instead. Missing
-     migration or a lock read failure fails closed before projection writes. */
-  let lockHeld = false;
-  const lockToken = crypto.randomUUID();
+  /* Edge #F — single-flight guard (allocation-lock.ts). A lock that cannot be read fails closed before any write. */
+  let lock: AllocationLock | null;
   try {
-    const now = new Date().toISOString();
-    const lockedUntil = new Date(Date.now() + ALLOCATION_LOCK_MS).toISOString();
-    const { data: claimed, error: lockError } = await sb
-      .from('stock_allocation_recompute_lock')
-      .update({ locked_by: lockToken, locked_until: lockedUntil })
-      .eq('lock_key', ALLOCATION_LOCK_ROW)
-      .or(`locked_by.is.null,locked_until.lt.${now}`)
-      .select('lock_key')
-      .maybeSingle();
-    if (lockError) {
-      return {
-        ok: false, linesFlipped: 0, ordersAdvanced: 0, ordersRegressed: 0,
-        reason: `allocation lock unavailable: ${lockError.message}`,
-      };
-    }
-    if (!claimed) {
-      return { ok: true, linesFlipped: 0, ordersAdvanced: 0, ordersRegressed: 0, reason: 'another_recompute_in_progress' };
-    }
-    lockHeld = true;
+    lock = await claimAllocationLock(sb);
   } catch (error) {
     return {
       ok: false, linesFlipped: 0, ordersAdvanced: 0, ordersRegressed: 0,
       reason: `allocation lock unavailable: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
+  if (!lock) return { ...ANOTHER_IS_RUNNING };
   try {
     /* 1. All non-cancelled, non-completed SOs. Allocation priority:
             a) EFFECTIVE delivery date ASC NULLS LAST — earlier delivery wins
@@ -275,9 +248,9 @@ async function runSoStockAllocation(
        nothing the JS sort does not already decide. */
     // Page through — PostgREST's default 1000-row cap would truncate the active
     // SO set, silently DROPPING orders from allocation (their lines never flip).
-    const { data: orderRows, error: orderError } = await paginateAll<{ doc_no: string; status: string; created_at: string; customer_delivery_date: string | null; amended_delivery_date: string | null; company_id: number | null; processing_date: string | null }>((from, to) => sb
+    const { data: orderRows, error: orderError } = await paginateAll<{ doc_no: string; status: string; on_hold: boolean | null; created_at: string; customer_delivery_date: string | null; amended_delivery_date: string | null; company_id: number | null; processing_date: string | null }>((from, to) => sb
       .from('mfg_sales_orders')
-      .select(`doc_no, status, created_at, customer_delivery_date, amended_delivery_date, company_id, ${SO_PROCESSING_DATE_COLUMN}`)
+      .select(`doc_no, status, created_at, customer_delivery_date, amended_delivery_date, company_id, on_hold, ${SO_PROCESSING_DATE_COLUMN}`)
       /* The live-SO lens. ONE declaration, in shared/so-terminal-states.ts —
          eight audit scripts and mrp.ts used to re-type this same six-status
          set under four different names, each promising in a comment to track
@@ -289,7 +262,7 @@ async function runSoStockAllocation(
       .range(from, to));
     if (orderError) throw new Error(`allocation order load failed: ${orderError.message}`);
     const orders = (orderRows ?? []) as Array<{
-      doc_no: string; status: string; created_at: string;
+      doc_no: string; status: string; on_hold: boolean | null; created_at: string;
       customer_delivery_date: string | null; amended_delivery_date: string | null;
       company_id: number | null;
       processing_date: string | null;
@@ -357,8 +330,10 @@ async function runSoStockAllocation(
        replicates whatever 2990 sends, including a stamp, through applyMap. Both
        end for good with the column; see "RETIRING THE SECOND STORAGE" in
        shared/so-processing-date.ts. */
+    /* An order ON HOLD is gated the same way: MRP already leaves it out, so its shelf stock goes to the next order until it is
+       released. What its own PO has received stays its own (ownPoReceived below). */
     const allocGated = new Set(
-      orders.filter((o) => !o[SO_PROCESSING_DATE_COLUMN]).map((o) => o.doc_no),
+      orders.filter((o) => !o[SO_PROCESSING_DATE_COLUMN] || isDocumentHeld(o)).map((o) => o.doc_no),
     );
     /* Which company each document belongs to — the pooled walk needs it to
        enforce HARD_BOUND_COMPANY_ID's exclusivity (see the constant's note). */
@@ -385,6 +360,7 @@ async function runSoStockAllocation(
       .range(from, to));
     const LINE_COLS = 'id, doc_no, item_code, item_group, variants, remark, qty, warehouse_id, stock_status, stock_qty_ready, cancelled';
     const missingBatchCol = (m: string | undefined) => /allocated_batch_no|column .* does not exist/i.test(m ?? '');
+    await lock.keep();
     let { data: lineRows, error: lineError } = await readLines(`${LINE_COLS}, allocated_batch_no`);
     if (lineError && missingBatchCol(lineError.message)) {
       ({ data: lineRows, error: lineError } = await readLines(LINE_COLS));
@@ -420,6 +396,7 @@ async function runSoStockAllocation(
        colliding codes on production: CODY/FENRIR/JAGER bedframes + 2 mattress
        codes) and WRONG the moment they don't — so a disagreement is logged
        loudly rather than silently deciding whether a line is a batched sofa. */
+    await lock.keep();
     const { data: catRows, error: categoryError } = await paginateAll<{ code: string; category: string | null }>((from, to) =>
       sb.from('mfg_products').select('code, category').order('code').range(from, to));
     if (categoryError) throw new Error(`allocation product load failed: ${categoryError.message}`);
@@ -486,6 +463,7 @@ async function runSoStockAllocation(
        confirmed present, exactly once, by probe-so-sweep-inversion.
        The predicate is the same one that built `lines` above, so the row set is
        identical by construction; the probe also proves it against prod. */
+    await lock.keep();
     const { data: doJoinRows, error: doLineError } = await paginateAll<{
       id: string;
       do_items: Array<{ id: string; qty: number; delivery_order_id: string }> | null;
@@ -668,6 +646,7 @@ async function runSoStockAllocation(
     }).filter(Boolean))];
     // chunkIn — itemCodes can exceed 1000 and balances can exceed the 1000-row
     // cap; batch + page so on-hand isn't understated → lines wrongly PENDING.
+    await lock.keep();
     const { data: balRows, error: balanceError } = await chunkIn<{ warehouse_id: string; item_code: string; variant_key: string | null; qty: number }>(itemCodes, (batch, from, to) => pgrestIn(sb
       .from('inventory_balances')
       .select('warehouse_id, item_code, variant_key, qty'), 'item_code', batch)
@@ -736,6 +715,7 @@ async function runSoStockAllocation(
          that could answer differently. Reading a superset and intersecting is
          exact — `dedicatedReady` is only ever consulted for bound line ids. */
       const boundIds = new Set([...boundNeeds.map((n) => n.id), ...ownPoNeeds.map((n) => n.id), ...sofaLineRecs.map((s) => s.id)]);
+      await lock.keep();
       const { data: poLinkRows, error: poLinkError } = await paginateAll<{
         id: string; po_items: Array<{ qty: number; received_qty: number | null }> | null;
       }>((from, to) => sb
@@ -860,6 +840,7 @@ async function runSoStockAllocation(
            same units. */
     const batchTargetByLine = new Map<string, string | null>();
     if (sofaLineRecs.length > 0) {
+      await lock.keep();
       const sofaStock = await loadSofaBatchStock(sb, sofaLineRecs.map((s) => s.item_code));
 
       // Group sofa lines into per-SO sets (within a warehouse).
@@ -952,6 +933,7 @@ async function runSoStockAllocation(
       // Chunk the id list so the UPDATE's .in() never builds a >1000-element IN
       // (a full re-allocation can flip thousands of lines into one bucket).
       for (let i = 0; i < batch.ids.length; i += 200) {
+        await lock.keep();
         const { error } = await sb.from('mfg_sales_order_items')
           .update({ stock_status: batch.status, stock_qty_ready: batch.qtyReady })
           .in('id', batch.ids.slice(i, i + 200));
@@ -981,6 +963,7 @@ async function runSoStockAllocation(
       // Chunk the id list so the UPDATE's .in() never builds a >1000-element IN.
       for (let i = 0; i < f.ids.length; i += 200) {
         const idChunk = f.ids.slice(i, i + 200);
+        await lock.keep();
         const { error } = await sb.from('mfg_sales_order_items')
           .update({ stock_status: f.status, stock_qty_ready: f.qtyReady, allocated_batch_no: f.batchNo })
           .in('id', idChunk);
@@ -1078,6 +1061,9 @@ async function runSoStockAllocation(
     for (const docNo of touchedDocs) {
       const order = orderByDoc.get(docNo);
       if (!order) continue;
+      /* A hold never moves the status: the release's own sweep judges it again. */
+      if (isDocumentHeld(order)) continue;
+      await lock.keep();
       const docLines = lines.filter((l) => l.doc_no === docNo);
       /* Re-evaluate readiness using the live target status. B2C semantics: an SO
          is ship-able when every MAIN product line (sofa/bedframe/mattress) is
@@ -1192,20 +1178,11 @@ async function runSoStockAllocation(
         : {}),
     };
   } catch (e) {
+    if (e instanceof AllocationLockLost) return { ...ANOTHER_IS_RUNNING };
     // eslint-disable-next-line no-console
     console.error('[so-allocation] recompute failed:', e);
     return { ok: false, linesFlipped: 0, ordersAdvanced: 0, ordersRegressed: 0, reason: e instanceof Error ? e.message : String(e) };
   } finally {
-    if (lockHeld) {
-      try {
-        const { error } = await sb.from('stock_allocation_recompute_lock')
-          .update({ locked_by: null, locked_until: null })
-          .eq('lock_key', ALLOCATION_LOCK_ROW)
-          .eq('locked_by', lockToken);
-        if (error) console.warn('[so-allocation] durable lock release failed:', error.message); // eslint-disable-line no-console
-      } catch (error) {
-        console.warn('[so-allocation] durable lock release failed:', error); // eslint-disable-line no-console
-      }
-    }
+    await lock.release();
   }
 }

@@ -24,7 +24,9 @@ import { Pagination } from "../components/Pagination";
 import { useDebouncedSearchTerm, useSearchResultTransition } from "../hooks/useServerSearch";
 import { DateField } from "../vendor/scm/components/DateField";
 import { SearchableSelect } from "../vendor/scm/components/SearchableSelect";
+import { GrowingTextarea } from "../vendor/scm/components/GrowingTextarea";
 import { useProjectSearch } from "../lib/projectSearch";
+import { userErrorText } from "../lib/error-sentences";
 
 const SALES_FILTER_KEYS = ["status", "search", "date_from", "date_to", "view"] as const;
 
@@ -261,7 +263,7 @@ export function Sales() {
       toast.success(`Submitted — ${e.customer_name}`);
       list.reload();
     } catch (err: any) {
-      toast.error(err?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(err, "Something went wrong. Please try again."));
     }
   }
   async function voidEntry(e: SalesEntry) {
@@ -271,7 +273,7 @@ export function Sales() {
       toast.success("Voided");
       list.reload();
     } catch (err: any) {
-      toast.error(err?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(err, "Something went wrong. Please try again."));
     }
   }
   async function deleteEntry(e: SalesEntry) {
@@ -281,7 +283,7 @@ export function Sales() {
       toast.success("Deleted");
       list.reload();
     } catch (err: any) {
-      toast.error(err?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(err, "Something went wrong. Please try again."));
     }
   }
 
@@ -1029,12 +1031,12 @@ export function EntryPanel({
         try {
           await api.post(`/api/sales/entries/${id}/submit`);
         } catch (e: any) {
-          toast.error(e?.message || "Saved but could not submit");
+          toast.error(userErrorText(e, "Saved but could not submit"));
         }
       }
       onSaved();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -1286,11 +1288,10 @@ export function EntryPanel({
             </select>
           </Field>
           <Field label="Note">
-            <textarea
+            <GrowingTextarea
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              rows={3}
-              className={inputCls + " min-h-[70px] resize-y py-2"}
+              className={inputCls + " min-h-[70px] py-2"}
               placeholder="Anything the accounts team should know"
             />
           </Field>
@@ -1366,12 +1367,12 @@ export function EntryPanel({
                       className="h-7 w-full rounded border border-transparent bg-transparent px-2 text-[11.5px] outline-none focus:border-border focus:bg-surface"
                     />
                   </td>
-                  <td className="px-2 py-1.5">
-                    <input
+                  <td className="min-w-[180px] px-2 py-1.5">
+                    <GrowingTextarea
                       value={it.remarks}
-                      onChange={(e) => updateItem(idx, { remarks: e.target.value })}
+                      onChange={(event) => updateItem(idx, { remarks: event.target.value })}
                       placeholder="Type remarks…"
-                      className="h-7 w-full rounded border border-transparent bg-transparent px-2 text-[11.5px] outline-none focus:border-border focus:bg-surface"
+                      className="min-h-7 w-full rounded border border-transparent bg-transparent px-2 py-1 text-[11.5px] outline-none focus:border-border focus:bg-surface"
                     />
                   </td>
                   <td className="px-2 py-1.5">
@@ -1436,7 +1437,7 @@ export function EntryPanel({
       {/* Remarks */}
       <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-2">
         <Field label="Remarks">
-          <input value={remarks} onChange={(e) => setRemarks(e.target.value)} className={inputCls} placeholder="—" />
+          <GrowingTextarea value={remarks} onChange={(event) => setRemarks(event.target.value)} className={`${inputCls} min-h-9 py-[7px]`} placeholder="-" />
         </Field>
         <Field label="Total">
           <div className="flex h-9 items-center rounded-md border border-border bg-bg/40 px-3 font-mono text-[13px] font-bold text-ink">
@@ -1547,7 +1548,7 @@ export function EntryPanel({
               {payments.length > 0 && (
                 <>
                   <tr className="text-[11px]">
-                    <td colSpan={2} className="px-2 py-1.5 text-right text-ink-secondary">Deposit Paid</td>
+                    <td colSpan={2} className="px-2 py-1.5 text-right text-ink-secondary">Paid to date</td>
                     <td className="px-2 py-1.5 text-right font-mono font-bold">{fmtMoney(paidTotal)}</td>
                     <td colSpan={4} />
                   </tr>
@@ -1747,7 +1748,7 @@ function FieldConfigPanel({
     const key = newKey.trim().toLowerCase();
     const label = newLabel.trim();
     if (!/^[a-z][a-z0-9_]{0,39}$/.test(key)) {
-      toast.error("Key must be snake_case, start with a letter");
+      toast.error("Short code: small letters, numbers and _ only, starting with a letter");
       return;
     }
     if (!label) {
@@ -1774,7 +1775,7 @@ function FieldConfigPanel({
       setNewType("text");
       toast.success(`Added "${label}"`);
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setBusy(false);
     }
@@ -1791,7 +1792,7 @@ function FieldConfigPanel({
       await udf.deleteField(key);
       toast.success(`Removed "${label}"`);
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     }
   }
 
@@ -1806,7 +1807,7 @@ function FieldConfigPanel({
       <PanelSection title={`Existing fields (${udf.fields.length})`}>
         {udf.fields.length === 0 ? (
           <div className="rounded-md border border-dashed border-border bg-bg/40 px-3 py-4 text-center text-[11px] text-ink-muted">
-            No extra fields configured. The form will only ask for the
+            No extra fields added. The form will only ask for the
             built-in customer / amount / date / project / notes.
           </div>
         ) : (
@@ -1845,7 +1846,7 @@ function FieldConfigPanel({
 
       <PanelSection title="Add field">
         <div>
-          <Label>Key (snake_case)</Label>
+          <Label>Short code (small letters and _)</Label>
           <input
             value={newKey}
             onChange={(e) => setNewKey(e.target.value.toLowerCase())}
@@ -1923,7 +1924,7 @@ function ApprovalsView({
       );
       onChanged();
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setBusyId(null);
     }

@@ -42,7 +42,7 @@
     32px              /* No # */
     minmax(220px, 2fr)  /* Item picker */
     minmax(160px, 1.5fr) /* Remarks */
-    72px              /* Qty */
+    118px             /* Qty + its unit */
     96px              /* Unit Price */
     116px             /* Discount — amount or 25%, with its conversion beneath */
     132px             /* Delivery Date */
@@ -53,19 +53,19 @@
   gap: var(--space-2);
 }
 
-@media (max-width: 1100px) {
+@container (max-width: 1214px) {
   .row {
-    grid-template-columns: 32px minmax(180px, 1.5fr) minmax(120px, 1fr) 60px 84px 104px 120px 88px auto 28px;
+    grid-template-columns: 32px minmax(180px, 1.5fr) minmax(120px, 1fr) 108px 84px 104px 120px 88px auto 28px;
   }
 }
 
-/* Conts: the single row needs about 960px. On a narrower card (a phone, a tablet, a desktop window beside a menu)
+/* Conts: the tight single row needs about 1080px. On a narrower card (a phone, a tablet, a desktop window beside a menu)
    it stacks into labelled rows instead of cutting off the price, discount and date. Keyed to the card's own
    width, not to the kind of device. Children in order: no, item, remarks, qty, price, discount, date, amount,
    badge, trash, then the four .cellLabel spans that show only here. */
 .cellLabel { display: none; }
 
-@container (max-width: 960px) {
+@container (max-width: 1080px) {
   .row {
     grid-template-columns: repeat(6, minmax(0, 1fr));
     grid-template-areas:
@@ -81,6 +81,7 @@
   .row > :nth-child(2) { grid-area: item; }
   .row > :nth-child(3) { grid-area: rem; }
   .row > :nth-child(4) { grid-area: qty; }
+  .row > :nth-child(4) > [data-unit-box] { height: 32px; }
   .row > :nth-child(5) { grid-area: price; }
   .row > :nth-child(6) { grid-area: disc; }
   .row > :nth-child(7) { grid-area: date; }
@@ -99,6 +100,20 @@
     font-weight: 600;
     color: var(--fg-muted);
   }
+}
+
+@container (max-width: 480px) {
+  .row {
+    grid-template-areas:
+      "no    item  item  item   item   trash"
+      "rem   rem   rem   rem    rem    rem"
+      "qtyL  qtyL  qtyL  priceL priceL priceL"
+      "qty   qty   qty   price  price  price"
+      "discL discL discL dateL  dateL  dateL"
+      "disc  disc  disc  date   date   date"
+      "badge badge badge amt    amt    amt";
+  }
+  .row > :nth-child(9) { justify-self: start; }
 }
 
 .lineNo {
@@ -142,19 +157,8 @@
 
 .remarkInput {
   composes: input;
-  height: auto;
   min-height: 28px;
-  padding-top: var(--space-1);
-  padding-bottom: var(--space-1);
-  resize: none;
-  overflow-wrap: anywhere;
-  field-sizing: content;
-}
-
-.numericInput {
-  composes: input;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
+  padding-block: var(--space-1);
 }
 
 /* Unit-price cell — Nick 2026-07-09: the amount input has to POP so the

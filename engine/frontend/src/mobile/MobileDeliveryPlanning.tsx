@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { FullPageButton } from "./FullPageButton";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { orderLineIdentity } from "@2990s/shared";
 import { invalidateDoShared, invalidateInventoryShared, invalidateSoShared } from "./sharedInvalidate";
@@ -30,6 +31,7 @@ import { canOperateDeliveryOrders, canDriverCompleteDelivery } from "../auth/sal
 import { MobileTrackingBanner } from "./MobileTrackingBanner";
 import "./mobile.css";
 import { MobileJobStop, jobRefOf, jobKey, jobLabelOf, useJobProgressMap } from "./MobileJobStop";
+import { userErrorText } from "../lib/error-sentences";
 
 /* ------------------------------------------------------------------ *
  * Mobile Delivery Planning — driver run-sheet screen (v2 job card).
@@ -514,7 +516,7 @@ export function MobileDeliveryPlanning({
             </svg>
             Menu
           </button>
-          <span className="eyebrow">Transportation</span>
+          <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span className="eyebrow">Transportation</span><FullPageButton /></span>
         </div>
         <div className="scr-title">Delivery Planning</div>
         <div
@@ -684,7 +686,7 @@ export function MobileDeliveryPlanning({
               padding: "26px 0",
             }}
           >
-            Couldn't load delivery planning. Pull to retry.
+            Couldn't load delivery planning. Pull to try again.
           </div>
         )}
 
@@ -762,7 +764,7 @@ function MetaChip({ children }: { children: ReactNode }) {
 }
 
 /* HC "Remark 4" delivery sub-status → pill tone. Mirrors the desktop board's
-   SUBSTATUS_TONE (pages/scm-v2/DeliveryPlanning.tsx) verbatim. The VALUES are
+   SUBSTATUS_TONE (pages/scm/DeliveryPlanning.tsx) verbatim. The VALUES are
    already shared via HC_SUBSTATUS_VALUES, but the display tone is desktop-local,
    so it is replicated here rather than pulling the whole desktop screen into the
    mobile bundle. Unknown / blank → muted. */
@@ -1411,7 +1413,7 @@ function StopDetail({
     onError: async (e) => {
       await notify({
         title: "Couldn't mark arrival",
-        body: e instanceof Error ? e.message : "Something went wrong. Please try again.",
+        body: userErrorText(e, "Something went wrong. Please try again."),
       });
     },
   });
@@ -1449,7 +1451,7 @@ function StopDetail({
       if (msg === "already_delivered") {
         await notify({ title: "Nothing to deliver", body: "Every line on this order is already delivered." });
       } else {
-        await notify({ title: "Couldn't create the delivery order", body: msg });
+        await notify({ title: "Couldn't create the delivery order", body: userErrorText(e, "Refresh to check, then try again.") });
       }
     }
   };
@@ -1480,7 +1482,7 @@ function StopDetail({
       onError: async (e) => {
         await notify({
           title: "Couldn't start the delivery",
-          body: e instanceof Error ? e.message : "Something went wrong. Please try again.",
+          body: userErrorText(e, "Something went wrong. Please try again."),
         });
       },
     });
@@ -1808,7 +1810,7 @@ function StopDetail({
               } catch (e) {
                 await notify({
                   title: "Couldn't save",
-                  body: e instanceof Error ? e.message : "Something went wrong.",
+                  body: userErrorText(e, "Refresh to check, then try again."),
                 });
                 return;
               }
@@ -1827,7 +1829,7 @@ function StopDetail({
                 await notify({
                   title: "Disposal change NOT submitted",
                   body: `${
-                    e instanceof Error ? e.message : "Something went wrong."
+                    userErrorText(e, "Refresh to check, then try again.")
                   } The other fields were saved.`,
                   tone: "error",
                 });
@@ -2036,9 +2038,7 @@ function StopDetail({
               >
                 {(() => {
                   const e = start.error;
-                  return e instanceof Error && e.message !== "no_do"
-                    ? e.message
-                    : "Couldn't update this stop. Please try again.";
+                  return userErrorText(e, "Couldn't update this stop. Please try again.");
                 })()}
               </div>
             )}

@@ -10,6 +10,7 @@
 
 import type { Sql } from 'postgres';
 import { getSql, resolveDatabaseUrl } from '../../db/pg';
+import { retryingSql, type RetryingSql } from '../../db/retryingSql';
 
 export interface RenoDb {
   q<T = Record<string, any>>(text: string, params?: readonly unknown[]): Promise<T[]>;
@@ -90,23 +91,23 @@ export async function mintDocNo(db: RenoDb, table: string, col: string, monthPre
   return `${monthPrefix}-${String(n).padStart(digits, '0')}`;
 }
 
-export function sqlFor(env: { HYPERDRIVE?: { connectionString: string }; DATABASE_URL?: string }): Sql | null {
+export function sqlFor(env: { HYPERDRIVE?: { connectionString: string }; DATABASE_URL?: string }): RetryingSql | null {
   const url = resolveDatabaseUrl(env);
-  return url ? getSql(url) : null;
+  return url ? retryingSql(() => getSql(url)) : null;
 }
 
 /** Run `fn` in one transaction. Effects registered with `afterCommit` run only
     once the transaction has committed, and never fail the request. */
 export async function inRenoTx<T>(
-  sql: Sql,
+  sql: Pick<RetryingSql, 'begin'>,
   fn: (db: RenoDb, tx: Sql, afterCommit: (effect: () => Promise<void>) => void) => Promise<T>,
 ): Promise<T> {
   const effects: Array<() => Promise<void>> = [];
-  const result = await sql.begin(async (tx) => fn(renoDbOf(tx as unknown as UnsafeRunner), tx as unknown as Sql, (e) => effects.push(e)));
+  const result = await sql.begin(async (tx) => fn(renoDbOf(tx), tx, (e) => effects.push(e)));
   for (const effect of effects) {
     try { await effect(); } catch (err) { console.error('[renovation] after-commit effect failed:', err); }
   }
-  return result as T;
+  return result;
 }
 
 /** One audit row on the engine's entity audit log (best-effort: never blocks the write). */

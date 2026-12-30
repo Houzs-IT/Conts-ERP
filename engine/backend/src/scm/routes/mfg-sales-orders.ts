@@ -1,6 +1,8 @@
 // /mfg-sales-orders — B2B sales orders (HOUZS pattern).
 // Separate from retail `orders` (POS) — different lifecycle, different ID format.
 
+import { yymmFor } from '../../services/documentRefs';
+import { eager } from '../lib/concurrency';
 import { measuresForLines, measuredLineFields, measuredSen, NO_MEASURE, type LineMeasure } from '../lib/so-line-measure';
 import { activeSoEditLease, soCallerUserId, soHeaderLeaseIntent, soLineWriteLeaseMatches, soEditLeaseExpiryIso, soEditLeaseRefusal, soEditLeaseTakeoverAllowed, type SoEditLeaseRow } from '../lib/so-edit-lease';
 import { Hono } from 'hono';
@@ -111,8 +113,10 @@ import { splitSofaBuildIntoModuleLines, distributeBuildDiscount } from '../share
    so every surface ranks identically. */
 import { orderSofaModuleRowsWithinBuilds, sortSoLinesByGroupRank } from '../shared/so-line-display';
 import { PAYMENT_METHOD_CODES } from '../shared/payment-methods';
-import { soPaidSen, soBalanceSen, soPaidInputsOf } from '../shared/so-outstanding';
+import { soPaidSen, soOrderPaidSen, soBalanceSen, soPaidInputsOf } from '../shared/so-outstanding';
 import { readSoInvoiceReceipts } from '../lib/so-invoice-receipts';
+import { readSoPaidBeforeGoLive } from '../lib/so-paid-before-golive';
+import { readEarlierReceipts } from '../../acc/so-autocount-receipts';
 /* Task 5 — mint one-shot SKUs at SO create when a line carries an extra add-on
    charge (gated by so_settings.pos_remark_extra_auto_sku). Pure code-resolution
    + row-build lives in the lib; this route batches the DB collision check. */
@@ -136,7 +140,7 @@ import { supabaseAuth } from '../middleware/auth';
 import { escapeForOr } from '../lib/postgrest-search';
 import { effectiveStatusFilter, isRangeNotSatisfiable } from '../lib/so-list-filters';
 import { fromSoList, orderSoList, prepareSoListRead, readSoListParams } from '../lib/so-list-read';
-import { buildSoListRows } from '../lib/so-list-rows';
+import { buildSoListRows, type SoListRow } from '../lib/so-list-rows';
 import { attachSoLines } from '../lib/so-list-lines';
 import { soStatusesForTab, soTabCounts } from '../lib/so-tab-statuses';
 import { chunkIn, paginateAll } from '../lib/paginate-all';
@@ -271,7 +275,7 @@ import {
 import { collectSoConfirmProblems, soConfirmProblemsForDoc } from '../lib/so-confirm-gate';
 import { readRenovationBlock } from './renovation-so-info';
 import type { Db as RenoInfoDb } from '../../services/renovation/load';
-import { companyRequiresStockLocation, soLocationProblem, soLocationProblemForDoc, fillSoLocationFromState } from '../lib/so-location-gate';
+import { companyRequiresStockLocation, soLocationProblem, soLocationProblemForDoc, soLocationProblemBeforeConfirm, fillSoLocationFromState } from '../lib/so-location-gate';
 import { collectSoSubmitProblems, soPaymentSubFieldGap } from '../shared/so-submit-problems';
 import { soAgentToStamp, readStaffForStamp, followSalespersonToAgent } from '../lib/so-agent';
 import {
@@ -461,13 +465,13 @@ async function queueAcSoEditAfter(c: any, docNo: string, res: Response): Promise
 /* See "WHY A CONSTANT" in shared/so-processing-date.ts. */
 const SO_PROCESSING_LOCKED_RESPONSE = {
   error: 'so_locked_processing',
-  reason: 'Processing date has passed — this Sales Order is locked. (Locked orders are what we PO to the supplier.)',
+  reason: 'The processing date has passed, so this sales order is locked. Ask your admin if it must change.',
 } as const;
 
 /* See "THE PAIR RULE" in shared/so-processing-date.ts. */
 const SO_PO_LOCKED_RESPONSE = {
   error: 'so_locked_po_raised',
-  reason: 'A Purchase Order has already been raised for this order — submit a VO so purchasing can re-send it to the supplier.',
+  reason: 'A purchase order has already been raised for this order. Submit a variation order (VO) so purchasing can resend it to the supplier.',
 } as const;
 
 /* Optimistic-lock rejection (WO-8 / GO-LIVE charter item 3). `error` is a CODE
@@ -824,7 +828,7 @@ function invalidQtyResponse(rawQty: unknown, itemCode: unknown, lineIdx = 0): Re
   if (Number.isInteger(q) && q >= 1) return null;
   return {
     error:    'invalid_qty',
-    reason:   'qty must be a positive whole number.',
+    reason:   'Quantity must be a whole number of 1 or more.',
     lineIdx,
     itemCode: String(itemCode ?? ''),
     qty:      rawQty,
@@ -1031,17 +1035,14 @@ export const deriveWarehouseIdFromState = async (
   return null;
 };
 
-const nextDocNo = async (sb: any, c: any): Promise<string> => {
+export const nextDocNo = async (sb: any, c: any): Promise<string> => {
   // Format: SO-YYMM-NNN — matches PO/DO/GRN/SI/DR/PI/PRT.
   // Legacy SO-NNNNNN numbers stay as-is; only newly created SOs use this scheme.
   // max+1 via nextMonthlyDocNo, NOT count+1 — see lib/doc-no.ts for why
   // (2026-06-12: count+1 re-minted a surviving doc_no after a mid-month
   // delete and jammed every SO create on the pkey).
   const p = companyDocPrefix(c);
-  const yymm = (() => {
-    const d = new Date();
-    return `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}`;
-  })();
+  const yymm = yymmFor();
   return mintMonthlyDocNo(sb, 'mfg_sales_orders', 'doc_no', `${p}SO-${yymm}`);
 };
 
@@ -1237,6 +1238,17 @@ mfgSalesOrders.get('/', async (c) => {
      page"). We recompute the identical full-set sums server-side here. */
   let aggregates: { revenueSen: number; outstandingSen: number; paidSen: number } | undefined;
 
+  /* Every per-row field the list shows — ONE builder the list and the line
+     export share (lib/so-list-rows.ts), so a screen cell and a file cell come
+     from the same reads. The finance gate runs inside it. */
+  const readRows = (rows: SoListRow[]) => {
+    const rowsTimer = createStepTimer('rows');
+    const deliverableRead = buildSoListRows(sb, c, rows, rowsTimer);
+    const linesRead = paginate ? measureStep(rowsTimer, 'lines', attachSoLines(sb, c, rows, deliverableRead)) : null;
+    return { rows, rowsTimer, deliverableRead, linesRead, settled: Promise.allSettled([deliverableRead, linesRead]) };
+  };
+  let listRead: ReturnType<typeof readRows> | null = null;
+
   if (!paginate) {
     /* --- LEGACY PATH (unchanged) --- */
     let q = sb.from('mfg_sales_orders_with_payment_totals').select(LIST_COLS).order('so_date', { ascending: false }).limit(500);
@@ -1267,6 +1279,9 @@ mfgSalesOrders.get('/', async (c) => {
     routeTimer.lap('prepare-read');
     let q = read.header(orderSoList(fromSoList(sb, LIST_COLS, { count: 'exact' }), c.req.query('sort') ?? null));
     q = q.range(page * pageSize, page * pageSize + pageSize - 1);
+    /* Sent before the counts: a Worker holds six connections, and the page is what the rows below wait for. */
+    const pageRead = routeTimer.measure<Awaited<typeof q>>('page', q)
+      .then((answer) => ({ answer, read: answer.error ? null : readRows((answer.data ?? []) as SoListRow[]) }));
 
     /* Status counts over the SAME scope + company + second-level filters, WITHOUT the status
        filter, search, or pagination. ONE grouped PostgREST aggregate (status +
@@ -1337,13 +1352,14 @@ mfgSalesOrders.get('/', async (c) => {
     /* One concurrent wave. The page rows, the grouped status counts and the
        full-set money KPIs are mutually independent — each keys off scopeIds +
        the same filter params, none reads the page result — yet they were paying
-       three sequential DB round-trips. Fire them together; only the per-doc
-       enrichment below actually needs the page rows, so it still follows. */
-    const [res, counted, moneyRes, heldCount] = await Promise.all([
-      routeTimer.measure<Awaited<typeof q>>('page', q), routeTimer.measure('counts', countsProm),
+       three sequential DB round-trips. Fire them together; the per-doc
+       enrichment needs only the page rows, so it starts as soon as they answer. */
+    const [{ answer: res, read: pageRows }, counted, moneyRes, heldCount] = await Promise.all([
+      pageRead, routeTimer.measure('counts', countsProm),
       routeTimer.measure('money', moneyProm), routeTimer.measure('held', heldProm),
     ]);
     routeTimer.lap('wave');
+    listRead = pageRows;
     data = res.data;
     error = res.error;
     total = res.count ?? (res.data?.length ?? 0);
@@ -1409,14 +1425,8 @@ mfgSalesOrders.get('/', async (c) => {
        · ["MATTRESS"]     — all mattress lines READY, but other categories pending
        · isFullyReady     — every non-cancelled line READY (chip column shows "READY")
      We hand the per-row arrays back so the UI doesn't need a second round-trip. */
-  const rows = (data ?? []) as Array<{ doc_no?: string } & Record<string, unknown>>;
-  /* Every per-row field the list shows — ONE builder the list and the line
-     export share (lib/so-list-rows.ts), so a screen cell and a file cell come
-     from the same reads. The finance gate runs inside it. */
-  const rowsTimer = createStepTimer('rows');
-  const deliverableRead = buildSoListRows(sb, c, rows, rowsTimer);
-  const linesRead = paginate ? measureStep(rowsTimer, 'lines', attachSoLines(sb, c, rows, deliverableRead)) : null;
-  await Promise.allSettled([deliverableRead, linesRead]);
+  const { rows, rowsTimer, deliverableRead, linesRead, settled } = listRead ?? readRows((data ?? []) as SoListRow[]);
+  await settled;
   await deliverableRead;
   routeTimer.lap('row-fields');
   if (linesRead) {
@@ -1568,7 +1578,7 @@ mfgSalesOrders.get('/customer-names', async (c) => {
 registerMineRoutes(mfgSalesOrders);
 
 /* GET /:docNo/slip-url — mfg-sales-orders/slip.ts */
-registerSlipRoutes(mfgSalesOrders);
+registerSlipRoutes(mfgSalesOrders, selfScopedSalesBlocked);
 
 /* GET /cross-category-eligibility, GET /cross-category-match — mfg-sales-orders/cross-category.ts */
 registerCrossCategoryRoutes(mfgSalesOrders);
@@ -1581,8 +1591,8 @@ registerCrossCategoryRoutes(mfgSalesOrders);
    contact + address snapshot for the autofill. Header-based (not the
    customers registry) so it covers ALL order history today; the registry
    only has rows minted since 0144 went live (backfill = Phase 2). Phone is
-   returned in full — this is a staff-only surface behind auth, and the
-   phone is exactly how sales tell two same-name customers apart.
+   returned in full — it is how sales tell two same-name customers apart, and
+   only the caller's own customers are searched (lib/salesScope).
    Read-only: never mints a customer row. Registered before /:docNo so the
    static path isn't captured as a docNo. */
 /* The money on a cancelled order — refund or convert (docs/bugs/0927); handlers in so-money-routes.ts. */
@@ -1592,18 +1602,29 @@ const guarded = (h: (c: any) => Promise<Response>) => async (c: any) => ((await 
 mfgSalesOrders.get('/:docNo/money', guarded(soMoneyHandler));
 mfgSalesOrders.post('/:docNo/money/refund', guarded(soMoneyRefundHandler));
 mfgSalesOrders.get('/:docNo/convert-sources', guarded(soConvertSourcesHandler));
+mfgSalesOrders.get('/:docNo/confirm-problems', async (c) => {
+  const docNo = c.req.param('docNo');
+  const co = requireActiveCompanyId(c); if (!co.ok) return c.json(co.refusal, 409);
+  if (await selfScopedSalesBlocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
+  const sb = c.get('supabase');
+  const { confirmProblems } = await import('./renovation-new-order');
+  const problems = await confirmProblems(c, docNo, await soConfirmProblemsForDoc(sb, docNo));
+  const locationProblem = await soLocationProblemBeforeConfirm(c, docNo);
+  return c.json({ problems: locationProblem ? [...problems, locationProblem] : problems });
+});
 mfgSalesOrders.get('/customer-search', async (c) => {
   const sb = c.get('supabase');
   const q = (c.req.query('name') ?? '').trim();
   if (q.length < 2) return c.json({ customers: [] });
+  const scopeIds = await resolveSalesScopeIds(sb, c.env, c.get('houzsUser')?.id, canViewAllSales(c));
   // Escape LIKE metacharacters so a literal "%" in a name can't widen the scan.
   const esc = q.replace(/[\\%_]/g, (m) => `\\${m}`);
   const { data, error } = await scopeToCompany(
-    sb
+    applySoScope(sb
       .from('mfg_sales_orders')
       .select('doc_no, debtor_name, phone, email, customer_type, address1, address2, city, postcode, customer_state, building_type, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship, customer_id, customer_race, customer_birthday, customer_gender, created_at')
       .ilike('debtor_name', `%${esc}%`)
-      .not('status', 'in', '("CANCELLED","DRAFT")'),
+      .not('status', 'in', '("CANCELLED","DRAFT")'), scopeIds),
     c,
   )
     .order('created_at', { ascending: false })
@@ -1724,6 +1745,70 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   /* has_children = any live DO / SI (cancel + the header identity lock). The per-line verdict
      (shared/so-line-freeze.ts) decides which LINES are frozen and whether anything is left to convert. */
   detailTimer.lap('header-lines');
+  /* Rule-order the rows at READ (Loo 2026-06-12). The bulk insert gives every
+     line of an SO the same created_at, so the persisted order is NOT
+     recoverable from the timestamp once routine updates (stock_status flips,
+     recomputeTotals' combo spread) physically relocate rows. Rank
+     (mains → accessories → services) + each build's left-to-right walk are
+     re-derived from the rows themselves; within-rank residual order keeps the
+     read-back order (usually the cart order). */
+  const itemRows = orderSofaModuleRowsWithinBuilds(
+    sortSoLinesByGroupRank(
+      (i.data ?? []) as unknown as Array<Record<string, unknown> & { id: string; item_code: string; qty?: number | null }>,
+      (r) => r.item_group as string | null | undefined,
+    ),
+  );
+  /* Everything below that needs only the header and the line ids starts here, together; each is awaited where it was
+     read before, so a failure still surfaces there (12 waits in a row were 1.8 to 2.3 s of opening an order). */
+  const header = h.data as { debtor_code?: string | null; salesperson_id?: string | null; project_id?: unknown; so_kind?: string | null };
+  const companyId = activeCompanyId(c) ?? null;
+  const lineIds = itemRows.map((it) => it.id);
+  const debtorCode = header.debtor_code ?? null;
+  const amendDateLocked = soProcessingLocked(
+    h.data as { processing_date?: string | null; status: string | null },
+  );
+  const creditRead = eager(debtorCode ? getCustomerCreditBalance(sb, debtorCode, companyId) : Promise.resolve(0));
+  const paymentsRead = eager(Promise.resolve(sb.from('mfg_sales_order_payments').select('amount_sen, is_deposit').eq('so_doc_no', docNo)));
+  const invoiceReceiptsRead = eager(readSoInvoiceReceipts(sb, [docNo], companyId));
+  const beforeGoLive = readSoPaidBeforeGoLive(sb, [{ doc_no: docNo, so_kind: header.so_kind }], companyId);
+  const beforeGoLiveRead = eager(beforeGoLive);
+  const earlierReceiptsRead = eager(beforeGoLive.then((b) => readEarlierReceipts(sb, docNo, b.ok ? b.sen.get(docNo) ?? 0 : 0)));
+  const poLockRead = eager(amendDateLocked ? Promise.resolve(false) : soPoLocked(sb, docNo));
+  const fairRead = eager(loadLinkedFair(c.env.DB as unknown as FairDb, activeCompanySql(c, 'p.company_id'), header.project_id));
+  const brandingRead = eager(deriveDisplayBrandingRowByDoc(sb, c, [docNo]));
+  const lineReads = eager(Promise.all([
+    soDeliverableRemaining(sb, [docNo]),
+    soLineDeliveries(sb, lineIds),
+    /* Traceability — the source PO(s) each line's SHIPPED goods came from,
+       recovered from the DO OUT movements' batch_no ∪ consumed lots (the ONE
+       shared resolver, GRN-healed + adjustment-classified). Cheap batched query,
+       NOT MRP — stays inline so the detail keeps showing the source PO even
+       after the line is delivered (MRP coverage drops off once satisfied). */
+    soLineShippedSources(sb, lineIds),
+    // Owner ruling 2026-09-08: a 16-row read, alongside the three above so the
+    // detail's critical path costs no extra round trip.
+    loadNonSellingWarehouses(sb),
+    /* Owner 2026-09-22: the line's OWN incoming PO (the PO raised against this
+       so_item), so the "Incoming PO" chip names this order's PO, not the PO whose
+       FIFO batch its goods happened to ship from (another order's PO on shared
+       stock). Same cheap batched link, scoped to the company. */
+    soLineBoundPoNumbers(sb, lineIds, companyId),
+    /* Goods received on the line: the editor shows its spec locked before the save would be refused. */
+    soLineReceivedQty(sb, lineIds),
+  ]));
+  const amendmentsRead = eager(Promise.resolve(scopeToCompany(sb.from('so_amendments').select('id, status, amendment_no, lane').eq('so_doc_no', docNo), c)
+    .not('status', 'in', '("SENT","REJECTED")').or('lane.is.null,status.eq.REQUESTED').order('created_at', { ascending: false }).limit(4)));
+  const staffRead = eager<{ data: unknown }>(header.salesperson_id ? Promise.resolve(sb.from('staff').select('name, phone').eq('id', header.salesperson_id).maybeSingle()) : Promise.resolve({ data: null }));
+  const itemCodes = [...new Set(itemRows.map((r) => String(r.item_code).trim()).filter(Boolean))];
+  let unitsQuery = sb.from('mfg_products').select('code, uom').in('code', itemCodes);
+  if (companyId != null) unitsQuery = unitsQuery.eq('company_id', companyId);
+  const unitsRead = eager<{ data: unknown }>(itemCodes.length > 0 ? Promise.resolve(unitsQuery) : Promise.resolve({ data: [] }));
+  const brandLogosRead = eager((async () => c.env.DB.prepare(`SELECT name, logo_r2_key FROM project_brands WHERE active = 1${activeCompanySql(c)}`).all<{ name: string; logo_r2_key: string | null }>())());
+  /* created_at order for allocatePwpTriggerNotes: codes earned by the first-added trigger line print on the first matching line. */
+  const pwpRead = eager(Promise.resolve(sb.from('pwp_codes').select('code, status, trigger_item_code, redeemed_doc_no, cart_line_key')
+    .eq('source_doc_no', docNo).order('created_at', { ascending: true })));
+  const plansRead = eager<{ data: unknown }>(lineIds.length > 0 ? Promise.resolve(sb.from('reno_beta_line_plans').select('so_item_id, order_on').in('so_item_id', lineIds)) : Promise.resolve({ data: [] }));
+  const statusReads = eager(Promise.all([computeSoLifecycle(sb, [docNo]), soCurrentDocNo(sb, [docNo])]));
   const [{ count: doCount }, { count: siCount }, freezeRes] = await Promise.all([
     sb.from('delivery_orders')
       .select('id', { head: true, count: 'exact' })
@@ -1740,8 +1825,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   /* Edge #D — surface the customer's current credit balance on the SO Detail
      response so the page can show "Customer has RM X available" without a
      second round-trip. 0 when no debtor / no credit history. */
-  const debtorCode = (h.data as { debtor_code?: string | null }).debtor_code ?? null;
-  const customerCreditSen = debtorCode ? await getCustomerCreditBalance(sb, debtorCode, activeCompanyId(c) ?? null) : 0;
+  const customerCreditSen = (await creditRead)();
   /* Live paid rollup — same rule as the LIST route (lines ~678): sum the
      payments ledger, and add the header deposit ONLY for legacy SOs whose
      deposit never reached the ledger (is_deposit marker distinguishes them).
@@ -1752,10 +1836,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   let paidLedgerSen = 0;
   let depositInLedger = false;
   {
-    const { data: payRows } = await sb
-      .from('mfg_sales_order_payments')
-      .select('amount_sen, is_deposit')
-      .eq('so_doc_no', docNo);
+    const { data: payRows } = (await paymentsRead)();
     for (const p of (payRows ?? []) as Array<{ amount_sen: number; is_deposit?: boolean | null }>) {
       paidLedgerSen += p.amount_sen ?? 0;
       if (p.is_deposit) depositInLedger = true;
@@ -1765,19 +1846,17 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      book and this page cannot disagree. Why not `balance_sen`: so-outstanding.ts. */
   /* Money taken on this order's invoices is paid on the order too (click sweep F31). An unreadable read counts
      nothing and is logged: the balance then over-states, the direction that sends someone to check. */
-  const invRec = await readSoInvoiceReceipts(sb, [docNo], activeCompanyId(c) ?? null);
+  const invRec = (await invoiceReceiptsRead)();
   if (!invRec.ok) console.error('[so-detail] invoice receipts read failed:', docNo, invRec.reason);
   const paidOnInvoicesSen = invRec.ok ? invRec.sen.get(docNo) ?? 0 : 0;
-  const paidInputs = soPaidInputsOf(h.data as Record<string, unknown>, paidLedgerSen, depositInLedger, paidOnInvoicesSen);
+  /* Conts: what the customer had paid in AutoCount before go-live. No payment row carries it, so the page, the phone and
+     the print each list it on a line of its own. Not readable is null, never 0: the print then refuses, since its balance
+     would ask the customer for that money again (owner, 29 Dec 2026). */
+  const before = (await beforeGoLiveRead)();
+  if (!before.ok) console.error('[so-detail] paid before go-live read failed:', docNo, before.reason);
+  const paidBeforeGoLiveSen = before.ok ? before.sen.get(docNo) ?? 0 : null;
+  const paidInputs = soPaidInputsOf(h.data as Record<string, unknown>, paidLedgerSen, depositInLedger, paidOnInvoicesSen, paidBeforeGoLiveSen ?? 0);
   const paidSenTotal = soPaidSen(paidInputs);
-  /* Conts: what AutoCount collected on an order with no renovation contract (0403; chew, 30 Nov 2026). The page shows it
-     as paid before go-live beside the payments; a contract's comes with its billing view instead. */
-  let autocountReceivedSen: number | null = null;
-  {
-    const { data: ar, error: arErr } = await sb.from('so_autocount_received').select('received_sen').eq('so_doc_no', docNo).maybeSingle();
-    if (arErr) console.error('[so-detail] AutoCount collection read failed:', docNo, arErr.message);
-    else if (ar) autocountReceivedSen = Number((ar as { received_sen: number }).received_sen);
-  }
   /* SO amendment gate (port of 2990 110a472 — flags only, no 409 change).
      `amendment_eligible` tells the frontend that direct edits here must instead
      go through the amendment request flow: the SO IS processing-locked (already
@@ -1787,9 +1866,6 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      in-flight amendment (status NOT IN SENT/REJECTED) for the pending banner.
      Reuses the SAME soProcessingLocked helper the edit endpoints use + the
      doCount/siCount already computed above for the hard-lock signal. */
-  const amendDateLocked = soProcessingLocked(
-    h.data as { processing_date?: string | null; status: string | null },
-  );
   /* Owner 2026-08-12 — the PO lock feeds the SAME flag, so a 2990 SO with a live
      PO flips the FE's Save into "Submit amendment request" exactly as an elapsed
      processing date does. Shipped as its own header field (`po_locked`) too: the
@@ -1800,7 +1876,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      result is identical and this is a per-request round trip on the hottest SO
      read in the app. */
   detailTimer.lap('counts-payments');
-  const amendPoLocked = amendDateLocked ? false : await soPoLocked(sb, docNo);
+  const amendPoLocked = (await poLockRead)();
   const amendVoLocked = soVoLocked(h.data as { status?: string | null });
   const amendProcessingLocked = amendDateLocked || amendPoLocked || amendVoLocked;
   const amendHardLocked = fullyFrozen; // a partly delivered order can still amend its unfrozen lines (owner 2026-09-15)
@@ -1821,14 +1897,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
        over an SO's life, so a bare newest-N read could push the one genuinely
        OPEN row past the limit. (lane IS NULL OR status = REQUESTED) AND status
        NOT IN (SENT, REJECTED) returns at most 2 lane rows + any legacy chain. */
-    const { data: amRows } = await scopeToCompany(sb
-      .from('so_amendments')
-      .select('id, status, amendment_no, lane')
-      .eq('so_doc_no', docNo), c)
-      .not('status', 'in', '("SENT","REJECTED")')
-      .or('lane.is.null,status.eq.REQUESTED')
-      .order('created_at', { ascending: false })
-      .limit(4);
+    const { data: amRows } = (await amendmentsRead)();
     openAmendments = ((amRows ?? []) as Array<Record<string, unknown>>)
       .map((am) => ({
         // Postgres.js/PostgREST may surface columns camelCased; dual-read to be safe.
@@ -1863,10 +1932,17 @@ mfgSalesOrders.get('/:docNo', async (c) => {
     paid_sen_total: paidSenTotal,
     /* The part of paid_sen_total that is NOT in the payments ledger (a legacy header deposit). A print that lists
        the ledger rows adds this to their sum, so its "Paid to date" always agrees with the rows it shows. */
-    paid_outside_ledger_sen: paidSenTotal - paidLedgerSen - paidOnInvoicesSen,
+    paid_outside_ledger_sen: soOrderPaidSen(paidInputs) - paidLedgerSen,
     /* Receipts taken on this order's live invoices, inside paid_sen_total; the print lists them as their own rows. */
     paid_on_invoices_sen: paidOnInvoicesSen,
-    autocount_received_sen: autocountReceivedSen,
+    /* Paid in AutoCount before go-live, inside paid_sen_total; null when it could not be read. */
+    paid_before_golive_sen: paidBeforeGoLiveSen,
+    /* The AutoCount receipts it is made of, oldest first, for a line each with its own date and number (owner, 29 Dec
+       2026); null when they are not known or do not add up to it, and it is then one line. */
+    paid_before_golive_receipts: (await earlierReceiptsRead)(),
+    /* The same on an order with no renovation contract (0403; owner, 30 Nov 2026): it fills the instalment cards, which
+       hold a contract's own already. */
+    autocount_received_sen: header.so_kind === 'RENOVATION' || !before.ok ? null : before.sen.get(docNo) ?? null,
     /* SIGNED (owner 2026-08-16) — negative = over-collected, painted red by the
        detail page, the mobile detail and the SO print. The write-back keeps the
        CLAMPED `soOutstandingSen`: a screen can say "you hold RM 250 of his
@@ -1874,7 +1950,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
     balance_sen: soBalanceSen(paidInputs),
     /* The event the order is linked to, so a recorded pick reads back as venue,
        organizer and dates (owner 2026-09-24). Null = show the venue alone. */
-    fair: await loadLinkedFair(c.env.DB as unknown as FairDb, activeCompanySql(c, 'p.company_id'), (h.data as { project_id?: unknown }).project_id),
+    fair: (await fairRead)(),
   };
   /* Owner batch 2026-07 — resolve the salesperson's display name + contact
      phone (scm.staff) so the SO PDF's ORDER DETAILS can print "Salesperson:
@@ -1886,11 +1962,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
     let spPhone: string | null = null;
     if (spId) {
       try {
-        const { data: sp } = await sb
-          .from('staff')
-          .select('name, phone')
-          .eq('id', spId)
-          .maybeSingle();
+        const { data: sp } = (await staffRead)();
         const row = sp as { name?: string | null; phone?: string | null } | null;
         spName = (row?.name ?? '').trim() || null;
         spPhone = (row?.phone ?? '').trim() || null;
@@ -1903,28 +1975,11 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      (which DO took how much, and the live balance) without a second round-trip.
      remaining/delivered come from the authoritative soDeliverableRemaining
      engine; the DO-number breakdown rides alongside from soLineDeliveries. */
-  /* Rule-order the rows at READ (Loo 2026-06-12). The bulk insert gives every
-     line of an SO the same created_at, so the persisted order is NOT
-     recoverable from the timestamp once routine updates (stock_status flips,
-     recomputeTotals' combo spread) physically relocate rows. Rank
-     (mains → accessories → services) + each build's left-to-right walk are
-     re-derived from the rows themselves; within-rank residual order keeps the
-     read-back order (usually the cart order). */
-  const itemRows = orderSofaModuleRowsWithinBuilds(
-    sortSoLinesByGroupRank(
-      (i.data ?? []) as unknown as Array<Record<string, unknown> & { id: string; item_code: string; qty?: number | null }>,
-      (r) => r.item_group as string | null | undefined,
-    ),
-  );
   /* Each line's SKU unit, so Edit SO lets a measured SKU (FT, SQFT, M ...) take a size like 20.5 even on a line saved
      with the old default 'UNIT' (owner, 2 Dec 2026). One read; a failure only leaves the field off. */
   {
-    const codes = [...new Set(itemRows.map((r) => String(r.item_code).trim()).filter(Boolean))];
-    if (codes.length > 0) {
-      let uq = sb.from('mfg_products').select('code, uom').in('code', codes);
-      const cid = activeCompanyId(c);
-      if (cid != null) uq = uq.eq('company_id', cid);
-      const { data: uomRows } = await uq;
+    if (itemCodes.length > 0) {
+      const { data: uomRows } = (await unitsRead)();
       const uomOf = new Map(((uomRows ?? []) as Array<{ code: string; uom: string | null }>).map((p) => [p.code, p.uom]));
       for (const r of itemRows) (r as Record<string, unknown>).sku_uom = uomOf.get(String(r.item_code).trim()) ?? null;
     }
@@ -1946,7 +2001,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
        so it printed a dash for any order whose rep line carries no brand text,
        which is every sofa. It now calls the shared brandingLabel, and that needs
        both inputs. */
-    const derived = await deriveDisplayBrandingRowByDoc(sb, c, [docNo]);
+    const derived = (await brandingRead)();
     const row = derived.get(docNo);
     if (row) {
       (salesOrder as Record<string, unknown>).first_item_category = row.category;
@@ -1975,9 +2030,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   {
     let brandLogoKey: string | null = null;
     try {
-      const brandRows = await c.env.DB.prepare(
-        `SELECT name, logo_r2_key FROM project_brands WHERE active = 1${activeCompanySql(c)}`
-      ).all<{ name: string; logo_r2_key: string | null }>();
+      const brandRows = (await brandLogosRead)();
       brandLogoKey = resolveBrandLetterheadKey({
         brands: (brandRows.results ?? []) as Array<Record<string, unknown>>,
         itemGroups: itemRows.map((it) => (it as { item_group?: string | null }).item_group ?? null),
@@ -1997,26 +2050,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      `GET /:docNo/coverage` after the doc renders. The computation is UNCHANGED,
      just moved off the critical path — see that endpoint below. */
   detailTimer.lap('amendments-branding');
-  const [remainingMap, deliveriesMap, shippedTraceMap, nonSellingWh, boundPoMap, receivedMap] = await Promise.all([
-    soDeliverableRemaining(sb, [docNo]),
-    soLineDeliveries(sb, itemRows.map((it) => it.id)),
-    /* Traceability — the source PO(s) each line's SHIPPED goods came from,
-       recovered from the DO OUT movements' batch_no ∪ consumed lots (the ONE
-       shared resolver, GRN-healed + adjustment-classified). Cheap batched query,
-       NOT MRP — stays inline so the detail keeps showing the source PO even
-       after the line is delivered (MRP coverage drops off once satisfied). */
-    soLineShippedSources(sb, itemRows.map((it) => it.id)),
-    // Owner ruling 2026-09-08: a 16-row read, alongside the three above so the
-    // detail's critical path costs no extra round trip.
-    loadNonSellingWarehouses(sb),
-    /* Owner 2026-09-22: the line's OWN incoming PO (the PO raised against this
-       so_item), so the "Incoming PO" chip names this order's PO, not the PO whose
-       FIFO batch its goods happened to ship from (another order's PO on shared
-       stock). Same cheap batched link, scoped to the company. */
-    soLineBoundPoNumbers(sb, itemRows.map((it) => it.id), activeCompanyId(c) ?? null),
-    /* Goods received on the line: the editor shows its spec locked before the save would be refused. */
-    soLineReceivedQty(sb, itemRows.map((it) => it.id)),
-  ]);
+  const [remainingMap, deliveriesMap, shippedTraceMap, nonSellingWh, boundPoMap, receivedMap] = (await lineReads)();
   detailTimer.lap('line-reads');
   const detailEtas = await poEtasByNumber(sb, [...boundPoMap.values()].flat(), activeCompanyId(c) ?? null);
   const orderProcessed = !!(h.data as { processing_date?: string | null }).processing_date;
@@ -2077,10 +2111,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   (salesOrder as Record<string, unknown>).deliverable_qty = totalDelivered + totalRemaining;
   /* Status badge driver — same "latest event wins" engine as the list. */
   detailTimer.lap('po-etas');
-  const [lifecycleByDoc, currentByDoc] = await Promise.all([
-    computeSoLifecycle(sb, [docNo]),
-    soCurrentDocNo(sb, [docNo]),
-  ]);
+  const [lifecycleByDoc, currentByDoc] = (await statusReads)();
   (salesOrder as Record<string, unknown>).lifecycle_state = lifecycleByDoc.get(docNo) ?? 'none';
   (salesOrder as Record<string, unknown>).current_doc_no = currentByDoc.get(docNo) ?? (docNo || null);
   /* PWP vouchers THIS order's trigger items issued (Loo 2026-06-05) — the
@@ -2090,13 +2121,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
      Best-effort: a failed lookup never blocks the SO detail. */
   let pwpCodes: Array<Record<string, unknown>> = [];
   try {
-    const { data: codeRows } = await sb
-      .from('pwp_codes')
-      .select('code, status, trigger_item_code, redeemed_doc_no, cart_line_key')
-      .eq('source_doc_no', docNo)
-      // Deterministic batch order for allocatePwpTriggerNotes — codes earned
-      // by the first-added trigger line print on the first matching line.
-      .order('created_at', { ascending: true });
+    const { data: codeRows } = (await pwpRead)();
     pwpCodes = (codeRows ?? []) as Array<Record<string, unknown>>;
   } catch {
     pwpCodes = [];
@@ -2104,10 +2129,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
   gateSoFinance(c, salesOrder, items);
   /* A line's processing date lives on its plan, the row MRP and the project's PO tab read. */
   {
-    const ids = (items as Array<{ id?: string }>).map((l) => l.id).filter((x): x is string => !!x);
-    const { data: plans } = ids.length
-      ? await sb.from('reno_beta_line_plans').select('so_item_id, order_on').in('so_item_id', ids)
-      : { data: [] };
+    const { data: plans } = (await plansRead)();
     const orderOn = new Map(((plans ?? []) as Array<{ so_item_id: string; order_on: string | null }>).map((p) => [p.so_item_id, p.order_on]));
     for (const l of items as Array<Record<string, unknown>>) l.line_processing_date = orderOn.get(String(l.id)) ?? null;
   }
@@ -2435,17 +2457,15 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      Commander 2026-05-26: "Debtor Name 其实可以换成 Customer Name". */
   const customerName = (body.debtorName ?? body.customerName) as string | undefined;
   if (!customerName) return c.json({ error: 'customer_name_required' }, 400);
-  /* Owner 2026-06-03 (migration 0144) — phone is COMPULSORY on every SO,
+  /* Owner 2026-06-03 (migration 0144) — phone was COMPULSORY on every SO (optional since 30 Dec 2026, finance),
      enforced server-side: the POS already client-gates it (validateCustomer)
      and the Backend New SO form gates it too, but the server is the layer a
      tampered or direct API caller can't bypass. Normalise ONCE here and reuse
      for both the SO snapshot (phone column) and the customer identity key. A
      non-MY / unparseable number keeps its raw form (normalizePhone → null)
-     rather than being rejected — only an empty phone is blocked. */
+     rather than being rejected. */
   const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
-  if (!rawPhone) {
-    return c.json({ error: 'phone_required', reason: 'A phone number is required on every sales order.' }, 400);
-  }
+  const isForProject = !!body.renovation && typeof body.renovation === 'object';
   const normPhone = normalizePhone(rawPhone) ?? rawPhone;
   /* PR #46 — Items optional. POS handover may create the SO header first,
      then add items via POST /:docNo/items. Matches PR #41 PO blank-draft
@@ -2584,7 +2604,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
     return c.json({
       error: 'staff_unlinked',
       message:
-        'We could not confirm who this order belongs to — please try again, and if it keeps happening ask IT to link your account to a sales profile.',
+        'We could not confirm who this order belongs to. Try again; if it keeps happening, ask your admin to link your account to a sales profile.',
     }, 409);
   }
   /* Guarded: `.eq('id', null)` is not "no venue", it is a malformed filter. */
@@ -2844,8 +2864,8 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      change. NOTE: applied on the create path; backend per-line PATCH/override
      re-prices at full sell price (no order context) — re-create to re-apply. */
   /* Owner 2026-06-03 (migration 0144) — resolve the REAL customer identity
-     (find-or-create by name + phone) and stamp it on the SO. Phone is validated
-     above so the key is always complete. Best-effort: an unexpected RPC error
+     (find-or-create by name + phone) and stamp it on the SO. An order saved
+     without a phone has no key, so it gets no customer yet. Best-effort: an unexpected RPC error
      must not block a paying customer at the counter, so we log it and fall back
      to null (a Phase 2 backfill can repair it). The resolved id flows into the
      SO header (customer_id), the cross-category "same customer" match, and the
@@ -2860,7 +2880,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      placeholders would spawn a phantom customer (and collide every blank shell
      onto one bogus record), so shells skip the upsert; customer_id stays null
      until the rep fills the real name/phone and re-saves. */
-  if (body._scanShell !== true) {
+  if (body._scanShell !== true && normPhone) {
     const { data: resolvedCustomerId, error: customerErr } = await sb.rpc('upsert_customer_by_name_phone', {
       p_name:  customerName,
       p_phone: normPhone,
@@ -2874,11 +2894,11 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
     }
   }
   /* Conts (finance phase 1.5; SOP 2.1): the order's customer as a debtor — the code the screen picked, else the
-     debtor already opened for this customer, else a new one under the control a standard order maps to (none mapped:
+     debtor already opened for this customer (found by phone, so an order without one opens its own), else a new one under the control a standard order maps to (none mapped:
      no debtor). Best-effort like the customer above: a sale is never refused for it, but an order with no customer
      account posts nothing until finance sets one (chew, 29 Oct 2026). */
   let orderDebtorCode: string | null = String(body.debtorCode ?? body.customerCode ?? '').trim() || null;
-  if (!orderDebtorCode && body._scanShell !== true && customerName) {
+  if (!orderDebtorCode && body._scanShell !== true && customerName && (normPhone || !isForProject)) {
     const d = await ensureDebtor(sb, casCo.companyId, {
       name: customerName, phone: normPhone, email: typeof body.email === 'string' && body.email.trim() ? body.email.trim() : null,
       customerId: orderCustomerId, orderKind: 'STANDARD',
@@ -2924,7 +2944,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
   ));
   // mig 0188 re-keyed pwp_codes on (company_id, code): a caller-supplied `code` alone matches whichever company's row comes back first, so the prefetch/burn/rollback below all carry pwpCompanyId (matches add-line ~L3828). BUG-HISTORY 2026-08-19.
   const pwpCompanyId = activeCompanyId(c);
-  if (allPwpCodes.length > 0 && pwpCompanyId == null) return c.json({ error: 'company_unresolved', message: 'Cannot tell which company this order belongs to right now. Reload and try again.' }, 409);
+  if (allPwpCodes.length > 0 && pwpCompanyId == null) return c.json({ error: 'company_unresolved', message: 'The system could not tell which company this order belongs to. Reload the page, then try again.' }, 409);
   const pwpRowByCode = new Map<string, Record<string, any>>();
   let pwpPrefetchFailed = false;
   if (allPwpCodes.length > 0) {
@@ -3352,7 +3372,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
         await rollbackPwpClaims();  // don't burn a voucher on a rejected order
         return c.json({
           error:    'pricing_drift',
-          reason:   'The price for this item is out of date — please refresh and try again.',
+          reason:   'The price of this item has changed. Refresh the order, then try again.',
           lineIdx:  i,
           itemCode: r.itemCode,
           client:   Number(items[i]?.unitPriceSen ?? 0),
@@ -3380,7 +3400,9 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
       await rollbackPwpClaims();  // don't burn a voucher on a rejected order
       return c.json({
         error:    'invalid_discount',
-        reason:   'discountSen must be between 0 and qty × unit price.',
+        reason:   String(it.itemCode ?? '').trim()
+          ? `${String(it.itemCode).trim()}: the discount must be between 0 and the item total. Correct the discount.`
+          : 'The discount must be between 0 and the item total. Correct the discount.',
         lineIdx:  i,
         itemCode: String(it.itemCode ?? ''),
         discount: discI,
@@ -4011,7 +4033,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
       if (missing.length > 0) {
         return c.json({
           error: 'delivery_date_needs_address',
-          message: `A delivery date can't be set until the customer's address is filled — missing ${missing.join(', ')}. Either add the address or take off the delivery date.`,
+          message: `A delivery date needs the customer's full address. Add the missing ${missing.join(', ')}, or remove the delivery date.`,
           missing,
         }, 422);
       }
@@ -4281,7 +4303,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
        raw "+60 12 345 6789" — normalize once on the server so the DB never
        holds a half-typed format. Falls back to the raw value if normalize
        returns null (e.g. non-MY international numbers we don't recognise). */
-    phone: normPhone,
+    phone: normPhone || null,
     mattress_sofa_sen: mattressSofa,
     bedframe_sen: bedframe,
     accessories_sen: accessories,
@@ -4618,7 +4640,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
       if (depErr) {
         // eslint-disable-next-line no-console
         console.error('[so-create] split-payment ledger insert failed:', depErr.message);
-        paymentErrors.push(`A payment of ${fmtSen(p.amountSen)} (${p.method}) was NOT recorded: ${depErr.message}. Add it on the order's Payments tab.`);
+        paymentErrors.push(`The payment of ${fmtSen(p.amountSen)} (${p.method}) was not saved. Add it again on the order's Payments tab.`);
         continue;
       }
       await bookSoPaymentBestEffort(sb, depRow, 'split payment at SO create'); // docs/bugs/0652: this row used to skip the gate
@@ -4707,7 +4729,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
       if (depErr) {
         // eslint-disable-next-line no-console
         console.error('[so-create] deposit ledger insert failed:', depErr.message);
-        paymentErrors.push(`The deposit of ${fmtSen(depositSen)} (${depositMethod}) was NOT recorded: ${depErr.message}. Add it on the order's Payments tab.`);
+        paymentErrors.push(`The deposit of ${fmtSen(depositSen)} (${depositMethod}) was not saved. Add it again on the order's Payments tab.`);
       } else {
         await bookSoPaymentBestEffort(sb, depRow, 'deposit at SO create'); // docs/bugs/0652: this row used to skip the gate
         await recordSoAudit(sb, {
@@ -5009,21 +5031,16 @@ mfgSalesOrders.post('/validate', async (c) => {
     .filter((g): g is { row: number; method: string; missing: string } => g !== null);
 
   /* Renovation mode (mig 0112): the form's renovation block brings its own
-     required fields; the customer name and phone are already asked for above. */
+     required fields; the customer name is already asked for above. */
   const renoBlock = body.renovation && typeof body.renovation === 'object' ? readRenovationBlock(body.renovation) : null;
   const renoExtra = renoBlock
     ? (await import('./renovation-new-order')).renovationFormProblems(body, renoBlock, { live: !asDraft, isNew: !isEdit })
-      .filter((p) => p.field !== 'Customer name' && p.field !== 'Phone number')
+      .filter((p) => p.field !== 'Customer name')
     : [];
-  /* An edit sends the stored phone as origPhone. The PATCH only refuses blanking a stored phone, so an order
-     saved without one (the imported renovation SOs have none) is not blocked here for a value it never had. */
-  const phoneSavedBlank = isEdit && typeof body.origPhone === 'string' && body.origPhone.trim() === '';
   const problems = collectSoSubmitProblems({
-    phoneOptional: phoneSavedBlank,
     renovation: !!renoBlock,
     extra: renoExtra,
     customerName: str(body.debtorName) || str(body.customerName),
-    phone: str(body.phone),
     hasNamedLine,
     asDraft,
     hasVenue: str(body.venueId).trim() !== '' || body.hasVenue === true,
@@ -5234,7 +5251,7 @@ export const patchMfgSalesOrderStatusHandler = async (c: any) => {
       && !(prev as { linked_ac_docno?: string | null }).linked_ac_docno) {
     return c.json({
       error: 'so_cancelled_final',
-      reason: 'A cancelled Sales Order cannot be reactivated — its deposit was already converted to customer credit. Create a new SO instead.',
+      reason: 'A cancelled sales order cannot be reopened because its deposit is now customer credit. Create a new sales order.',
     }, 409);
   }
 
@@ -5567,6 +5584,8 @@ export const patchMfgSalesOrderStatusHandler = async (c: any) => {
 mfgSalesOrders.patch('/:docNo/status', patchMfgSalesOrderStatusHandler);
 
 /* PATCH .../hold — the mig-0324 MARKER, never `status`. routes/document-hold-routes.ts. */
+mfgSalesOrders.use('/:docNo/hold', async (c, next) =>
+  ((await selfScopedSalesBlocked(c, c.req.param('docNo'))) ? c.json({ error: 'not_found' }, 404) : next()));
 mountHoldRoute(mfgSalesOrders, 'so');
 
 // ── DELETE /mfg-sales-orders/:docNo — discard a DRAFT ───────────────────────
@@ -5614,7 +5633,7 @@ mfgSalesOrders.delete('/:docNo', async (c) => {
   if (status !== 'DRAFT') {
     return c.json({
       error: 'so_not_draft',
-      reason: 'Only a draft can be discarded. A confirmed order must be cancelled, not deleted.',
+      reason: 'Only a draft order can be discarded. Cancel a confirmed order instead.',
     }, 409);
   }
 
@@ -5655,7 +5674,7 @@ mfgSalesOrders.delete('/:docNo', async (c) => {
   if (!del.data) {
     return c.json({
       error: 'so_not_draft',
-      reason: 'This order is no longer a draft — refresh to see its current status.',
+      reason: 'This order is no longer a draft. Refresh to see its current status.',
     }, 409);
   }
 
@@ -5680,7 +5699,7 @@ mfgSalesOrders.delete('/:docNo', async (c) => {
 });
 
 /* GET /:docNo/audit-log, /status-changes, /revisions, /price-overrides — mfg-sales-orders/history.ts */
-registerHistoryRoutes(mfgSalesOrders);
+registerHistoryRoutes(mfgSalesOrders, selfScopedSalesBlocked);
 
 // POST — override the price on a single line item. Captures the original
 // in the audit row so we never lose the history.
@@ -5699,7 +5718,7 @@ mfgSalesOrders.post('/:docNo/items/:itemId/override', async (c) => {
   if (!(await isPriceOverrideCaller(c))) {
     return c.json({
       error: 'price_override_admin_only',
-      message: 'Unit prices follow the SKU Master sell price. Only an admin can override a line price.',
+      message: 'Unit prices follow the SKU Master sell price. Only an admin can change an item price.',
     }, 403);
   }
   const leaseBlocked = await requireSoLineWriteLease(sb, docNo, c);
@@ -5729,7 +5748,7 @@ mfgSalesOrders.post('/:docNo/items/:itemId/override', async (c) => {
   if (Number(i.discount_sen ?? 0) > i.qty * newPrice) {
     return c.json({
       error:    'invalid_discount',
-      reason:   'Stored line discount exceeds qty × override price — the line total would go negative.',
+      reason:   `${i.item_code}: discount exceeds the new item total. Reduce the discount, then change the price.`,
       discount: Number(i.discount_sen ?? 0),
       max:      i.qty * newPrice,
     }, 422);
@@ -6237,7 +6256,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
   const lease = soHeaderLeaseIntent(body, before as SoEditLeaseRow, hasHeaderFieldChanges, soCallerUserId(c));
   const { reserve: reserveForLineWrites, complete: completeLineWrites, token: requestedLeaseToken } = lease;
   if (lease.refusal === 'invalid') {
-    return c.json({ error: 'so_edit_lease_invalid', message: 'The save lease is invalid. Refresh the order and try again.' }, 400);
+    return c.json({ error: 'so_edit_lease_invalid', message: 'This edit session is no longer valid. Refresh the order, then save again.' }, 400);
   }
   const currentVersion = Number((before as unknown as { version?: number | string }).version ?? 1);
   // The version rides even here: a screen adopting `result.version` must never read undefined.
@@ -6259,7 +6278,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
   if (!Number.isInteger(clientVersion) || clientVersion < 1) {
     return c.json({
       error: 'so_version_invalid',
-      message: 'The order version is invalid. Refresh the order before saving again.',
+      message: 'This order is out of date on your screen. Refresh the order before saving again.',
       currentVersion,
     }, 400);
   }
@@ -6284,14 +6303,6 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
 
   updates.updated_at = new Date().toISOString();
 
-  /* Phone is compulsory, but unchanged values were removed above: only a
-     genuine attempt to blank the stored phone is rejected. */
-  if (body.phone !== undefined) {
-    const patchPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
-    if (!patchPhone) {
-      return c.json({ error: 'phone_required', reason: 'A phone number is required on every sales order.' }, 400);
-    }
-  }
 
   /* Maintained-dropdown gate on genuine edits only. */
   const dropdownErr = await validateSoDropdownFields(sb, body, activeCompanyId(c));
@@ -6687,7 +6698,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
       if (lock) {
         return c.json({
           error: 'so_identity_locked',
-          message: 'SO has a Delivery Order / Sales Invoice — customer, branding, address, reference and value fields are locked. Payment and remarks can still be edited.',
+          message: 'This order has a delivery order or sales invoice, so the customer, branding, address, reference and amounts are locked. Payments and remarks can still be edited.',
           lockedFields: changedLocked,
         }, 409);
       }
@@ -6813,7 +6824,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
     .select('version')
     .maybeSingle();
   if (releaseLeaseError) {
-    return c.json({ error: 'so_edit_lease_release_failed', message: 'The order saved, but the edit lock could not be released. It clears itself within a minute — wait, then edit again.' }, 500);
+    return c.json({ error: 'so_edit_lease_release_failed', message: 'The order was saved, but the edit lock could not be released. Wait a minute, then edit again.' }, 500);
   }
   /* The header CAS ALREADY COMMITTED above. A 0-row lease release means our
      lease was rotated/expired underneath us, NOT that the save lost a race —
@@ -6829,7 +6840,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
      Object.keys(updates) is exactly the set it wrote — the loop above only adds
      a key when the request body carried it. */
   await queueAcSoEdit(c, docNo, [], [], Object.keys(updates));
-  await shareHeaderWithProject(c, docNo, Object.keys(updates));
+  await shareHeaderWithProject(c, docNo, updates);
 
   return c.json({
     ok: true,
@@ -6852,8 +6863,8 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
    the order. The order is already saved: a failed copy is logged and never undoes it. */
 const PROJECT_SHARED_SO_COLUMNS = new Set(['debtor_name', 'phone', 'email', 'salesperson_id', 'address1', 'address2', 'customer_state', 'city', 'postcode', 'customer_country', 'sales_location']);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the router's own Context, as queueAcSoEdit takes it
-async function shareHeaderWithProject(c: any, docNo: string, written: string[]): Promise<void> {
-  if (!written.some((k) => PROJECT_SHARED_SO_COLUMNS.has(k))) return;
+async function shareHeaderWithProject(c: any, docNo: string, written: Readonly<Record<string, unknown>>): Promise<void> {
+  if (!Object.keys(written).some((k) => PROJECT_SHARED_SO_COLUMNS.has(k))) return;
   try {
     const db = c.env.DB as unknown as RenoInfoDb;
     /* Only a renovation project shares these fields; a fair link (Houzs's project_id use) is left alone. */
@@ -6863,7 +6874,8 @@ async function shareHeaderWithProject(c: any, docNo: string, written: string[]):
     ).bind(docNo).first<{ project_id: number; company_id: number | null }>();
     if (!now) return;
     const projectId = Number(now.project_id);
-    const { copySoIntoProject } = await import('../../services/renovation/customerProperty');
+    const { clearSharedPhone, copySoIntoProject } = await import('../../services/renovation/customerProperty');
+    if ('phone' in written && !String(written.phone ?? '').trim()) await clearSharedPhone(db, projectId);
     await copySoIntoProject(db, docNo, projectId, Number(c.get('houzsUser')?.id ?? 0), activeCompanyId(c) ?? Number(now.company_id ?? 0));
   } catch (e) {
     // eslint-disable-next-line no-console
@@ -7135,6 +7147,7 @@ export async function recomputeTotals(sb: any, docNo: string, c: any) {
    locked line routes. A cleared date goes back to following the order's. */
 mfgSalesOrders.put('/:docNo/line-delivery-dates', async (c) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo');
+  if (await selfScopedSalesBlocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
   const body = await c.req.json().catch(() => null) as { dates?: Record<string, string | null> } | null;
   const entries = Object.entries(body?.dates ?? {});
   if (entries.some(([, d]) => d != null && !/^\d{4}-\d{2}-\d{2}$/.test(d))) return c.json({ error: 'invalid_date' }, 400);
@@ -7158,6 +7171,7 @@ mfgSalesOrders.put('/:docNo/line-delivery-dates', async (c) => {
 /* The lines' processing dates (owner, 5 Nov 2026), written to the plan so the project's PO tab and MRP read the same date. */
 mfgSalesOrders.put('/:docNo/line-processing-dates', async (c) => {
   const sb = c.get('supabase'); const docNo = c.req.param('docNo');
+  if (await selfScopedSalesBlocked(c, docNo)) return c.json({ error: 'not_found' }, 404);
   const body = await c.req.json().catch(() => null) as { dates?: Record<string, string | null> } | null;
   const entries = Object.entries(body?.dates ?? {});
   if (entries.some(([, d]) => d != null && !/^\d{4}-\d{2}-\d{2}$/.test(d))) return c.json({ error: 'invalid_date' }, 400);
@@ -7299,7 +7313,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     if (offenders.length > 0) {
       return refuseWithoutWriting(c, {
         error: 'variants_incomplete',
-        message: 'Processing Date requires all category-mandatory variants on every line.',
+        message: `${itemCodeStr}: a processing date needs the required options filled in. Complete them, then try again.`,
         offenders,
       }, 409);
     }
@@ -7311,7 +7325,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     if (kiv.length > 0) {
       return refuseWithoutWriting(c, {
         error: 'fabric_colour_kiv',
-        message: `${itemCodeStr} — fabric colour is still KIV. This order already has a Processing Date, so confirm the colour before adding the line.`,
+        message: `${itemCodeStr}: the fabric colour is still KIV. This order already has a processing date, so confirm the colour before adding the item.`,
         offenders: kiv,
       }, 409);
     }
@@ -7347,7 +7361,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
   const addLineFreeItemCampaignId = String((it.freeItemCampaignId as string | null | undefined) ?? '').trim();
   const addLinePwpCodeEarly = String((variantsObj as { pwpCode?: string | null } | null)?.pwpCode ?? '').trim();
   if (addLineFreeItemCampaignId && addLinePwpCodeEarly) {
-    return refuseWithoutWriting(c, { error: 'free_and_pwp_exclusive', reason: 'A line cannot be both a free-item and a PWP reward.' }, 400);
+    return refuseWithoutWriting(c, { error: 'free_and_pwp_exclusive', reason: `${itemCodeStr}: an item cannot be both free and a PWP reward. Remove one of them.` }, 400);
   }
   // Resolved after validation below — { campaignId, campaignName } or null.
   let addLineFreeItem: { campaignId: string; campaignName: string } | null = null;
@@ -7368,7 +7382,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     if (qty !== 1) {
       return refuseWithoutWriting(c, {
         error: 'invalid_qty',
-        reason: 'A PWP reward line must have quantity 1.',
+        reason: `${itemCodeStr}: a PWP reward must have a quantity of 1. Set the quantity back to 1.`,
         itemCode: itemCodeStr,
         qty,
       }, 422);
@@ -7388,7 +7402,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     if (pwpCompanyId == null) {
       return refuseWithoutWriting(c, {
         error: 'company_unresolved',
-        message: 'Cannot tell which company this order belongs to right now. Reload and try again.',
+        message: 'The system could not tell which company this order belongs to. Reload the page, then try again.',
       }, 409);
     }
     const pwpClaimResult = await claimPwpForSingleLine(sb, {
@@ -7491,7 +7505,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     if (addLinePwpClaimed) await rollbackSinglePwpClaim(sb, addLinePwpClaimed);
     return c.json({
       error:    'pricing_drift',
-      reason:   'The price for this item is out of date — please refresh and try again.',
+      reason:   'The price of this item has changed. Refresh the order, then try again.',
       itemCode: itemCodeStr,
       client:   Number(it.unitPriceSen ?? 0),
       server:   recomputed.unit_price_sen,
@@ -7510,7 +7524,7 @@ mfgSalesOrders.post('/:docNo/items', async (c) => {
     if (addLinePwpClaimed) await rollbackSinglePwpClaim(sb, addLinePwpClaimed);
     return c.json({
       error:    'invalid_discount',
-      reason:   'discountSen must be between 0 and qty × unit price.',
+      reason:   `${itemCodeStr}: the discount must be between 0 and the item total. Correct the discount.`,
       itemCode: itemCodeStr,
       discount,
       max:      qty * unit,
@@ -7899,7 +7913,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
   if (prevIsReward && qty !== 1) {
     return c.json({
       error:  'pwp_reward_qty_locked',
-      reason: 'A PWP reward line redeems one unit per code — quantity stays 1.',
+      reason: `${prev.item_code}: a PWP reward redeems one unit per code. Set the quantity back to 1.`,
     }, 422);
   }
   const clientUnit = it.unitPriceSen !== undefined ? Number(it.unitPriceSen) : prev.unit_price_sen;
@@ -7983,7 +7997,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
       if (offenders.length > 0) {
         return c.json({
           error: 'variants_incomplete',
-          message: 'Processing Date requires all category-mandatory variants on every line.',
+          message: `${itemCodeAfter}: a processing date needs the required options filled in. Complete them, then try again.`,
           offenders,
         }, 409);
       }
@@ -7995,7 +8009,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
       if (kiv.length > 0) {
         return c.json({
           error: 'fabric_colour_kiv',
-          message: `${itemCodeAfter} — fabric colour is still KIV. This order already has a Processing Date, so confirm the colour instead of leaving it KIV.`,
+          message: `${itemCodeAfter}: the fabric colour is still KIV. This order already has a processing date, so confirm the colour instead of leaving it KIV.`,
           offenders: kiv,
         }, 409);
       }
@@ -8062,7 +8076,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
     if (!isFreeItemLine(prev.variants) && !prevIsReward && posTablet && recomputedPatch.drift) {
       return c.json({
         error:    'pricing_drift',
-        reason:   'The price for this item is out of date — please refresh and try again.',
+        reason:   'The price of this item has changed. Refresh the order, then try again.',
         itemCode: itemCodeAfter,
         client:   clientUnit,
         server:   recomputedPatch.unit_price_sen,
@@ -8091,7 +8105,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
   if (!Number.isFinite(discount) || discount < 0 || discount > qty * unit) {
     return c.json({
       error:    'invalid_discount',
-      reason:   'discountSen must be between 0 and qty × unit price.',
+      reason:   `${itemCodeAfter}: the discount must be between 0 and the item total. Correct the discount.`,
       itemCode: itemCodeAfter,
       discount,
       max:      qty * unit,
@@ -8224,7 +8238,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId', async (c) => {
     itemId,
   );
   // HC-0004: the DB floor (migration 0274) refused a cut below what a DO, created after the freeze read above, ships.
-  if (isSoLineOverDelivered(error)) return c.json({ error: 'qty_below_delivered', message: 'A Delivery Order has just shipped this Sales Order line. Its qty can no longer be cut below what was delivered. Refresh and check the order.', reason: error!.message }, 409);
+  if (isSoLineOverDelivered(error)) return c.json({ error: 'qty_below_delivered', message: `${prev.item_code}: a delivery order has just shipped this item, so the quantity cannot go below what was delivered. Refresh and check the order.`, reason: error!.message }, 409);
   if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
   // Default Free Gift (0170) — editing a line (code/qty) may add or drop a
   // trigger; reconcile auto-syncs the gift lines, then recomputes totals.
@@ -8576,7 +8590,7 @@ export async function tbcUpdateCommandHandler(c: any, sb: any): Promise<Response
       error: 'discount_exceeds_new_price',
       message:
         `This change lowers the unit price to ${fmtSen(newUnit)}, and the line already carries a ` +
-        `${fmtSen(prevDiscount)} discount — which no longer fits. Reduce the discount first, then re-apply this change.`,
+        `${fmtSen(prevDiscount)} discount, which is now too high. Reduce the discount first, then apply this change again.`,
       discount: prevDiscount,
       max: qty * newUnit,
     }, 422);
@@ -8703,7 +8717,7 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
   if (prev.cancelled) return c.json({ error: 'line_cancelled' }, 409);
   const prevVariants = ((prev.variants ?? {}) as Record<string, unknown>);
   if (String(prev.item_group) === 'sofa' || prevVariants.buildKey || prevVariants.cells) {
-    return c.json({ error: 'sofa_swap_not_supported', reason: 'A sofa build is exchanged by rebuilding the order, not by swapping one line.' }, 400);
+    return c.json({ error: 'sofa_swap_not_supported', reason: `${prev.item_code}: a sofa cannot be swapped on its own. Rebuild the sofa on the order instead.` }, 400);
   }
 
   const { data: prodRow } = await scopeToCompany(
@@ -8715,7 +8729,7 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
   const prod = prodRow as { code: string; name: string; category: string; status: string; pos_active: boolean; sell_price_sen: number | null; cost_price_sen: number | null; pwp_price_sen: number | null; model_id: string | null; size_code: string | null } | null;
   if (!prod) return c.json(unknownItemCodeResponse([newCode]), 409);
   if (String(prod.category).toUpperCase() === 'SOFA') {
-    return c.json({ error: 'sofa_swap_not_supported', reason: 'A sofa build is added through the configurator, not a line swap.' }, 400);
+    return c.json({ error: 'sofa_swap_not_supported', reason: 'A sofa cannot be added as a swap. Add it through the sofa configurator instead.' }, 400);
   }
   if (prod.status !== 'ACTIVE' || !prod.pos_active) {
     return c.json({ error: 'product_inactive', itemCode: newCode }, 409);
@@ -8759,12 +8773,12 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
   let pwpNewlyTriggered: SwapPwpRule[] = [];
   if (prevVariants.pwp) {
     if (!rewardPwpCode) {
-      return c.json({ error: 'pwp_line_locked', reason: 'This PWP reward carries no voucher code — ask the coordinator to exchange it.' }, 409);
+      return c.json({ error: 'pwp_line_locked', reason: 'This PWP reward has no voucher code. Ask the coordinator to exchange it.' }, 409);
     }
     const { data: codeRow } = await scopeToCompany(sb.from('pwp_codes').select('code, reward_category, eligible_reward_model_ids, reward_size_codes, reward_compartments, type').eq('code', rewardPwpCode), c).maybeSingle();
     const codeTyped = codeRow as { code: string; reward_category: string; eligible_reward_model_ids: string[] | null; reward_size_codes: string[] | null; reward_compartments: string[] | null; type: string } | null;
     if (!codeTyped) {
-      return c.json({ error: 'pwp_line_locked', reason: 'This PWP voucher could not be found — ask the coordinator to exchange it.' }, 409);
+      return c.json({ error: 'pwp_line_locked', reason: 'This PWP voucher could not be found. Ask the coordinator to exchange it.' }, 409);
     }
     const inCategory = String(prod.category).toUpperCase() === String(codeTyped.reward_category).toUpperCase();
     const eligibleModels = codeTyped.eligible_reward_model_ids ?? [];
@@ -8777,13 +8791,13 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
     if (!inCategory || !inModels || !inRefinement) {
       return c.json({
         error: 'pwp_swap_out_of_range',
-        reason: 'A PWP reward can only be exchanged for another item inside the promotion\'s reward range.',
+        reason: "A PWP reward can only be exchanged for another item in the promotion's reward range. Pick an eligible item.",
         itemCode: newCode,
       }, 409);
     }
     const pwpSen = Math.max(0, Math.round(Number(prod.pwp_price_sen ?? 0)));
     if (codeTyped.type !== 'promo' && pwpSen <= 0) {
-      return c.json({ error: 'pwp_reward_unpriced', reason: 'This item has no PWP price yet — ask an admin to set it in the SKU Master.', itemCode: newCode }, 409);
+      return c.json({ error: 'pwp_reward_unpriced', reason: 'This item has no PWP price yet. Ask an admin to set it in the SKU Master.', itemCode: newCode }, 409);
     }
     unitSen = pwpSen;  // 'promo' grants may redeem at 0 (free) — migration 0145
     variantsAfterSwap = { pwp: true, pwpCode: rewardPwpCode };
@@ -8849,7 +8863,7 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
             if (cd.redeemed_doc_no && cd.redeemed_doc_no !== docNo) {
               return c.json({
                 error: 'pwp_trigger_cross_order',
-                reason: `This item triggered voucher ${cd.code}, already redeemed on ${cd.redeemed_doc_no} - ask the coordinator to exchange it.`,
+                reason: `This item triggered voucher ${cd.code}, already redeemed on ${cd.redeemed_doc_no}. Ask the coordinator to exchange it.`,
               }, 409);
             }
             pwpRevertCodes.push(cd.code);
@@ -8877,7 +8891,7 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
             if (!plan.ok) {
               return c.json({
                 error: 'pwp_reward_sofa_revert_unsupported',
-                reason: 'The sofa reward this voucher paid for cannot be auto-repriced - ask the coordinator to exchange it.',
+                reason: 'The sofa reward this voucher paid for cannot be repriced automatically. Ask the coordinator to exchange it.',
               }, 409);
             }
             sofaRevertPlans.push(...plan.updates);
@@ -8888,7 +8902,7 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
     }
     const sellSen = Math.max(0, Math.round(Number(prod.sell_price_sen ?? 0)));
     if (sellSen <= 0) {
-      return c.json({ error: 'product_unpriced', reason: 'This product has no selling price yet — ask an admin to price it in the SKU Master.', itemCode: newCode }, 409);
+      return c.json({ error: 'product_unpriced', reason: 'This product has no selling price yet. Ask an admin to set it in the SKU Master.', itemCode: newCode }, 409);
     }
     unitSen = sellSen;
   }
@@ -8948,7 +8962,7 @@ export async function tbcSwapCommandHandler(c: any, sb: any): Promise<Response> 
      answers. */
   const voucherCompanyId = activeCompanyId(c);
   if (voucherCompanyId == null) {
-    return c.json({ error: 'company_unresolved', message: 'Cannot tell which company this order belongs to right now. Reload and try again.' }, 409);
+    return c.json({ error: 'company_unresolved', message: 'The system could not tell which company this order belongs to. Reload the page, then try again.' }, 409);
   }
   if (rewardPwpCode) {
     const { error: e1 } = await sb.from('pwp_codes')
@@ -9303,7 +9317,7 @@ export async function tbcSwapSofaCommandHandler(c: any, sb: any): Promise<Respon
   if (!prev) return c.json({ error: 'not_found' }, 404);
   if (prev.cancelled) return c.json({ error: 'line_cancelled' }, 409);
   if (String(prev.item_group) !== 'sofa') {
-    return c.json({ error: 'sofa_swap_only', reason: 'This exchange path only replaces sofa builds.' }, 400);
+    return c.json({ error: 'sofa_swap_only', reason: 'Only a sofa can be exchanged here.' }, 400);
   }
   const prevVariants = ((prev.variants ?? {}) as Record<string, unknown>);
   const buildKey = (prevVariants.buildKey as string | undefined) ?? null;
@@ -9337,15 +9351,15 @@ export async function tbcSwapSofaCommandHandler(c: any, sb: any): Promise<Respon
       oldLines.map((l) => ((l.variants ?? {}) as Record<string, unknown>).pwpCode).find(Boolean) ?? '',
     ).trim();
     if (!codeStr) {
-      return c.json({ error: 'pwp_line_locked', reason: 'This PWP reward carries no voucher code — ask the coordinator to exchange it.' }, 409);
+      return c.json({ error: 'pwp_line_locked', reason: 'This PWP reward has no voucher code. Ask the coordinator to exchange it.' }, 409);
     }
     const { data: codeRow } = await scopeToCompany(sb.from('pwp_codes').select('code, reward_combo_ids, type, redeemed_doc_no').eq('code', codeStr), c).maybeSingle();
     const ct = codeRow as { code: string; reward_combo_ids: string[] | null; type: string | null; redeemed_doc_no: string | null } | null;
     if (!ct) {
-      return c.json({ error: 'pwp_line_locked', reason: 'This PWP voucher could not be found — ask the coordinator to exchange it.' }, 409);
+      return c.json({ error: 'pwp_line_locked', reason: 'This PWP voucher could not be found. Ask the coordinator to exchange it.' }, 409);
     }
     if (ct.redeemed_doc_no && ct.redeemed_doc_no !== docNo) {
-      return c.json({ error: 'pwp_line_locked', reason: 'This voucher is redeemed on a different order — ask the coordinator to exchange it.' }, 409);
+      return c.json({ error: 'pwp_line_locked', reason: 'This voucher is already redeemed on another order. Ask the coordinator to exchange it.' }, 409);
     }
     rewardCtx = { code: ct.code, comboIds: ct.reward_combo_ids ?? [], type: String(ct.type ?? 'pwp') };
   }
@@ -9363,7 +9377,7 @@ export async function tbcSwapSofaCommandHandler(c: any, sb: any): Promise<Respon
   delete newVariants.freeItem;
   const newCells = newVariants.cells;
   if (!Array.isArray(newCells) || newCells.length === 0) {
-    return c.json({ error: 'sofa_swap_requires_build', reason: 'Configure the sofa (its modules) before confirming the exchange.' }, 400);
+    return c.json({ error: 'sofa_swap_requires_build', reason: 'Set up the sofa modules before confirming the exchange.' }, 400);
   }
   const prodLite = await loadProductByCode(sb, newCode, activeCompanyId(c));
   if (!prodLite || String(prodLite.category).toUpperCase() !== 'SOFA') {
@@ -9425,7 +9439,7 @@ export async function tbcSwapSofaCommandHandler(c: any, sb: any): Promise<Respon
   if (posTablet && recomputed.drift && !rewardCtx) {
     return c.json({
       error: 'pricing_drift',
-      reason: 'The price for this item is out of date — please refresh and try again.',
+      reason: 'The price of this item has changed. Refresh the order, then try again.',
       itemCode: newCode,
       client: clientUnit,
       server: recomputed.unit_price_sen,
@@ -9574,7 +9588,7 @@ export async function tbcSwapSofaCommandHandler(c: any, sb: any): Promise<Respon
           if (cd.redeemed_doc_no && cd.redeemed_doc_no !== docNo) {
             return c.json({
               error: 'pwp_trigger_cross_order',
-              reason: `This sofa triggered voucher ${cd.code}, already redeemed on ${cd.redeemed_doc_no} — ask the coordinator to exchange it.`,
+              reason: `This sofa triggered voucher ${cd.code}, already redeemed on ${cd.redeemed_doc_no}. Ask the coordinator to exchange it.`,
             }, 409);
           }
           pwpRevertCodes.push(cd.code);
@@ -9603,7 +9617,7 @@ export async function tbcSwapSofaCommandHandler(c: any, sb: any): Promise<Respon
         if (!plan.ok) {
           return c.json({
             error: 'pwp_reward_sofa_revert_unsupported',
-            reason: 'The sofa reward this voucher paid for cannot be auto-repriced — ask the coordinator to exchange it.',
+            reason: 'The sofa reward this voucher paid for cannot be repriced automatically. Ask the coordinator to exchange it.',
           }, 409);
         }
         sofaRevertPlans.push(...plan.updates);
@@ -10186,7 +10200,7 @@ export const soItemPhotoSignedHandler = async (c: any) => {
   }
 };
 
-mfgSalesOrders.get('/:docNo/items/:itemId/photos/:photoKey/signed', soItemPhotoSignedHandler);
+mfgSalesOrders.get('/:docNo/items/:itemId/photos/:photoKey/signed', guarded(soItemPhotoSignedHandler));
 
 /**
  * NOT deprecated — load-bearing. (It was marked `@deprecated Task #92` with a
@@ -10342,7 +10356,7 @@ const paymentCreateSchema = z.object({
   approvalCode:       z.string().optional().nullable(),
   amountSen:        z.number().int().nonnegative(),
   accountSheet:       z.string().optional().nullable(),
-  collectedBy:        z.string().uuid().optional().nullable(),
+  collectedBy:        z.guid().optional().nullable(),
   note:               z.string().optional().nullable(),
   /* Owner 2026-07-13 — a payment slip is NOT always available (cash / walk-in
      receipts), so the slip is OPTIONAL. When the client DID upload one it still
@@ -10547,7 +10561,7 @@ const paymentPatchSchema = z.object({
   approvalCode:      z.string().optional().nullable(),
   amountSen:       z.number().int().nonnegative().optional(),
   accountSheet:      z.string().optional().nullable(),
-  collectedBy:       z.string().uuid().optional().nullable(),
+  collectedBy:       z.guid().optional().nullable(),
   /* Why the payment is being corrected — REQUIRED when the amend right is what
      opened the door (paymentMayChange says via 'amend'), optional otherwise
      (owner 2026-09-10: 靠权限改的来决定). Lands on the audit row and the
@@ -10592,8 +10606,8 @@ mfgSalesOrders.patch('/:docNo/payments/:id', async (c) => {
   if (typeof before.created_at !== 'string' || Number.isNaN(new Date(before.created_at).getTime())) {
     return c.json({
       error: 'payment_created_at_unreadable',
-      reason: 'This payment is missing the date it was keyed in, so it cannot be edited safely. '
-        + 'Please tell IT which payment this is.',
+      reason: 'This payment has no entry date, so it cannot be edited safely. '
+        + 'Tell your admin which payment this is.',
     }, 409);
   }
   const editWindow = await paymentMayChange(sb, {
@@ -10812,8 +10826,8 @@ export const deleteSoPaymentHandler = async (c: any) => {
        delete, a `?? ''` would silently deny it, and both lie about why. */
     return c.json({
       error: 'payment_created_at_unreadable',
-      reason: 'This payment is missing the date it was keyed in, so it cannot be removed safely. '
-        + 'Please tell IT which payment this is.',
+      reason: 'This payment has no entry date, so it cannot be removed safely. '
+        + 'Tell your admin which payment this is.',
     }, 409);
   }
   // STRICT like the PATCH/POST either side: scopeToCompany degrades, and this DELETEs.
@@ -11085,7 +11099,7 @@ mfgSalesOrders.patch('/:docNo/items/:itemId/stock-status', async (c) => {
 
   const prevTyped = prev as { stock_status: string; item_code: string; item_group: string; cancelled: boolean };
   if (prevTyped.cancelled) {
-    return c.json({ error: 'item_cancelled', message: 'Cannot change stock_status on a cancelled line.' }, 400);
+    return c.json({ error: 'item_cancelled', message: `${prevTyped.item_code}: the stock status cannot be changed on a cancelled item.` }, 400);
   }
   if (prevTyped.stock_status === nextStatus) {
     return c.json({ ok: true, unchanged: true });

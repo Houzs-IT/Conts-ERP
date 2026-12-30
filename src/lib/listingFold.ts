@@ -17,7 +17,7 @@ import { ownerShareOf as yearlyShare, type YearlyRow } from './yearlyReport';
 import { ownerShareOf as pnlShare, type UnitMonthInput } from './unitPnl';
 
 type Lock = { by: string; at: string };
-type Contract = 'PS' | 'LT';
+type Contract = 'PS' | 'LT' | 'MANAGE' | 'RTR';
 
 /** "2 listings" beside a unit that stands for two listings; empty for a unit of one. */
 export const listingsNote = (u: { listings?: readonly string[] }): string => ((u.listings?.length ?? 0) > 1 ? `${u.listings!.length} listings` : '');
@@ -25,11 +25,14 @@ export const listingsNote = (u: { listings?: readonly string[] }): string => ((u
 /** What the owner is paid before O2 for one unit's listings together, from each listing's owner share (O1) and its
  *  minimum (LT: its rent). A fixed rent is the listings' rents added up. A profit share with a minimum on more than one
  *  listing pays each its own, the higher of its share and its minimum (October 2026); with one minimum, that minimum is
- *  the unit's (grr_units leaves the second listing none), so it is set against the shares together (November 2026). */
-export function foldedOwnerBase(contract: Contract, parts: readonly { o1: number; ltGrr: number }[]): number {
+ *  the unit's (grr_units leaves the second listing none), so it is set against the shares together (November 2026). With
+ *  none, a share the statement pays below zero (`ownerBaseSen` on the listing's row) keeps the two together below it. */
+export function foldedOwnerBase(contract: Contract, parts: readonly { o1: number; ltGrr: number; ownerBaseSen?: number }[]): number {
   const sum = (pick: (p: { o1: number; ltGrr: number }) => number) => parts.reduce((n, p) => n + pick(p), 0);
   if (contract !== 'PS') return sum(p => p.ltGrr);
-  if (parts.filter(p => p.ltGrr !== 0).length > 1) return sum(p => Math.max(p.o1, p.ltGrr));
+  const minimums = parts.filter(p => p.ltGrr !== 0).length;
+  if (minimums > 1) return sum(p => Math.max(p.o1, p.ltGrr));
+  if (!minimums && parts.some(p => p.ownerBaseSen !== undefined)) return sum(p => p.o1);
   return Math.max(sum(p => p.o1), sum(p => p.ltGrr));
 }
 
@@ -37,7 +40,7 @@ export function foldedOwnerBase(contract: Contract, parts: readonly { o1: number
 
 /** What the fold reads on a Monthly row (functions/api/portfolio/owner-report.ts). */
 export interface ListingRow extends OverallInput {
-  unitId: string; ownerId?: string; code: string; group: string;
+  unitId: string; ownerId?: string; code: string; group: string; rentIn?: number;
   steps?: Stage[]; locks?: Partial<Record<Stage, Lock>>; toConfirm?: number; hints?: Partial<Record<Stage, string>>;
   lateItems?: { label: string; amount: number }[]; items?: ReportItems | null;
   /** The units (listings) a folded row stands for, its main listing first; absent on a row of one. */
@@ -83,14 +86,15 @@ function fold<T extends ListingRow>(lead: T, others: T[]): T {
     ? Object.fromEntries(ITEM_KEYS.map(k => [k, all.flatMap(r => (r.items?.[k] ?? []).map(x => ({ ...x, note: x.note ? `${r.code} · ${x.note}` : r.code })))])) as ReportItems
     : lead.items;
   // O1 as the statement works it: each listing's share rounded on its own, added up.
-  const parts = all.map(r => ({ o1: overallFigures(r).o1, ltGrr: r.ltGrr }));
+  const parts = all.map(r => ({ o1: overallFigures(r).o1, ltGrr: r.ltGrr, ownerBaseSen: r.ownerBaseSen }));
   return {
     ...lead,
     unitIds: all.map(r => r.unitId), listings: all.map(r => r.code),
-    revenue: add(r => r.revenue), cleaning: add(r => r.cleaning), utilities: add(r => r.utilities),
+    revenue: add(r => r.revenue), rentIn: add(r => r.rentIn), cleaning: add(r => r.cleaning), utilities: add(r => r.utilities),
     electricity: add(r => r.electricity), water: add(r => r.water), internet: add(r => r.internet), sewerage: add(r => r.sewerage),
     additional: add(r => r.additional), misc: add(r => r.misc), ltGrr: add(r => r.ltGrr), topUp: add(r => r.topUp), o2: add(r => r.o2),
     late: add(r => r.late), nights: add(r => r.nights), days: Math.max(...all.map(r => r.days)),
+    ...(all.some(r => r.agentSen) ? { agentSen: add(r => r.agentSen) } : {}),
     o1Sen: parts.reduce((n, p) => n + p.o1, 0), ownerBaseSen: foldedOwnerBase(lead.contract, parts),
     grrTracker: all.find(r => r.grrTracker)?.grrTracker ?? lead.grrTracker,
     steps, locks, hints, items, toConfirm: add(r => r.toConfirm),
@@ -131,7 +135,7 @@ export function foldYearlyRows(rows: readonly YearlyRow[], parentOf: ReadonlyMap
       internet: add(r => r.internet), sewerage: add(r => r.sewerage), additional: add(r => r.additional), misc: add(r => r.misc),
       ltGrr: add(r => r.ltGrr), o2: add(r => r.o2), nights: add(r => r.nights), days: Math.max(...all.map(r => r.days)),
       late: add(r => r.late), cleanerCost: add(r => r.cleanerCost),
-      ownerBaseSen: foldedOwnerBase(lead.contract, all.map(r => ({ o1: yearlyShare(r), ltGrr: r.ltGrr }))),
+      ownerBaseSen: foldedOwnerBase(lead.contract, all.map(r => ({ o1: yearlyShare(r), ltGrr: r.ltGrr, ownerBaseSen: r.ownerBaseSen }))),
     };
   });
 }
@@ -146,8 +150,8 @@ export function foldPnlRows(rows: readonly UnitMonthInput[], parentOf: ReadonlyM
       cleaning: add(r => r.cleaning), electricity: add(r => r.electricity), water: add(r => r.water), internet: add(r => r.internet),
       sewerage: add(r => r.sewerage), other: add(r => r.other), misc: add(r => r.misc), ltGrr: add(r => r.ltGrr),
       nights: add(r => r.nights), days: Math.max(...all.map(r => r.days)), recordOnlyElectricity: add(r => r.recordOnlyElectricity),
-      late: add(r => r.late),
-      ownerBaseSen: foldedOwnerBase(lead.contract, all.map(r => ({ o1: pnlShare(r), ltGrr: r.ltGrr }))),
+      late: add(r => r.late), companyPaid: add(r => r.companyPaid),
+      ownerBaseSen: foldedOwnerBase(lead.contract, all.map(r => ({ o1: pnlShare(r), ltGrr: r.ltGrr, ownerBaseSen: r.ownerBaseSen }))),
     };
   });
 }

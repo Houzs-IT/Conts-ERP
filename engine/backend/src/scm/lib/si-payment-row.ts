@@ -13,6 +13,7 @@
 import { createReceiptForPayment, dropDraftReceipt } from '../../acc/receipts';
 import { reverseSiPayment } from '../../acc/payments';
 import { companyCodeById } from './doc-no';
+import { draftEntryBestEffort } from '../../acc/receipt-draft-entry';
 
 export const SI_PAYMENT_COLS =
   'id, sales_invoice_id, paid_at, method, merchant_provider, installment_months, ' +
@@ -73,11 +74,13 @@ export async function insertSiPaymentRow(sb: any, p: SiPaymentRowInput) {
       const paymentId = String((res.data as { id?: unknown } | null)?.id ?? '');
       const code = p.companyId != null ? await companyCodeById(sb, p.companyId) : null;
       if (paymentId && p.companyId != null && code) {
-        await createReceiptForPayment(sb, {
+        const made = await createReceiptForPayment(sb, {
           source: 'SIPAY', paymentId, companyId: p.companyId, companyCode: code,
           docNo: p.salesInvoiceId, method: p.method, amountSen: p.amountSen,
           paidAt: String(p.paidAt ?? '').slice(0, 10) || null, createdBy: p.createdBy ?? null,
         });
+        /* The entry it will post, drafted now; bank reconciliation confirms it (acc/receipt-draft-entry). */
+        if (made.ok && made.status === 'DRAFT') await draftEntryBestEffort(sb, 'SIPAY', paymentId, p.companyId);
       }
     } catch (e) {
       // eslint-disable-next-line no-console

@@ -164,6 +164,45 @@ describe('a payment matched to the voucher its line names', () => {
   });
 });
 
+/* Owners are paid on one voucher and are a line each on the bank (chew, 21 Dec 2026: "合成一张"); the rule is pinned in
+   src/conts/owner-bank-lines.test.ts, here the two doors it runs from. Made-up units. */
+describe('a voucher that pays several owners', () => {
+  const owners = (lines: Array<[sen: number, ref: string]>) => [HEAD, ...lines.map(([sen, ref]) => row('20261109', sen, 'Fund Trf fr CA to CA-Internet(B)', ref))].join('\n');
+  const BOTH = owners([[71100, 'MAPLE Z1203 PS OCT26'], [8200, 'MAPLE Z1405 PS OCT26']]);
+  const PAID = {
+    payment_vouchers: [{ id: 'pv-own', company_id: CO, pv_number: 'PV-OWN-1', status: 'POSTED', credit_account_code: ACCOUNT, owner_month: '2026-10', owner_kind: 'PS' }],
+    payment_voucher_lines: [['unit-a', 71100], ['unit-b', 8200]].map(([unit, sen], i) => ({ id: `own-${i}`, company_id: CO, pv_id: 'pv-own', unit_id: unit, amount_sen: sen })),
+    conts_units: [['unit-a', 'Z-12-03'], ['unit-b', 'Z-14-05']].map(([id, no]) => ({ id, building: 'Maple', unit_number: no, unit_code: null })),
+    v_gl_entries: [pvEntry('JE-OWN-1', '2026-11-09', 'PV-OWN-1', 79300, 'PROFIT SHARING')],
+  };
+  const file = (app: Hono, content: string) => post(app, '/bank/statements', { accountCode: ACCOUNT, fileName: 'owners.csv', content });
+  const matches = (sb: ReturnType<typeof harness>['sb']) => (sb.tables.acc_bank_statement_matches as Row[]).map((m) => [m.je_no, Number(m.amount_sen), m.match_reason]);
+
+  test('is matched to all their lines on the way in', async () => {
+    const { app, sb } = harness(PAID);
+    const up = await (await file(app, BOTH)).json() as any;
+    expect([up.autoMatched, up.ownersLeft]).toEqual([2, []]);
+    expect(matches(sb)).toEqual([['JE-OWN-1', -71100, 'owners'], ['JE-OWN-1', -8200, 'owners']]);
+    expect((sb.tables.acc_bank_statement_lines as Row[]).every((l) => l.state === 'POSTED' && l.posted_je_no === 'JE-OWN-1')).toBe(true);
+  });
+
+  test('posted after the file: by "Match the obvious ones now"', async () => {
+    const { app, sb } = harness();
+    const up = await (await file(app, BOTH)).json() as any;
+    expect(up.autoMatched).toBe(0);
+    Object.assign(sb.tables, PAID);
+    expect(await (await post(app, `/bank/statements/${up.statementId}/auto-match`)).json()).toMatchObject({ matched: 2, jeNos: ['JE-OWN-1'], ownersLeft: [] });
+  });
+
+  test('with one of them not on the bank: none, and both doors say which', async () => {
+    const { app, sb } = harness(PAID);
+    const up = await (await file(app, owners([[71100, 'MAPLE Z1203 PS OCT26']]))).json() as any;
+    expect([up.autoMatched, up.ownersLeft]).toEqual([0, [expect.stringContaining('Not found for PS OCT26: Maple Z-14-05')]]);
+    expect(await (await post(app, `/bank/statements/${up.statementId}/auto-match`)).json()).toMatchObject({ matched: 0, ownersLeft: up.ownersLeft });
+    expect(matches(sb)).toEqual([]);
+  });
+});
+
 describe('a voucher posting after its payment is on the bank', () => {
   test('finds the line that names it — its formal number or the Draft it went out under', async () => {
     const { app, sb } = harness();

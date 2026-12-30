@@ -10,6 +10,7 @@ import { useToast } from "../hooks/useToast";
 import { usePageAccess } from "../auth/PageGuard";
 import { api } from "../api/client";
 import { UserMultiSelect } from "../components/UserMultiSelect";
+import { userErrorText } from "../lib/error-sentences";
 
 interface ServiceSettingsResponse {
   default_assignee_id: number | null;
@@ -58,8 +59,8 @@ export function ServiceSettingsView() {
     <div>
       <PageHeader
         eyebrow="Operations · Service"
-        title="Service maintenance"
-        description="Module defaults, picker lists that drive the case form, and the Lead Time Portal — manager-editable per-stage SLA targets."
+        title="Case settings"
+        description="Defaults, the picker lists the case form uses, and the Lead Time Portal, where a manager sets the days each stage may take."
       />
 
       <TabStrip
@@ -93,13 +94,13 @@ function GeneralTab() {
         <LookupManager
           apiPath="/api/assr/lookups/resolution-methods"
           title="Resolution methods"
-          description="How the case was resolved — replace, repair, on-site service, etc. Stored on each case as the slug; renaming is safe."
+          description="How the case was resolved — replace, repair, on-site service, etc. Renaming is safe."
         />
         <LookupManager
           apiPath="/api/assr/lookups/priorities"
           title="Priorities"
-          description="Drives the priority dot + auto-computed SLA deadline on each case. The SLA Hours column overrides the default per-priority SLA window."
-          extra={{ key: "sla_hours", addLabel: "SLA hrs", rowTitle: "SLA window in hours; blank = use module default", placeholder: "—" }}
+          description="Sets the priority dot and the deadline worked out for each case. Hours to deadline replaces the default time allowed for that priority."
+          extra={{ key: "sla_hours", addLabel: "Hours to deadline", rowTitle: "Hours allowed before the deadline; blank uses the default", placeholder: "—" }}
         />
         <LookupManager
           apiPath="/api/assr/lookups/product-categories"
@@ -147,7 +148,7 @@ function DefaultAssigneeSection() {
       settings.reload();
       toast.success(ids.length ? "Default assignees updated" : "Default assignees cleared");
     } catch (e: any) {
-      toast.error(e?.message || "Something went wrong. Please try again.");
+      toast.error(userErrorText(e, "Something went wrong. Please try again."));
     } finally {
       setSaving(false);
     }

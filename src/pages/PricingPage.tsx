@@ -1,5 +1,6 @@
-import { useMemo, useState, lazy, Suspense } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useMemo, useState, Suspense } from 'react';
+import { lazyPage } from '../lib/lazyPage';
+import { useStepParams } from '../lib/useStepParams';
 import { Card } from '../components/Card';
 import PageHeader from '../components/PageHeader';
 import { SystemStats } from '../components/SystemStats';
@@ -16,7 +17,7 @@ import { BatchEdit } from './pricing/BatchEdit';
 import type { PricingPayload } from './pricing/types';
 // Loaded when shown: imported directly by both Pricing and HR it became a chunk every page's preload list names
 // (scripts/checks/entry-bundle.mjs).
-const HolidayList = lazy(() => import('../components/HolidayList').then(m => ({ default: m.HolidayList })));
+const HolidayList = lazyPage(() => import('../components/HolidayList').then(m => ({ default: m.HolidayList })));
 
 /* ------------------------------------------------------------------ *
  * Pricing (/performance/pricing): each unit's nightly, weekend and
@@ -35,13 +36,13 @@ const TABS = [
 
 export default function PricingPage() {
   const { data, loading, error, reload } = useApi<PricingPayload>('/pricing/rules');
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const tab: Tab = (['units', 'batch', 'holidays'] as const).find(t => t === params.get('tab')) ?? 'units';
-  const setTab = (t: Tab) => setParams(p => { const n = new URLSearchParams(p); if (t === 'units') n.delete('tab'); else n.set('tab', t); return n; }, { replace: true });
+  const setTab = (nextTab: Tab) => setParams(current => { const next = new URLSearchParams(current); if (nextTab === 'units') next.delete('tab'); else next.set('tab', nextTab); return next; });
 
   const units = data?.units ?? [];
   const selectedId = params.get('unitId');
-  const setSelectedId = (id: string) => setParams(p => { const n = new URLSearchParams(p); n.set('unitId', id); return n; }, { replace: true });
+  const setSelectedId = (id: string) => setParams(current => { const next = new URLSearchParams(current); next.set('unitId', id); return next; });
   const phone = usePhone();
   const [q, setQ] = useState('');
   const [building, setBuilding] = useState('');
@@ -81,14 +82,14 @@ export default function PricingPage() {
         {error && <StaleBanner message={`Showing the last prices we have. ${error}`} onRetry={reload} />}
         {data && !data.levelsReady && tab !== 'holidays' && (
           <div className={cx('mb-3 rounded-control px-4 py-2.5 border border-solid text-meta', TONE.warning.text, TONE.warning.bg, TONE.warning.border)}>
-            Holiday prices and % or fixed channel prices need a database update (migration 0202) on this system. Nightly and weekend prices work as before.
+            Holiday prices and % or fixed channel prices need a system update from IT on this system. Nightly and weekend prices work as before.
           </div>
         )}
 
         {tab === 'holidays' ? (
           <Card className="p-5">
             {data && !data.holidaysReady
-              ? <EmptyState bare title="The shared holiday list needs a database update." body="Migration 0202 has not been applied here yet. HR keeps using its own list until then." />
+              ? <EmptyState bare title="The shared holiday list is not switched on yet. Ask IT to finish the system update." body="HR keeps using its own list until then." />
               : <Suspense fallback={<TableSkeleton rows={4} cols={3} />}><HolidayList onChanged={reload} /></Suspense>}
           </Card>
         ) : loading && units.length === 0 ? (

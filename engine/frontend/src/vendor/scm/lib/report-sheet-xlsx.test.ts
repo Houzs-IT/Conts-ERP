@@ -8,8 +8,8 @@
    bracketed-negative format, a % a number with the % format, a dash a dash. */
 import { describe, expect, it } from 'vitest';
 import { read, utils } from 'xlsx';
-import type { ReportSheet } from './report-sheet';
-import { AMOUNT_FORMAT, PCT_FORMAT, columnWidths, rowCells, sheetMatrix, sheetName } from './report-sheet-xlsx';
+import type { ReportSheet, SheetColumn } from './report-sheet';
+import { AMOUNT_FORMAT, PCT_FORMAT, columnWidths, rowCells, sheetMatrix, sheetName, stickyRows } from './report-sheet-xlsx';
 
 const sheet: ReportSheet = {
   title: 'P&L',
@@ -33,13 +33,13 @@ const sheet: ReportSheet = {
 describe('sheetMatrix', () => {
   it('lays the title, the subtitle, a blank, the header, then every row in the screen\'s dress', () => {
     const m = sheetMatrix(sheet);
-    expect(m[0]).toEqual([{ value: 'P&L', type: String, fontWeight: 'bold', fontSize: 14, span: 3 }]);
-    expect(m[1]![0]).toMatchObject({ value: sheet.subtitle, span: 3 });
+    expect(m[0]).toEqual([{ value: 'P&L', type: String, fontWeight: 'bold', fontSize: 14, columnSpan: 3 }]);
+    expect(m[1]![0]).toMatchObject({ value: sheet.subtitle, columnSpan: 3 });
     expect(m[2]).toEqual([]);
     expect(m[3]!.map((c) => c?.value)).toEqual(['', 'Amount', '% of sales']);
     expect(m[3]![1]).toMatchObject({ fontWeight: 'bold', align: 'right', bottomBorderStyle: 'thin' });
     /* A block title spans the row, bold; nothing to add up. */
-    expect(m[4]).toEqual([{ value: 'Expenses', type: String, indent: 0, fontWeight: 'bold', fontSize: 11, span: 3 }]);
+    expect(m[4]).toEqual([{ value: 'Expenses', type: String, indent: 0, fontWeight: 'bold', fontSize: 11, columnSpan: 3 }]);
     /* A category is bold and indented one; an account row two. */
     expect(m[5]![0]).toMatchObject({ value: 'General expense', indent: 1, fontWeight: 'bold' });
     expect(m[5]![1]).toMatchObject({ value: 173_358.06, type: Number, format: AMOUNT_FORMAT, align: 'right', fontWeight: 'bold' });
@@ -57,7 +57,7 @@ describe('sheetMatrix', () => {
     expect(m[10]![1]).toMatchObject({ value: -415 });
     /* The notes at the foot. */
     expect(m[11]).toEqual([]);
-    expect(m[12]![0]).toMatchObject({ value: 'Expenses as booked.', span: 3 });
+    expect(m[12]![0]).toMatchObject({ value: 'Expenses as booked.', columnSpan: 3 });
   });
 
   it('sizes the columns — the name wide, an amount, a % narrow — and names the sheet within Excel\'s rules', () => {
@@ -67,9 +67,56 @@ describe('sheetMatrix', () => {
     expect(rowCells({ kind: 'row', depth: 1, label: 'x', cells: [null] }, [{ label: 'T', kind: 'text' }])[1]).toMatchObject({ value: '-' });
   });
 
+  /* Conts: an account's name longer than the column was cut off by the amount beside it. */
+  it('widens the name column for a long name, up to a limit; a heading over the figures and the notes do not count', () => {
+    const named = (label: string, cells: number[] = [100, 5]): ReportSheet => ({ ...sheet, tables: [{ ...sheet.tables[0]!, rows: [{ kind: 'row', depth: 2, label, cells }] }] });
+    expect(columnWidths(named('X'.repeat(50)))[0]).toEqual({ width: 62 });
+    expect(columnWidths(named('X'.repeat(90)))[0]).toEqual({ width: 80 });
+    expect(columnWidths(named('X'.repeat(90), []))[0]).toEqual({ width: 46 });
+    const long = named('X'.repeat(90));
+    expect(columnWidths({ ...long, tables: [{ ...long.tables[0]!, longNames: true }] })[0]).toEqual({ width: 108 });
+  });
+
+  /* Conts: "Total renovation" lost its first letter to the % before it. */
+  it("widens an amount's column for its own name, up to a limit", () => {
+    const named = (label: string): ReportSheet => ({ ...sheet, tables: [{ ...sheet.tables[0]!, columns: [{ label, kind: 'amount' }, { label: '%', kind: 'pct', beside: true }] }] });
+    expect(['Nov 2026', 'Total renovation', 'X'.repeat(40)].map((label) => columnWidths(named(label)).slice(1).map((c) => c.width))).toEqual([[14, 9], [17, 9], [24, 9]]);
+  });
+
+  /* Conts: the P&L's statement with a small table under it (By department; Compared with the ledger). */
+  it('titles a side table over its names, keeps every amount in a wide column, and stands a dash to the right', () => {
+    const two: ReportSheet = {
+      ...sheet,
+      tables: [
+        { columns: [{ label: 'Nov 2026', kind: 'amount' }, { label: '%', kind: 'pct', beside: true }, { label: 'Oct 2026', kind: 'amount' }, { label: '%', kind: 'pct', beside: true }], rows: [{ kind: 'row', depth: 1, label: 'Rental (Cost)', cells: ['–', '', 500, ''] }] },
+        { side: true, title: 'By department', columns: [{ label: 'Income', kind: 'amount' }, { label: 'Net profit', kind: 'amount' }], rows: [{ kind: 'net', depth: 0, label: 'Overall', cells: [100, -100] }] },
+      ],
+    };
+    expect(columnWidths(two)).toEqual([{ width: 46 }, { width: 14 }, { width: 14 }, { width: 14 }, { width: 9 }]);
+    const m = sheetMatrix(two);
+    expect(m[4]!.slice(1).map((c) => [c?.value, c?.align])).toEqual([['–', 'right'], ['', 'right'], [5, 'right'], ['', 'right']]);
+    expect(m[6]!.map((c) => c?.value)).toEqual(['By department', 'Income', 'Net profit']);
+    expect(rowCells({ kind: 'row', depth: 0, label: 'x', cells: ['Paid'] }, [{ label: 'T', kind: 'text' }])[1]).not.toHaveProperty('align');
+  });
+
+  /* Conts: a P&L with each month by brand. */
+  it('writes a heading once, merged over the columns under it, in a row above their names that stays put with them', async () => {
+    const columns = ['Nov 2026', 'Oct 2026'].flatMap((headerGroup): SheetColumn[] => [{ label: 'Total', kind: 'amount', headerGroup }, { label: '%', kind: 'pct', beside: true, headerGroup }]);
+    const months: ReportSheet = { ...sheet, tables: [{ columns, rows: [{ kind: 'row', depth: 1, label: 'RENT', cells: [100, 1, 200, 2] }] }] };
+    const m = sheetMatrix(months);
+    expect(m[3]!.map((c) => (c ? [c.value, c.columnSpan, c.align] : null))).toEqual([['', undefined, undefined], ['Nov 2026', 2, 'center'], null, ['Oct 2026', 2, 'center'], null]);
+    expect(m[4]!.map((c) => c?.value)).toEqual(['', 'Total', '%', 'Total', '%']);
+    expect([stickyRows(months), stickyRows(sheet)]).toEqual([5, 4]);
+    const writeXlsxFile = (await import('write-excel-file/browser')).default;
+    const blob = await writeXlsxFile(m, { sheet: 'P&L', columns: columnWidths(months), stickyRowsCount: stickyRows(months), stickyColumnsCount: 1 }).toBlob();
+    const ws = read(new Uint8Array(await blob.arrayBuffer()), { type: 'array' }).Sheets['P&L']!;
+    expect(ws['!merges']!.map((r) => utils.encode_range(r)).filter((r) => r.includes('4'))).toEqual(['B4:C4', 'D4:E4']);
+    expect([ws.B4!.v, ws.D4!.v, ws.D6!.v]).toEqual(['Nov 2026', 'Oct 2026', 2]);
+  });
+
   it('writes a workbook Excel reads back — the values in their cells, the amounts as numbers', async () => {
-    const writeXlsxFile = (await import('write-excel-file')).default;
-    const blob = await writeXlsxFile(sheetMatrix(sheet), { sheet: sheetName(sheet.title), columns: columnWidths(sheet), stickyRowsCount: 4, stickyColumnsCount: 1 });
+    const writeXlsxFile = (await import('write-excel-file/browser')).default;
+    const blob = await writeXlsxFile(sheetMatrix(sheet), { sheet: sheetName(sheet.title), columns: columnWidths(sheet), stickyRowsCount: 4, stickyColumnsCount: 1 }).toBlob();
     const wb = read(new Uint8Array(await blob.arrayBuffer()), { type: 'array', cellNF: true });
     expect(wb.SheetNames).toEqual(['P&L']);
     const ws = wb.Sheets['P&L']!;

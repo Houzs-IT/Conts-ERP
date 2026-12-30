@@ -17,6 +17,7 @@ import type { Variables } from '../env';
 import { activeCompanyId, scopeToCompany, type CompanyScopeCtx } from './companyScope';
 import { lookupByIds } from './document-line-export';
 import { chunkIn } from './paginate-all';
+import { eager } from './concurrency';
 import { pageWithTruncation } from './outstanding-po-lines';
 import { poListSelect, filterPoList, orderPoList, stampPoListGrns, type PoListFilters } from './po-list-read';
 import { projectsById, readPoLineProjects } from './po-project';
@@ -90,6 +91,12 @@ export async function attachPoLines<H extends PoLineHeader>(
 ): Promise<{ error: string | null; rows: Array<H & { lines: PoListLine[] }>; lineCount: number }> {
   const sb = sbIn as Sb;
   const ids = [...new Set(headers.map((h) => h.id))];
+  /* The lines' projects need only the order ids, so they are read beside the lines; the sales order numbers and the
+     warehouses need the lines, so those two follow them together. */
+  const projectsRead = eager(readPoLineProjects(sbIn as Variables['supabase'], activeCompanyId(c), ids).then(async (lineProjects) => ({
+    lineProjects,
+    names: lineProjects.error ? null : await projectsById(sbIn as Variables['supabase'], lineProjects.lines.map((l) => (l.project_id == null ? null : Number(l.project_id)))),
+  })));
   const lineRead = await chunkIn<LineRow>(ids, (batch, from, to) =>
     scopeToCompany(sb.from('purchase_order_items').select(PO_LINE_READ_COLS), c)
       .in('purchase_order_id', batch)
@@ -101,7 +108,7 @@ export async function attachPoLines<H extends PoLineHeader>(
 
   /* The SO number a line was raised for. Company-scoped: a line pointing at
      another company's sales order must not print that company's number. */
-  const so = await lookupByIds<{ id: string; doc_no: string | null }>(
+  const soRead = lookupByIds<{ id: string; doc_no: string | null }>(
     all.map((l) => l.so_item_id),
     (batch, from, to) =>
       scopeToCompany(sb.from('mfg_sales_order_items').select('id, doc_no'), c)
@@ -109,20 +116,13 @@ export async function attachPoLines<H extends PoLineHeader>(
         .order('id', { ascending: true })
         .range(from, to) as Page<{ id: string; doc_no: string | null }>,
   );
-  if (so.error) return { error: `sales order numbers: ${so.error}`, rows: [], lineCount: 0 };
-
-  const lineProjects = await readPoLineProjects(sbIn as Variables['supabase'], activeCompanyId(c), ids);
-  if (lineProjects.error) return { error: `line projects: ${lineProjects.error}`, rows: [], lineCount: 0 };
-  const projectOf = new Map(lineProjects.lines.map((l) => [l.po_item_id, l.project_id == null ? null : Number(l.project_id)]));
-  const { projects, error: projectError } = await projectsById(sbIn as Variables['supabase'], [...projectOf.values()]);
-  if (projectError) return { error: `project names: ${projectError}`, rows: [], lineCount: 0 };
 
   /* The line's warehouse, else the PO header's — the line OVERRIDES the header
      (lib/outstanding-po-lines.ts toOutstandingPoItems) — as AutoCount's SHORT
      code (`KL`, not `KL WAREHOUSE`; owner 2026-09-15), through the write-back's
      own code-or-name + LOCATION_MAP rule (lib/autocount-convert-lines.ts
      readConvertHeaderFacts). Read by the ids of rows already company-scoped. */
-  const wh = await lookupByIds<{ id: string; code: string | null; name: string | null }>(
+  const whRead = lookupByIds<{ id: string; code: string | null; name: string | null }>(
     [...all.map((l) => l.warehouse_id), ...headers.map((h) => h.purchase_location_id ?? null)],
     (batch, from, to) =>
       sb.from('warehouses').select('id, code, name')
@@ -130,7 +130,13 @@ export async function attachPoLines<H extends PoLineHeader>(
         .order('id', { ascending: true })
         .range(from, to) as Page<{ id: string; code: string | null; name: string | null }>,
   );
+  const [so, wh] = await Promise.all([soRead, whRead]);
+  const { lineProjects, names } = (await projectsRead)();
+  if (so.error) return { error: `sales order numbers: ${so.error}`, rows: [], lineCount: 0 };
+  if (lineProjects.error) return { error: `line projects: ${lineProjects.error}`, rows: [], lineCount: 0 };
+  if (names?.error) return { error: `project names: ${names.error}`, rows: [], lineCount: 0 };
   if (wh.error) return { error: `warehouses: ${wh.error}`, rows: [], lineCount: 0 };
+  const projectOf = new Map(lineProjects.lines.map((l) => [l.po_item_id, l.project_id == null ? null : Number(l.project_id)]));
 
   const master = acBookItemIndex();
   const bookOf = (sku: string | null | undefined) => {
@@ -150,7 +156,7 @@ export async function attachPoLines<H extends PoLineHeader>(
       const soDocNo = l.so_item_id ? so.byId.get(l.so_item_id)?.doc_no ?? null : null;
       return toPoListLine(h, { ...l, description2: poLineDescription2(l.item_group, l.variants, l.description2) }, {
       soDocNo,
-      projectName: projects.get(projectOf.get(l.id) ?? 0)?.name ?? null,
+      projectName: names?.projects.get(projectOf.get(l.id) ?? 0)?.name ?? null,
       /* AutoCount lists a purchase line under the SUPPLIER's item code, and its
          Item Description / Item Group are that item's (the book's item master,
          services/autocount-book-item.ts). Measured 2026-09-15 against the owner's

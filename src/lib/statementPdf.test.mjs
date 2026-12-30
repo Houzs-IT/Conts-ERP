@@ -17,7 +17,7 @@ const year = (net) => ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', '
 }));
 const unit = (over) => ({
   unitId: 'u1', code: 'SKY-D49-03A', refNo: '2609-D4903A', address: 'Skyline KL, Jalan 1, No. 3', propertyName: 'Skyline KL', unitNumber: 'D49-03A',
-  basis: 'share', model: 'management', nights: 24, days: 30, occupancy: 0.8, gross: 500000,
+  basis: 'share', model: 'management', incomeKind: 'stays', nights: 24, days: 30, occupancy: 0.8, gross: 500000,
   deductions: [{ key: 'clean', label: 'Cleaning', quantity: 6, uom: 'times', price: 6000, amount: -36000 }, { key: 'util', label: 'Utilities', quantity: null, uom: null, price: null, amount: -44000 }],
   deductionsTotal: -80000, net: 420000, operatorPct: 30, operatorShare: 126000, guarantee: 0, topUp: 0, fixedRent: 0,
   payoutBeforeAdjustments: 294000, adjustments: [{ id: 'a1', description: 'Aircon repair', amount: -15000 }], netPayout: 279000,
@@ -55,6 +55,15 @@ test('month pages only: the owner month page, then one month page per unit', asy
 test('month pages only, one unit: a single page', async () => {
   const bytes = await statementPdf({ ...report, units: [unit({})] }, { pages: 'month' });
   assert.equal((await PDFDocument.load(bytes)).getPageCount(), 1);
+});
+
+test('managed units let by the month print too: the rent we collect, and the operator share of one the owner collects', async () => {
+  const let_ = { model: 'management', nights: 0, occupancy: 0, deductions: [], deductionsTotal: 0, adjustments: [] };
+  const units = [
+    unit({ ...let_, incomeKind: 'rent', gross: 400000, net: 400000, operatorPct: 5, operatorShare: 20000, payoutBeforeAdjustments: 380000, netPayout: 380000 }),
+    unit({ ...let_, unitId: 'u2', incomeKind: 'fee', gross: 30000, net: 30000, operatorPct: 100, operatorShare: 30000, payoutBeforeAdjustments: 0, netPayout: 0 }),
+  ];
+  assert.equal((await PDFDocument.load(await statementPdf({ ...report, units }))).getPageCount(), 6);
 });
 
 test('characters outside the built-in font become "?"', () => {

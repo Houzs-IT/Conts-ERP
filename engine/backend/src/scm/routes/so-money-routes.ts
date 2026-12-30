@@ -26,6 +26,8 @@
 // order's create — the same writers every payment uses.
 // ----------------------------------------------------------------------------
 
+import { canViewAllSales } from '../lib/houzs-perms';
+import { applySoScope, resolveSalesScopeIds } from '../lib/salesScope';
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { hasHouzsPerm } from '../lib/houzs-perms';
 import { convertSources, orderMoney, ordersWithMoney, refundDraftBody } from '../lib/so-money';
@@ -97,7 +99,16 @@ const withMoney = (cancelledOnly: boolean) => async (c: Ctx): Promise<Response> 
   if (!co.ok) return c.json(co.refusal, 409);
   const r = await ordersWithMoney(c.get('supabase'), co.companyId, { phone: String(c.req.query('phone') ?? '').trim() || null, cancelledOnly });
   if (!r.ok) return c.json({ error: 'load_failed', reason: r.reason }, 500);
-  return c.json({ orders: r.rows, totalRemainingSen: r.rows.reduce((s, x) => s + x.remainingSen, 0) });
+  /* The caller's own orders only (owner, 29 Dec 2026). */
+  let rows = r.rows;
+  const scopeIds = await resolveSalesScopeIds(c.get('supabase'), c.env, c.get('houzsUser')?.id, canViewAllSales(c));
+  if (scopeIds && rows.length) {
+    const own = await applySoScope(c.get('supabase').from('mfg_sales_orders').select('doc_no').in('doc_no', rows.map((x) => x.docNo)), scopeIds);
+    if (own.error) return c.json({ error: 'load_failed', reason: own.error.message }, 500);
+    const seen = new Set(((own.data ?? []) as Array<{ doc_no: string }>).map((x) => x.doc_no));
+    rows = rows.filter((x) => seen.has(x.docNo));
+  }
+  return c.json({ orders: rows, totalRemainingSen: rows.reduce((s, x) => s + x.remainingSen, 0) });
 };
 export const cancelledWithMoneyHandler = withMoney(true);
 export const ordersWithMoneyHandler = withMoney(false);

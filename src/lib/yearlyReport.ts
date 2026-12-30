@@ -14,8 +14,9 @@ export interface YearlyRow {
   late?: number;
   /** What The Conts paid cleaners for the cleans finished on the unit that month. */
   cleanerCost: number;
-  /** A row standing for one unit's two listings: the owner base the statement pays for the two together
-   *  (listingFold.ts foldedOwnerBase). Absent: the higher of the owner's share and the minimum (PS), or the rent (LT). */
+  /** The owner base the statement pays when it is not the rule's own: two listings as one unit (listingFold.ts
+   *  foldedOwnerBase), or from November 2026 a share below zero with no minimum (functions/_lib/unitReport.ts
+   *  baseBelowZero). Absent: the higher of the owner's share and the minimum (PS), or the rent (LT). */
   ownerBaseSen?: number;
 }
 
@@ -23,7 +24,8 @@ export interface YearlyRow {
 export interface ReportRules {
   /** Owner payout counts the owner's credits and charges (O2), as the Overall unit report column does. */
   ownerPayoutIncludesO2: boolean;
-  /** Fixed-rent (LT) units charge the owner for cleaning. Off: the company carries it, so the owner is charged nothing. */
+  /** Fixed-rent (LT) units charge the owner for cleaning. Off: the company carries it, so the owner is charged nothing. A
+   *  managed unit let by the month (an LT row in the MANAGE group) takes it off the rent it pays the owner, whatever this says. */
   ltOwnerPaysCleaning: boolean;
 }
 export const REPORT_RULES: ReportRules = { ownerPayoutIncludesO2: true, ltOwnerPaysCleaning: false };
@@ -56,7 +58,7 @@ export const ownerShareOf = (r: YearlyRow): number => (r.contract === 'PS' ? rou
 export function figures(r: YearlyRow, rules: ReportRules = REPORT_RULES): Figures {
   const gp = gpOf(r);
   const ownerBase = r.ownerBaseSen ?? (r.contract === 'PS' ? Math.max(ownerShareOf(r), r.ltGrr) : r.ltGrr);
-  const cleaning = r.contract === 'LT' && !rules.ltOwnerPaysCleaning ? 0 : r.cleaning;
+  const cleaning = r.contract === 'LT' && r.group !== 'MANAGE' && !rules.ltOwnerPaysCleaning ? 0 : r.cleaning;
   return {
     revenue: r.revenue, gp, payout: ownerBase + (rules.ownerPayoutIncludesO2 ? r.o2 : 0), company: gp - ownerBase + (r.late ?? 0), late: r.late ?? 0,
     electricity: r.electricity, water: r.water, sewerage: r.sewerage, internet: r.internet,

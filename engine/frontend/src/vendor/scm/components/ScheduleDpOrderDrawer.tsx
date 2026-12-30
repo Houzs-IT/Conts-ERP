@@ -28,8 +28,9 @@ import {
 import { useLorries } from '../lib/lorries-queries';
 import { useTrips } from '../lib/trips-queries';
 import { useNotify } from './NotifyDialog';
-import styles from '../../../pages/scm-v2/Suppliers.module.css';
+import styles from '../../../pages/scm/Suppliers.module.css';
 import { DateField } from "./DateField";
+import { userErrorText } from '../../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
@@ -105,7 +106,7 @@ export const ScheduleDpOrderDrawer = ({ dpRow, onClose }: { dpRow: ScheduleDpOrd
         },
         onError: (err) => notify({
           title: 'Schedule failed',
-          body: err instanceof Error ? err.message : 'Something went wrong.',
+          body: userErrorText(err, 'Refresh to check, then try again.'),
           tone: 'error',
         }),
       },

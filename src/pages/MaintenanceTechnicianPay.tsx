@@ -91,7 +91,7 @@ export function MaintenanceTechnicianPay({ onOpenJob }: { onOpenJob: (id: string
   if (data && !data.ready) {
     return (
       <section className="bg-card rounded-card border border-solid border-line-soft p-4 sm:p-5 max-w-[760px] text-meta text-muted-ink">
-        Technician pay arrives with the database updates of the job list and the phone's Done (migrations 0459, 0461 and 0465), not all applied yet.
+        Technician pay is not switched on yet. Ask IT to finish the system update.
       </section>
     );
   }

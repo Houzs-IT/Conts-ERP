@@ -1,6 +1,7 @@
 import { maySee, mayRun, mayWork } from '../lib/areaAccess';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import { Button } from '../components/Button';
 import { DateField, MoneyInput, TimeField } from '../components/inputs';
@@ -19,6 +20,7 @@ import { sizeLine } from '../lib/unitSize';
 import SplitPane from '../components/SplitPane';
 import { useToast } from '../components/Toast';
 import { useApi } from '../lib/useApi';
+import { shownFor, type JustGiven } from '../lib/justGiven';
 import { refreshNavCounts } from '../lib/navBadges';
 import { api, errorMessage } from '../lib/api';
 import { useCleaners, type Cleaner } from '../lib/useCleaners';
@@ -42,7 +44,7 @@ import { statusOf } from '../lib/status';
 import { cleanRowTone, type CleanRowTone } from '../lib/cleanRowTone';
 import { StatusBadge } from '../components/StatusBadge';
 import { ChoiceChips } from '../components/ChoiceChips';
-import { CLEAN_PAYERS, CLEAN_PAYER_LABEL, isCleanPayer, payerEffect, payerLock, type CleanPayer } from '../lib/cleanPayer';
+import { CLEAN_PAYERS, CLEAN_PAYER_LABEL, OWNER_STAY, isCleanPayer, payerEffect, payerLabel, payerLock, type CleanPayer } from '../lib/cleanPayer';
 import { KeyFacts } from '../components/KeyFacts';
 import { PhoneJobCard, PhoneJobList, PhoneStayTime } from '../components/ops/PhoneJobCard';
 import { CleanProof, stageCounts, stageOf } from '../components/ops/CleanProof';
@@ -92,8 +94,9 @@ interface Detail {
   cost: { amount: number; source: 'unit' | 'history' | 'default' | 'job' | 'table'; charged: boolean; cleanerPay?: number | null; priceSet?: boolean;
     /** What the clean is charged and paid as each type the office picks between: a change of type re-prices it. */
     asKind?: Record<string, { amount: number; cleanerPay: number | null }> | null;
-    /** Who pays (migration 0455): the charge's payer once charged, else the job's choice; null for an external job. */
-    payer?: { chargeTo: string; chargeId: string | null; ready: boolean; mayChange: boolean; fixed: string | null } | null } | null;
+    /** Who pays (migration 0455): the charge's payer once charged, else the job's choice, or the company's record after the
+     *  owner's own stay (ownStay); null for an external job. */
+    payer?: { chargeTo: string; chargeId: string | null; ready: boolean; ownStay?: boolean; mayChange: boolean; fixed: string | null } | null } | null;
   external?: { address: string; clientName: string | null; clientPhone: string | null } | null;
   damage: { id: string; title: string; state: string; reportedAt: string }[];
   day?: string | null;
@@ -102,6 +105,9 @@ interface Detail {
 
 type Tab = 'board' | 'history' | 'prices' | 'pay' | 'profit' | 'billing';
 type DayPick = 'today' | 'tomorrow' | 'pick';
+const BOARD_PHASES = ['all', 'todo', 'doing', 'done'] as const;
+type BoardPhase = (typeof BOARD_PHASES)[number];
+const BOARD_PARAMS = ['day', 'phase', 'who', 'building', 'job'];
 
 const KIND_NAME: Record<string, string> = { turnover: 'Basic clean', deep_clean: 'Deep clean', light_clean: 'Light clean' };
 /** A job still titled by its type follows the type; a title someone typed stays. */
@@ -117,7 +123,7 @@ const isTabOpen = (user: Parameters<typeof maySee>[0], tab: Tab): boolean => {
 };
 
 export default function CleaningPage() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useStepParams();
   const { user } = useSession();
   const asked = params.get('tab');
   const isKnownTab = asked === 'history' || asked === 'prices' || asked === 'pay' || asked === 'profit' || asked === 'billing';
@@ -126,8 +132,9 @@ export default function CleaningPage() {
     const n = new URLSearchParams(p);
     if (t !== 'board') n.set('tab', t); else n.delete('tab');
     if (t !== 'history') HISTORY_PARAMS.forEach(k => n.delete(k));
+    if (t !== 'board') BOARD_PARAMS.forEach(key => n.delete(key));
     return n;
-  }, { replace: true });
+  });
 
   if (tab === 'prices') return <PricesView tabs={<TabSwitch tab={tab} onTab={setTab} />} />;
   if (tab === 'pay') return <PayView tabs={<TabSwitch tab={tab} onTab={setTab} />} />;
@@ -154,14 +161,27 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
   const navigate = useNavigate();
   const toast = useToast();
   const now = useNow(30000);
-  const [pick, setPick] = useState<DayPick>('today');
-  const [picked, setPicked] = useState(mytDay(2));
+  const [params, setParams] = useStepParams();
+  const setBoardParam = (key: string, value: string | null, options?: { replace: boolean }): void => setParams(current => {
+    if (value) current.set(key, value); else current.delete(key);
+    return current;
+  }, options);
+  const askedDay = params.get('day') ?? '';
+  const isAskedDate = /^\d{4}-\d{2}-\d{2}$/.test(askedDay);
+  const pick: DayPick = isAskedDate ? 'pick' : askedDay === 'tomorrow' ? 'tomorrow' : 'today';
+  const [lastPickedDay, setLastPickedDay] = useState(() => mytDay(2));
+  const picked = isAskedDate ? askedDay : lastPickedDay;
+  const setPick = (nextPick: DayPick): void => setBoardParam('day', nextPick === 'today' ? null : nextPick === 'tomorrow' ? 'tomorrow' : picked);
   const date = pick === 'today' ? mytDay(0) : pick === 'tomorrow' ? mytDay(1) : picked;
-  const [cleaner, setCleaner] = useState('');
-  const [building, setBuilding] = useState('');
+  const cleaner = params.get('who') ?? '';
+  const setCleaner = (cleanerId: string): void => setBoardParam('who', cleanerId);
+  const building = params.get('building') ?? '';
+  const setBuilding = (buildingId: string): void => setBoardParam('building', buildingId);
   // Status switch: All (the default, ready units on top), To do (not started, incl. checkouts with no job), In progress, Done.
-  const [phase, setPhase] = useState<'all' | 'todo' | 'doing' | 'done'>('all');
-  const [selected, setSelected] = useState<string | null>(null);
+  const phase: BoardPhase = BOARD_PHASES.find(key => key === params.get('phase')) ?? 'all';
+  const setPhase = (nextPhase: BoardPhase): void => setBoardParam('phase', nextPhase === 'all' ? null : nextPhase);
+  const selected = params.get('job');
+  const setSelected = (jobId: string | null, options?: { replace: boolean }): void => setBoardParam('job', jobId, options);
   const [creating, setCreating] = useState(false);
   const [assignFor, setAssignFor] = useState<{ buildingId: string; name: string } | null>(null);
   // Overdue jobs span several days, so a building there is assigned by its jobs, not by one day (assign-building).
@@ -255,30 +275,31 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
   const canMarkPickedDone = pickedRows.length > 0 && pickedRows.every(isOverdue);
   const boardPicks: Picks | undefined = mayBulk ? { has: id => picks.has(id), toggle: togglePicks } : undefined;
   const sel = rows.find(r => r.id === selected) ?? null;
-  useEffect(() => { if (selected && data && !rows.some(r => r.id === selected)) setSelected(null); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (selected && data && !rows.some(r => r.id === selected)) setSelected(null, { replace: true }); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ?task=<id> (from a notification): open that clean on its own day.
-  const [params, setParams] = useSearchParams();
   const linkedTask = params.get('task');
   useEffect(() => {
     if (!linkedTask) return;
     let live = true;
-    api.get<{ day: string | null }>(`/housekeeping/tasks/${encodeURIComponent(linkedTask)}`).then(t => {
+    const openLinkedTask = (day: string | null, jobId: string | null): void => {
       if (!live) return;
-      if (t.day) {
-        if (t.day === mytDay(0)) setPick('today'); else if (t.day === mytDay(1)) setPick('tomorrow'); else { setPick('pick'); setPicked(t.day); }
-      }
-      setSelected(linkedTask);
-    }).catch(() => {}).finally(() => {
-      if (live) setParams(p => { const n = new URLSearchParams(p); n.delete('task'); return n; }, { replace: true });
-    });
+      setParams(current => {
+        current.delete('task');
+        if (day === mytDay(0)) current.delete('day'); else if (day) current.set('day', day === mytDay(1) ? 'tomorrow' : day);
+        if (jobId) current.set('job', jobId);
+        return current;
+      }, { replace: true });
+    };
+    api.get<{ day: string | null }>(`/housekeeping/tasks/${encodeURIComponent(linkedTask)}`)
+      .then(task => openLinkedTask(task.day, linkedTask), () => openLinkedTask(null, null));
     return () => { live = false; };
   }, [linkedTask]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function act(key: string, fn: () => Promise<unknown>, ok: { title: string; body?: string }) {
     setBusy(key);
-    try { await fn(); toast({ tone: 'success', ...ok }); reload(); }
-    catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); }
+    try { await fn(); toast({ tone: 'success', ...ok }); reload(); return true; }
+    catch (e) { toast({ tone: 'critical', title: 'Not saved.', body: errorMessage(e, 'Try again in a moment.') }); return false; }
     finally { setBusy(null); }
   }
   const guestLeft = (body: { taskId?: string; reservationId?: string }, unit: string) =>
@@ -399,7 +420,7 @@ function BoardView({ onTab }: { onTab: (t: Tab) => void }) {
         leading={<>
           <Segmented label="Day" value={pick} onChange={setPick}
             options={[{ value: 'today', label: 'Today' }, { value: 'tomorrow', label: 'Tomorrow' }, { value: 'pick', label: 'Pick date' }]} />
-          {pick === 'pick' && <DateField aria-label="Day" value={picked} onChange={v => v && setPicked(v)} className={cx(INPUT, 'h-9 w-auto')} />}
+          {pick === 'pick' && <DateField aria-label="Day" value={picked} onChange={pickedDay => { if (pickedDay) { setLastPickedDay(pickedDay); setBoardParam('day', pickedDay); } }} className={cx(INPUT, 'h-9 w-auto')} />}
         </>}
         right={visibleDepartures.length > 0 && (
           <Button size="sm" variant="brand" loading={busy === 'plan-all'} onClick={() => void planAll()} className="max-md:w-full">
@@ -556,7 +577,7 @@ function BuildingCard({ group, now, future, selected, busy, onSelect, onGuestLef
   group: { id: string; name: string; rows: Row[]; departures: Departure[]; repairs: RepairOnDay[] }; now: number; future: boolean; selected: string | null; busy: string | null;
   onSelect: (id: string) => void; onGuestLeft: (b: { taskId?: string; reservationId?: string }, unit: string) => void; onUndoLeft: (taskId: string, unit: string) => void;
   onCheckIn: (reservationId: string, time: string, unit: string) => void; onPlan: (d: Departure) => void; onAssign?: () => void; picks?: Picks;
-  cleaners: Cleaner[]; onAssignOne: (taskId: string, unit: string, cleanerIds: string[], label: string) => void;
+  cleaners: Cleaner[]; onAssignOne: (taskId: string, unit: string, cleanerIds: string[], label: string) => Promise<boolean>;
 }) {
   const external = group.id === 'external';
   const doneN = group.rows.filter(r => r.status === 'done').length;
@@ -680,13 +701,15 @@ function CardLine({ icon, className, children }: { icon: string; className?: str
 
 /** The chip under the lines: "Assign cleaner" opens a small list where you tick one or more cleaners (the first ticked is the
  *  main one), then press Apply. A started or finished job only shows its names: change those in the job's panel. */
-function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: Cleaner[]; assigning: boolean; onAssign: (cleanerIds: string[], label: string) => void }) {
+function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: Cleaner[]; assigning: boolean; onAssign: (cleanerIds: string[], label: string) => Promise<boolean> }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
-  const current = useMemo(() => [...new Set([r.cleanerId, ...r.cleaners.map(c => c.cleanerId)].filter((id): id is string => !!id))], [r.cleanerId, r.cleaners]);
+  const savedIds = useMemo(() => [...new Set([r.cleanerId, ...r.cleaners.map(c => c.cleanerId)].filter((id): id is string => !!id))], [r.cleanerId, r.cleaners]);
+  const [given, setGiven] = useState<JustGiven<Row, { ids: string[]; names: string[] }> | null>(null);
+  const savedNames = r.cleaners.length ? r.cleaners.map(c => c.name) : r.assigneeName ? [r.assigneeName] : [];
+  const { ids: current, names } = shownFor(given, r, { ids: savedIds, names: savedNames });
   const [picked, setPicked] = useState<string[]>(current);
   const anchor = useRef<HTMLButtonElement>(null);
-  const names = r.cleaners.length ? r.cleaners.map(c => c.name) : r.assigneeName ? [r.assigneeName] : [];
   const text = names.length ? `${names[0]}${names.length > 1 ? ` +${names.length - 1}` : ''}` : 'Assign cleaner';
   const editable = r.status !== 'cleaning' && r.status !== 'done';
   const close = useCallback(() => { setOpen(false); setQ(''); }, []);
@@ -699,7 +722,10 @@ function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: C
   const changed = picked.length !== current.length || picked.some((id, i) => id !== current[i]);
   const apply = () => {
     close();
-    if (changed) onAssign(picked, picked.map(id => cleaners.find(c => c.id === id)?.name ?? 'cleaner').join(', '));
+    if (!changed) return;
+    const people = picked.map(id => cleaners.find(c => c.id === id)?.name ?? 'cleaner');
+    setGiven({ row: r, value: { ids: picked, names: people } });
+    void onAssign(picked, people.join(', ')).then(ok => { if (!ok) setGiven(null); });
   };
   const chip = cx('inline-flex items-center gap-1.5 h-8 px-2.5 max-w-full min-w-0 rounded-control border border-solid border-line bg-card text-meta font-medium', names.length ? 'text-ink' : 'text-muted-ink');
   if (!editable) return <span title={names.join(', ') || undefined} className={chip}><Icon name="UserPlus" size="sm" /><span className="truncate">{text}</span></span>;
@@ -708,7 +734,7 @@ function CleanerChip({ r, cleaners, assigning, onAssign }: { r: Row; cleaners: C
       <button ref={anchor} type="button" disabled={assigning} aria-haspopup="dialog" aria-expanded={open} aria-label={`Cleaners for ${r.unitNumber}: ${text}`}
         onClick={e => { e.stopPropagation(); if (!open) setPicked(current); setOpen(o => !o); }} onKeyDown={e => e.stopPropagation()} title={names.join(', ') || undefined}
         className={cx(chip, 'cursor-pointer [font-family:inherit] hover:border-ink disabled:opacity-60 disabled:cursor-default', open && 'border-ink bg-page')}>
-        <Icon name="UserPlus" size="sm" /><span className="truncate">{assigning ? 'Saving...' : text}</span>
+        <Icon name="UserPlus" size="sm" /><span className="truncate">{text}</span>
         <span className={cx('grid transition-transform duration-150', open && 'rotate-180')}><Icon name="ChevronDown" size="sm" /></span>
       </button>
       <Floating anchor={anchor} open={open} onClose={close} width={296} maxHeight={420} label={`Pick cleaners for ${r.unitNumber}`}>
@@ -768,7 +794,7 @@ const CARD_NOTE = 'pl-6 text-meta';
  *  status, leaving guest, arriving guest, cleaner, then the one action that is next), so they line up across the grid. */
 function CleanCard({ r, now, active, busy, assigning, savingIn, cleaners, onSelect, onGuestLeft, onUndoLeft, onCheckIn, onAssign, picked, onPick }: {
   r: Row; now: number; active: boolean; busy: boolean; assigning: boolean; savingIn: boolean; cleaners: Cleaner[]; onSelect: () => void; onGuestLeft: () => void; onUndoLeft: () => void;
-  onCheckIn: (time: string) => void; onAssign: (cleanerIds: string[], label: string) => void; picked?: boolean; onPick?: (on: boolean) => void;
+  onCheckIn: (time: string) => void; onAssign: (cleanerIds: string[], label: string) => Promise<boolean>; picked?: boolean; onPick?: (on: boolean) => void;
 }) {
   const st = statusOf('cleaning', r.status);
   const files = r.photoCount + r.videoCount;
@@ -802,7 +828,7 @@ function CleanCard({ r, now, active, busy, assigning, savingIn, cleaners, onSele
         <div className="flex flex-col gap-0.5 min-w-0">
           <CardLine icon="Users" className="text-muted-ink">
             {r.previous ? <>
-              <GuestName name={r.previous.guestName} />
+              <GuestName name={r.previous.guestName} /><OwnStayMark stay={r.previous} />
               <span className="whitespace-nowrap">Checkout by <b className="text-ink [font-variant-numeric:tabular-nums]">{r.previous.checkOutTime}</b></span>
               {r.previous.lateCheckOut && <LateBadge unpaid={r.previous.lateCheckOutUnpaid} />}
             </> : <span>No guest leaving</span>}
@@ -852,7 +878,7 @@ function DepartureCard({ d, now, future, busy, savingIn, onGuestLeft, onCheckIn,
         <span className="flex-none"><StatusBadge tone="critical" size="sm">No cleaning job</StatusBadge></span>
       </div>
       <CardLine icon="Users" className="text-muted-ink">
-        <GuestName name={d.guestName} />
+        <GuestName name={d.guestName} /><OwnStayMark stay={d} />
         <span className="whitespace-nowrap">Checkout by <b className="text-ink [font-variant-numeric:tabular-nums]">{d.checkOutTime}</b></span>
         {d.lateCheckOut && <LateBadge unpaid={d.lateCheckOutUnpaid} />}
         {d.state === 'checked_out' && <StatusBadge tone="gold" size="sm">Out</StatusBadge>}
@@ -901,6 +927,10 @@ const shortDay = (day: string) => dayLabel(day).replace(/^\w+\s/, '');
 /** A guest's name on one line, cut short with the full name on hover, so long names no longer break the card's lines. */
 function GuestName({ name, className }: { name: string; className?: string }) {
   return <span dir="auto" title={name} className={cx('min-w-0 max-w-full truncate text-ink', className)}>{name}</span>;
+}
+/** Beside the name of an owner staying in their own unit, unless the name already says so: that clean is charged apart. */
+function OwnStayMark({ stay }: { stay: Pick<Guest, 'channel' | 'guestName'> }) {
+  return stay.channel === OWNER_STAY && stay.guestName !== 'Owner stay' ? <span className="flex-none"><StatusBadge tone="neutral" size="sm">Owner stay</StatusBadge></span> : null;
 }
 /** The late checkout badge; a request not yet paid says so on hover. */
 function LateBadge({ unpaid }: { unpaid?: boolean }) {
@@ -1117,6 +1147,7 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
         <div className="rounded-control bg-muted p-2.5 flex flex-col gap-0.5 min-w-0">
           <span className="text-meta text-muted-ink">Leaving</span>
           {row.previous ? <><b className="[font-variant-numeric:tabular-nums]">{row.previous.checkOutTime}</b><GuestName name={row.previous.guestName} />
+            <OwnStayMark stay={row.previous} />
             {row.previous.lateCheckOut && <span className="text-meta text-warning">{row.previous.lateCheckOutUnpaid ? 'Late checkout, not paid yet' : 'Late checkout'}</span>}
             {row.guestOut ? <span className="text-meta text-gold-ink font-medium">{row.guestLeftAuto ? `Guest out · ${autoLabel(row)}` : `Guest out${row.guestLeftAt ? ` at ${hm(row.guestLeftAt)}` : ''}`}</span>
               : !done && row.day <= mytDay(0) && <Button size="sm" variant="secondary" className="mt-1 self-start" onClick={onGuestLeft}>Guest left</Button>}</>
@@ -1138,7 +1169,8 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
 
       <div className="flex flex-col gap-2">
         {data ? <CleanProof taskId={row.id} unitLabel={unitLabel} media={data.media} done={done} onUploaded={refresh} openAddRef={openAdd}
-            hint={!done && files === 0 ? 'At least 1 After photo or video to complete'
+            addAfterElsewhere={row.state === 'in_progress' && files === 0}
+            hint={!done && files === 0 ? undefined
               : <PhotosPdfButton items={[...data.media].sort((a, b) => Number(stageOf(a) === 'after') - Number(stageOf(b) === 'after'))} title={unitLabel}
                 sub={`Cleaning (${KIND_LABEL[row.kind] ?? row.kind}) for ${dayLabel(row.day)}`} fileStem={unitLabel} label={m => (stageOf(m) === 'before' ? 'Before' : 'After')} />}
             words={{ title: 'Proof of work', beforeOrAfter: 'Before or after the clean', before: 'Before', after: 'After', addBefore: 'Add Before photos', addAfter: 'Add After photos',
@@ -1152,7 +1184,8 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
       {/* Phones: the main action is pinned to the bottom of the sheet (the last item, stuck there), since the sheet
           runs well past one screen. */}
       {!done && (
-        <div className="grid grid-flow-col auto-cols-fr gap-3 max-md:order-last max-md:sticky max-md:bottom-0 max-md:z-[2] max-md:-mx-5 max-md:-mb-5 max-md:px-5 max-md:pt-3 max-md:pb-[calc(12px+env(safe-area-inset-bottom))] max-md:bg-card max-md:[border-top:1px_solid_var(--color-line)]">
+        <div className="flex flex-col gap-2 max-md:order-last max-md:sticky max-md:bottom-0 max-md:z-[2] max-md:-mx-5 max-md:-mb-5 max-md:px-5 max-md:pt-3 max-md:pb-[calc(12px+env(safe-area-inset-bottom))] max-md:bg-card max-md:[border-top:1px_solid_var(--color-line)]">
+        <div className="grid grid-flow-col auto-cols-fr gap-3">
           {row.state !== 'in_progress' && (
             // One black button, the next step: Start until the clean is under way, then a photo, then Mark complete.
             <Button variant="primary" icon={<Icon name="Play" size="sm" />} loading={busy === 'start'}
@@ -1168,6 +1201,9 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
             }, 'Cleaning job complete.', `${unitLabel} is ready.`)}>
             Mark complete
           </Button>
+        </div>
+        {/* Why Mark complete is grey, under it, not as small print beside the photos (walk W7-29). */}
+        {files === 0 && <span className="text-meta text-muted-ink">Mark complete needs at least 1 After photo or video.</span>}
         </div>
       )}
       {data?.cost && <CleanAmount taskId={row.id} cost={data.cost} external={!!row.external} done={done} kindName={kindName} onSaved={refresh} />}
@@ -1231,7 +1267,8 @@ function CleanDetail({ row, now, onClose, onChanged, onGuestLeft, onCheckIn, sav
 /** The clean's amount: what it is charged (the cleaning fee on the unit's costs, or the external job's price) and what the
  *  cleaner is paid. The office may type its own figure until the clean is charged. Paid by (migration 0455; chew, 8 Dec
  *  2026): the owner, on the owner statement as before, or the company, whose charge stays on the unit's costs as the
- *  record and off the owner statement; chosen before or after the clean is done. */
+ *  record and off the owner statement; chosen before or after the clean is done. After the owner's own stay it is no
+ *  choice: that record, and the owner is charged apart (src/lib/cleanPayer.ts payerFor). */
 function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
   taskId: string; cost: NonNullable<Detail['cost']>; external: boolean; done: boolean; kindName: string; onSaved: () => void;
 }) {
@@ -1280,6 +1317,7 @@ function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
       )}
       <span className="text-meta text-muted-ink">
         {external ? 'The price of this external job.'
+          : company && payer.ownStay ? `${cost.charged ? 'Recorded on the unit' : 'Recorded on the unit when complete'}: ${kindName}.`
           : company ? `${cost.charged ? 'Recorded on the unit' : 'Recorded on the unit when complete'}, paid by the company: ${kindName}. Not on the owner statement.`
           : cost.charged ? `Charged to the unit: ${kindName}.` : `Charged to the unit when complete: ${kindName} (${COST_SOURCE[cost.source] ?? cost.source}).`}
         {cost.cleanerPay != null ? ` Internal cost ${rm(cost.cleanerPay)}.` : ''}
@@ -1287,7 +1325,7 @@ function CleanAmount({ taskId, cost, external, done, kindName, onSaved }: {
       {payer && (payerLocked
         ? <div className="flex items-baseline gap-2 pt-1">
             <span className="flex-1 font-semibold">Paid by</span>
-            <span>{isCleanPayer(payer.chargeTo) ? CLEAN_PAYER_LABEL[payer.chargeTo] : payer.chargeTo}</span>
+            <span>{payerLabel(payer.chargeTo, payer.ownStay)}</span>
           </div>
         : <div className="pt-1">
             <ChoiceChips<CleanPayer> label="Paid by" value={isCleanPayer(payer.chargeTo) ? payer.chargeTo : ''} disabled={paying}
@@ -1521,8 +1559,8 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
   // Deleting: an unfinished job for whoever runs Cleaning, a finished one for management only.
   const mayDelete = mayRun(user, 'cleaning');
   const isManagement = user?.role === 'management';
-  const [params, setParams] = useSearchParams();
-  const update = (mut: (p: URLSearchParams) => void) => setParams(prev => { const n = new URLSearchParams(prev); mut(n); n.delete('page'); return n; }, { replace: true });
+  const [params, setParams] = useStepParams();
+  const update = (applyChange: (next: URLSearchParams) => void) => setParams(current => { const next = new URLSearchParams(current); applyChange(next); next.delete('page'); return next; });
   const setParam = (k: string, v: string) => update(p => { if (v) p.set(k, v); else p.delete(k); });
 
   const cleaner = params.get('cleaner') ?? '';
@@ -1531,9 +1569,19 @@ function HistoryView({ onTab }: { onTab: (t: Tab) => void }) {
   const show = SHOW.some(o => o.value === params.get('state')) ? params.get('state')! : '';
   const urlQ = params.get('q') ?? '';
   const [draft, setDraft] = useState(urlQ);
+  const lastSentSearch = useRef(urlQ);
   useEffect(() => {
-    const t = setTimeout(() => { if (draft.trim() !== urlQ) setParam('q', draft.trim()); }, 300);
-    return () => clearTimeout(t);
+    if (urlQ === lastSentSearch.current) return;
+    lastSentSearch.current = urlQ;
+    setDraft(urlQ);
+  }, [urlQ]);
+  useEffect(() => {
+    const searchTimer = setTimeout(() => {
+      if (draft.trim() === lastSentSearch.current) return;
+      lastSentSearch.current = draft.trim();
+      setParam('q', draft.trim());
+    }, 300);
+    return () => clearTimeout(searchTimer);
   }, [draft]); // eslint-disable-line react-hooks/exhaustive-deps
   const { cleaners } = useCleaners(false);
 
@@ -1752,7 +1800,7 @@ function HistoryEditModal({ row, onClose, onSaved, onDelete }: { row: HistoryRow
           )}
           {payer && (payerLocked
             ? <FormRow label="Paid by" hint={payerLocked}>
-                <span>{isCleanPayer(payer.chargeTo) ? CLEAN_PAYER_LABEL[payer.chargeTo] : payer.chargeTo}</span>
+                <span className="text-copy">{payerLabel(payer.chargeTo, payer.ownStay)}</span>
               </FormRow>
             : <ChoiceChips<CleanPayer> label="Paid by" value={form.payer} disabled={busy} onChange={p => set({ payer: p })}
                 options={CLEAN_PAYERS.map(p => ({ value: p, label: CLEAN_PAYER_LABEL[p] }))}
@@ -1764,7 +1812,8 @@ function HistoryEditModal({ row, onClose, onSaved, onDelete }: { row: HistoryRow
             </p>
           ) : charged != null && (
             <p className="m-0 text-meta text-muted-ink">
-              {start?.payer === 'the_conts' ? `Recorded on the unit at ${rm(charged)}, paid by the company: not on the owner statement.` : `Charged to the unit at ${rm(charged)}.`}
+              {start?.payer !== 'the_conts' ? `Charged to the unit at ${rm(charged)}.`
+                : payer?.ownStay ? `Recorded on the unit at ${rm(charged)}.` : `Recorded on the unit at ${rm(charged)}, paid by the company: not on the owner statement.`}
               {' '}A new type changes the charge and the cleaner's pay to that type's price; a new day does not.
             </p>
           )}

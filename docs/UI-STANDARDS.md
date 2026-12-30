@@ -91,6 +91,30 @@ every pull request.
   `DataTable`: search, a Filters popover whose choices carry counts, a date button with presets, removable chips with
   Clear all, and an optional second row for the page's one either/or switch. Its panels are bottom sheets at 640px and under.
 
+## 9. Phone
+
+- A list card carries four facts (who or what, the amount, the state, the date that matters); the rest sit under
+  "Show all details". A bare date or figure is written with its column's name.
+- Extra filters wait behind one button that says how many are on; search stays visible.
+- The first screen answers why the person opened it: the owner sees the payout, Today shows who arrives and leaves.
+- No hint that says what a row or button plainly does. Screen code has no look-behind patterns (old iPhones).
+
+## 10. Boxes, rows and headings (Reviews first)
+
+Reviews follows these today through `.reviews-page` and `src/pages/reviews/reviewUi.tsx`. Other pages move over one at a time.
+
+- Headings: a section is an h2 at 15px (`text-heading`), a card is an h3 at 13px (`text-copy font-semibold`). Small uppercase
+  labels are `Eyebrow`, one letter spacing (0.12em).
+- Padding: a card is 20px, 16px on a phone. Rows inside it start on the same left edge as its heading.
+- Borders: one grey `line` border and `--shadow-card` round the card, `line-soft` for everything inside it. No box in a box.
+- Buttons and fields: 36px, 44px on a phone.
+- Number boxes: `ReviewTile`. The colour goes on the number, never on the box.
+- Filled means a fact (`StatusBadge`). Outlined means you can press it (a filter); the chosen one is black.
+- A chevron on the left opens the row here, and the open row turns `muted`. A chevron on the right goes to another view.
+- Links inside text are underlined. Keyboard focus is one `gold-ink` ring.
+- The sparkle icon means cleaning and nothing else.
+- Say it in words when an icon could be read two ways: "Liked" and "Disliked", not a plus and a minus.
+
 ## The checks
 
 | Check (`scripts/checks/`) | Fails on |
@@ -104,6 +128,7 @@ every pull request.
 | `require-audit.mjs` | a POST / PUT / PATCH / DELETE handler that never writes the audit log |
 | `shared-paths.mjs` | an engine file imported by Property OS that CI or a deploy workflow does not watch |
 | `engine-palette.mjs` | an engine status colour in `engine/frontend/conts/palette.mjs` that differs from `tokens.json` |
+| `plain-errors.mjs` | an engine error message that names a code field, or an engine screen that pastes a raw error (excuse with `plain-errors-ok: <reason>`; `--counts` prints the allowed leftovers) |
 
 Each check first runs its matcher on a planted bad sample and a good sample, and fails if the bad one is not caught,
 so a broken pattern cannot report a clean codebase. Allow-lists are short and every entry states its reason; fix the

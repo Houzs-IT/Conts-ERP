@@ -11,6 +11,7 @@ import { PAYER_LABEL, CATEGORY_LABEL, MODEL, typeOf, codeName, type ContractType
 import { useContractTypes } from '../lib/useContractTypes';
 import { statusLabel, type StatusEntity } from '../lib/status';
 import { TASK_CATEGORY_LABEL, TASK_FLAG_LABEL, isTaskCategory } from '../lib/maintenanceTaskTypes';
+import { RENT_BY, tenantBillsText } from '../lib/managedRent';
 import { CloseButton } from './CloseButton';
 import { useMedia } from '../lib/useMedia';
 
@@ -27,8 +28,9 @@ export interface HistoryEntry {
 }
 interface Payload { data: HistoryEntry[]; total: number; page: number; pageSize: number; names?: Record<string, string> }
 
-/** What happened, as a phrase after the person's name. Anything not listed reads from its code. */
-const ACTION: Record<string, string> = {
+/** What happened, as a phrase after the person's name. Anything not listed reads from its code. The System health
+ *  feed reads the same words (src/lib/auditFeedWords.ts). */
+export const ACTION: Record<string, string> = {
   'reservation.create': 'created this reservation', 'reservation.duplicate': 'created this reservation as a copy',
   'reservation.status': 'changed the status', 'reservation.cancel': 'cancelled the reservation', 'reservation.dates': 'changed the dates',
   'reservation.amount': 'changed the guest total',
@@ -48,6 +50,8 @@ const ACTION: Record<string, string> = {
   'owner.create': 'added this owner', 'owner.update': 'edited the owner', 'owner.invite': 'invited the owner to the portal', 'owner.notify': 'messaged the owner', 'owner.delete': 'deleted the owner', 'owner.view_as': 'opened the owner portal as this owner',
   'contract.create': 'created the contract', 'contract.update': 'edited the contract', 'contract.renew': 'started a new contract', 'contract.extend': 'extended the contract',
   'statement.generate': 'generated the statement', 'statement.finalise': 'marked the statement final', 'statement.send': 'sent the statement', 'statement.adjust': 'adjusted the statement',
+  'owner_ledger.record': 'recorded what owners are owed in the books',
+  'owner_ledger.pay': 'recorded owners as paid',
   'payout.create': 'created the owner payout', 'payout.run': 'started an owner payout run', 'payout.processing': 'marked it processing', 'payout.paid': 'marked it paid', 'payout.failed': 'marked it failed',
   'expense.create': 'recorded the expense', 'expense.update': 'edited the expense', 'expense.delete': 'deleted the expense',
   'task.assign': 'assigned the cleaning job', 'task.assign_cleaner': 'assigned the cleaning job', 'task.start': 'started the cleaning job', 'task.complete': 'finished the cleaning job',
@@ -98,6 +102,7 @@ const FIELD: Record<string, [string, Kind?]> = {
   contractCode: ['Contract type'], code: ['Code'], revenueModel: ['Income model'], agentPct: ['Agent share', 'pct'], agentName: ['Agent'],
   rent: ['Rent', 'money'], guarantee: ['Monthly minimum', 'money'], yearlyGuarantee: ['Yearly minimum', 'money'], tenantName: ['Tenant'],
   endsOn: ['Ends on', 'date'], notRenewed: ['Not renewed', 'bool'], agreement: ['Agreement'],
+  rentCollectedBy: ['Rent collected by'], tenantPays: ['Bills the tenant pays'],
   countryCode: ['Nationality'], idType: ['ID type'], idNumber: ['ID number'], dateOfBirth: ['Date of birth'], language: ['Language'],
   // A kind of job on the maintenance job list (migration 0459).
   name: ['Name'], deptCharge: ['Department charge', 'money'], techPay: ['Technician pay', 'money'], effectiveFrom: ['From', 'date'],
@@ -134,6 +139,7 @@ function known(k: string, v: string, table: string, types: readonly ContractType
   if (table === 'tasks' && k === 'kind' && CLEAN_KIND[v]) return CLEAN_KIND[v];
   if (table === 'tasks' && (k === 'state' || k === 'status') && v === 'resolved') return 'Done';
   if (k === 'chargeTo') return PAYER_LABEL[v] ?? null;
+  if (k === 'rentCollectedBy') return RENT_BY.find(r => r.value === v)?.label ?? null;
   if (k === 'category' && table === 'maintenance_task_types') return isTaskCategory(v) ? TASK_CATEGORY_LABEL[v] : null;
   if (k === 'category') return (table === 'expenses' ? CATEGORY_LABEL[v] : REPAIR_CATEGORY[v] ?? CATEGORY_LABEL[v]) ?? null;
   if (k === 'assigneeKind') return ASSIGNEE_KIND[v] ?? null;
@@ -166,6 +172,7 @@ function show(k: string, v: unknown, names: Record<string, string>, types: reado
     if (kind === 'text' && /^[a-z]+(_[a-z]+)+$/.test(v)) return humanize(v);
     return v.length > 160 ? `${v.slice(0, 160)}...` : (k === 'owner' || k === 'displayName' ? personName(v) : v);
   }
+  if (k === 'tenantPays' && Array.isArray(v)) return tenantBillsText(v) || 'none';
   if (Array.isArray(v)) return v.map(x => (typeof x === 'string' ? x : JSON.stringify(x))).join(', ') || 'none';
   if (typeof v === 'number') return count(v);
   return JSON.stringify(v);

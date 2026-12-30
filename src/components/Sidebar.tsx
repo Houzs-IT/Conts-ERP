@@ -1,7 +1,7 @@
 import { type CSSProperties, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { color, dcGlass, shell, radius, motion, text } from '../theme';
-import { entryPath, foldedChildren, groupName, isDreamCrafterHost, navFor, withoutOffItems, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type Workspace } from '../lib/navigation';
+import { entryPath, groupName, isDreamCrafterHost, navFor, withoutOffItems, workspaceOf, WORKSPACE_LABEL, type BadgeKey, type NavGroup, type Workspace } from '../lib/navigation';
 import { useScmEngine } from '../lib/useScmEngine';
 import { useSession } from '../lib/session';
 import { confirmLeaving } from '../lib/useLeaveGuard';
@@ -149,8 +149,7 @@ function parentOf(groups: NavGroup[], path: string) {
 export function activeKey(groups: NavGroup[], path: string) {
   let best: { key: string; len: number } | null = null;
   for (const g of groups) for (const it of [...g.items, ...g.items.flatMap(i => i.children ?? [])]) {
-    // A heading opens the entry under it, which is the one that is current.
-    if (!it.path || ('heading' in it && it.heading)) continue;
+    if (!it.path) continue;
     if (it.path === path) return it.key;
     if (it.path !== '/' && path.startsWith(it.path + '/') && (!best || it.path.length > best.len)) best = { key: it.key, len: it.path.length };
   }
@@ -163,8 +162,6 @@ export { withoutOffItems };
 export default function Sidebar({ path, navigate, open, onToggle }: Props) {
   const { user, logout } = useSession();
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  // A heading inside a folding list (Profit and loss, Airbnb), opened or closed by the person.
-  const [openHeads, setOpenHeads] = useState<Record<string, boolean>>({});
   const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
   const [profileOpen, setProfileOpen] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
@@ -395,24 +392,8 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
 
                   {isOpen && it.children && (
                     <div style={{ margin: `2px 0 4px ${look.tile ? 22 : 20}px`, paddingLeft: 12, borderLeft: `1px solid ${look.rule}`, display: 'flex', flexDirection: 'column', gap: 1 }}>
-                      {foldedChildren(it.children, openHeads, path).map(c => {
-                        const on = !c.heading && c.path === path;
-                        const pad = `0 9px 0 ${9 + (c.indent ?? 0) * 12}px`;
-                        if (c.heading) return (
-                          // A heading shows or hides the entries under it; it opens no page (finance, 18 Dec 2026).
-                          <button key={c.key} type="button" aria-expanded={!!c.open} onClick={() => setOpenHeads(h => ({ ...h, [c.key]: !c.open }))}
-                            style={{
-                              display: 'flex', alignItems: 'center', gap: 8, height: shell.navItemL3, padding: pad, borderRadius: 7, cursor: 'pointer',
-                              border: 'none', width: '100%', font: 'inherit', textAlign: 'left', boxSizing: 'border-box', background: 'transparent',
-                              // Quieter than the page in view (finance, 18 Dec 2026: the white bold headings read as selected).
-                              color: look.text, fontWeight: 500, paddingLeft: 1 + (c.indent ?? 0) * 12,
-                            }}>
-                            <span aria-hidden style={{ display: 'flex', flex: 'none', opacity: 0.55, transition: `transform 180ms ${motion.ease}`, transform: `rotate(${c.open ? 90 : 0}deg)` }}>
-                              <Icon name="ChevronRight" size="sm" />
-                            </span>
-                            <span style={{ flex: 1, minWidth: 0, fontSize: text.meta, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{c.label}</span>
-                          </button>
-                        );
+                      {it.children.map(c => {
+                        const on = c.path === path;
                         return (
                           <a key={c.key} href={c.path} onClick={e => { if (!opensInPlace(e)) return; e.preventDefault(); navigate(c.path); }} aria-current={on ? 'page' : undefined}
                             onPointerEnter={() => linkSoon(c.path)}
@@ -420,7 +401,7 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
                             title={countOf(c.badge) > 0 ? `${c.label}: ${countWords(c.badge, countOf(c.badge))}` : undefined}
                             style={{
                               display: 'flex', alignItems: 'center', gap: 8, height: shell.navItemL3,
-                              padding: pad, borderRadius: 7, cursor: 'pointer', border: 'none', width: '100%',
+                              padding: '0 9px', borderRadius: 7, cursor: 'pointer', border: 'none', width: '100%',
                               font: 'inherit', textAlign: 'left', textDecoration: 'none', boxSizing: 'border-box',
                               color: on ? look.textOn : look.faint,
                               background: on ? look.childOnBg : 'transparent',
@@ -457,7 +438,7 @@ export default function Sidebar({ path, navigate, open, onToggle }: Props) {
               // BUTTONS §2: Notification settings have no screen yet, so they are not offered. My account holds the
               // person's own password, two-step sign-in, recent sign-ins and other devices.
               { label: 'My account', icon: 'ShieldCheck', go: () => { setProfileOpen(false); navigate('/account'); } },
-              { label: 'Log out', icon: 'LogOut', danger: true, go: logout },
+              { label: 'Sign out', icon: 'LogOut', danger: true, go: logout },
             ].map(m => (
               <button key={m.label} onClick={m.go}
                 style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', width: '100%', border: 'none', borderBottom: `1px solid ${color.borderMuted}`, background: 'none', cursor: 'pointer', font: 'inherit', textAlign: 'left', color: m.danger ? 'var(--color-critical-fg)' : color.ink }}>

@@ -21,7 +21,7 @@ import { clockOf, dayTitle } from "./renovationBetaPhotosModel";
 import { betaMediaApi } from "./renovationBetaMediaApi";
 import { betaSiteApi, type SiteDelivery, type SitePhoto } from "./renovationBetaSiteApi";
 import { BETA, TONES } from "./renovationBetaTheme";
-import { doStatusWords } from "../scm-v2/renovationDoStatus";
+import { doStatusWords } from "../scm/renovationDoStatus";
 import { statusLabel } from "../../vendor/scm/lib/status-pill";
 import { BetaLoading } from "./BetaLoading";
 import { DocsDownloadAll } from "./BetaDocsDownload";
@@ -116,7 +116,7 @@ function DocRow({ d, day, today, last, lines, all, focused, canWrite, onAdd, onD
             <WsBadge tone={st.tone}>{st.text}</WsBadge>
             <span style={{ display: "flex", flexWrap: "wrap", gap: 8, marginLeft: "auto" }}>
               <button type="button" aria-label={`Download ${d.no}`} onClick={onDownload} style={btnStyle("outline", "sm")}><FileDown size={14} aria-hidden="true" />Download</button>
-              {canWrite && <button type="button" onClick={onAdd} style={btnStyle("outline", "sm")}><Camera size={14} aria-hidden="true" />Upload POD</button>}
+              {canWrite && <button type="button" onClick={onAdd} style={btnStyle("outline", "sm")}><Camera size={14} aria-hidden="true" />Upload photo</button>}
             </span>
           </div>
           <div style={{ display: "flex", flexWrap: "wrap", columnGap: 18, rowGap: 4 }}>

@@ -14,6 +14,7 @@ import { showsPosPinCard } from "./posPinEligibility";
 import { isExternalPosition, EXTERNAL_POSITION_MESSAGE } from "../../lib/externalPosition";
 import { useBranding } from "../../hooks/useBranding";
 import { defaultPersonalLocalPart, mailDomainOf } from "../MailCenter/mail-personal";
+import { userErrorText } from "../../lib/error-sentences";
 
 /* Invite Member — design handoff screen 03. One centered modal: person &
  * email, an assignment summary prefilled from the Directory's current
@@ -224,7 +225,7 @@ export function TeamInviteModal({
       });
       onInvited();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not send the invite");
+      toast.error(userErrorText(e, "Could not send the invite"));
     } finally {
       setSending(false);
     }
@@ -256,7 +257,7 @@ export function TeamInviteModal({
         });
         results.push({ email: addr, ok: true });
       } catch (e) {
-        results.push({ email: addr, ok: false, error: e instanceof Error ? e.message : "failed" });
+        results.push({ email: addr, ok: false, error: userErrorText(e, "The invitation was not sent. Refresh to check, then try again.") });
       }
     }
     // One roster read, then stamp the shared team on every member the batch
@@ -405,7 +406,7 @@ export function TeamInviteModal({
               {sent.activated
                 ? "The member can sign in right away with the password you set."
                 : sent.email_sent
-                  ? "They'll receive a link to set their password. You can also share the link directly."
+                  ? "They'll receive a link to set their password. If it does not arrive, resend the invitation from their row."
                   : "Email didn't go out automatically — share the invite link below directly."}
             </p>
           </div>
@@ -689,7 +690,7 @@ export function TeamInviteModal({
             {deptPositions.length === 0 ? (
               <p className="mb-0 mt-2 text-[12px] text-ink-muted">
                 {deptId == null
-                  ? "Pick a department first — positions are department-scoped."
+                  ? "Pick a department first — positions belong to a department."
                   : "This department has no positions yet."}
               </p>
             ) : (
