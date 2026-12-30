@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { BUILD_ID } from '../lib/buildId';
+import { canTakeNewVersion } from '../lib/onTheWay';
 import { hasUnsavedWork, NEW_VERSION_EVENT } from '../lib/unsavedWork';
 
 const CHECK_EVERY_MS = 5 * 60_000;
 const REMIND_AFTER_MS = 30 * 60_000;
 
 /** Tells someone with Conts open that a newer version has been deployed. Compares this bundle's build id
- *  with dist/version.json every few minutes and whenever the tab comes back into view. It never reloads
- *  by itself, so a half-filled form is not lost; the user reloads when ready. */
+ *  with dist/version.json every few minutes and whenever the tab comes back into view. It never reloads the page
+ *  someone is on, so a half-filled form is not lost; the user reloads when ready. A tab open for two hours takes the
+ *  new version by itself as another page opens, when nothing would be lost (lib/onTheWay.ts). */
 export default function UpdateNotice() {
   const [stale, setStale] = useState(false);
   const [dismissed, setDismissed] = useState(false);
@@ -20,6 +23,15 @@ export default function UpdateNotice() {
     window.addEventListener(NEW_VERSION_EVENT, onNewVersion);
     return () => window.removeEventListener(NEW_VERSION_EVENT, onNewVersion);
   }, []);
+
+  const { pathname } = useLocation();
+  const shown = useRef(pathname);
+  useEffect(() => {
+    if (shown.current === pathname) return;
+    shown.current = pathname;
+    const frameOpen = document.querySelector('iframe[title="Supply chain"]') !== null;
+    if (stale && canTakeNewVersion({ ageMs: performance.now(), pathname, unsaved: hasUnsavedWork(), frameOpen, hidden: document.hidden })) window.location.reload();
+  }, [pathname, stale]);
 
   useEffect(() => {
     let live = true;

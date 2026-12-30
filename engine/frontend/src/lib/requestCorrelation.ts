@@ -101,12 +101,35 @@ export async function fetchPastRelease(ask: () => Promise<Response>, mayRepeat =
   return ask();
 }
 
+const NOBODY_WAITS_FOR = /\/api\/(client-errors|presence\/heartbeat)$/;
+const ASKED_BY_THE_NEXT_PAGE_MS = 1_000;
+const AFTER_A_SAVE_MS = 10_000;
+const onTheWay = new Set<{ since: number; isSave: boolean }>();
+let lastSaveEndedAt = -Infinity;
+
+/** True while a save is on its way or just answered, or an answer is still awaited that the page just left asked for. */
+export function stillTalkingToServer(now: number): boolean {
+  if (now - lastSaveEndedAt < AFTER_A_SAVE_MS) return true;
+  return [...onTheWay].some(({ since, isSave }) => isSave || now - since > ASKED_BY_THE_NEXT_PAGE_MS);
+}
+
+function sendOff(input: RequestInfo | URL, init: RequestInit): () => void {
+  const method = init.method ?? (input instanceof Request ? input.method : "GET");
+  const request = { since: performance.now(), isSave: !/^(GET|HEAD)$/i.test(method) };
+  onTheWay.add(request);
+  return () => {
+    onTheWay.delete(request);
+    if (request.isSave) lastSaveEndedAt = performance.now();
+  };
+}
+
 /** Fetch one physical attempt. Call it again for a retry to mint a fresh id. */
 export async function correlatedFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
   const clientRequestId = createRequestId();
   const headers = new Headers(init.headers);
   headers.set("X-Request-Id", clientRequestId);
   const answered = requestStarted();
+  const arrived = NOBODY_WAITS_FOR.test(String(input instanceof Request ? input.url : input)) ? undefined : sendOff(input, init);
   try {
     const response = await fetchPastRelease(() => fetch(input, { ...init, headers }), canSendAgain(input, init));
     responseClientIds.set(response, clientRequestId);
@@ -119,6 +142,7 @@ export async function correlatedFetch(input: RequestInfo | URL, init: RequestIni
     throw correlateError(error, clientRequestId);
   } finally {
     answered();
+    arrived?.();
   }
 }
 
