@@ -35,6 +35,8 @@ export interface ReceiptLineRow {
   project_id: number | null; account_code: string | null; amount_sen: number; description: string | null; sort: number;
   /** The PO the line paid for, on a claim that pays several (migration 0491); else the claim names it. */
   purchase_order_id?: string | null;
+  /** The production order the line paid for (migration 0585). */
+  production_order_id?: string | null;
 }
 
 export const RECEIPT_COLS = `id, receipt_no, submitter_user_id, float_id, spend_date, amount_sen, vendor_name, note, status, reject_reason, checked_at, checked_by, topup_pv_id, payback_pv_id, replaces_id, source, created_at, payee_bank_name, payee_account_no, payee_account_name, supplier_id, purchase_order_id, ${OFFICIAL_DOC_COLS}`;
@@ -109,10 +111,16 @@ export async function splitDraftsOf(sb: Db, receiptIds: string[]): Promise<Map<s
   return out;
 }
 
+/** The numbers of the orders a claim names, in a few words; null when it names none. */
+function numbersOf(ids: Array<string | null | undefined>, numbers: Map<string, string>): string | null {
+  const named = [...new Set(ids)].flatMap(id => (id ? numbers.get(id) ?? [] : [])).sort();
+  return (named.length > 3 ? `${named.slice(0, 2).join(', ')} and ${named.length - 2} more` : named.join(', ')) || null;
+}
+
 /** A receipt as the screens show it. */
 export function receiptView(r: ReceiptRow, lines: ReceiptLineRow[], files: ReceiptFileRow[], names: Map<string, string>,
   poNumbers: Map<string, string> = new Map()) {
-  const pos = [...new Set([r.purchase_order_id, ...lines.map(l => l.purchase_order_id)])].flatMap(id => (id ? poNumbers.get(id) ?? [] : [])).sort();
+  const pos = numbersOf([r.purchase_order_id, ...lines.map(l => l.purchase_order_id)], poNumbers);
   return {
     id: r.id, receiptNo: r.receipt_no, submitterUserId: r.submitter_user_id, submitterName: names.get(r.submitter_user_id) ?? '',
     floatId: r.float_id, spendDate: String(r.spend_date).slice(0, 10), amountSen: Number(r.amount_sen), vendorName: r.vendor_name,
@@ -120,7 +128,7 @@ export function receiptView(r: ReceiptRow, lines: ReceiptLineRow[], files: Recei
     topUpPvId: r.topup_pv_id, paybackPvId: r.payback_pv_id, replacesId: r.replaces_id, source: r.source, renoReviewedBy: r.reno_reviewed_by ?? null, renoReviewedAt: r.reno_reviewed_at ?? null,
     bank: r.payee_bank_name ? { bankName: r.payee_bank_name, accountNo: r.payee_account_no ?? '', accountName: r.payee_account_name ?? '' } : null,
     supplierId: r.supplier_id ?? null, purchaseOrderId: r.purchase_order_id ?? null,
-    poNumber: (pos.length > 3 ? `${pos.slice(0, 2).join(', ')} and ${pos.length - 2} more` : pos.join(', ')) || null,
+    poNumber: pos, productionNumber: numbersOf(lines.map(l => l.production_order_id), poNumbers),
     lines: lines.map(l => ({ id: l.id, department: l.department, unitId: l.unit_id, maintenanceIssueId: l.maintenance_issue_id,
       projectId: l.project_id, accountCode: l.account_code, amountSen: Number(l.amount_sen), description: l.description, subDepartmentId: l.sub_department_id ?? null })),
     files: files.map(f => ({ id: f.id, fileName: f.file_name, mime: f.mime, officialDoc: f.official_doc === true })),
@@ -138,16 +146,21 @@ export function monthRange(month: string | undefined): { from: string; to: strin
 }
 
 /** The number of each PO some claims or requests name, by its id: finance sees which PO each is for (chew, 2 Dec 2026). */
-export async function poNumbersOf(sb: Db, poIds: Array<string | null | undefined>): Promise<Map<string, string>> {
+export async function poNumbersOf(sb: Db, poIds: Array<string | null | undefined>, table: 'purchase_orders' | 'production_orders' = 'purchase_orders'): Promise<Map<string, string>> {
   const ids = [...new Set(poIds.filter((x): x is string => !!x))];
-  const rows = await inChunks<{ id: string; po_number: string }>(ids, (part, f, t) => sb.from('purchase_orders').select('id, po_number').in('id', part).order('id').range(f, t));
+  const rows = await inChunks<{ id: string; po_number: string }>(ids, (part, f, t) => sb.from(table).select('id, po_number').in('id', part).order('id').range(f, t));
   return new Map(rows.map(p => [String(p.id), String(p.po_number)]));
 }
 
-/** Claims' lines, and the numbers of the POs the claims name, themselves or on a line. */
+/** Claims' lines, and the numbers of the POs and production orders the claims name, themselves or on a line. */
 export async function linesAndPos(sb: Db, receipts: ReceiptRow[]): Promise<{ lines: Map<string, ReceiptLineRow[]>; pos: Map<string, string> }> {
   const lines = await linesOf(sb, receipts.map(r => r.id));
-  return { lines, pos: await poNumbersOf(sb, [...receipts, ...[...lines.values()].flat()].map(x => x.purchase_order_id)) };
+  const all = [...lines.values()].flat();
+  const [pos, production] = await Promise.all([
+    poNumbersOf(sb, [...receipts, ...all].map(x => x.purchase_order_id)),
+    poNumbersOf(sb, all.map(l => l.production_order_id), 'production_orders'),
+  ]);
+  return { lines, pos: new Map([...pos, ...production]) };
 }
 
 /** Every row for a long list of ids: the ids in chunks (a URL has a length limit), each chunk paged past 1,000 rows. */

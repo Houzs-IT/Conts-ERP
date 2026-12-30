@@ -58,3 +58,14 @@ test('where the cost of one PO goes: its project, its projects, or no project at
   assert.equal(poGoesTo({ ...PANELS, projects: [...PANELS.projects, ...TRIP.projects] }), 'TC-PO-2612-094 is for several projects, and the cost is split between them: SHOWROOM; HARMONI; no project.');
   assert.match(poGoesTo(TRIP), /^TC-PO-2612-093 has no project, so this counts as a department's own cost\./);
 });
+
+test('production orders are claimed the same way, but one already on a claim is removed first', () => {
+  const trip = { ...TRIP, poNumber: 'TC-PRO-2612-001', supplierName: 'Workshop to site' };
+  const taken = { ...trip, id: uuid(4), poNumber: 'TC-PRO-2612-002', coveredBy: ['CLM-2612-140'], projects: [{ projectId: 7, label: 'SHOWROOM', leftSen: 0 }] };
+  assert.deepEqual(linesOnPos([trip], {}, 'pro'), { ok: true, lines: [{ productionOrderId: trip.id, projectId: null, amountSen: 4_500 }] });
+  const typed = { [amountKey(taken.id, 7)]: 900 };
+  assert.deepEqual(linesOnPos([trip, taken], typed, 'pro'), { ok: false, message: 'TC-PRO-2612-002 is already on CLM-2612-140. Remove it from this claim.' });
+  assert.equal(totalPaidSen([trip, taken], typed, 'pro'), 4_500);
+  assert.deepEqual(poNote(taken, money, 'pro'), { text: 'Already claimed on CLM-2612-140. Remove it.', isWarning: true });
+  assert.equal(poNote(trip, money, 'pro').text, 'Production order total RM 45.00');
+});

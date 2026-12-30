@@ -36,6 +36,7 @@ import {
 import { ProductionLineImportModal } from "../../components/scm/ProductionLineImportModal";
 import { useAuth as useHouzsAuth } from "../../auth/AuthContext";
 import { canOperateProductionOrders } from "../../auth/salesAccess";
+import { CONTS_EMBEDDED, openInPropertyOs } from "../../conts/embed";
 import { PageHeader } from "../../components/Layout";
 import { StatCard } from "../../components/StatCard";
 import { FilterPills } from "../../components/FilterPills";
@@ -119,6 +120,13 @@ type StatusTab =
 
 const fmtRm = (centi: number): string => fmtSen(centi);
 
+/** As the claim takes them (backend conts/po-claims.ts MAX_CLAIM_POS). */
+const MAX_CLAIM_ORDERS = 50;
+const claimWords = (r: PoHeaderRow): string => {
+  const on = extraOf(r).claimed_on;
+  return on ? on.join(", ") || "Not claimed" : "";
+};
+
 /* Items summary for the list column + Excel export (owner 2026-08-05) — the
    list embed already carries (item_code, qty) per line; render the same
    compact "CODE×qty · CODE×qty" the expansion details. */
@@ -172,7 +180,9 @@ const statusFor = (
   };
 
 /* Status and Progress are worked out on the server from Start and the plan dates (lib/renovation-production.ts). */
-type ProductionRowExtra = { plan_start?: string | null; progress?: ProductionProgress; assigned_to?: string[]; production_time_hours?: number | string | null; actual_minutes?: number };
+type ProductionRowExtra = { plan_start?: string | null; progress?: ProductionProgress; assigned_to?: string[]; production_time_hours?: number | string | null; actual_minutes?: number;
+  /** The staff claims already made on the order, by number; absent when they could not be read. */
+  claimed_on?: string[] };
 const extraOf = (r: PoHeaderRow): ProductionRowExtra => r as unknown as ProductionRowExtra;
 const PROGRESS_TONE: Record<string, "success" | "warning" | "error" | "neutral"> = {
   Draft: "neutral", Pending: "warning", "In progress": "neutral", Overdue: "error", "On hold": "neutral", Completed: "success", Cancelled: "error",
@@ -946,6 +956,11 @@ export function ProductionOrdersList() {
       return next;
     });
   const clearSelection = () => setSelectedIds(new Set());
+  /* What "Claim to me" takes of the ticked orders: not one already on a claim, nor a cancelled one. They stay ticked for
+     Print and Supplier date. One ticked on another page is checked by the claim form. */
+  const notClaimable = new Set(rows.filter((r) => (extraOf(r).claimed_on ?? []).length > 0 || isCancelledDocStatus(r.status)).map((r) => r.id));
+  const toClaim = [...selectedIds].filter((id) => !notClaimable.has(id));
+  const leftOut = selectedIds.size - toClaim.length;
   /* Ticking every row of a page stops at the page (owner, 26 Dec 2026: "can't go past 50"). Once a whole page is
      ticked and the list holds more, "Tick all N" ticks every order the list's filters match, read page by page. */
   const [tickingAll, setTickingAll] = useState(false);
@@ -1174,6 +1189,13 @@ export function ProductionOrdersList() {
       disableSort: true,
       getValue: (r) => (extraOf(r).assigned_to ?? []).join(", "),
       render: (r) => <span className="text-[12.5px] text-ink-secondary">{(extraOf(r).assigned_to ?? []).join(", ") || "Nobody yet"}</span>,
+    },    {
+      key: "claimed_on",
+      label: "Claim",
+      width: "128px",
+      disableSort: true,
+      getValue: claimWords,
+      render: (r) => <span className="text-[12.5px] text-ink-secondary">{claimWords(r)}</span>,
     },    {
       key: "created_by",
       label: "Created By",
@@ -1477,6 +1499,22 @@ export function ProductionOrdersList() {
                     <Button variant="ghost" onClick={clearSelection}>
                       Clear
                     </Button>
+                    {/* One claim for what was paid on all of them, on Property OS's My claims, as on the purchase order
+                        list (finance, 30 Dec 2026: outside workers' Grab trips, one production order each). For those who
+                        may read an order's price: the claim starts from it. */}
+                    {CONTS_EMBEDDED && mayImportLines && (
+                      <>
+                        {leftOut > 0 && <span className="text-[12.5px] text-ink-secondary">{leftOut} already claimed or cancelled</span>}
+                        <Button
+                          variant="secondary"
+                          disabled={toClaim.length === 0 || toClaim.length > MAX_CLAIM_ORDERS}
+                          title={toClaim.length > MAX_CLAIM_ORDERS ? `Up to ${MAX_CLAIM_ORDERS} production orders on one claim.` : undefined}
+                          onClick={() => openInPropertyOs(`/supply/my-claims?pro=${toClaim.join(",")}`)}
+                        >
+                          Claim to me ({toClaim.length})
+                        </Button>
+                      </>
+                    )}
                     <Button
                       variant="secondary"
                       icon={<CalendarClock size={14} />}

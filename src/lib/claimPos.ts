@@ -3,10 +3,20 @@
  * for each PO and project with what was paid there, so its amount is what those lines add up to. The engine gives the
  * POs, what is left on each and which claims or requests already pay it (GET /claims/purchase-orders?ids=, engine
  * conts/po-claims.ts posToClaim), and checks the lines again when the claim is handed in. Pure: node --test imports it.
+ *
+ * Production orders ticked on their own list are claimed the same way (finance, 30 Dec 2026: outside workers' Grab trips,
+ * one order each), but each once: one already on a claim is removed first (engine conts/production-claims.ts).
  */
 import type { NewLine } from './claims';
 
+/** What the claim is for: purchase orders, or production orders. Never both on one claim. */
+export type OrderKind = 'po' | 'pro';
+export const ORDER_WORD: Record<OrderKind, { one: string; many: string }> = {
+  po: { one: 'purchase order', many: 'purchase orders' }, pro: { one: 'production order', many: 'production orders' },
+};
+
 export interface ClaimPo {
+  /** On a production order, supplierName is the work it is for. */
   id: string; poNumber: string; supplierName: string; status: string; totalSen: number;
   /** The claims and payment requests that already pay it, by number. */
   coveredBy: string[];
@@ -21,7 +31,7 @@ export const MAX_REQUEST_FILES = 8;
 export const MAX_READ_FILES = 8;
 
 const PO_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** The POs ticked on the purchase order list, from the address's ?po=<id>,<id>. */
+/** The orders ticked on their list, from the address's ?po=<id>,<id> (or ?pro= for production orders). */
 export const posOfAddress = (po: string | null): string[] =>
   [...new Set((po ?? '').split(',').filter(id => PO_ID.test(id)))].slice(0, MAX_CLAIM_POS);
 
@@ -33,16 +43,20 @@ export function paidOn(po: ClaimPo, project: ClaimPo['projects'][number], typed:
   return key in typed ? typed[key] : project.leftSen || null;
 }
 
-/** What the claim comes to. A cancelled PO shows no amount, so it adds none. */
-export const totalPaidSen = (pos: readonly ClaimPo[], typed: TypedAmounts): number =>
-  pos.filter(po => po.status !== 'CANCELLED').reduce((n, po) => n + po.projects.reduce((m, p) => m + (paidOn(po, p, typed) ?? 0), 0), 0);
+/** Whether nothing can be claimed on it: cancelled, or a production order already on a claim. */
+export const isClosed = (po: ClaimPo, kind: OrderKind = 'po'): boolean => po.status === 'CANCELLED' || (kind === 'pro' && po.coveredBy.length > 0);
+
+/** What the claim comes to. A closed order shows no amount, so it adds none. */
+export const totalPaidSen = (pos: readonly ClaimPo[], typed: TypedAmounts, kind: OrderKind = 'po'): number =>
+  pos.filter(po => !isClosed(po, kind)).reduce((n, po) => n + po.projects.reduce((m, p) => m + (paidOn(po, p, typed) ?? 0), 0), 0);
 
 /** The claim's lines: one for each PO and project something was paid on. Every PO needs an amount, or it is removed. */
-export function linesOnPos(pos: readonly ClaimPo[], typed: TypedAmounts): { ok: true; lines: NewLine[] } | { ok: false; message: string } {
+export function linesOnPos(pos: readonly ClaimPo[], typed: TypedAmounts, kind: OrderKind = 'po'): { ok: true; lines: NewLine[] } | { ok: false; message: string } {
   const lines: NewLine[] = [];
   for (const po of pos) {
     if (po.status === 'CANCELLED') return { ok: false, message: `${po.poNumber} is cancelled. Remove it from this claim.` };
-    const paid = po.projects.flatMap(p => { const amountSen = paidOn(po, p, typed) ?? 0; return amountSen > 0 ? [{ purchaseOrderId: po.id, projectId: p.projectId, amountSen }] : []; });
+    if (isClosed(po, kind)) return { ok: false, message: `${po.poNumber} is already on ${po.coveredBy.join(', ')}. Remove it from this claim.` };
+    const paid = po.projects.flatMap(p => { const amountSen = paidOn(po, p, typed) ?? 0; return amountSen > 0 ? [{ ...(kind === 'pro' ? { productionOrderId: po.id } : { purchaseOrderId: po.id }), projectId: p.projectId, amountSen }] : []; });
     if (!paid.length) return { ok: false, message: `Enter what you paid on ${po.poNumber}, or remove it.` };
     lines.push(...paid);
   }
@@ -59,8 +73,10 @@ export function poGoesTo(po: ClaimPo): string {
 
 export type PoNote = { text: string; isWarning: boolean };
 /** What the form says under a PO: cancelled, already claimed or asked for (whole or part), or its total. */
-export function poNote(po: ClaimPo, money: (sen: number) => string): PoNote {
-  if (po.status === 'CANCELLED') return { text: 'This purchase order is cancelled. Remove it.', isWarning: true };
+export function poNote(po: ClaimPo, money: (sen: number) => string, kind: OrderKind = 'po'): PoNote {
+  if (po.status === 'CANCELLED') return { text: `This ${ORDER_WORD[kind].one} is cancelled. Remove it.`, isWarning: true };
+  if (isClosed(po, kind)) return { text: `Already claimed on ${po.coveredBy.join(', ')}. Remove it.`, isWarning: true };
+  if (kind === 'pro') return po.totalSen > 0 ? { text: `Production order total ${money(po.totalSen)}`, isWarning: false } : { text: 'It has no amount yet: enter what was paid.', isWarning: false };
   const leftSen = po.projects.reduce((n, p) => n + p.leftSen, 0);
   const on = po.coveredBy.join(', ');
   if (on && leftSen === 0) return { text: `Already on ${on}, with nothing left to pay. Remove it, or enter what else you paid.`, isWarning: true };

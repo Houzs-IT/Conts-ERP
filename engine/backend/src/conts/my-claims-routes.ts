@@ -20,6 +20,7 @@
 //   GET  /accounts, /projects       what a cost is, and the project it is on
 //   GET  /suppliers?q=, /purchase-orders?q=&supplierId=   who finance pays (office staff)
 //   GET  /purchase-orders?ids=     the POs one claim pays, each with what is left on it (office staff)
+//   GET  /production-orders?ids=   the production orders one claim pays, and the claim already on each (office staff)
 //   POST /utility-bills/*          scanned utility bills from Property OS (utility-bill-routes.ts; office staff)
 //   /cleaning-invoices/*           outside cleaning jobs billed and paid, from Property OS (cleaning-billing.ts; office staff)
 //   /airbnb-journals               an Airbnb payout's journal entry, from Property OS (airbnb-journal.ts; office staff)
@@ -48,6 +49,7 @@ import { lineDepartment, resolveFloatId } from './petty-cash';
 import { CLAIM_WAITING_STATUSES, stillWaiting } from './finance-waiting';
 import { RECEIPT_COLS, allRows, filesOf, floatBalances, linesAndPos, monthRange, receiptView, staffNames, type FloatRow, type ReceiptRow } from './petty-cash-store';
 import { MAX_CLAIM_POS, claimOnPos, posNamed, posToClaim } from './po-claims';
+import { claimOnProductionOrders, claimedMeanwhile, productionOrdersToClaim } from './production-claims';
 import type { Staff } from './staff-identity';
 import { bankDetailsOf, lastFour, sameName, savedBanksOf } from './petty-cash-routes';
 import { billColumns, findBooked, readAsk } from './already-booked';
@@ -221,10 +223,19 @@ export const handInHandler = async (c: Ctx): Promise<Response> => {
   let purchaseOrderId = b.purchaseOrderId ? String(b.purchaseOrderId) : null;
   if (staff.field && (supplierId || purchaseOrderId || several)) return c.json({ error: 'validation', message: 'A supplier or a purchase order is named by the office.' }, 422);
   if (several && purchaseOrderId) return c.json({ error: 'validation', message: 'Name the purchase order on the claim or on its lines, not both.' }, 422);
+  /* Or several production orders (finance, 30 Dec 2026: outside workers' Grab trips, one order each). They have no
+     supplier to pay, and one already on a claim is refused. */
+  const onProduction = sent.some(l => l.productionOrderId);
+  if (onProduction && staff.field) return c.json({ error: 'validation', message: 'A production order is named by the office.' }, 422);
+  if (onProduction && (several || purchaseOrderId || supplierId)) return c.json({ error: 'validation', message: 'Claim production orders and purchase orders separately.' }, 422);
   let supplierName: string | null = null;
   let rawLines: unknown = b.lines;
   let poOfLine: Array<string | null> = [];
-  if (several) {
+  if (onProduction) {
+    const on = await claimOnProductionOrders(sb, co.companyId, sent);
+    if (!on.ok) return c.json({ error: 'validation', message: on.message }, 422);
+    rawLines = on.lines;
+  } else if (several) {
     const on = await claimOnPos(sb, co.companyId, sent);
     if (!on.ok) return c.json({ error: 'validation', message: on.message }, 422);
     rawLines = on.lines;
@@ -296,8 +307,14 @@ export const handInHandler = async (c: Ctx): Promise<Response> => {
     }).select('id, receipt_no').single(),
   );
   if (error || !row) return fail(error?.message ?? 'insert returned nothing');
-  const ins = await sb.from('staff_receipt_lines').insert(built.lines.map((l, i) => ({ ...l, receipt_id: id, purchase_order_id: poOfLine[i] ?? null })));
+  const ins = await sb.from('staff_receipt_lines').insert(built.lines.map((l, i) => ({ ...l, receipt_id: id, purchase_order_id: poOfLine[i] ?? null,
+    ...(onProduction ? { production_order_id: String(sent[i]!.productionOrderId) } : {}) })));
   if (ins.error) return fail(ins.error.message);
+  if (onProduction) {
+    let taken: string | null;
+    try { taken = await claimedMeanwhile(sb, co.companyId, id, sent.map(l => String(l.productionOrderId))); } catch (e) { return fail((e as Error).message); }
+    if (taken) { await fail(taken); return c.json({ error: 'already_claimed', message: taken }, 409); }
+  }
   const fr = await sb.from('staff_receipt_files').insert(stored.map(s => ({ ...s, receipt_id: id })));
   if (fr.error) return fail(fr.error.message);
   const rv = await saveRecoveries(sb, id, recover.byUnit, staff.userId, 'receipt');
@@ -496,6 +513,16 @@ export const purchaseOrdersHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ purchaseOrders: ((data ?? []) as Array<{ id: string; po_number: string; supplier_id: string; status: string; total_sen: number; project_id: number | null }>)
     .map(p => ({ id: p.id, poNumber: p.po_number, supplierId: p.supplier_id, status: p.status, totalSen: Number(p.total_sen), projectId: p.project_id })) });
 };
+/** The production orders ticked on their list, for one claim. No search by number: an order's price is for those who may
+ *  open it there (scm/routes/production-orders.ts mayReadProductionPrices). */
+export const productionOrdersHandler = async (c: Ctx): Promise<Response> => {
+  const co = requireActiveCompanyId(c);
+  if (!co.ok) return c.json(co.refusal, 409);
+  if (staffOf(c).field) return c.json({ purchaseOrders: [] });
+  const ids = String(c.req.query('ids') ?? '').split(',').filter(Boolean);
+  if (ids.length > MAX_CLAIM_POS) return c.json({ error: 'validation', message: `${MAX_CLAIM_POS} production orders at most on one claim.` }, 422);
+  return c.json({ purchaseOrders: ids.length ? await productionOrdersToClaim(c.get('supabase'), co.companyId, ids) : [] });
+};
 
 /** The staff router. `source` marks which mount it is, for the receipt's source. */
 /** The Payment requests screen's "Waiting for payment" view, as one number (chew, 19 Nov 2026: the menu shows how many
@@ -559,6 +586,7 @@ export function myClaimsRouter(source: 'session' | 'forward') {
   r.get('/finance-waiting', financeWaitingHandler);
   r.get('/suppliers', suppliersHandler);
   r.get('/purchase-orders', purchaseOrdersHandler);
+  r.get('/production-orders', productionOrdersHandler);
   r.get('/formal-invoices', myFormalInvoicesHandler);
   r.post('/receipts/:id/formal-invoice', sendReceiptFormalInvoiceHandler);
   r.post('/requests/:id/formal-invoice', sendRequestFormalInvoiceHandler);

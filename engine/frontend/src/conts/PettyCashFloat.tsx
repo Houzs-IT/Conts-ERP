@@ -256,6 +256,7 @@ export function PettyCashFloat() {
           {r.rejectReason && <span className="block text-xs text-ink-muted">{r.rejectReason}</span>}
           {r.overLimit && <span className="block text-xs text-err">Project over its limit</span>}
           {r.poNumber && <span className="block text-xs text-ink-muted">PO {r.poNumber}</span>}
+          {r.productionNumber && <span className="block text-xs text-ink-muted">{r.productionNumber}</span>}
           {formalInvoiceLine(r.formalInvoice) && <span className="block text-xs text-err">{formalInvoiceLine(r.formalInvoice)}</span>}
           {r.formalInvoice && r.formalInvoice.state !== "CHECKED" && r.formalInvoice.note && <span className="block text-xs text-ink-muted">Asked for: {r.formalInvoice.note}</span>}
         </span>

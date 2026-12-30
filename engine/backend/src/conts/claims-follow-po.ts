@@ -30,7 +30,7 @@ export type PoSave = (db: Db) => PromiseLike<{ error: Failure | null }>;
 
 const UNPAID: readonly ReceiptStatus[] = ['HANDED_IN', 'CHECKED'];
 /** Two lines alike in all of these are one line, for both amounts. */
-const SAME: ReadonlyArray<keyof ClaimLine> = ['purchase_order_id', 'project_id', 'department', 'sub_department_id', 'unit_id', 'maintenance_issue_id', 'account_code', 'description'];
+const SAME: ReadonlyArray<keyof ClaimLine> = ['purchase_order_id', 'production_order_id', 'project_id', 'department', 'sub_department_id', 'unit_id', 'maintenance_issue_id', 'account_code', 'description'];
 
 async function must<T>(query: PromiseLike<{ data: T; error: Failure | null }>): Promise<T> {
   const { data, error } = await query;

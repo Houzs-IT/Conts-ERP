@@ -89,8 +89,8 @@ const utilKindOf = (r: PaymentRequest): UtilKind | null => {
   return /indah water/i.test(d) ? "sewerage" : /^\s*electricity/im.test(d) ? "electricity" : /^\s*water/im.test(d) ? "water" : /^\s*internet/im.test(d) ? "internet" : null;
 };
 const no = (r: Row) => (r.kind === "request" ? r.q.requestNo : r.c.receiptNo);
-/** The PO a request pays, or a claim paid for (chew, 2 Dec 2026): two requests on one PO stand out. */
-const poOf = (r: Row) => (r.kind === "request" ? r.q.poNumber : r.c.poNumber) ?? null;
+/** The PO a request pays, or a claim paid for (chew, 2 Dec 2026): two requests on one PO stand out. Or a claim's production orders. */
+const poOf = (r: Row) => (r.kind === "request" ? r.q.poNumber : r.c.poNumber ?? r.c.productionNumber) ?? null;
 const askedOn = (r: Row) => (r.kind === "request" ? r.q.createdAt.slice(0, 10) : r.c.spendDate);
 /** The asking day in Malaysia, as every screen writes a date (W5-14: the staff side read 25/12/2026, this list 2026-12-25). */
 const askedOnText = (r: Row) => fmtDate(r.kind === "request" ? r.q.createdAt : r.c.spendDate);
@@ -636,6 +636,7 @@ function RowDetail({ r, lineText }: { r: Row; lineText: (l: Line) => string }) {
           {field("By", <>{r.c.submitterName}{r.c.keepsFloat && <span className="block text-xs text-err">{floatWarningText(r.c.keepsFloat)}</span>}</>)}
           {field("Shop", r.c.vendorName)}
           {r.c.poNumber && field("PO", r.c.poNumber)}
+          {r.c.productionNumber && field("Production order", r.c.productionNumber)}
           {payTo(r.c) !== r.c.submitterName && field("Pay", payTo(r.c))}
           {field("Bank", r.c.bank ? `${r.c.bank.bankName} ${r.c.bank.accountNo}` : <span className="text-err">No bank details</span>)}
           {field("Amount", <Money sen={r.c.amountSen} />)}

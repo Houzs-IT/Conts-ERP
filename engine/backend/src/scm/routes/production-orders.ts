@@ -61,6 +61,7 @@ import { heldSoBehindLines, soOnHoldResponse } from '../lib/source-document-gate
 import { projectChange, projectOfSoLines, projectsById, readNamedLineProjects, readNamedProject } from '../lib/po-project';
 import { productionOrderIdsByLineProject, projectLabelOf, projectsOfOrders, readProductionLineProjects } from '../lib/production-project';
 import { listProjectsHandler } from '../../conts/project-limit-routes';
+import { claimsOnProductionOrders } from '../../conts/production-claims';
 import { actualMinutesByOrder, entryAddHandler, entryDeleteHandler, entryEditHandler, hoursGetHandler, stopRunningTimers, timerStartHandler, timerStopHandler } from './production-hours';
 
 export const productionOrders = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -299,6 +300,12 @@ productionOrders.get('/', async (c) => {
       customersRead: eager(chunkIn<OrderSo>(rows.map((r) => r.id), (batch, from, to) =>
         supabase.from('production_order_items').select('production_order_id, so:mfg_sales_order_items!inner (so:mfg_sales_orders!inner (debtor_name))')
           .in('production_order_id', batch).order('id').range(from, to))),
+      /* The claims staff already made on each order (conts/production-claims.ts), so it is not claimed again from here.
+         Only a mark: a failed read leaves it out, and handing the claim in still refuses. */
+      claimsRead: eager(claimsOnProductionOrders(supabase, activeCompanyId(c) ?? 0, rows.map((r) => r.id)).catch((e: Error) => {
+        console.error('[production-orders list] claims not read', e.message);
+        return null;
+      })),
       /* The page's lines, for the grid's line columns (Item Code, Qty, Delivery
          Date, ...) — the same read the export uses (lib/po-line-export.ts), so the
          screen and the file agree cell for cell. The legacy unpaged path does not
@@ -395,6 +402,8 @@ productionOrders.get('/', async (c) => {
       if (name && !customerOf.has(l.production_order_id)) customerOf.set(l.production_order_id, name);
     }
     for (const r of stamped.rows) (r as Record<string, unknown>).customer_name = customerOf.get(r.id) ?? null;
+    const claims = (await pageParts.claimsRead)();
+    if (claims) for (const r of stamped.rows) (r as Record<string, unknown>).claimed_on = (claims.get(r.id) ?? []).map((x) => x.receiptNo);
     const lines = (await pageParts.linesRead)();
     if (lines.error) return c.json({ error: 'lines_read_failed', reason: lines.error }, 500);
     const withLines = { rows: stamped.rows.map((r, i) => ({ ...r, lines: lines.rows[i].lines })) };

@@ -178,7 +178,7 @@ export const GUIDES: HowToGuide[] = [
         fields: [{ label: 'Hand in as', required: true, value: '"Claim to me" or "Request payment".', example: "'Claim to me'" }],
       },
       {
-        do: 'Claim to me: if you paid a supplier, or for a PO, pick them under "Supplier and PO" (optional); add the receipt, then check the date, amount and shop it read.',
+        do: 'Claim to me: if you paid a supplier, or for a PO, pick them under "Supplier and PO" (optional); add the receipt, then check the date, amount and shop it read. For several production orders, tick them on the Production orders list and press "Claim to me" there: one claim for all of them.',
         fields: [
           { label: 'Paid back by', required: false, value: '"Petty cash" or "Finance, by transfer" (only when your department keeps petty cash). A claim for a PO starts on "Finance, by transfer".', example: "'Finance, by transfer'" },
           { label: 'Whose account', required: false, value: 'For "Finance, by transfer": "Mine", or "Someone else\'s" when another person paid and you hand it in for them.', example: "'Someone else's'" },
