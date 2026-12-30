@@ -1001,6 +1001,55 @@ export async function recomputePoReceived(
    EVERY MEMBER IS IN A BUCKET — pinned by tests/statusBucketsEnumMembership.test.mjs. CLOSED joined `posted` on 2026-08-17
    out of NO bucket (it counted in `all`, showed in no tab). SAY IT PLAINLY: unlike the SI and DO maps, nothing here was ever a NON-member, so no GRN tab 500d and no GRN count was wrong - this half is a COVERAGE JUDGMENT and it MOVES A NUMBER an operator reads as fact. The Posted pill rises by the number of CLOSED GRNs and ?status=posted returns rows it never returned before. `posted` rather than a fourth `closed` pill because a CLOSED GRN's stock IN stands where a CANCELLED one's receipt was reversed, and it is the bucket GoodsReceivedList's statusFor() already fell back to - so the tab and the row chip stop disagreeing. If the owner wants CLOSED separated, the change is a `closed` entry here plus a StatusTab arm; nothing else depends on the pairing. */
 
+type ListedGrn = { id: string } & Record<string, unknown>;
+/** The listed receipts' lines and what was billed or returned against them, for the lock flags and "Transfer To". */
+async function readGrnLineUsage(sb: Parameters<typeof grnLineDownstream>[0], ids: string[]) {
+  const downstreamByGrn = new Map<string, Map<string, { docNumber: string; docType: 'PI' | 'PR'; qty: number }>>();
+  // Migration 0106 — collect each GRN's lines for the lock/convert flags.
+  const linesByGrn = new Map<string, Array<{ qty_accepted: number | null; invoiced_qty: number | null; returned_qty: number | null }>>();
+  // Owner 2026-07-02 — "Transfer To" list column: map each grn_item → its GRN so
+  // the per-line downstream (PI/PR) can be rolled up to a per-GRN doc-number set.
+  const grnByItem = new Map<string, string>();
+  /* The per-GRN line-code roll-up (Assigned-SO / Delivered) moved to the deferred
+     enrichment endpoint (grns-list-enrichment.ts), which rebuilds codesByGrn
+     itself — so this read no longer fetches item_code. It still feeds linesByGrn
+     (lock/convert flags) and grnByItem (downstream PI/PR roll-up). */
+  if (ids.length > 0) {
+    const { data: lineRows, error: lineErr } = await paginateAll<{ id: string; grn_id: string; qty_accepted: number | null; invoiced_qty: number | null; returned_qty: number | null }>((from, to) => sb
+      .from('grn_items')
+      .select('id, grn_id, qty_accepted, invoiced_qty, returned_qty')
+      .in('grn_id', ids)
+      .order('id')
+      .range(from, to));
+    if (lineErr) return { error: lineErr.message, linesByGrn, downstreamByGrn };
+    for (const li of (lineRows ?? []) as Array<{ id: string; grn_id: string; qty_accepted: number | null; invoiced_qty: number | null; returned_qty: number | null }>) {
+      const arr = linesByGrn.get(li.grn_id) ?? [];
+      arr.push({ qty_accepted: li.qty_accepted, invoiced_qty: li.invoiced_qty, returned_qty: li.returned_qty });
+      linesByGrn.set(li.grn_id, arr);
+      if (li.id) grnByItem.set(li.id, li.grn_id);
+    }
+  }
+  // Per-GRN downstream: aggregate the per-line PI/PR breakdown into one deduped
+  // doc-number list per GRN (qty summed across lines of the same PI/PR). Reuses
+  // the same helper the detail page uses; cancelled PIs/PRs are already excluded.
+  if (grnByItem.size > 0) {
+    const { byLine, error: linkErr } = await grnLineDownstream(sb, [...grnByItem.keys()]);
+    if (linkErr) return { error: linkErr.message, linesByGrn, downstreamByGrn };
+    for (const [itemId, entries] of byLine.entries()) {
+      const grnId = grnByItem.get(itemId);
+      if (!grnId) continue;
+      const acc = downstreamByGrn.get(grnId) ?? new Map();
+      for (const e of entries) {
+        const prev = acc.get(e.docNumber);
+        if (prev) prev.qty += e.qty;
+        else acc.set(e.docNumber, { docNumber: e.docNumber, docType: e.docType, qty: e.qty });
+      }
+      downstreamByGrn.set(grnId, acc);
+    }
+  }
+  return { error: null, linesByGrn, downstreamByGrn };
+}
+
 grns.get('/', async (c) => {
   const sb = c.get('supabase');
   // .limit(500) bounds the result so PostgREST's default 1000-row cap can't
@@ -1024,6 +1073,9 @@ grns.get('/', async (c) => {
   let statusMoneySen: Record<string, number> | undefined;
   let countError: string | null = null; // held, not returned here, so the LIST read's own error still wins the report
 
+  let usageRead: Promise<() => Awaited<ReturnType<typeof readGrnLineUsage>>> | null = null;
+  let linesRead: Promise<() => Awaited<ReturnType<typeof attachGrnLines<ListedGrn>>>> | null = null;
+
   if (!paginate) {
     /* --- LEGACY PATH (unchanged) --- */
     let q = sb.from('grns').select(GRN_LIST_SELECT).order('received_at', { ascending: false }).limit(500);
@@ -1046,6 +1098,8 @@ grns.get('/', async (c) => {
     const supplierId = filters.supplierId;
     let q = orderGrnList(filterGrnList(sb.from('grns').select(grnListSelect(filters), { count: 'exact' }), filters, c), filters.sort);
     q = q.range(page * pageSize, page * pageSize + pageSize - 1);
+    // Sent before the counts: a Worker holds six connections, and the page is what the rest of the list waits for.
+    const pageRead = eager((async () => q)());
 
     /* Status counts mirror the FE filter-pill buckets (draft / posted /
        cancelled) over the SAME company + supplier filters but WITHOUT status /
@@ -1070,10 +1124,16 @@ grns.get('/', async (c) => {
       countBase().in('status', GRN_STATUS_BUCKETS.cancelled),
       countBase().or(HELD_OR_TERM),
     ]));
-    const res = await q;
+    const res = (await pageRead)();
     data = res.data;
     error = res.error;
     total = res.count ?? (res.data?.length ?? 0);
+    if (!error) {
+      // The page's lines need only its receipts, so they do not wait for the counts.
+      const listed = (data ?? []) as ListedGrn[];
+      usageRead = eager(readGrnLineUsage(sb, listed.map((g) => g.id)));
+      linesRead = eager(attachGrnLines(sb, c, listed));
+    }
     const [allC, draftC, postedC, cancelledC, onHoldC] = (await countsProm)();
     // A count that could not be READ is reported, never served as 0; an empty bucket still answers 0 (lib/status-counts.ts).
     const counted = readStatusCounts({ all: allC, draft: draftC, posted: postedC, cancelled: cancelledC, on_hold: onHoldC });
@@ -1091,51 +1151,10 @@ grns.get('/', async (c) => {
   // header value instead. We still fetch the lines (ONE round trip) to derive the
   // convert-eligibility / lock flags (has_children / fully_invoiced /
   // fully_returned).
-  const rows = (data ?? []) as Array<{ id: string } & Record<string, unknown>>;
-  const ids = rows.map((g) => g.id);
-  // Migration 0106 — collect each GRN's lines for the lock/convert flags.
-  const linesByGrn = new Map<string, Array<{ qty_accepted: number | null; invoiced_qty: number | null; returned_qty: number | null }>>();
-  // Owner 2026-07-02 — "Transfer To" list column: map each grn_item → its GRN so
-  // the per-line downstream (PI/PR) can be rolled up to a per-GRN doc-number set.
-  const grnByItem = new Map<string, string>();
-  /* The per-GRN line-code roll-up (Assigned-SO / Delivered) moved to the deferred
-     enrichment endpoint (grns-list-enrichment.ts), which rebuilds codesByGrn
-     itself — so this read no longer fetches item_code. It still feeds linesByGrn
-     (lock/convert flags) and grnByItem (downstream PI/PR roll-up). */
-  if (ids.length > 0) {
-    const { data: lineRows, error: lineErr } = await paginateAll<{ id: string; grn_id: string; qty_accepted: number | null; invoiced_qty: number | null; returned_qty: number | null }>((from, to) => sb
-      .from('grn_items')
-      .select('id, grn_id, qty_accepted, invoiced_qty, returned_qty')
-      .in('grn_id', ids)
-      .order('id')
-      .range(from, to));
-    if (lineErr) return c.json({ error: 'load_failed', reason: lineErr.message }, 500);
-    for (const li of (lineRows ?? []) as Array<{ id: string; grn_id: string; qty_accepted: number | null; invoiced_qty: number | null; returned_qty: number | null }>) {
-      const arr = linesByGrn.get(li.grn_id) ?? [];
-      arr.push({ qty_accepted: li.qty_accepted, invoiced_qty: li.invoiced_qty, returned_qty: li.returned_qty });
-      linesByGrn.set(li.grn_id, arr);
-      if (li.id) grnByItem.set(li.id, li.grn_id);
-    }
-  }
-  // Per-GRN downstream: aggregate the per-line PI/PR breakdown into one deduped
-  // doc-number list per GRN (qty summed across lines of the same PI/PR). Reuses
-  // the same helper the detail page uses; cancelled PIs/PRs are already excluded.
-  const downstreamByGrn = new Map<string, Map<string, { docNumber: string; docType: 'PI' | 'PR'; qty: number }>>();
-  if (grnByItem.size > 0) {
-    const { byLine, error: linkErr } = await grnLineDownstream(sb, [...grnByItem.keys()]);
-    if (linkErr) return c.json({ error: 'load_failed', reason: linkErr.message }, 500);
-    for (const [itemId, entries] of byLine.entries()) {
-      const grnId = grnByItem.get(itemId);
-      if (!grnId) continue;
-      const acc = downstreamByGrn.get(grnId) ?? new Map();
-      for (const e of entries) {
-        const prev = acc.get(e.docNumber);
-        if (prev) prev.qty += e.qty;
-        else acc.set(e.docNumber, { docNumber: e.docNumber, docType: e.docType, qty: e.qty });
-      }
-      downstreamByGrn.set(grnId, acc);
-    }
-  }
+  const rows = (data ?? []) as ListedGrn[];
+  const usage = (await (usageRead ?? eager(readGrnLineUsage(sb, rows.map((g) => g.id)))))();
+  if (usage.error !== null) return c.json({ error: 'load_failed', reason: usage.error }, 500);
+  const { linesByGrn, downstreamByGrn } = usage;
   /* Assigned SO / Delivered columns (owner 2026-07-31) are MRP-DERIVED and now
      OMITTED here — not blanked (C16). Resolving them ran a company-wide
      computeMrp on this critical path (resolvePoSoCoveragePerSkuForPos), the
@@ -1150,9 +1169,9 @@ grns.get('/', async (c) => {
     downstream: [...(downstreamByGrn.get(g.id)?.values() ?? [])],
     ...computeGrnFlags(linesByGrn.get(g.id) ?? []),
   }));
-  if (!paginate) return c.json({ grns }); // lines (the export's own attach, lib/grn-export-rows.ts) only on the paged grid
-  const withLines = await attachGrnLines(sb, c, grns); if (withLines.error !== null) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
-  return c.json({ grns: withLines.rows, total, page, pageSize, statusCounts, statusMoneySen });
+  if (!linesRead) return c.json({ grns }); // lines (the export's own attach, lib/grn-export-rows.ts) only on the paged grid
+  const withLines = (await linesRead)(); if (withLines.error !== null) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
+  return c.json({ grns: grns.map((g, i) => ({ ...g, ac_doc_no: withLines.rows[i].ac_doc_no, lines: withLines.rows[i].lines })), total, page, pageSize, statusCounts, statusMoneySen });
 });
 
 /* ── GET /outstanding-po-items ──────────────────────────────────────────

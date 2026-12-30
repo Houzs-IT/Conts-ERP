@@ -277,6 +277,33 @@ productionOrders.get('/', async (c) => {
   let statusCounts: Record<string, number> | undefined;
   let countError: string | null = null; // held, not returned here, so the LIST read's own error still wins the report
 
+  /* Nothing is received against a production order: no downstream lock, no GRN column. */
+  const stampRows = (listed: unknown) => ((listed ?? []) as Array<{ id: string } & Record<string, unknown>>).map((r) => ({ ...r, has_children: false, transfer_to_grns: [] }));
+  /* What the page's rows need, asked for together as soon as the page answers; none of it waits for the counts. */
+  const readPageParts = (rows: ReturnType<typeof stampRows>) => {
+    const projectIds = [...new Set(rows.map((r) => Number((r as { project_id?: number | null }).project_id)).filter(Boolean))];
+    /* Each order's customer, from its lines' sales orders, for the list's "project - customer" heading (owner,
+       24 Nov 2026). A label: a failed read leaves it blank rather than failing the list. */
+    type SoHead = { debtor_name: string | null };
+    type SoLine = { so: SoHead | SoHead[] | null };
+    type OrderSo = { production_order_id: string; so: SoLine | SoLine[] | null };
+    return {
+      rows,
+      projectsRead: projectIds.length > 0
+        ? eager((async () => supabase.schema('public').from('projects').select('id, code, name, state').in('id', projectIds))())
+        : null,
+      customersRead: eager(chunkIn<OrderSo>(rows.map((r) => r.id), (batch, from, to) =>
+        supabase.from('production_order_items').select('production_order_id, so:mfg_sales_order_items!inner (so:mfg_sales_orders!inner (debtor_name))')
+          .in('production_order_id', batch).order('id').range(from, to))),
+      /* The page's lines, for the grid's line columns (Item Code, Qty, Delivery
+         Date, ...) — the same read the export uses (lib/po-line-export.ts), so the
+         screen and the file agree cell for cell. The legacy unpaged path does not
+         carry them: its callers never render a line column. */
+      linesRead: eager(attachPoLines(supabase, c, rows)),
+    };
+  };
+  let pageParts: ReturnType<typeof readPageParts> | null = null;
+
   if (!paginate) {
     /* --- LEGACY PATH (unchanged) --- */
     let q = supabase
@@ -306,6 +333,8 @@ productionOrders.get('/', async (c) => {
       c,
       VALID_STATUSES,
     ).range(page * pageSize, page * pageSize + pageSize - 1);
+    // Sent before the counts: a Worker holds six connections, and the page is what the rest of the list waits for.
+    const pageRead = eager((async () => q)());
 
     /* Status counts mirror the FE filter-pill buckets (draft / outstanding /
        open / partial / received / cancelled) over the SAME company + supplier
@@ -330,10 +359,11 @@ productionOrders.get('/', async (c) => {
       countBase().or(HELD_OR_TERM),
       ...(['pending', 'in_progress', 'overdue', 'completed'] as const).map((t) => filterProductionTab(countBase(), t, todayMyt())),
     ]));
-    const res = await q;
+    const res = (await pageRead)();
     data = res.data;
     error = res.error;
     total = res.count ?? (res.data?.length ?? 0);
+    if (!error) pageParts = readPageParts(stampRows(data));
     const [allC, draftC, outstandingC, openC, partialC, receivedC, cancelledC, onHoldC, pendingC, inProgressC, overdueC, completedC] = (await countsProm)();
     // A count that could not be READ is reported, never served as 0; an empty bucket still answers 0 (lib/status-counts.ts).
     const counted = readStatusCounts({ all: allC, draft: draftC, outstanding: outstandingC, open: openC, partial: partialC, received: receivedC, cancelled: cancelledC, on_hold: onHoldC, pending: pendingC!, in_progress: inProgressC!, overdue: overdueC!, completed: completedC! });
@@ -342,31 +372,18 @@ productionOrders.get('/', async (c) => {
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   if (countError) return c.json({ error: 'status_counts_failed', reason: countError }, 500);
 
-  /* Nothing is received against a production order: no downstream lock, no GRN column. */
-  const stamped = { rows: ((data ?? []) as Array<{ id: string } & Record<string, unknown>>).map((r) => ({ ...r, has_children: false, transfer_to_grns: [] })) };
-  if (paginate) {
+  if (pageParts) {
+    const stamped = { rows: pageParts.rows };
     const projectStates = new Map<number, string | null>();
-    const projectIds = [...new Set(stamped.rows.map((r) => Number((r as { project_id?: number | null }).project_id)).filter(Boolean))];
-    if (projectIds.length > 0) {
-      const { data: projects } = await supabase.schema('public').from('projects').select('id, code, name, state').in('id', projectIds);
+    if (pageParts.projectsRead) {
+      const { data: projects } = (await pageParts.projectsRead)();
       const list = (projects ?? []) as Array<{ id: number; code: string | null; name: string | null; state: string | null }>;
       const labels = new Map(list.map((x) => [Number(x.id), [x.code, x.name].filter(Boolean).join(' · ')]));
       for (const x of list) projectStates.set(Number(x.id), x.state);
       for (const r of stamped.rows) (r as Record<string, unknown>).project_label = labels.get(Number((r as { project_id?: number | null }).project_id)) ?? null;
     }
-    /* The page's lines, for the grid's line columns (Item Code, Qty, Delivery
-       Date, ...) — the same read the export uses (lib/po-line-export.ts), so the
-       screen and the file agree cell for cell. The legacy unpaged path does not
-       carry them: its callers never render a line column. */
-    /* Each order's customer, from its lines' sales orders, for the list's "project - customer" heading (owner,
-       24 Nov 2026). A label: a failed read leaves it blank rather than failing the list. */
-    type SoHead = { debtor_name: string | null };
-    type SoLine = { so: SoHead | SoHead[] | null };
-    type OrderSo = { production_order_id: string; so: SoLine | SoLine[] | null };
     const one = <T,>(v: T | T[] | null): T | null => (Array.isArray(v) ? v[0] ?? null : v);
-    const customers = await chunkIn<OrderSo>(stamped.rows.map((r) => r.id), (batch, from, to) =>
-      supabase.from('production_order_items').select('production_order_id, so:mfg_sales_order_items!inner (so:mfg_sales_orders!inner (debtor_name))')
-        .in('production_order_id', batch).order('id').range(from, to));
+    const customers = (await pageParts.customersRead)();
     if (customers.error) console.error('[production-orders list] customers not read; headings show the project only', customers.error.message);
     const customerOf = new Map<string, string>();
     for (const l of customers.data) {
@@ -374,14 +391,15 @@ productionOrders.get('/', async (c) => {
       if (name && !customerOf.has(l.production_order_id)) customerOf.set(l.production_order_id, name);
     }
     for (const r of stamped.rows) (r as Record<string, unknown>).customer_name = customerOf.get(r.id) ?? null;
-    const withLines = await attachPoLines(supabase, c, stamped.rows);
-    if (withLines.error) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
+    const lines = (await pageParts.linesRead)();
+    if (lines.error) return c.json({ error: 'lines_read_failed', reason: lines.error }, 500);
+    const withLines = { rows: stamped.rows.map((r, i) => ({ ...r, lines: lines.rows[i].lines })) };
     await attachMaterialReadiness(c, supabase, withLines.rows as Array<Record<string, unknown>>, activeCompanyId(c) ?? null);
     await attachProgress(supabase, withLines.rows as Array<Record<string, unknown>>, (r) => projectStates.get(Number(r.project_id)) ?? null);
     if (!mayReadProductionPrices(c)) hidePrices(withLines.rows as Array<Record<string, unknown>>);
     return c.json({ purchaseOrders: withLines.rows, total, page, pageSize, statusCounts });
   }
-  const purchaseOrders = stamped.rows as Array<{ id: string } & Record<string, unknown>>;
+  const purchaseOrders = stampRows(data) as Array<{ id: string } & Record<string, unknown>>;
   /* The phone's list: no project state on this path, so a state-only holiday is not counted here. */
   await attachProgress(supabase, purchaseOrders, () => null);
   const projectRows = [...new Set(purchaseOrders.map((r) => Number(r.project_id)).filter(Boolean))];
