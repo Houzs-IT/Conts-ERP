@@ -5,8 +5,8 @@
    数字旁边而不是下面), the head and body as text, each row kind's dress, the
    page a sheet prints on. */
 import { describe, expect, it } from 'vitest';
-import type { ReportSheet, SheetTable } from './report-sheet';
-import { columnRoom, isLandscape, pageFor, printedColumns, printedStyle, printedTable, sideFit } from './report-sheet-pdf';
+import type { ReportSheet, SheetColumn, SheetTable } from './report-sheet';
+import { columnRoom, isLandscape, pageFor, printedColumns, printedParts, printedStyle, printedTable, sideFit } from './report-sheet-pdf';
 
 const monthly: SheetTable = {
   columns: [
@@ -79,6 +79,27 @@ describe('the printed table', () => {
     });
     expect(pageFor(months(7)).format).toBe('a4');
     expect(pageFor(months(8)).format).toBe('a3');
+  });
+
+  /* Conts: a P&L with each month by brand, three columns under each month's name. */
+  it('cuts a table with more columns under headings than the paper holds, between two headings, every name in each part', () => {
+    const months = (n: number): SheetTable => ({
+      columns: Array.from({ length: n }, (_, m) => ['A', 'B', 'Total'].flatMap((label): SheetColumn[] => [
+        { label, kind: 'amount', headerGroup: `Month ${m}` }, { label: '%', kind: 'pct', beside: true, edge: label === 'Total', headerGroup: `Month ${m}` },
+      ])).flat(),
+      rows: [{ kind: 'block', depth: 0, label: 'Expenses', cells: [] }, { kind: 'row', depth: 1, label: 'RENT', cells: Array.from({ length: n * 6 }, (_, i) => i) }],
+    });
+    const said = (t: SheetTable) => printedColumns(t).map((c) => c.headerGroup);
+    expect(printedColumns(months(1))[2]).toEqual({ label: 'Total', cols: [4, 5], edge: true, headerGroup: 'Month 0' });
+    expect(printedParts(months(4))).toEqual([months(4)]);
+    const parts = printedParts(months(6));
+    expect(parts.map((t) => [...new Set(said(t))])).toEqual([['Month 0', 'Month 1', 'Month 2', 'Month 3'], ['Month 4', 'Month 5']]);
+    expect(parts.map((t) => t.rows.map((r) => [r.label, r.cells.length, r.cells[0]]))).toEqual([[['Expenses', 0, undefined], ['RENT', 24, 0]], [['Expenses', 0, undefined], ['RENT', 12, 24]]]);
+    const page = (t: SheetTable) => pageFor({ title: '', subtitle: '', meta: [], tables: [t] });
+    expect([1, 2, 6].map((n) => { const { format, orientation } = page(months(n)); return `${format} ${orientation}`; })).toEqual(['a4 portrait', 'a4 landscape', 'a3 landscape']);
+    /* Any other table is one piece, a year of months too. */
+    const year: SheetTable = { columns: Array.from({ length: 13 }, () => [monthly.columns[2]!, monthly.columns[3]!]).flat(), rows: [] };
+    expect(printedParts(year)).toEqual([year]);
   });
 
   /* Conts: the entries that are open on Receipts and payments print under their line, a sentence each. */

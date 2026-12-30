@@ -12,7 +12,8 @@
 // ----------------------------------------------------------------------------
 
 import type { CellObject } from 'write-excel-file/browser';
-import type { ReportSheet, SheetColumn, SheetRow, SheetRowKind } from './report-sheet';
+import { headerRuns } from '../../../components/dataTableHeaderGroups';
+import type { ReportSheet, SheetColumn, SheetRow, SheetRowKind, SheetTable } from './report-sheet';
 import { XLSX_FONT } from './xlsx-font';
 
 type Cell = CellObject | null;
@@ -34,6 +35,7 @@ const LABEL_WIDTH = 46;
 const LABEL_WIDEST = 80;
 const LONG_LABEL_WIDEST = 120;
 const AMOUNT_WIDTH = 14;
+const AMOUNT_WIDEST = 24;
 const PCT_WIDTH = 9;
 
 /** How a row of each kind dresses every one of its cells. */
@@ -66,6 +68,19 @@ export const rowCells = (r: SheetRow, columns: SheetColumn[]): Row => {
 const headerCell = (label: string, align: 'left' | 'right'): Cell =>
   ({ value: label, type: String, fontWeight: 'bold', align, bottomBorderStyle: 'thin', bottomBorderColor: INK });
 
+/** A table's column names; Conts: above them, where some stand under a heading (a month over its brands), a row with one
+    merged cell for each heading. Its first cell is there though it is empty: without it the Mac's own preview draws that
+    row as tall as the page. */
+const headRows = (t: SheetTable): Row[] => {
+  const names = [headerCell(t.title ?? '', 'left'), ...t.columns.map((c) => headerCell(c.label, 'right'))];
+  const runs = headerRuns(t.columns, 0, 0);
+  if (runs.length === 0) return [names];
+  return [[{ value: '', type: String }, ...runs.flatMap(({ label, from, to }): Row => (label === null ? Array<Cell>(to - from + 1).fill(null) : [
+    { value: label, type: String, fontWeight: 'bold', align: 'center', columnSpan: to - from + 1, bottomBorderStyle: 'thin', bottomBorderColor: RULE, leftBorderStyle: 'thin', leftBorderColor: RULE },
+    ...Array<Cell>(to - from).fill(null),
+  ]))], names];
+};
+
 /** The whole sheet as write-excel-file's matrix — pure, so a test reads it without a workbook. */
 export function sheetMatrix(sheet: ReportSheet): SheetData {
   const width = 1 + Math.max(1, ...sheet.tables.map((t) => t.columns.length));
@@ -75,7 +90,7 @@ export function sheetMatrix(sheet: ReportSheet): SheetData {
   ];
   sheet.tables.forEach((t) => {
     rows.push([]);
-    rows.push([headerCell(t.title ?? '', 'left'), ...t.columns.map((c) => headerCell(c.label, 'right'))]);
+    rows.push(...headRows(t));
     for (const r of t.rows) rows.push(rowCells(r, t.columns));
   });
   if (sheet.notes && sheet.notes.length > 0) {
@@ -87,14 +102,19 @@ export function sheetMatrix(sheet: ReportSheet): SheetData {
 
 /** The column widths: the name column wide, an amount column, a % column narrower — a column as wide as any table on
     the sheet needs it (Conts: an amount in a % column's width prints as ####, and a name longer than its column is
-    cut off by the amount beside it; capitals run a little wider than the digits a width is counted in). */
+    cut off by the amount beside it; capitals run a little wider than the digits a width is counted in; nor is an
+    amount's own name cut off by the % before it). */
 export const columnWidths = (sheet: ReportSheet): Array<{ width: number }> => {
   const count = Math.max(0, ...sheet.tables.map((t) => t.columns.length));
   const isPct = (i: number): boolean => sheet.tables.every((t) => !t.columns[i] || t.columns[i].kind === 'pct');
+  const amountWidth = (i: number): number => Math.max(AMOUNT_WIDTH, Math.min(AMOUNT_WIDEST, 1 + Math.max(...sheet.tables.map((t) => t.columns[i]?.label.length ?? 0))));
   const names = sheet.tables.flatMap((t) => t.rows.filter((r) => r.cells.length > 0).map((r) => Math.ceil(r.label.length * 1.15) + 2 * r.depth));
   const widest = sheet.tables.some((t) => t.longNames) ? LONG_LABEL_WIDEST : LABEL_WIDEST;
-  return [{ width: Math.min(widest, Math.max(LABEL_WIDTH, ...names)) }, ...Array.from({ length: count }, (_, i) => ({ width: isPct(i) ? PCT_WIDTH : AMOUNT_WIDTH }))];
+  return [{ width: Math.min(widest, Math.max(LABEL_WIDTH, ...names)) }, ...Array.from({ length: count }, (_, i) => ({ width: isPct(i) ? PCT_WIDTH : amountWidth(i) }))];
 };
+
+/** The rows that stay put while the sheet scrolls: the title, the subtitle, a blank and the first table's header. */
+export const stickyRows = (sheet: ReportSheet): number => 3 + (sheet.tables[0] ? headRows(sheet.tables[0]).length : 1);
 
 /** Excel forbids / \ ? * [ ] : in a sheet's name and more than 31 characters. */
 export const sheetName = (title: string): string => title.replace(/[\\/?*[\]:]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 31).trim() || 'Report';
@@ -105,8 +125,8 @@ export async function downloadReportXlsx(sheet: ReportSheet, fileName: string): 
   await writeXlsxFile(sheetMatrix(sheet), {
     sheet: sheetName(sheet.title),
     columns: columnWidths(sheet),
-    /* The title, the subtitle, a blank and the first table's header stay put; so does the name column. */
-    stickyRowsCount: 4,
+    /* The name column stays put too. */
+    stickyRowsCount: stickyRows(sheet),
     stickyColumnsCount: 1,
   }, XLSX_FONT).toFile(fileName);
 }

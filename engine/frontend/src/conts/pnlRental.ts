@@ -123,26 +123,25 @@ function departmentLines(split: RentalSplit, ledger: readonly FlatLine[]): { inc
 
 type Cells = MonthlyLine["cells"];
 const line = (id: string, label: string, kind: MonthlyLine["kind"], depth: number, cells: Cells = {}): MonthlyLine => ({ id, label, kind, depth, cells });
-const inTotal = (amountSen: number, incomeSen?: number): Cells => ({ total: { amountSen, pct: incomeSen === undefined ? null : pctOf(amountSen, incomeSen) } });
-
-/** What the units are charged, less the part that is a team's income: the rest is Rental's to keep. */
-const keptLines = (id: string, label: string, chargedSen: number, teamSen: number, team: string): MonthlyLine[] => (teamSen === 0 ? [line(id, label, "row", 1, inTotal(chargedSen))] : [
-  line(id, label, "category", 1, inTotal(chargedSen - teamSen)),
-  line(`${id}:charged`, "Charged to the units", "row", 2, inTotal(chargedSen)),
-  line(`${id}:team`, team, "row", 2, inTotal(0 - teamSen)),
-]);
 
 /** The statement, as lines with a cell per column. `ledger`: the Rental P&L's lines for the same period (Rental less its
     two teams). A `split:` line a contract type has no figure on has no cell there: the page prints a dash. */
 export function recordsLines(split: RentalSplit, ledger: readonly FlatLine[]): MonthlyLine[] {
   const all = allOf(split);
   const figures = [...COLUMNS.map((k) => [k, split.columns[k]] as const), ["total", all] as const];
-  const each = (of: (f: ColumnFigures) => number): Cells => Object.fromEntries(figures.map(([k, f]) => [k, { amountSen: of(f), pct: null }]));
+  const each = (of: (f: ColumnFigures) => number): Cells => Object.fromEntries(figures.map(([k, f]) => [k, { amountSen: of(f), pct: pctOf(of(f), f.income) }]));
+  const inTotal = (amountSen: number): Cells => ({ total: { amountSen, pct: pctOf(amountSen, all.income) } });
   const own = departmentLines(split, ledger);
   const [incomeSen, expensesSen] = [sumRows(own.income), sumRows(own.expenses)];
   const netSen = operatorOf(all) + incomeSen - expensesSen;
   const keptSen = all.cleaning - split.cleaning.internalSen + all.misc + all.additional - split.repairsSen - split.jobsSen;
   const listed = (lines: readonly FlatLine[]): MonthlyLine[] => lines.map(({ amountSen, pct: _pct, ...l }) => ({ ...l, cells: inTotal(amountSen) }));
+  /* What the units are charged, less the part that is a team's income: the rest is Rental's to keep. */
+  const kept = (id: string, label: string, chargedSen: number, teamSen: number, team: string): MonthlyLine[] => (teamSen === 0 ? [line(id, label, "row", 1, inTotal(chargedSen))] : [
+    line(id, label, "category", 1, inTotal(chargedSen - teamSen)),
+    line(`${id}:charged`, "Charged to the units", "row", 2, inTotal(chargedSen)),
+    line(`${id}:team`, team, "row", 2, inTotal(0 - teamSen)),
+  ]);
   return [
     line("split:income", "Income", "total", 0, each((f) => f.income)),
     line("split:blk:deductions", "Deductions", "block", 0),
@@ -154,23 +153,23 @@ export function recordsLines(split: RentalSplit, ledger: readonly FlatLine[]): M
     line("split:blk:owners", "Owners' part", "block", 0),
     line("split:owners:base", "Share or rent (O1, LT / GRR)", "row", 1, each((f) => f.ownerBase)),
     line("split:owners:topup", "Yearly GRR top-up", "row", 1, each((f) => f.topUp)),
-    ...(all.rentBack ? [line("split:owners:back", "Rent taken back from an owner (O2)", "row", 1, { lt: { amountSen: 0 - all.rentBack, pct: null }, ...inTotal(0 - all.rentBack) })] : []),
+    ...(all.rentBack ? [line("split:owners:back", "Rent taken back from an owner (O2)", "row", 1, { lt: { amountSen: 0 - all.rentBack, pct: pctOf(0 - all.rentBack, split.columns.lt.income) }, ...inTotal(0 - all.rentBack) })] : []),
     line("split:owners", "Total owners' part", "total", 0, each(ownersOf)),
     ...(figures.some(([, f]) => f.late !== 0) ? [line("split:late", "Late changes to earlier months", "row", 0, each((f) => f.late))] : []),
-    line("net:operator", "Operator income", "net", 0, Object.fromEntries(figures.map(([k, f]) => [k, { amountSen: operatorOf(f), pct: pctOf(operatorOf(f), f.income) }]))),
+    line("net:operator", "Operator income", "net", 0, each(operatorOf)),
     line("blk:otherIncome", "Other income", "block", 0),
     ...listed(own.income),
     line("tot:otherIncome", "Total other income", "total", 0, inTotal(incomeSen)),
     line("blk:expenses", "Expenses", "block", 0),
     ...listed(own.expenses),
     line("tot:expenses", "Total expenses", "total", 0, inTotal(expensesSen)),
-    line("net:net", "Net profit", "net", 0, inTotal(netSen, all.income)),
+    line("net:net", "Net profit", "net", 0, inTotal(netSen)),
     line("blk:kept", "Added back: what Rental keeps of the deductions", "block", 0),
-    ...keptLines("kept:cleaning", "Cleaning", all.cleaning, split.cleaning.internalSen, "Less the cleans' internal cost, which is Cleaning's income"),
+    ...kept("kept:cleaning", "Cleaning", all.cleaning, split.cleaning.internalSen, "Less the cleans' internal cost, which is Cleaning's income"),
     line("kept:misc", "Misc", "row", 1, inTotal(all.misc)),
-    ...keptLines("kept:additional", "Additional deductions", all.additional, split.repairsSen, "Less contractors' repairs, which are Maintenance's income"),
+    ...kept("kept:additional", "Additional deductions", all.additional, split.repairsSen, "Less contractors' repairs, which are Maintenance's income"),
     ...(split.jobsSen ? [line("kept:jobs", "Less Maintenance's jobs, at the department charge", "row", 1, inTotal(0 - split.jobsSen))] : []),
-    line("net:after", "Net profit after add-backs", "net", 0, inTotal(netSen + keptSen, all.income)),
+    line("net:after", "Net profit after add-backs", "net", 0, inTotal(netSen + keptSen)),
   ];
 }
 
@@ -219,7 +218,7 @@ export function ledgerComparison(split: RentalSplit, ledger: readonly FlatLine[]
   const costs = inBlocks(ledger, COST_BLOCKS);
   const cleaningSen = sumRows(costs, CLEANING);
   const { back, booked } = departmentLines(split, ledger);
-  const step = (id: string, label: string, kind: MonthlyLine["kind"], depth: number, amountSen: number): MonthlyLine => line(`cmp:${id}`, label, kind, depth, inTotal(amountSen));
+  const step = (id: string, label: string, kind: MonthlyLine["kind"], depth: number, amountSen: number): MonthlyLine => line(`cmp:${id}`, label, kind, depth, { total: { amountSen, pct: null } });
   /* The Unit report's amount goes out and the ledger's comes in; a cost the other way round. */
   const both = (id: string, label: string, reportSen: number, ledgerSen: number): MonthlyLine[] => [
     step(id, label, "category", 1, ledgerSen + reportSen),

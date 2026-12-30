@@ -63,7 +63,7 @@ export type HeaderRun = { label: string | null; from: number; to: number };
 
 /** The cells of the row above the names, left to right; none when no block has a column on screen. A merged cell cannot
  *  be half frozen and half scrolling, so a run also ends where the frozen columns do. */
-export function headerRuns(columns: readonly Grouped[], frozenLeft: number, frozenRight: number): HeaderRun[] {
+export function headerRuns(columns: ReadonlyArray<Pick<Grouped, "headerGroup">>, frozenLeft: number, frozenRight: number): HeaderRun[] {
   if (!columns.some((c) => c.headerGroup)) return [];
   const runs: HeaderRun[] = [];
   columns.forEach((c, i) => {

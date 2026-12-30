@@ -3,7 +3,8 @@
        day, orders signed in another month and ordinary orders are listed with why, and not counted;
      · a The Conts contract is one package at one share; a Dream Crafter contract goes line by line by the product's income
        account, a lump sum on the lines inside it, and its discount lowers the sales and not the cost;
-     · each month at its own shares, and nothing before the first month that has them;
+     · each month at its own shares, and nothing before the first month that has them; each month's own figures too, which
+       add up to the period's;
      · a product no income account speaks for counts as a fee and is named;
      · the shares are saved six together and a signed day is a real one, not after today; both by whoever posts to the
        ledger, with the change kept. */
@@ -75,9 +76,33 @@ describe('what they are expected to cost', () => {
     const r = performanceOf(orders, rates, '2026-10-01', '2027-01-31');
     expect(r.startMonth).toBe('2026-11');
     expect(r.kinds).toEqual([{ kind: 'package', salesSen: 300_000, costSen: 170_000, ratesBp: [5000, 7000] }]);
+    expect(r.months.map((m) => [m.month, m.kinds])).toEqual([
+      ['2026-11', [{ kind: 'package', salesSen: 100_000, costSen: 50_000, ratesBp: [5000] }]],
+      ['2026-12', [{ kind: 'package', salesSen: 100_000, costSen: 50_000, ratesBp: [5000] }]],
+      ['2027-01', [{ kind: 'package', salesSen: 100_000, costSen: 70_000, ratesBp: [7000] }]],
+    ]);
     expect(r.orders.map((o) => o.docNo)).toEqual(['2026-11-20', '2026-12-20', '2027-01-20']);
     expect(performanceOf(orders, rates, '2026-10-01', '2026-10-31')).toMatchObject({ startMonth: '2026-11', kinds: [], orders: [] });
     expect(performanceOf(orders, [], '2026-11-01', '2026-11-30')).toMatchObject({ startMonth: null, kinds: [], orders: [] });
+  });
+
+  test("each month's own orders: by the day they were signed, a discount in its own month, and a month with none left out", () => {
+    const r = performanceOf([
+      order('A', '2026-11-03', packageOf(33_333)),
+      order('B', '2027-01-09', [{ kind: 'carpentry', amountSen: 50_000 }, { kind: 'discount', amountSen: -2_000 }], { brand: 'dreamcrafter' }),
+      order('C', '2027-01-20', [{ kind: 'carpentry', amountSen: 10_000 }, { kind: 'discount', amountSen: -500 }], { brand: 'dreamcrafter', signedOn: '2026-11-28' }),
+    ], [NOV], '2026-11-01', '2027-01-31');
+    expect(r.months).toEqual([
+      {
+        month: '2026-11', discountSen: -500,
+        kinds: [{ kind: 'package', salesSen: 33_333, costSen: 16_667, ratesBp: [5000] }, { kind: 'carpentry', salesSen: 10_000, costSen: 6_000, ratesBp: [6000] }],
+      },
+      { month: '2027-01', discountSen: -2_000, kinds: [{ kind: 'carpentry', salesSen: 50_000, costSen: 30_000, ratesBp: [6000] }] },
+    ]);
+    expect(r).toMatchObject({
+      discountSen: -2_500,
+      kinds: [{ kind: 'package', salesSen: 33_333, costSen: 16_667, ratesBp: [5000] }, { kind: 'carpentry', salesSen: 60_000, costSen: 36_000, ratesBp: [6000] }],
+    });
   });
 
   test('one entered in the first month but signed before it is listed, not counted', () => {
@@ -168,7 +193,7 @@ describe('read from the orders', () => {
 
   test('no percentages set: nothing to show', async () => {
     expect(await renoPerformance(world({ reno_cost_rates: [] }), CO, '2026-11-01', '2026-11-30'))
-      .toEqual({ from: '2026-11-01', to: '2026-11-30', startMonth: null, kinds: [], discountSen: 0, orders: [], unsorted: [], rates: [] });
+      .toEqual({ from: '2026-11-01', to: '2026-11-30', startMonth: null, kinds: [], discountSen: 0, months: [], orders: [], unsorted: [], rates: [] });
   });
 });
 
