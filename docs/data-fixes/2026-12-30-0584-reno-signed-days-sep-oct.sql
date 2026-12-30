@@ -1,3 +1,10 @@
+-- APPLIED to production on 30 Dec 2026 (15:08 Malaysian time) as migration 0584_reno_signed_days_sep_oct
+-- (migrate-production.yml, --only=0584_reno_signed_days_sep_oct, the dry run first, which had it as the only one pending),
+-- after #2242 was merged. Kept here, not in migrations-pg: a one-off change of production rows; public.pos_migrations keeps
+-- its row. The run ended green: "41 contracts have the day they were signed, 30 of them in September; November's percentages
+-- stand from September". Nothing to publish: no code changed.
+-- Checked after (read only): the 41 signed days and their History, September's percentages the same as November's, and the
+-- live page over three months: 30 orders signed in September, 11 in October and November's 11 as before, each by brand.
 -- 0584_reno_signed_days_sep_oct: Renovation's Performance profit and loss gets what it needs to show September and October
 -- 2026. The owner, 30 Dec 2026: "补，9 月和 10 月都补进去".
 --
