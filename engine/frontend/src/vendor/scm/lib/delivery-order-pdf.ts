@@ -58,8 +58,7 @@ import {
 import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
 import { ROW_PHOTO_PX, loadRowSkuPhotos, rowSkuPhotoHooks } from './pdf-row-sku-photos';
 import { fetchDoItemPhotoBlob } from './sales-order-queries';
-import { renoDetailRows, renoLineNote, type RenoDocInfo } from './renovation-doc-print';
-/* Conts prints no "The Conts ERP · date" footer (owner, 17 Nov 2026). */
+import { renoDetailRows, renoLineNote, type RenoDocInfo } from './renovation-doc-print';/* Conts prints no "The Conts ERP · date" footer (owner, 17 Nov 2026). */
 import { CONTS_LINES_BY_NAME } from '../../../conts/flowRules';
 import { publicLinkOrigin } from '../../../conts/embed';
 
@@ -718,7 +717,7 @@ export async function renderDeliveryOrderInto(
   const pageCount = doc.getNumberOfPages();
   const total = pageCount - startPage + 1;
   /* The Consignment Note borrows this sheet under its own title; the mark is for delivery orders. */
-  const notConfirmed = !opts?.docTitle && header.status?.toUpperCase() === 'DRAFT';
+  const notConfirmed = !opts?.docTitle && header.status.toUpperCase() === 'DRAFT';
   for (let p = startPage; p <= pageCount; p += 1) {
     doc.setPage(p);
     const pageOf = { page: p - startPage + 1, total };
