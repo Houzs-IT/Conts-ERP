@@ -140,7 +140,7 @@ import { supabaseAuth } from '../middleware/auth';
 import { escapeForOr } from '../lib/postgrest-search';
 import { effectiveStatusFilter, isRangeNotSatisfiable } from '../lib/so-list-filters';
 import { fromSoList, orderSoList, prepareSoListRead, readSoListParams } from '../lib/so-list-read';
-import { buildSoListRows } from '../lib/so-list-rows';
+import { buildSoListRows, type SoListRow } from '../lib/so-list-rows';
 import { attachSoLines } from '../lib/so-list-lines';
 import { soStatusesForTab, soTabCounts } from '../lib/so-tab-statuses';
 import { chunkIn, paginateAll } from '../lib/paginate-all';
@@ -1238,6 +1238,17 @@ mfgSalesOrders.get('/', async (c) => {
      page"). We recompute the identical full-set sums server-side here. */
   let aggregates: { revenueSen: number; outstandingSen: number; paidSen: number } | undefined;
 
+  /* Every per-row field the list shows — ONE builder the list and the line
+     export share (lib/so-list-rows.ts), so a screen cell and a file cell come
+     from the same reads. The finance gate runs inside it. */
+  const readRows = (rows: SoListRow[]) => {
+    const rowsTimer = createStepTimer('rows');
+    const deliverableRead = buildSoListRows(sb, c, rows, rowsTimer);
+    const linesRead = paginate ? measureStep(rowsTimer, 'lines', attachSoLines(sb, c, rows, deliverableRead)) : null;
+    return { rows, rowsTimer, deliverableRead, linesRead, settled: Promise.allSettled([deliverableRead, linesRead]) };
+  };
+  let listRead: ReturnType<typeof readRows> | null = null;
+
   if (!paginate) {
     /* --- LEGACY PATH (unchanged) --- */
     let q = sb.from('mfg_sales_orders_with_payment_totals').select(LIST_COLS).order('so_date', { ascending: false }).limit(500);
@@ -1268,6 +1279,9 @@ mfgSalesOrders.get('/', async (c) => {
     routeTimer.lap('prepare-read');
     let q = read.header(orderSoList(fromSoList(sb, LIST_COLS, { count: 'exact' }), c.req.query('sort') ?? null));
     q = q.range(page * pageSize, page * pageSize + pageSize - 1);
+    /* Sent before the counts: a Worker holds six connections, and the page is what the rows below wait for. */
+    const pageRead = routeTimer.measure<Awaited<typeof q>>('page', q)
+      .then((answer) => ({ answer, read: answer.error ? null : readRows((answer.data ?? []) as SoListRow[]) }));
 
     /* Status counts over the SAME scope + company + second-level filters, WITHOUT the status
        filter, search, or pagination. ONE grouped PostgREST aggregate (status +
@@ -1338,13 +1352,14 @@ mfgSalesOrders.get('/', async (c) => {
     /* One concurrent wave. The page rows, the grouped status counts and the
        full-set money KPIs are mutually independent — each keys off scopeIds +
        the same filter params, none reads the page result — yet they were paying
-       three sequential DB round-trips. Fire them together; only the per-doc
-       enrichment below actually needs the page rows, so it still follows. */
-    const [res, counted, moneyRes, heldCount] = await Promise.all([
-      routeTimer.measure<Awaited<typeof q>>('page', q), routeTimer.measure('counts', countsProm),
+       three sequential DB round-trips. Fire them together; the per-doc
+       enrichment needs only the page rows, so it starts as soon as they answer. */
+    const [{ answer: res, read: pageRows }, counted, moneyRes, heldCount] = await Promise.all([
+      pageRead, routeTimer.measure('counts', countsProm),
       routeTimer.measure('money', moneyProm), routeTimer.measure('held', heldProm),
     ]);
     routeTimer.lap('wave');
+    listRead = pageRows;
     data = res.data;
     error = res.error;
     total = res.count ?? (res.data?.length ?? 0);
@@ -1410,14 +1425,8 @@ mfgSalesOrders.get('/', async (c) => {
        · ["MATTRESS"]     — all mattress lines READY, but other categories pending
        · isFullyReady     — every non-cancelled line READY (chip column shows "READY")
      We hand the per-row arrays back so the UI doesn't need a second round-trip. */
-  const rows = (data ?? []) as Array<{ doc_no?: string } & Record<string, unknown>>;
-  /* Every per-row field the list shows — ONE builder the list and the line
-     export share (lib/so-list-rows.ts), so a screen cell and a file cell come
-     from the same reads. The finance gate runs inside it. */
-  const rowsTimer = createStepTimer('rows');
-  const deliverableRead = buildSoListRows(sb, c, rows, rowsTimer);
-  const linesRead = paginate ? measureStep(rowsTimer, 'lines', attachSoLines(sb, c, rows, deliverableRead)) : null;
-  await Promise.allSettled([deliverableRead, linesRead]);
+  const { rows, rowsTimer, deliverableRead, linesRead, settled } = listRead ?? readRows((data ?? []) as SoListRow[]);
+  await settled;
   await deliverableRead;
   routeTimer.lap('row-fields');
   if (linesRead) {
