@@ -346,7 +346,7 @@ soAmendments.get('/', async (c) => {
   const allDocNos = [...new Set(rows.map((r) => r.so_doc_no).filter((x): x is string => !!x))];
   if (allDocNos.length > 0) {
     const { data: soItemRows, error: soItemErr } = await chunkIn(allDocNos, (batch, from, to) =>
-      sb.from('mfg_sales_order_items').select('id, doc_no').in('doc_no', batch).range(from, to));
+      sb.from('mfg_sales_order_items').select('id, doc_no').in('doc_no', batch).order('id').range(from, to));
     if (soItemErr) return c.json({ error: 'load_failed', reason: soItemErr.message }, 500);
     const soItemToDoc = new Map<string, string>();
     for (const r of soItemRows as Array<{ id: string; doc_no: string }>) soItemToDoc.set(r.id, r.doc_no);
