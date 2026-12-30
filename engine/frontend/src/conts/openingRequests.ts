@@ -34,7 +34,7 @@ export function startOpeningRequest(path: string): void {
   if (getActiveCompanyId() === null && hasStoredCompanySelection()) return;
   if (path === "/scm/sales-orders") {
     const opening = readSoListOpening();
-    if (opening) void queryClient.prefetchQuery(soListQuery({ page: 0, status: "all", q: "", ...opening }));
+    if (opening) void queryClient.prefetchQuery(soListQuery({ page: 0, status: "all", q: "", ...opening, thenStatus: true }));
     return;
   }
   const order = /^\/scm\/sales-orders\/([A-Za-z0-9-]+)(?:\?|$)/.exec(path)?.[1];
