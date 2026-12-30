@@ -1358,14 +1358,14 @@ export const postStockTakeHandler = async (c: any) => {
   for (let i = 0; i < upCodes.length; i += 200) {
     const chunk = upCodes.slice(i, i + 200);
     if (chunk.length === 0) break;
-    const { data: lots, error: lotsErr } = await paginateAll((pFrom, pTo) => scopeToCompany(
+    const { data: lots, error: lotsErr } = await paginateAll<{ item_code: string; variant_key: string | null } & LotCostRow>((pFrom, pTo) => scopeToCompany(
       pgrestIn(sb.from('inventory_lots')
         .select('item_code, variant_key, unit_cost_sen, qty_remaining, source_doc_type, received_at')
         .eq('warehouse_id', header.warehouse_id), 'item_code', chunk),
       c,
     ).order('id').range(pFrom, pTo));
     if (lotsErr) return unreadable('the cost of these items', lotsErr.message);
-    for (const l of (lots as Array<{ item_code: string; variant_key: string | null } & LotCostRow>) ?? []) {
+    for (const l of lots ?? []) {
       const key = `${l.item_code} ${l.variant_key ?? ''}`;
       (lotsByKey.get(key) ?? lotsByKey.set(key, []).get(key)!).push(l);
     }
