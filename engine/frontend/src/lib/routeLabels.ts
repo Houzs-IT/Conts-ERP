@@ -152,7 +152,27 @@ function isScmActionSegment(seg: string): boolean {
   return false;
 }
 
+/* The Transfer from pages open beside their own list, so the two tabs need different names. */
+const SCM_TRANSFER_LABELS: Record<string, string> = {
+  "purchase-orders/from-so": "PO from SO",
+  "purchase-orders/from-production": "PO from production",
+  "production-orders/from-so": "Production from SO",
+  "grns/from-po": "GRN from PO",
+  "purchase-invoices/from-grn": "PI from GRN",
+  "delivery-orders/from-so": "DO from SO",
+  "sales-invoices/from-do": "SI from DO",
+  "delivery-returns/from-do": "DR from DO",
+};
+
+/** The name of a Transfer from page, or null for any other page. */
+export function transferLabelForPath(pathname: string): string | null {
+  const [root, section, action] = pathname.split("?")[0].split("#")[0].split("/").filter(Boolean);
+  return root === "scm" ? SCM_TRANSFER_LABELS[`${section}/${action}`] ?? null : null;
+}
+
 export function labelForPath(pathname: string): string {
+  const transfer = transferLabelForPath(pathname);
+  if (transfer) return transfer;
   for (const [re, label] of ROUTE_LABELS) {
     if (re.test(pathname)) return label;
   }

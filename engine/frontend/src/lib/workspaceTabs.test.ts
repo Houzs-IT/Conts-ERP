@@ -10,6 +10,7 @@ import {
   recordWorkspaceVisit,
   resetWorkspaceTabsForTests,
   sectionKeyFor,
+  tabNameFor,
 } from "./workspaceTabs";
 import {
   bindBrowserStorageIdentity,
@@ -40,6 +41,18 @@ const openVia = (pathname: string, search = "") => {
   markWorkspaceOpenIntent();
   recordWorkspaceVisit(pathname, search);
 };
+
+describe("tabNameFor", () => {
+  it("names a Transfer from page apart from its list", () => {
+    expect(tabNameFor("/scm/purchase-orders")).toBe("Purchase orders");
+    expect(tabNameFor("/scm/purchase-orders/from-so?back=1")).toBe("PO from SO");
+    expect(tabNameFor("/scm/delivery-orders/from-so")).toBe("DO from SO");
+  });
+  it("keeps the list name on a document and on New", () => {
+    expect(tabNameFor("/scm/purchase-orders/abc")).toBe("Purchase orders");
+    expect(tabNameFor("/scm/purchase-orders/new")).toBe("Purchase orders");
+  });
+});
 
 describe("sectionKeyFor", () => {
   it("groups a document under its sidebar-level list", () => {
