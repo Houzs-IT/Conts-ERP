@@ -357,7 +357,7 @@ async function runSoStockAllocation(
       .select(cols)
       .in('doc_no', batch)
       .eq('cancelled', false)
-      .range(from, to));
+      .order('id').range(from, to));
     const LINE_COLS = 'id, doc_no, item_code, item_group, variants, remark, qty, warehouse_id, stock_status, stock_qty_ready, cancelled';
     const missingBatchCol = (m: string | undefined) => /allocated_batch_no|column .* does not exist/i.test(m ?? '');
     await lock.keep();

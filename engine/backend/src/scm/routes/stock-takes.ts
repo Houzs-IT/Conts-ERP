@@ -267,7 +267,7 @@ stockTakes.get('/', async (c) => {
       .from('stock_take_lines')
       .select('stock_take_id, system_qty, counted_qty')
       .in('stock_take_id', batch)
-      .range(pFrom, pTo));
+      .order('id').range(pFrom, pTo));
     const list = (lineRows as unknown as Array<{
       stock_take_id: string; system_qty: number | null; counted_qty: number | null;
     }>) ?? [];
@@ -351,7 +351,7 @@ const estimateUnitCosts = async (
         .select('item_code, variant_key, unit_cost_sen, qty_remaining, source_doc_type, received_at')
         .eq('warehouse_id', warehouseId), 'item_code', chunk),
       c,
-    ).range(pFrom, pTo));
+    ).order('id').range(pFrom, pTo));
     if (error) return new Map();
     for (const l of (lots as Array<{ item_code: string; variant_key: string | null } & LotCostRow> | null) ?? []) {
       const key = `${l.item_code} ${l.variant_key ?? ''}`;

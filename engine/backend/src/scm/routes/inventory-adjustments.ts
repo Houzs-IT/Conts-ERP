@@ -116,11 +116,11 @@ async function readLots(db: ScopedDb, c: Ctx, warehouseId: string, codes: readon
     chunkIn<{ item_code: string; variant_key: string | null; batch_no: string | null; qty_remaining: number | null }>(uniq, (batch, pFrom, pTo) =>
       db.from('v_inventory_lots_open', companyScope(c))
         .select('item_code, variant_key, batch_no, qty_remaining')
-        .eq('warehouse_id', warehouseId).in('item_code', batch).range(pFrom, pTo)),
+        .eq('warehouse_id', warehouseId).in('item_code', batch).order('id').range(pFrom, pTo)),
     chunkIn<LotCostRow & { item_code: string; variant_key: string | null }>(uniq, (batch, pFrom, pTo) =>
       db.from('inventory_lots', companyScope(c))
         .select('item_code, variant_key, unit_cost_sen, qty_remaining, source_doc_type, received_at')
-        .eq('warehouse_id', warehouseId).in('item_code', batch).range(pFrom, pTo)),
+        .eq('warehouse_id', warehouseId).in('item_code', batch).order('id').range(pFrom, pTo)),
   ]);
   if (openRes.error) throw new Error(openRes.error.message);
   if (lotRes.error) throw new Error(lotRes.error.message);

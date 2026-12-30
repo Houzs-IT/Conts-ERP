@@ -114,6 +114,7 @@ import { formatPhone } from "@2990s/shared/phone";
 import { customerRefOf } from '../../lib/customer-ref';
 import { isBlankCell } from "../../lib/phoneCard";
 import { userErrorText } from "../../lib/error-sentences";
+import { shownDeliveryDate } from "../../vendor/scm/lib/shown-delivery-date";
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 // Minimal row shape the listing needs. The full SoRow (in MfgSalesOrdersList
@@ -196,6 +197,7 @@ type SoRow = HoldFields & {
   source_po_adj?: boolean;
   processing_date: string | null;
   customer_delivery_date: string | null;
+  amended_delivery_date?: string | null;
   // ── Phase 2 FINANCE: cost / margin / per-category subtotals + deposit. The
   //    backend OMITS these keys entirely for non-finance callers
   //    (canViewScmFinance), so every one is optional. margin_pct_basis is
@@ -575,7 +577,7 @@ function DetailDrawer({
                     true user date) and Delivery at a glance. Both already ride
                     the list payload (HEADER). */}
                 <MetaItem k="Processing" v={fmtDate(row.processing_date)} />
-                <MetaItem k="Delivery" v={fmtDate(row.customer_delivery_date)} />
+                <MetaItem k="Delivery" v={fmtDate(shownDeliveryDate(row))} />
                 <MetaItem
                   k="Payment"
                   v={row.payment_methods_summary || row.payment_method || "—"}
@@ -1826,13 +1828,13 @@ export function MfgSalesOrdersList() {
       defaultHidden: true,
       disableSort: true,
       exportFormat: "date",
-      getValue: (r) => r.customer_delivery_date ?? "",
+      getValue: (r) => shownDeliveryDate(r) ?? "",
       lineValue: (_r, l) => l.delivery_date, // the file: the line's own date, else the order's
       render: (r) => {
-        const late = isPastDue(r.customer_delivery_date, soAwaitingDelivery(r));
+        const late = isPastDue(shownDeliveryDate(r), soAwaitingDelivery(r));
         return (
           <span className={cn("text-[12.5px]", late ? OVERDUE_CLASS : "text-ink-secondary")} title={late ? "Delivery date passed, not delivered yet" : undefined}>
-            {fmtDate(r.customer_delivery_date)}
+            {fmtDate(shownDeliveryDate(r))}
           </span>
         );
       },

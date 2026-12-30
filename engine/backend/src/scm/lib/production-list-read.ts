@@ -29,11 +29,11 @@ async function orderIdsByCustomerOrRef(sb: Sb, c: CompanyScopeCtx, s: string): P
   const docNos = (sos.data as Array<{ doc_no: string | null }>).map((so) => so.doc_no).filter((docNo): docNo is string => !!docNo);
   if (docNos.length === 0) return [];
   const soLines = await chunkIn<{ id: string }>(docNos, (batch, from, to) =>
-    sb.from('mfg_sales_order_items').select('id').in('doc_no', batch).range(from, to));
+    sb.from('mfg_sales_order_items').select('id').in('doc_no', batch).order('id').range(from, to));
   if (soLines.error) throw new Error(`SO line lookup failed: ${soLines.error.message}`);
   if (soLines.data.length === 0) return [];
   const orderLines = await chunkIn<{ production_order_id: string }>(soLines.data.map((line) => line.id), (batch, from, to) =>
-    sb.from('production_order_items').select('production_order_id').in('so_item_id', batch).range(from, to));
+    sb.from('production_order_items').select('production_order_id').in('so_item_id', batch).order('id').range(from, to));
   if (orderLines.error) throw new Error(`Production line lookup failed: ${orderLines.error.message}`);
   return [...new Set(orderLines.data.map((line) => line.production_order_id).filter(Boolean))].slice(0, SO_REF_MATCH_CAP);
 }

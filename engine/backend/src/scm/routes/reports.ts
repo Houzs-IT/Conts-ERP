@@ -149,11 +149,11 @@ reports.get('/sales-order-detail-listing', async (c) => {
     q = q.not('cancelled', 'is', true);
     // Sort: line-level for item_code, header-level (joined) for date/doc_no.
     if (sortBy === 'item_code') {
-      q = q.order('item_code', { ascending: true });
+      q = q.order('item_code', { ascending: true }).order('id');
     } else if (sortBy === 'doc_no') {
-      q = q.order('doc_no', { ascending: false });
+      q = q.order('doc_no', { ascending: false }).order('id');
     } else {
-      q = q.order('line_date', { ascending: false });
+      q = q.order('line_date', { ascending: false }).order('id');
     }
     return q.range(pFrom, pTo);
   });
@@ -197,7 +197,7 @@ reports.get('/sales-order-detail-listing', async (c) => {
       .from('mfg_sales_order_payments')
       .select('so_doc_no, amount_sen, paid_at, account_sheet, approval_code, collected_by')
       .in('so_doc_no', batch), c)
-      .range(pFrom, pTo));
+      .order('id').range(pFrom, pTo));
     if (payErr) return c.json({ error: 'load_failed', reason: payErr.message }, 500);
     for (const p of paymentTotals ?? []) {
       const row = p as {
@@ -422,7 +422,7 @@ reports.get('/delivery-order-detail-listing', async (c) => {
     if (debtorCode) q = q.eq('delivery_orders.debtor_code', debtorCode);
     if (scopeIds)   q = q.in('delivery_orders.salesperson_id', scopeIds);
     q = scopeToCompany(q, c); // multi-company: isolate to the active company
-    return q.range(pFrom, pTo);
+    return q.order('id').range(pFrom, pTo);
   });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
@@ -480,7 +480,7 @@ reports.get('/sales-invoice-detail-listing', async (c) => {
     if (debtorCode) q = q.eq('sales_invoices.debtor_code', debtorCode);
     if (scopeIds)   q = q.in('sales_invoices.salesperson_id', scopeIds);
     q = scopeToCompany(q, c); // multi-company: isolate to the active company
-    return q.range(pFrom, pTo);
+    return q.order('id').range(pFrom, pTo);
   });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
@@ -595,7 +595,7 @@ reports.get('/delivery-return-detail-listing', async (c) => {
     if (itemCode)   q = q.ilike('item_code', `%${itemCode}%`);
     if (debtorCode) q = q.eq('delivery_returns.debtor_code', debtorCode);
     q = scopeToCompany(q, c); // multi-company: isolate to the active company
-    return q.range(pFrom, pTo);
+    return q.order('id').range(pFrom, pTo);
   });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
@@ -744,7 +744,7 @@ async function fetchFairSos(
     if (from) q = q.gte('so_date', from);
     if (to)   q = q.lte('so_date', to);
     q = scopeToCompany(q, c);
-    q = q.order('so_date', { ascending: false });
+    q = q.order('so_date', { ascending: false }).order('doc_no');
     return q.range(pFrom, pTo);
   });
   if (error) return { rows: [], error: error.message };
@@ -802,7 +802,7 @@ async function fetchPaymentsByDoc(c: any, docNos: string[]): Promise<Map<string,
     .from('mfg_sales_order_payments')
     .select('so_doc_no, method, amount_sen, merchant_provider, installment_months, is_deposit')
     .in('so_doc_no', batch), c)
-    .range(pFrom, pTo));
+    .order('id').range(pFrom, pTo));
   for (const p of (data ?? []) as Array<{ so_doc_no: string; method: string | null; amount_sen: number | null; is_deposit: boolean | null }>) {
     const arr = byDoc.get(p.so_doc_no) ?? [];
     arr.push({ method: p.method, amount_sen: p.amount_sen, is_deposit: p.is_deposit ?? null });
@@ -991,7 +991,7 @@ export const fairReportHandler = async (c: FairCtx) => {
           .from('delivery_order_items')
           .select('delivery_order_id, qty, unit_cost_sen, ship_cost_sen, item_group')
           .in('delivery_order_id', batch), c)
-          .range(pFrom, pTo));
+          .order('id').range(pFrom, pTo));
         if (liErr) return c.json({ error: 'load_failed', reason: liErr.message }, 500);
         const linesByDo = new Map<string, Array<{ qty: number | null; unit_cost_sen: number | null; ship_cost_sen: number | null; item_group: string | null }>>();
         for (const l of (liData ?? []) as Array<{ delivery_order_id: string; qty: number | null; unit_cost_sen: number | null; ship_cost_sen: number | null; item_group: string | null }>) {
@@ -1025,7 +1025,7 @@ export const fairReportHandler = async (c: FairCtx) => {
           .from('sales_invoice_items')
           .select('sales_invoice_id, qty, unit_cost_sen, line_cost_sen')
           .in('sales_invoice_id', batch), c)
-          .range(pFrom, pTo));
+          .order('id').range(pFrom, pTo));
         if (liErr) return c.json({ error: 'load_failed', reason: liErr.message }, 500);
         const linesBySi = new Map<string, Array<{ qty: number | null; unit_cost_sen: number | null; line_cost_sen: number | null }>>();
         for (const l of (liData ?? []) as Array<{ sales_invoice_id: string; qty: number | null; unit_cost_sen: number | null; line_cost_sen: number | null }>) {
@@ -1115,7 +1115,7 @@ export const fairReportHandler = async (c: FairCtx) => {
         .from('delivery_order_items')
         .select('delivery_order_id, qty, unit_cost_sen, ship_cost_sen')
         .in('delivery_order_id', batch), c)
-        .range(pFrom, pTo));
+        .order('id').range(pFrom, pTo));
       if (liErr) return c.json({ error: 'load_failed', reason: liErr.message }, 500);
       for (const l of (liData ?? []) as Array<{ delivery_order_id: string; qty: number | null; unit_cost_sen: number | null; ship_cost_sen: number | null }>) {
         const arr = linesByDo.get(l.delivery_order_id) ?? [];
@@ -1173,7 +1173,7 @@ export const fairReportHandler = async (c: FairCtx) => {
       .from('sales_invoice_items')
       .select('sales_invoice_id, qty, unit_cost_sen, line_cost_sen')
       .in('sales_invoice_id', batch), c)
-      .range(pFrom, pTo));
+      .order('id').range(pFrom, pTo));
     if (liErr) return c.json({ error: 'load_failed', reason: liErr.message }, 500);
     for (const l of (liData ?? []) as Array<{ sales_invoice_id: string; qty: number | null; unit_cost_sen: number | null; line_cost_sen: number | null }>) {
       const arr = siLinesById.get(l.sales_invoice_id) ?? [];
@@ -1190,7 +1190,7 @@ export const fairReportHandler = async (c: FairCtx) => {
       .from('delivery_order_items')
       .select('delivery_order_id, qty, unit_cost_sen, ship_cost_sen')
       .in('delivery_order_id', batch), c)
-      .range(pFrom, pTo));
+      .order('id').range(pFrom, pTo));
     const byDo = new Map<string, Array<{ qty: number | null; unit_cost_sen: number | null; ship_cost_sen: number | null }>>();
     for (const l of (liData ?? []) as Array<{ delivery_order_id: string; qty: number | null; unit_cost_sen: number | null; ship_cost_sen: number | null }>) {
       const arr = byDo.get(l.delivery_order_id) ?? [];
@@ -1265,7 +1265,7 @@ export const fairReportDetailHandler = async (c: FairCtx) => {
     // (owner 2026-07-24: the variant must appear consistently system-wide).
     .select('item_group, item_code, description, description2, variants, qty, unit_price_sen, total_sen, unit_cost_sen, line_cost_sen, cancelled')
     .eq('doc_no', docNo), c)
-    .range(pFrom, pTo));
+    .order('id').range(pFrom, pTo));
   if (iErr) return c.json({ error: 'load_failed', reason: iErr.message }, 500);
   const lines = ((itemData ?? []) as Array<Record<string, unknown>>).map((r) => ({
     item_group: r.item_group, item_code: r.item_code, description: r.description,
@@ -1283,7 +1283,7 @@ export const fairReportDetailHandler = async (c: FairCtx) => {
     .from('mfg_sales_order_payments')
     .select('method, amount_sen, merchant_provider, installment_months, approval_code, paid_at, is_deposit')
     .eq('so_doc_no', docNo), c)
-    .range(pFrom, pTo));
+    .order('id').range(pFrom, pTo));
   if (pErr) return c.json({ error: 'load_failed', reason: pErr.message }, 500);
   const payments = (payData ?? []) as Array<{ method: string | null; amount_sen: number | null; merchant_provider: string | null; installment_months: number | null; approval_code: string | null; paid_at: string | null; is_deposit: boolean | null }>;
   /* Same ledger rule as the list — the header's balance_sen/paid_sen columns
