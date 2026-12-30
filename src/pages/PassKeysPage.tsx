@@ -2,13 +2,17 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import { Card } from '../components/Card';
+import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import { EmptyState } from '../components/States';
 import { CardRowsSkeleton } from '../components/Loading';
 import { useApi } from '../lib/useApi';
+import { useSession } from '../lib/session';
+import { mayRun } from '../lib/areaAccess';
 import { plural } from '../lib/format';
 import { useUrlState, SearchBox } from './finance/listKit';
 import AccessTab, { type Credential } from './units/AccessTab';
+import AccessImport from './units/AccessImport';
 
 const NO_BUILDING_LABEL = 'No building';
 
@@ -113,6 +117,9 @@ function BuildingPassKeyCard({ building, isOpen, openUnitIds, onToggleBuilding, 
 
 export default function PassKeysPage() {
   const { data, loading, error, reload } = useApi<{ data: Credential[] }>('/access-credentials');
+  const { user } = useSession();
+  const canImport = mayRun(user, 'properties');
+  const [importing, setImporting] = useState(false);
   const url = useUrlState();
   const query = url.get('q');
   const [openBuildingNames, setOpenBuildingNames] = useState<Set<string>>(new Set());
@@ -128,7 +135,9 @@ export default function PassKeysPage() {
 
   return (
     <>
-      <PageHeader title="Pass key" sub={sub} />
+      <PageHeader title="Pass key" sub={sub}
+        actions={canImport && !importing && <Button size="sm" variant="secondary" icon={<Icon name="Upload" size="sm" />} onClick={() => setImporting(true)}>Import from file</Button>} />
+      {importing && <AccessImport onClose={() => setImporting(false)} onSaved={reload} />}
       <SearchBox className="max-w-md" label="Search buildings and units" placeholder="Search building or unit" value={query} onChange={value => url.set({ q: value || null })} />
       {!data && loading && <Card><CardRowsSkeleton rows={6} /></Card>}
       {!data && !loading && error && <EmptyState kind="empty" icon="TriangleAlert" title="Could not load the pass keys." body={error} action={{ label: 'Try again', onClick: reload }} forceAction />}
