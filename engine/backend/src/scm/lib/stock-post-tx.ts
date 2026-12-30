@@ -1,8 +1,7 @@
 /* A document's status and its stock written as ONE transaction (ported from Houzs #5624). Written one by one, a failure
    part-way left a goods receipt POSTED with nothing in stock. */
 import { resolveDatabaseUrl, getSql } from '../../db/pg';
-import { isConnFailure, retryingSql } from '../../db/retryingSql';
-import type { Sql } from 'postgres';
+import { isConnFailure, retryingSql, type RetryingSql } from '../../db/retryingSql';
 import { pgTransactionSupabase } from './pg-supabase-transaction';
 
 export const STOCK_TX_ROLLED_BACK = 'stock_tx_rolled_back';
@@ -19,14 +18,14 @@ class Rollback<R> {
 
 const failure = (detail: string): StockTxFailure => ({ ok: false, reason: STOCK_TX_ROLLED_BACK, status: 503, detail });
 
-export function stockTxOver(sql: Pick<Sql, 'begin'>): StockTx {
+export function stockTxOver(sql: Pick<RetryingSql, 'begin'>): StockTx {
   return async <R extends { ok: boolean }>(work: (tx: StockTxClient) => Promise<R>): Promise<R | StockTxFailure> => {
     try {
       return await sql.begin(async (tx) => {
-        const out = await work(pgTransactionSupabase(tx as unknown as Sql));
+        const out = await work(pgTransactionSupabase(tx));
         if (!out.ok) throw new Rollback(out);
         return out;
-      }) as unknown as R;
+      });
     } catch (error) {
       if (error instanceof Rollback) return error.outcome as R;
       console.error('[stock-post-tx] rolled back:', error);
