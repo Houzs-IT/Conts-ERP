@@ -659,7 +659,8 @@ export function useUpdateStockTakeLines() {
 export function usePostStockTake() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) =>
+    /* acceptMoved: the person was shown what moved after the count and says the counted figure is still right. */
+    mutationFn: ({ id, acceptMoved }: { id: string; acceptMoved?: boolean }) =>
       authedFetch<{
         take: StockTakeRow;
         movementsWritten: number;
@@ -667,8 +668,8 @@ export function usePostStockTake() {
         racksMoved?: number;
         racksSkipped?: string[];
         rackError?: string;
-      }>(`/stock-takes/${id}/post`, { method: 'PATCH', body: '{}' }),
-    onSuccess: (_data, id) => {
+      }>(`/stock-takes/${id}/post`, { method: 'PATCH', body: JSON.stringify(acceptMoved ? { acceptMoved } : {}) }),
+    onSuccess: (_data, { id }) => {
       qc.invalidateQueries({ queryKey: ['stock-takes'] });
       qc.invalidateQueries({ queryKey: ['stock-takes', id] });
       // Posting writes ADJUSTMENT movements — invalidate inventory views.
