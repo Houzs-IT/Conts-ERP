@@ -181,7 +181,7 @@ export function UtilitiesModal({ ownerId, unitId, month: initial, onClose, onSav
                         <span className="text-meta text-warning">
                           {r.paymentRequestReason ? `Finance: ${r.paymentRequestReason}. ` : ''}
                           {r.splitScan
-                            ? 'Scanned and split at the contract, so it is not changed here; ask IT to correct it.'
+                            ? 'Scanned and split at the contract, so it is not changed here: scan the bill again on Scan bills, and it takes this one\'s place.'
                             : 'Fix the bill and save, then use Send again on Utility bills (By payment request).'}
                         </span>
                       )}
