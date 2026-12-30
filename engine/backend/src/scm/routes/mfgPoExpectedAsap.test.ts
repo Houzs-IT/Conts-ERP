@@ -31,7 +31,7 @@ const CALLER = {
   user_metadata: { name: 'Buyer' }, aud: 'authenticated', created_at: '',
 } as unknown as User;
 
-const { mfgPurchaseOrders } = await import('./mfg-purchase-orders');
+const { mfgPurchaseOrders, recomputePoExpectedAt } = await import('./mfg-purchase-orders');
 
 function app() {
   const a = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -108,5 +108,26 @@ describe('PATCH mfg purchase order — ASAP expected delivery', () => {
     const row = sb.tables.purchase_orders[0] as Row;
     expect(row.expected_asap).toBe(false);
     expect(row.expected_at).toBe('2027-02-01');
+  });
+});
+
+describe('the expected date of a PO after a line is saved', () => {
+  const headerAfter = async (header: Partial<Row>, lineDeliveryDates: Array<string | null>): Promise<Row> => {
+    Object.assign(sb.tables.purchase_orders[0]!, header);
+    sb.tables.purchase_order_items = lineDeliveryDates.map((deliveryDate, index) => ({ id: `line-${index}`, purchase_order_id: 'po-1', delivery_date: deliveryDate }));
+    await recomputePoExpectedAt(sb, 'po-1');
+    return sb.tables.purchase_orders[0]!;
+  };
+
+  it('stays as it is when no line has a delivery date', async () => {
+    expect((await headerAfter({}, [null, null])).expected_at).toBe('2026-12-10');
+  });
+
+  it('is the earliest delivery date of the lines', async () => {
+    expect((await headerAfter({}, [null, '2027-01-20', '2027-01-10'])).expected_at).toBe('2027-01-10');
+  });
+
+  it('stays empty on an ASAP PO even when a line has a delivery date', async () => {
+    expect(await headerAfter({ expected_at: null, expected_asap: true }, ['2027-01-10'])).toMatchObject({ expected_at: null, expected_asap: true });
   });
 });

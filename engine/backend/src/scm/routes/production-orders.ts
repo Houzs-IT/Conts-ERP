@@ -154,7 +154,7 @@ async function recomputePoTotals(sb: any, poId: string) {
 }
 
 /* Keep header expected_at in sync with the lines: earliest non-null line
-   delivery_date, else null. Mirrors the PO-create rule so a per-line Delivery
+   delivery_date, else the date the order already has. Mirrors the PO-create rule so a per-line Delivery
    Date edit shows on the PO list + PDF (both read the header expected_at).
    Best-effort: never fail the line write on this. (Commander 2026-06-18 #2/#3) */
 export async function recomputePoExpectedAt(sb: any, poId: string) {
@@ -167,7 +167,7 @@ export async function recomputePoExpectedAt(sb: any, poId: string) {
       .filter((d): d is string => Boolean(d))
       .sort();
     await sb.from('production_orders')
-      .update({ expected_at: dates[0] ?? null, updated_at: new Date().toISOString() })
+      .update({ ...(dates[0] ? { expected_at: dates[0] } : {}), updated_at: new Date().toISOString() })
       .eq('id', poId);
   } catch (e) {
     console.error('[recomputePoExpectedAt] best-effort failed', { poId, error: e });
