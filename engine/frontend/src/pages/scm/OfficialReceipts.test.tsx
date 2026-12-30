@@ -323,6 +323,27 @@ describe('the OR book', () => {
     await waitFor(() => expect(listPaths()).toContain('/accounting/receipts?status=DRAFT'));
   });
 
+  /* The bank reconciliation's link (finance, 30 Dec 2026: "add a hyperlink for the OR and also SO"). */
+  test("a receipt's link shows that receipt alone, and Show all receipts brings the list back as it was left", async () => {
+    sessionStorage.setItem(LIST_MEMORY_KEY, JSON.stringify({ 'official-receipts.status': 'FORMAL', 'official-receipts.month': '2026-01' }));
+    fetchMock.mockClear();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<MemoryRouter initialEntries={['/scm/official-receipts?receipt=5&month=2026-09']}><QueryClientProvider client={qc}><OfficialReceipts /></QueryClientProvider></MemoryRouter>);
+    await waitFor(() => expect(screen.getByTitle('HCDraftOR-2609-002')).toBeTruthy());
+    expect(listPaths()).toEqual(['/accounting/receipts?month=2026-09']);
+    expect(screen.queryByText('HCCOR-2609-001')).toBeNull();
+    expect(screen.queryByTestId('receipts-check')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all receipts' }));
+    await waitFor(() => expect(listPaths()).toContain('/accounting/receipts?status=FORMAL&month=2026-01'));
+    await waitFor(() => expect(screen.getByText('HCCOR-2609-001')).toBeTruthy());
+  });
+
+  test('a link to a receipt that is gone says so', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<MemoryRouter initialEntries={['/scm/official-receipts?receipt=99&month=2026-09']}><QueryClientProvider client={qc}><OfficialReceipts /></QueryClientProvider></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText(/This receipt was not found/)).toBeTruthy());
+  });
+
   test('monthWord', () => {
     expect(monthWord('2026-06')).toBe('06/2026');
     expect(monthWord('')).toBe('');

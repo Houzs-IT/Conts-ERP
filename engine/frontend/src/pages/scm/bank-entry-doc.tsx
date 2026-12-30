@@ -16,9 +16,9 @@
 
 import { Fragment, useContext } from 'react';
 import { rememberReturnScroll } from '../../lib/returnScroll';
-import { FinanceDocLink, financeDocHref, journalEntryHref } from './finance/FinanceDocLink';
+import { FinanceDocLink, financeDocHref, journalEntryHref, officialReceiptHref } from './finance/FinanceDocLink';
 import { ReconcilePickContext } from './bank-reconcile-pick';
-import type { LedgerEntry } from './bank-queries';
+import type { BankReceiptCandidate, LedgerEntry } from './bank-queries';
 import look from './BankStatements.module.css';
 
 /** A sales order number: HC-SO-2608-001, 2990-SO-2609-016, HC-SO-013512. */
@@ -53,6 +53,12 @@ const useNoteReturn = (): (() => void) => {
 export function EntryNumber({ entry }: { entry: Pick<LedgerEntry, 'jeNo' | 'entryDate'> }) {
   const onOpen = useNoteReturn();
   return <span className={look.entryDoc}><FinanceDocLink to={journalEntryHref(entry.jeNo, entry.entryDate)} onOpen={onOpen}>{entry.jeNo}</FinanceDocLink></span>;
+}
+
+/** A waiting receipt's number, opening that receipt on the receipts page. */
+export function ReceiptNumber({ receipt }: { receipt: Pick<BankReceiptCandidate, 'id' | 'orNumber' | 'paidAt'> }) {
+  const onOpen = useNoteReturn();
+  return <span className={look.entryDoc}><FinanceDocLink to={officialReceiptHref(receipt.id, receipt.paidAt)} onOpen={onOpen}>{receipt.orNumber}</FinanceDocLink></span>;
 }
 
 export function EntryDocument({ text, entry }: { text: string; entry?: EntryRef }) {
