@@ -14,7 +14,8 @@ import { ProductionHoursPanel } from "../pages/scm/ProductionHours";
 import { canOperateProductionOrders } from "../auth/salesAccess";
 import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
-import { useConfirmProductionOrder, useProductionOrderDetail, useReopenProductionOrder, type MaterialStatus, type ProductionDetail } from "../vendor/scm/lib/production-order-queries";
+import { poProjectName } from "../conts/poProject";
+import { isForSeveralProjects, SEVERAL_PROJECTS, useConfirmProductionOrder, useProductionOrderDetail, useReopenProductionOrder, type MaterialStatus, type ProductionDetail } from "../vendor/scm/lib/production-order-queries";
 import { fmtNeed, issuedNote, materialCalculation } from "../pages/scm/renovationProductionDays";
 import { AddMaterialDialog, AssignDialog, ChangeNotice, ProductionTimeDialog, ProgressPhotos, ProgressSummary, RequestMoreDialog, ReturnStockDialog, useAddPhotos, useProductionPress } from "../pages/scm/renovationProductionParts";
 import { usePoCancelAction } from "../pages/scm/use-production-cancel-action";
@@ -50,8 +51,10 @@ export function MobileProductionOrder({ id, onBack }: { id: string; onBack: () =
   const page = detail.data as unknown as ProductionDetail | undefined;
   const order = page?.purchaseOrder;
   const extra = order as unknown as { plan_start?: string | null; actual_start_at?: string | null; actual_start_by_name?: string | null; production_time_hours?: number | string | null; completion_step?: string | null; completion_error?: string | null } | undefined;
-  const title = page?.project && (page.project.building || page.project.unit_no)
-    ? [page.project.building, page.project.unit_no].filter(Boolean).join(" ")
+  const hasSeveralProjects = isForSeveralProjects(page?.items ?? []);
+  const site = hasSeveralProjects ? null : page?.project;
+  const title = site && (site.building || site.unit_no)
+    ? [site.building, site.unit_no].filter(Boolean).join(" ")
     : (page?.linkedSo?.debtor_name as string | undefined) || order?.po_number || "Production order";
   const press = useProductionPress({ id, po_number: order?.po_number ?? "", title }, () => void detail.refetch());
   const photos = useAddPhotos(id);
@@ -130,9 +133,9 @@ export function MobileProductionOrder({ id, onBack }: { id: string; onBack: () =
             <div className="text-[15px] font-bold">{status === "RECEIVED" ? "Completed" : press.tally.ready ? "Ready" : "Not ready"}</div>
             <div className="mb-2.5 mt-0.5 text-[13px] text-ink-secondary">{press.tally.total === 0 ? "No raw materials on this order" : `Raw materials ${press.tally.readyCount} of ${press.tally.total} ready`}</div>
             <div className="grid grid-cols-2 gap-2.5">
-              <Info label="Unit number">{page.project?.unit_no || "—"}</Info>
-              <Info label="Building">{page.project?.building || "—"}</Info>
-              <Info label="Project ID">{page.project?.code || "—"}</Info>
+              <Info label="Unit number">{site?.unit_no || "—"}</Info>
+              <Info label="Building">{site?.building || "—"}</Info>
+              <Info label="Project ID">{site?.code || (hasSeveralProjects ? SEVERAL_PROJECTS : "—")}</Info>
               <Info label="Sales order">{(page.linkedSo?.doc_no as string | undefined) || "—"}</Info>
             </div>
           </section>
@@ -145,6 +148,7 @@ export function MobileProductionOrder({ id, onBack }: { id: string; onBack: () =
               <div key={l.id} className="border-t border-border-subtle p-3 first:border-t-0">
                 <div className="text-[14px] font-semibold">{l.item_code}</div>
                 <div className="mt-0.5 text-[13px] text-ink-secondary">{[(l as unknown as { room?: string | null }).room, `${fmtQty(Number(l.qty))} ${l.uom ?? ""}`].filter(Boolean).join(" · ")}</div>
+                {l.line_project && <div className="mt-0.5 text-[13px] text-ink-secondary">{poProjectName(l.line_project)}</div>}
               </div>
             ))}
           </section>

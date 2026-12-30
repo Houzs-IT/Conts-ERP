@@ -33,6 +33,7 @@ import {
 import { owedFileHref, owedItems, owedWords, type InvoicesOwed, type OwedItem } from '../lib/invoiceOwed';
 import { hasPaymentProof } from '../lib/paymentProof';
 import { canResubmit, fixOnUtilityBills, lineDraftOf, reasonNote, wantedOnAgain } from '../lib/requestResubmit';
+import { paidAlready } from '../lib/utilityReplace';
 import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updatedFromBill } from '../lib/requestApInvoice';
 import { depositSen, percentOf } from '../lib/deposit';
 import { paidBackBy } from '../lib/claimBank';
@@ -751,7 +752,9 @@ function RequestDetail({ request, onClose, onWithdraw, onEdit, onBalance }: { re
       {request.status === 'RENO_REVIEW' && <p className="m-0 text-meta text-muted-ink">Waiting for the renovation reviewer before finance sees it.</p>}
       {canWithdraw(request) && <p className="m-0 text-meta text-muted-ink">Finance has not started paying it, so you can still change it (Edit) or withdraw it.</p>}
       {canResubmit(request) && <p className="m-0 text-meta text-muted-ink">Change what is wrong and send it again. It keeps its number.</p>}
-      {fixOnUtilityBills(request) && <p className="m-0 text-meta text-muted-ink">Made from utility bills: fix the bills on Utility bills, then use Send again there.</p>}
+      {fixOnUtilityBills(request) && <p className="m-0 text-meta text-muted-ink">{paidAlready(request)
+        ? 'Made from utility bills. Finance says it is paid already, so there is nothing to send again.'
+        : 'Made from utility bills: fix the bills on Utility bills, then use Send again there.'}</p>}
       {canAskBalance(request) && <p className="m-0 text-meta text-muted-ink">The deposit is paid. Ask for the balance ({rm(balanceSen(request))}) when the work is done: nothing to fill in again.</p>}
     </Modal>
   );

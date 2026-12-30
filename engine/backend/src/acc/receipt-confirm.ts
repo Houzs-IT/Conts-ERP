@@ -232,7 +232,7 @@ export async function nextInstalmentOffer(sb: Db, companyId: number, soDocNo: st
 
     const [items, insts, bills, sis, contract, credits, soPays] = await Promise.all([
       sb.from('mfg_sales_order_items').select('total_sen, cancelled').eq('company_id', companyId).eq('doc_no', soDocNo),
-      sb.from('reno_doc_instalments').select('id, seq, label, pct_bp').eq('so_doc_no', soDocNo),
+      sb.from('reno_doc_instalments').select('id, seq, label, pct_bp, amount_sen').eq('so_doc_no', soDocNo),
       sb.from('reno_instalment_bills').select('instalment_id, kind, amount_sen, sales_invoice_id, credit_note_id').eq('so_doc_no', soDocNo),
       sb.from('sales_invoices').select('id, status, total_sen').eq('company_id', companyId).eq('so_doc_no', soDocNo),
       sb.from('reno_so_contracts').select('billed_before_golive_sen, golive_contract_sen').eq('so_doc_no', soDocNo).maybeSingle(),
@@ -287,7 +287,7 @@ export async function nextInstalmentOffer(sb: Db, companyId: number, soDocNo: st
     if (receivedSen <= netBilledSen) return null;
 
     /* The next instalment at billInstalment's amount: the schedule as billingView reads it. */
-    const schedule = ((insts.data ?? []) as Array<{ id: string; seq: number; label: string | null; pct_bp: number }>)
+    const schedule = ((insts.data ?? []) as Array<{ id: string; seq: number; label: string | null; pct_bp: number; amount_sen?: number | string | null }>)
       .map((i) => ({ ...i, seq: Number(i.seq), pct_bp: Number(i.pct_bp) })).sort((a, b) => a.seq - b.seq);
     /* A cancelled invoice or credit note billed nothing: its instalment is due again (billingView's rule). */
     const cancelledSis = new Set(siRows.filter((s) => String(s.status).toUpperCase() === 'CANCELLED').map((s) => String(s.id)));
@@ -299,7 +299,7 @@ export async function nextInstalmentOffer(sb: Db, companyId: number, soDocNo: st
     const revisedSen = ((items.data ?? []) as Array<{ total_sen: number | null; cancelled: boolean | null }>)
       .filter((r) => r.cancelled !== true).reduce((s, r) => s + Number(r.total_sen ?? 0), 0);
     /* What AutoCount invoiced before go-live counts as billed, and the instalments it covers are skipped. */
-    const preview = instalmentPreview(schedule.map((i) => ({ seq: i.seq, pctBp: i.pct_bp })), revisedSen, billedBySeq, creditedSen, billedBeforeSen);
+    const preview = instalmentPreview(schedule.map((i) => ({ seq: i.seq, pctBp: i.pct_bp, amountSen: i.amount_sen == null ? null : Number(i.amount_sen) })), revisedSen, billedBySeq, creditedSen, billedBeforeSen);
     const nextSeq = preview.find((x) => !x.billed && !x.beforeGoLive)?.seq;
     const next = schedule.find((i) => i.seq === nextSeq);
     if (!next) return null;

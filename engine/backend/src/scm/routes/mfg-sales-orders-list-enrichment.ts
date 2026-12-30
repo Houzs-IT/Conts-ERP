@@ -78,6 +78,17 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
   const companyId = activeCompanyId(c) ?? null;
   const routeTimer = createStepTimer('route');
   const mrpTimer = createStepTimer('mrp');
+  /* The plan and the warehouses need only the company, so they start before anything else and are awaited where they are
+     used (steps 3 and 7): the plan is most of this call's time. `eager` re-throws a failure at its own step. */
+  const mrpRun = { didCompute: false };
+  const mrpRead = withListMemo(`so-list:${companyId}`, async () => {
+    mrpRun.didCompute = true;
+    return computeMrp(sb, {
+      catFilter: null, whFilter: null, includeUndated: true,
+      companyId, leadBuffers: await loadLeadBuffers(c.env.DB), stepTimer: mrpTimer,
+    });
+  }).catch((): MrpResult | null => null);
+  const warehousesRead = eager(loadNonSellingWarehouses(sb));
   // Same row-level visibility the list applies (self + downline, or all for a
   // view-all caller). The docs come from a page the client already received, so
   // this is defence in depth, not the only gate — the company predicate below
@@ -125,18 +136,8 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
   const visibleDocNos = [...headers.keys()];
   if (visibleDocNos.length === 0) return c.json({ enrichment: {} });
 
-  /* The three parts that need only the order numbers start here and are awaited where they are used (steps 3, 6, 7);
-     in a row they were most of this call's time. `eager` re-throws a failure at its own step, as before. */
-  const mrpRun = { didCompute: false };
-  const mrpRead = withListMemo(`so-list:${companyId}`, async () => {
-    mrpRun.didCompute = true;
-    return computeMrp(sb, {
-      catFilter: null, whFilter: null, includeUndated: true,
-      companyId, leadBuffers: await loadLeadBuffers(c.env.DB), stepTimer: mrpTimer,
-    });
-  }).catch((): MrpResult | null => null);
+  // Needs the visible order numbers; awaited in step 6, where `eager` re-throws a failure.
   const deliverableRead = eager(soDeliverableRemaining(sb, visibleDocNos, { readLinkedBySoNumber: true }));
-  const warehousesRead = eager(loadNonSellingWarehouses(sb));
 
   /* 2. The page's SO lines — the exact columns readiness + the chip union read,
      scoped to the company (the tenant boundary; the list's own items read is
@@ -163,17 +164,11 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
     }
   }
 
-  /* 3. The global MRP allocation — the SAME call the list used to make on its
-     critical path, now off it. Best-effort: a failure drops to stored-status
-     readiness + no READY chips, identical to the list's fail-soft. */
-  routeTimer.lap('items');
-  const mrp = await mrpRead;
-  routeTimer.lap(mrpRun.didCompute ? 'mrp' : 'mrp-memo');
-
   /* 4. Catalog category per code (normalised, the list's exact build) — feeds
-     readiness's SERVICE classification. Bound error → best-effort empty. */
+     readiness's SERVICE classification. Bound error → best-effort empty. Read
+     while the plan runs. */
   const categoryByCode = new Map<string, string>();
-  {
+  const categoriesRead = eager((async () => {
     const codes = [...new Set(items.map((i) => i.item_code).filter((x): x is string => !!x))];
     for (let i = 0; i < codes.length; i += 300) {
       const chunk = codes.slice(i, i + 300);
@@ -187,8 +182,15 @@ mfgSalesOrdersListEnrichment.get('/list-mrp-enrichment', async (c) => {
         if (p.category) categoryByCode.set(p.code, normCategory(p.category));
       }
     }
-  }
+  })());
 
+  /* 3. The global MRP allocation — the SAME call the list used to make on its
+     critical path, now off it. Best-effort: a failure drops to stored-status
+     readiness + no READY chips, identical to the list's fail-soft. */
+  routeTimer.lap('items');
+  const mrp = await mrpRead;
+  routeTimer.lap(mrpRun.didCompute ? 'mrp' : 'mrp-memo');
+  (await categoriesRead)();
   routeTimer.lap('categories');
 
   // 5. READY-arm source-PO chips (fail-soft internally).

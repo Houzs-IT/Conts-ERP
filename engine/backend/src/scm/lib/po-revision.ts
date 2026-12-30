@@ -138,7 +138,7 @@ export async function applyPoAmendment(
 
   const { data: poHeader, error: poErr } = await sb
     .from('purchase_orders')
-    .select('id, po_number, supplier_id, expected_at, notes, tax_sen, revision, company_id')
+    .select('id, po_number, supplier_id, expected_at, expected_asap, notes, tax_sen, revision, company_id')
     .eq('id', poId)
     .maybeSingle();
   if (poErr) throw new Error(`applyPoAmendment: PO header load failed: ${poErr.message}`);
@@ -371,9 +371,9 @@ export async function applyPoAmendment(
     updated_at:     new Date().toISOString(),
   };
   // Only let the line set drive expected_at when the header did not set it explicitly.
-  if (!expectedAtOverridden && dates[0]) {
+  // An ASAP PO keeps no date, whatever its lines carry.
+  if (!expectedAtOverridden && dates[0] && !(poHeader as { expected_asap?: boolean | null }).expected_asap) {
     bump.expected_at = dates[0];
-    bump.expected_asap = false; // CONTS-0138 — a dated PO is not ASAP
   }
   const { error: bumpErr } = await sb.from('purchase_orders').update(bump).eq('id', poId);
   if (bumpErr) throw new Error(`applyPoAmendment: PO revision bump failed: ${bumpErr.message}`);

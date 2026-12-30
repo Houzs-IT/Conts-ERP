@@ -1327,6 +1327,32 @@ export const appendSalesInvoiceItemHandler = async (c: any) => {
 };
 salesInvoices.post('/:id/items', appendSalesInvoiceItemHandler);
 
+/** Changes one line's remark and nothing else: no totals, no revenue, no AutoCount edit. */
+async function saveLineRemark(c: Context<{ Bindings: Env; Variables: Variables }>, companyId: number, id: string, itemId: string, value: unknown) {
+  const sb = c.get('supabase');
+  if (value !== null && typeof value !== 'string') return c.json({ error: 'invalid_remark', message: 'The remark must be text.' }, 400);
+  const notes = value?.trim() || null;
+  if (notes && notes.length > 1000) return c.json({ error: 'remark_too_long', message: 'Keep the item remark to 1,000 characters.' }, 400);
+  const { data: line, error: readErr } = await scopeToCompanyId(sb.from('sales_invoice_items')
+    .select('item_code, do_item_id, notes').eq('id', itemId).eq('sales_invoice_id', id), companyId).maybeSingle<{ item_code: string | null; do_item_id: string | null; notes: string | null }>();
+  if (readErr) return c.json({ error: 'load_failed', reason: readErr.message }, 500);
+  if (!line) return c.json(NOT_THIS_COMPANY, 404);
+  /* A cleaning invoice's line keeps the jobs it bills in this column (conts/cleaning-billing.ts). */
+  if (/^tasks:/.test(line.notes ?? '') || /^tasks:/.test(notes ?? '')) return c.json({ error: 'remark_locked', message: 'This line lists the cleaning jobs it bills, so its remark cannot be changed.' }, 409);
+  if (notes === (line.notes ?? null)) return c.json({ ok: true });
+  const { error } = await scopeToCompanyId(sb.from('sales_invoice_items').update({ notes }).eq('id', itemId).eq('sales_invoice_id', id), companyId);
+  if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
+  /* The kept copy of its print is out of date from here (lib/printedPdfArchive.ts compares updated_at). */
+  await scopeToCompanyId(sb.from('sales_invoices').update({ updated_at: new Date().toISOString() }).eq('id', id), companyId);
+  const meta = await loadSiAuditMeta(sb, id);
+  await recordEntityAudit(sb, {
+    entityType: 'SALES_INVOICE', entityId: id, entityDocNo: meta.docNo, action: 'UPDATE', actor: c.get('houzsUser'),
+    companyId: meta.companyId ?? companyId, statusSnapshot: meta.status, note: `Item remark changed: ${line.item_code ?? itemId}`,
+    fieldChanges: compactChanges([fieldChange('notes', line.notes, notes)]),
+  });
+  return c.json({ ok: true });
+}
+
 salesInvoices.patch('/:id/items/:itemId', async (c) => {
   const sb = c.get('supabase'); const id = c.req.param('id'); const itemId = c.req.param('itemId');
   let it: Record<string, unknown>;
@@ -1351,6 +1377,8 @@ salesInvoices.patch('/:id/items/:itemId', async (c) => {
     if (hd && ((hd as { status: string }).status ?? '').toUpperCase() === 'CANCELLED') {
       return c.json({ error: 'invoice_cancelled', message: 'This invoice is cancelled — reopen it before editing lines.' }, 409);
     }
+    /* A remark alone moves no money: it may be typed on an issued invoice too (finance, 30 Dec 2026). */
+    if (Object.keys(it).length === 1 && it.notes !== undefined) return saveLineRemark(c, co.companyId, id, itemId, it.notes);
     /* ISSUED gate — this is the path that could re-price a PAID invoice. */
     if (hd && isIssuedSi((hd as { status: string }).status)) {
       return c.json({ error: 'invoice_issued', message: SI_ISSUED_LINE_MESSAGE }, 409);

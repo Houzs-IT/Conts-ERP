@@ -140,7 +140,7 @@ import { supabaseAuth } from '../middleware/auth';
 import { escapeForOr } from '../lib/postgrest-search';
 import { effectiveStatusFilter, isRangeNotSatisfiable } from '../lib/so-list-filters';
 import { fromSoList, orderSoList, prepareSoListRead, readSoListParams } from '../lib/so-list-read';
-import { buildSoListRows } from '../lib/so-list-rows';
+import { buildSoListRows, type SoListRow } from '../lib/so-list-rows';
 import { attachSoLines } from '../lib/so-list-lines';
 import { soStatusesForTab, soTabCounts } from '../lib/so-tab-statuses';
 import { chunkIn, paginateAll } from '../lib/paginate-all';
@@ -1238,6 +1238,17 @@ mfgSalesOrders.get('/', async (c) => {
      page"). We recompute the identical full-set sums server-side here. */
   let aggregates: { revenueSen: number; outstandingSen: number; paidSen: number } | undefined;
 
+  /* Every per-row field the list shows — ONE builder the list and the line
+     export share (lib/so-list-rows.ts), so a screen cell and a file cell come
+     from the same reads. The finance gate runs inside it. */
+  const readRows = (rows: SoListRow[]) => {
+    const rowsTimer = createStepTimer('rows');
+    const deliverableRead = buildSoListRows(sb, c, rows, rowsTimer);
+    const linesRead = paginate ? measureStep(rowsTimer, 'lines', attachSoLines(sb, c, rows, deliverableRead)) : null;
+    return { rows, rowsTimer, deliverableRead, linesRead, settled: Promise.allSettled([deliverableRead, linesRead]) };
+  };
+  let listRead: ReturnType<typeof readRows> | null = null;
+
   if (!paginate) {
     /* --- LEGACY PATH (unchanged) --- */
     let q = sb.from('mfg_sales_orders_with_payment_totals').select(LIST_COLS).order('so_date', { ascending: false }).limit(500);
@@ -1268,6 +1279,9 @@ mfgSalesOrders.get('/', async (c) => {
     routeTimer.lap('prepare-read');
     let q = read.header(orderSoList(fromSoList(sb, LIST_COLS, { count: 'exact' }), c.req.query('sort') ?? null));
     q = q.range(page * pageSize, page * pageSize + pageSize - 1);
+    /* Sent before the counts: a Worker holds six connections, and the page is what the rows below wait for. */
+    const pageRead = routeTimer.measure<Awaited<typeof q>>('page', q)
+      .then((answer) => ({ answer, read: answer.error ? null : readRows((answer.data ?? []) as SoListRow[]) }));
 
     /* Status counts over the SAME scope + company + second-level filters, WITHOUT the status
        filter, search, or pagination. ONE grouped PostgREST aggregate (status +
@@ -1338,13 +1352,14 @@ mfgSalesOrders.get('/', async (c) => {
     /* One concurrent wave. The page rows, the grouped status counts and the
        full-set money KPIs are mutually independent — each keys off scopeIds +
        the same filter params, none reads the page result — yet they were paying
-       three sequential DB round-trips. Fire them together; only the per-doc
-       enrichment below actually needs the page rows, so it still follows. */
-    const [res, counted, moneyRes, heldCount] = await Promise.all([
-      routeTimer.measure<Awaited<typeof q>>('page', q), routeTimer.measure('counts', countsProm),
+       three sequential DB round-trips. Fire them together; the per-doc
+       enrichment needs only the page rows, so it starts as soon as they answer. */
+    const [{ answer: res, read: pageRows }, counted, moneyRes, heldCount] = await Promise.all([
+      pageRead, routeTimer.measure('counts', countsProm),
       routeTimer.measure('money', moneyProm), routeTimer.measure('held', heldProm),
     ]);
     routeTimer.lap('wave');
+    listRead = pageRows;
     data = res.data;
     error = res.error;
     total = res.count ?? (res.data?.length ?? 0);
@@ -1410,14 +1425,8 @@ mfgSalesOrders.get('/', async (c) => {
        · ["MATTRESS"]     — all mattress lines READY, but other categories pending
        · isFullyReady     — every non-cancelled line READY (chip column shows "READY")
      We hand the per-row arrays back so the UI doesn't need a second round-trip. */
-  const rows = (data ?? []) as Array<{ doc_no?: string } & Record<string, unknown>>;
-  /* Every per-row field the list shows — ONE builder the list and the line
-     export share (lib/so-list-rows.ts), so a screen cell and a file cell come
-     from the same reads. The finance gate runs inside it. */
-  const rowsTimer = createStepTimer('rows');
-  const deliverableRead = buildSoListRows(sb, c, rows, rowsTimer);
-  const linesRead = paginate ? measureStep(rowsTimer, 'lines', attachSoLines(sb, c, rows, deliverableRead)) : null;
-  await Promise.allSettled([deliverableRead, linesRead]);
+  const { rows, rowsTimer, deliverableRead, linesRead, settled } = listRead ?? readRows((data ?? []) as SoListRow[]);
+  await settled;
   await deliverableRead;
   routeTimer.lap('row-fields');
   if (linesRead) {
@@ -2448,19 +2457,15 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      Commander 2026-05-26: "Debtor Name 其实可以换成 Customer Name". */
   const customerName = (body.debtorName ?? body.customerName) as string | undefined;
   if (!customerName) return c.json({ error: 'customer_name_required' }, 400);
-  /* Owner 2026-06-03 (migration 0144) — phone is COMPULSORY on every SO,
+  /* Owner 2026-06-03 (migration 0144) — phone was COMPULSORY on every SO (optional since 30 Dec 2026, finance),
      enforced server-side: the POS already client-gates it (validateCustomer)
      and the Backend New SO form gates it too, but the server is the layer a
      tampered or direct API caller can't bypass. Normalise ONCE here and reuse
      for both the SO snapshot (phone column) and the customer identity key. A
      non-MY / unparseable number keeps its raw form (normalizePhone → null)
-     rather than being rejected — only an empty phone is blocked. A project order's draft may wait for it:
-     confirming asks (lib/renovation-new-order.ts, draftContractProblems). */
+     rather than being rejected. */
   const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
-  const canPhoneWait = body.asDraft === true && !!body.renovation && typeof body.renovation === 'object';
-  if (!rawPhone && !canPhoneWait) {
-    return c.json({ error: 'phone_required', reason: 'A phone number is required on every sales order.' }, 400);
-  }
+  const isForProject = !!body.renovation && typeof body.renovation === 'object';
   const normPhone = normalizePhone(rawPhone) ?? rawPhone;
   /* PR #46 — Items optional. POS handover may create the SO header first,
      then add items via POST /:docNo/items. Matches PR #41 PO blank-draft
@@ -2859,7 +2864,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      change. NOTE: applied on the create path; backend per-line PATCH/override
      re-prices at full sell price (no order context) — re-create to re-apply. */
   /* Owner 2026-06-03 (migration 0144) — resolve the REAL customer identity
-     (find-or-create by name + phone) and stamp it on the SO. A draft saved
+     (find-or-create by name + phone) and stamp it on the SO. An order saved
      without a phone has no key, so it gets no customer yet. Best-effort: an unexpected RPC error
      must not block a paying customer at the counter, so we log it and fall back
      to null (a Phase 2 backfill can repair it). The resolved id flows into the
@@ -2889,11 +2894,11 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
     }
   }
   /* Conts (finance phase 1.5; SOP 2.1): the order's customer as a debtor — the code the screen picked, else the
-     debtor already opened for this customer, else a new one under the control a standard order maps to (none mapped:
+     debtor already opened for this customer (found by phone, so an order without one opens its own), else a new one under the control a standard order maps to (none mapped:
      no debtor). Best-effort like the customer above: a sale is never refused for it, but an order with no customer
      account posts nothing until finance sets one (chew, 29 Oct 2026). */
   let orderDebtorCode: string | null = String(body.debtorCode ?? body.customerCode ?? '').trim() || null;
-  if (!orderDebtorCode && body._scanShell !== true && customerName && normPhone) {
+  if (!orderDebtorCode && body._scanShell !== true && customerName && (normPhone || !isForProject)) {
     const d = await ensureDebtor(sb, casCo.companyId, {
       name: customerName, phone: normPhone, email: typeof body.email === 'string' && body.email.trim() ? body.email.trim() : null,
       customerId: orderCustomerId, orderKind: 'STANDARD',
@@ -5026,21 +5031,16 @@ mfgSalesOrders.post('/validate', async (c) => {
     .filter((g): g is { row: number; method: string; missing: string } => g !== null);
 
   /* Renovation mode (mig 0112): the form's renovation block brings its own
-     required fields; the customer name and phone are already asked for above. */
+     required fields; the customer name is already asked for above. */
   const renoBlock = body.renovation && typeof body.renovation === 'object' ? readRenovationBlock(body.renovation) : null;
   const renoExtra = renoBlock
     ? (await import('./renovation-new-order')).renovationFormProblems(body, renoBlock, { live: !asDraft, isNew: !isEdit })
-      .filter((p) => p.field !== 'Customer name' && p.field !== 'Phone number')
+      .filter((p) => p.field !== 'Customer name')
     : [];
-  /* An edit sends the stored phone as origPhone. The PATCH only refuses blanking a stored phone, so an order
-     saved without one (the imported renovation SOs have none) is not blocked here for a value it never had. */
-  const phoneSavedBlank = isEdit && typeof body.origPhone === 'string' && body.origPhone.trim() === '';
   const problems = collectSoSubmitProblems({
-    phoneOptional: phoneSavedBlank,
     renovation: !!renoBlock,
     extra: renoExtra,
     customerName: str(body.debtorName) || str(body.customerName),
-    phone: str(body.phone),
     hasNamedLine,
     asDraft,
     hasVenue: str(body.venueId).trim() !== '' || body.hasVenue === true,
@@ -6303,14 +6303,6 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
 
   updates.updated_at = new Date().toISOString();
 
-  /* Phone is compulsory, but unchanged values were removed above: only a
-     genuine attempt to blank the stored phone is rejected. */
-  if (body.phone !== undefined) {
-    const patchPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
-    if (!patchPhone) {
-      return c.json({ error: 'phone_required', reason: 'A phone number is required on every sales order.' }, 400);
-    }
-  }
 
   /* Maintained-dropdown gate on genuine edits only. */
   const dropdownErr = await validateSoDropdownFields(sb, body, activeCompanyId(c));
@@ -6848,7 +6840,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
      Object.keys(updates) is exactly the set it wrote — the loop above only adds
      a key when the request body carried it. */
   await queueAcSoEdit(c, docNo, [], [], Object.keys(updates));
-  await shareHeaderWithProject(c, docNo, Object.keys(updates));
+  await shareHeaderWithProject(c, docNo, updates);
 
   return c.json({
     ok: true,
@@ -6871,8 +6863,8 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
    the order. The order is already saved: a failed copy is logged and never undoes it. */
 const PROJECT_SHARED_SO_COLUMNS = new Set(['debtor_name', 'phone', 'email', 'salesperson_id', 'address1', 'address2', 'customer_state', 'city', 'postcode', 'customer_country', 'sales_location']);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the router's own Context, as queueAcSoEdit takes it
-async function shareHeaderWithProject(c: any, docNo: string, written: string[]): Promise<void> {
-  if (!written.some((k) => PROJECT_SHARED_SO_COLUMNS.has(k))) return;
+async function shareHeaderWithProject(c: any, docNo: string, written: Readonly<Record<string, unknown>>): Promise<void> {
+  if (!Object.keys(written).some((k) => PROJECT_SHARED_SO_COLUMNS.has(k))) return;
   try {
     const db = c.env.DB as unknown as RenoInfoDb;
     /* Only a renovation project shares these fields; a fair link (Houzs's project_id use) is left alone. */
@@ -6882,7 +6874,8 @@ async function shareHeaderWithProject(c: any, docNo: string, written: string[]):
     ).bind(docNo).first<{ project_id: number; company_id: number | null }>();
     if (!now) return;
     const projectId = Number(now.project_id);
-    const { copySoIntoProject } = await import('../../services/renovation/customerProperty');
+    const { clearSharedPhone, copySoIntoProject } = await import('../../services/renovation/customerProperty');
+    if ('phone' in written && !String(written.phone ?? '').trim()) await clearSharedPhone(db, projectId);
     await copySoIntoProject(db, docNo, projectId, Number(c.get('houzsUser')?.id ?? 0), activeCompanyId(c) ?? Number(now.company_id ?? 0));
   } catch (e) {
     // eslint-disable-next-line no-console

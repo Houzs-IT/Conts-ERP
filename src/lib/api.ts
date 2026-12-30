@@ -1,6 +1,8 @@
 import type { ApiError } from './types';
+import { fetchPastRelease } from './pastRelease';
 import { clearSnapshots, saveSnapshot } from './snapshots';
 import { requestStarted } from './pageSpeedStart';
+import { sentOff } from './onTheWay';
 
 // Fields written out rather than as constructor parameter properties, so Node can load this file for tests (type
 // stripping does not support those).
@@ -177,7 +179,8 @@ function requestProblem(path: string, status: number | undefined, ms: number, up
 /** One request, counted in the time of the page it was made for (lib/pageSpeedStart.ts). */
 async function requestOnce<T>(path: string, init: RequestInit | undefined, isRead: boolean): Promise<T> {
   const answered = requestStarted();
-  try { return await sendAndRead<T>(path, init, isRead); } finally { answered(); }
+  const arrived = sentOff(!isRead);
+  try { return await sendAndRead<T>(path, init, isRead); } finally { answered(); arrived(); }
 }
 
 /** index.html asks who is signed in before this code has arrived. Its answer is used for the first such read only: a
@@ -204,14 +207,14 @@ async function sendAndRead<T>(path: string, init: RequestInit | undefined, isRea
     ...init,
   });
   // A cold Hyperdrive pool after a quiet spell answers the first read with a gateway error; one retry clears it.
-  // Writes are never retried, not even after a 503: the first attempt may have been applied. (One carrying an
+  // Writes are never retried here, not even after a 503: the first attempt may have been applied. (One carrying an
   // Idempotency-Key could be, since the server would hand back the first answer; nothing replays them yet.)
   let res: Response | undefined;
   const sentAt = Date.now();
   for (let attempt = 0; attempt < (isRead ? 2 : 1); attempt++) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 300));
     try {
-      res = await (takeEarly(path) ?? send());
+      res = await fetchPastRelease(() => takeEarly(path) ?? send());
     } catch (e) {
       // A cancelled request is passed on as it is (useApi ignores it); it is not "could not reach the server".
       if (isAbort(e) || init?.signal?.aborted) throw e;
@@ -300,6 +303,10 @@ export function notifyFailure(e: unknown) {
 
 /** GET a file (CSV, PDF) and hand it to the browser as a download. Throws with the server's message if it refuses. */
 export async function downloadFile(path: string, params?: Record<string, string | number | undefined | null>) {
+  const arrived = sentOff(false);
+  try { await download(path, params); } finally { arrived(); }
+}
+async function download(path: string, params?: Record<string, string | number | undefined | null>) {
   const p = new URLSearchParams();
   Object.entries(params ?? {}).forEach(([k, v]) => { if (v !== undefined && v !== null && v !== '') p.set(k, String(v)); });
   let res: Response;

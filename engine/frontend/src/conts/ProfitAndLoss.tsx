@@ -14,19 +14,19 @@ import { useSearchParams } from "react-router-dom";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 import { fmtSenPlain, fmtDate } from "../vendor/shared/format";
-import { mergeColumns, pnlLines, type FlatLine } from "../vendor/scm/lib/report-monthly";
+import { mergeColumns, pnlLines } from "../vendor/scm/lib/report-monthly";
 import type { ReportSheet } from "../vendor/scm/lib/report-sheet";
 import { useSubDepartments } from "./subDepartmentQueries";
 import { C, ChecksCard, Choice, DepartmentRow, SideTable, StatTiles, StatementHead, StatementTable, profitStats, td, th, useStatementPeriod } from "./statementParts";
 import { CHECKS_PATH, LEDGER_TITLE, TEAM_RECORDS, checkLines, recordsSideOf, withRecordsIncome, type Basis, type CheckedLine, type CleaningChecks } from "./pnlRecords";
-import { ledgerPnl, useRenoPerformance, type PnlResponse } from "./pnlQueries";
+import { ledgerPnl, useRenoPerformance, useTheContsPnl, type PnlResponse } from "./pnlQueries";
 import { actualLines, brandColumns } from "./pnlReno";
 import { CostSharesButton, PerformanceMissing, RenoPerformance } from "./RenoPerformance";
 import {
   COMPARISON_COLUMN, addSplits, ledgerComparison, recordsLines, recordsNotes, splitColumns, splitTilesOf, typeLines, typeNotes,
   type RentalLedger, type RentalSplit,
 } from "./pnlRental";
-import { departmentRows, lessLines, linesAtLevel, planFor, sideSheet, statementSheet, tilesOf, viewInfo, viewName, viewOf, type PnlQuery } from "./profitAndLossData";
+import { PCT_NOTE, departmentRows, lessLines, linesAtLevel, planFor, sideSheet, statementSheet, tilesOf, viewInfo, viewName, viewOf, type PnlQuery } from "./profitAndLossData";
 import { userErrorText } from "../lib/error-sentences";
 
 /** The four figures on top: their names, and what the last three say under theirs. Rental's from the records are its own. */
@@ -114,14 +114,6 @@ export function ProfitAndLoss() {
   const typesFailed = typesAsked && typesRead.isError;
   const typesOn = typesAsked && !typesFailed;
 
-  /* Renovation from the ledger, by brand (owner, 29 Dec 2026): the period's The Conts team beside the whole. If its P&L cannot
-     be had, the page says why and shows the statement without the brands. */
-  const theConts = view === "renovation" ? subs.data?.subDepartments.find((s) => s.fixedKey === "theconts") : undefined;
-  const brandsAsked = theConts !== undefined && reads.length > 0;
-  const brandsRead = useQuery({ ...ledgerPnl(columns[0]!, { subDepartment: theConts?.id }), enabled: brandsAsked });
-  const brandsFailed = brandsAsked && brandsRead.isError;
-  const brandsOn = brandsAsked && !brandsFailed;
-
   /* A team from the records: what its work earns inside the company, one request per column, added to the team's own lines
      in the ledger. If it cannot be had, the page says why and shows the ledger alone. */
   const team = view === "cleaning" || view === "maintenance" ? TEAM_RECORDS[view] : null;
@@ -149,9 +141,17 @@ export function ProfitAndLoss() {
   const results = useQueries({
     queries: columns.flatMap((col) => reads.map((q) => ledgerPnl(col, q))),
   });
-  const loading = subs.isLoading || settings.isLoading || results.some((r) => r.isLoading) || (splitOn && splitLoading) || (typesOn && typesRead.isLoading) || (brandsOn && brandsRead.isLoading) || (teamOn && teamLoading);
+
+  /* Renovation from the ledger, by brand (owner, 29 Dec 2026), in every month too (30 Dec 2026): in each column, The Conts
+     team's P&L beside the whole. If one cannot be had, the page says why and shows the statement without the brands. */
+  const theConts = view === "renovation" && reads.length > 0 ? subs.data?.subDepartments.find((s) => s.fixedKey === "theconts") : undefined;
+  const brandReads = useTheContsPnl(theConts?.id, columns, results);
+  const brandsFailed = brandReads.find((r) => r.isError);
+  const brandsOn = theConts !== undefined && !brandsFailed;
+
+  const loading = subs.isLoading || settings.isLoading || results.some((r) => r.isLoading) || (splitOn && splitLoading) || (typesOn && typesRead.isLoading) || (brandsOn && brandReads.some((r) => r.isPending)) || (teamOn && teamLoading);
   const failed = subs.isError || settings.isError || results.some((r) => r.isError);
-  const ledgerColumns: Array<{ key: string; lines: FlatLine[] }> = columns.flatMap((col, i) => {
+  const ledgerColumns = columns.flatMap((col, i) => {
     const got = reads.map((_, j) => results[i * reads.length + j]?.data);
     if (got.length === 0 || got.some((d) => !d)) return [];
     const [own, ...less] = (got as PnlResponse[]).map(pnlLines);
@@ -166,15 +166,16 @@ export function ProfitAndLoss() {
   const splitData = splitOn && !splitLoading ? splitReads.map((r) => r.data).filter((d): d is RentalSplit => !!d) : [];
   const splitSum = own && splitData.length > 0 && splitData.length === splitMonths.length ? addSplits(splitData) : null;
   const types = typesOn ? typesRead.data : undefined;
-  /* The period in the contract types' columns or the brands', its own first: it has every line theirs have. */
-  const inside = types && own ? [own, ...typeLines(types)] : brandsOn && brandsRead.data && own ? actualLines(own.lines, pnlLines(brandsRead.data), own.key) : [];
-  const insideColumns = typesOn ? splitColumns : brandsOn ? brandColumns : null;
-  const lines = splitOn ? (splitSum && own ? recordsLines(splitSum, own.lines) : [])
-    : insideColumns ? (inside.length > 0 ? mergeColumns([...inside, ...perColumn.filter((c) => c !== own)]) : [])
-      : mergeColumns(perColumn);
+  /* A period's own column goes before the contract types' or the brands': it has every line theirs have. */
+  const byType = types && own ? [own, ...typeLines(types), ...perColumn.filter((c) => c !== own)] : [];
+  const byBrand = brandsOn ? perColumn.flatMap((c) => {
+    const theirs = brandReads[columns.findIndex((col) => col.key === c.key)]?.data;
+    return theirs ? actualLines({ key: c.key, supply: c.lines, theConts: pnlLines(theirs) }) : [];
+  }) : [];
+  const lines = splitOn ? (splitSum && own ? recordsLines(splitSum, own.lines) : []) : mergeColumns(typesOn ? byType : brandsOn ? byBrand : perColumn);
   const shown = linesAtLevel(lines, level);
   const tiles = splitOn ? (splitSum ? splitTilesOf(splitSum) : null) : own ? tilesOf(own.lines) : null;
-  const tableColumns = splitOn ? splitColumns(periodName) : insideColumns ? [...insideColumns(periodName, columns[0]!.key), ...columns.slice(1)] : columns;
+  const tableColumns = splitOn ? splitColumns(periodName) : typesOn ? [...splitColumns(periodName, columns[0]!.key), ...columns.slice(1)] : brandsOn ? brandColumns(columns) : columns;
 
   /* Beside the statement: Overall's departments, and what sets Rental's profit apart from the ledger's. */
   const parts = view === "overall" ? results[0]?.data?.departments : undefined;
@@ -190,6 +191,7 @@ export function ProfitAndLoss() {
   const partsNote = "From the ledger, as every page's Ledger figures. Rental, Cleaning and Maintenance open on Records, so their profit there is another figure: Rental's income, deductions and owners' part are the Unit report's, and the teams have what their work earns inside the company. Renovation opens on Performance, the orders signed and what they are expected to cost; its figures here are Actual's.";
   const notes: string[] = [
     ...(period.open ? [period.open] : []),
+    ...(tiles && tiles.marginPct !== null ? [PCT_NOTE] : []),
     ...(splitOn ? (splitSum ? recordsNotes(splitSum, months.length > 1) : []) : teamOn ? [team!.note, ...(periodRecords?.notes ?? [])] : team ? [team.ledgerNote] : [
       "From the ledger: a voucher counts in the department and team it is tagged to.",
       ...(view === "rental" ? ["The Cleaning and Maintenance teams' lines are on their own pages."] : []),
@@ -225,6 +227,7 @@ export function ProfitAndLoss() {
   const retry = () => { if (settings.isError) void settings.refetch(); void subs.refetch(); results.forEach((r) => { if (r.isError) void r.refetch(); }); };
   const retrySplit = () => splitReads.forEach((r) => { if (r.isError) void r.refetch(); });
   const retryTeam = () => teamReads.forEach((r) => { if (r.isError) void r.refetch(); });
+  const retryBrands = () => brandReads.forEach((r) => { if (r.isError) void r.refetch(); });
 
   const stats = profitStats(tiles, TILES[splitOn ? "split" : "ledger"], `${periodName} · ${info.label}`, loading);
   const switches = recordsSide && (
@@ -273,7 +276,7 @@ export function ProfitAndLoss() {
           )}
           {brandsFailed && (
             <div role="alert" style={{ color: C.bad }}>
-              The brands for {periodName} did not load ({userErrorText(brandsRead.error, "no answer")}), so this is Renovation's statement without them. <button type="button" onClick={() => void brandsRead.refetch()}>Retry</button>
+              The brands for {periodName} did not load ({userErrorText(brandsFailed.error, "no answer")}), so this is Renovation's statement without them. <button type="button" onClick={retryBrands}>Retry</button>
             </div>
           )}
           {teamFailed && (

@@ -31,6 +31,11 @@ export const financeDocHref = (kind: FinanceDocKind, id: string): string => {
 export const journalEntryHref = (jeNo: string, entryDate: string): string =>
   `/scm/accounting?tab=je&from=${entryDate.slice(0, 10)}&to=${entryDate.slice(0, 10)}&entry=${encodeURIComponent(jeNo)}`;
 
+/** One official receipt on the receipts page: its month, showing that receipt alone. By its id, not its number: a
+    draft's number changes when the receipt is confirmed (finance, 30 Dec 2026: "add a hyperlink for the OR and also SO"). */
+export const officialReceiptHref = (id: number, paidAt: string | null): string =>
+  `/scm/official-receipts?receipt=${id}${paidAt ? `&month=${paidAt.slice(0, 7)}` : ''}`;
+
 /** `onOpen`: what the page notes before a plain click leaves it (its scroll, its
     ticks), so the document's Back lands on the page as it was. */
 export function FinanceDocLink({ to, children, className, onOpen }: { to: string; children: string; className?: string; onOpen?: () => void }) {

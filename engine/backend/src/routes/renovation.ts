@@ -38,7 +38,7 @@ import renovationProperty from "./renovationProperty";
 import renovationDocuments from "./renovationDocuments";
 import renovationDocumentFiles from "./renovationDocumentFiles";
 import renovationTimeline from "./renovationTimeline";
-import { propertyColumnsReady, pushProjectToOpenSos, readProjectCustomerInfo, regenerateProjectName, writeProjectShared } from "../services/renovation/customerProperty";
+import { clearSharedPhone, propertyColumnsReady, pushProjectToOpenSos, readProjectCustomerInfo, regenerateProjectName, writeProjectShared } from "../services/renovation/customerProperty";
 import { projectNameFrom } from "../scm/shared/renovation-property";
 import { MEDIA_TYPES, mediaCap } from "../services/renovation/betaMedia";
 import { streamObject } from "../scm/routes/doc-attachments";
@@ -689,6 +689,7 @@ app.patch("/:id", requirePermission("projects.write"), async (c) => {
   /* The project is the master of the customer fields (mig 0112): its open sales orders follow. */
   const shared = ["building", "unitNo", "siteAddress", "customerName", "customerPhone", "customerEmail"].some((k) => k in b);
   if (shared && (await propertyColumnsReady(db(c)).catch(() => false))) {
+    if ("customerPhone" in b && !String(b.customerPhone ?? "").trim()) await clearSharedPhone(db(c), id);
     const pushed = await pushProjectToOpenSos(db(c), id);
     return c.json({ ok: true, salesOrdersUpdated: pushed.updated, salesOrdersKept: pushed.kept });
   }

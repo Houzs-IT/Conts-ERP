@@ -7,7 +7,7 @@
 // (pnlRental.ts); Renovation has a column for each brand (owner, 29 Dec 2026).
 import { BRAND_LABEL, brandColumns, type RenoBrand } from "./pnlReno";
 import { splitColumns, typeNotes, type RentalColumn } from "./pnlRental";
-import { PNL_VIEWS, pctOf, type PnlView, type SideColumn } from "./profitAndLossData";
+import { PNL_VIEWS, pctOf, periodWords, type PnlView, type SideColumn } from "./profitAndLossData";
 import type { StatementColumn, StatementLine } from "./statementParts";
 import { ledgerHref } from "../vendor/scm/lib/report-layout";
 import type { MonthColumn, MonthlyCell, MonthlyLine } from "../vendor/scm/lib/report-monthly";
@@ -121,10 +121,10 @@ const cell = (amountSen: number): MonthlyCell => ({ amountSen, pct: null });
     share no room. */
 export function moneyColumns(d: MoneyInOut, view: PnlView, columns: readonly MonthColumn[]): MoneyColumn[] {
   const now = columns[0]!;
-  const words = now.label.replace(/^Total /, "");
   const typed = view === "rental" && d.untyped === null;
-  const split = typed ? splitColumns(words, now.key) : view === "renovation" ? brandColumns(words, now.key) : null;
-  const period = split?.map((c): MoneyColumn => ({ ...c, from: now.from, to: now.to, ...(c.cumulative ? {} : { split: c.key as MoneyColumn["split"] }) })) ?? [now];
+  const period: MoneyColumn[] = typed
+    ? splitColumns(periodWords(now), now.key).map((c) => ({ ...c, from: now.from, to: now.to, ...(c.cumulative ? {} : { split: c.key as RentalColumn }) }))
+    : view === "renovation" ? brandColumns([now]) : [now];
   if (columns.length > 1) return [...period, ...columns.slice(1)];
   const counted = countedIn(d, view, now);
   const revenueSen = figuresOf(d, counted).get(d.revenue) ?? 0;

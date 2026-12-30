@@ -2,6 +2,7 @@ import { useState, useSyncExternalStore } from "react";
 import { useLocation } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { useVersionCheck } from "../hooks/useVersionCheck";
+import { useNewVersionOnPageChange } from "../hooks/useNewVersionOnPageChange";
 import { chunkFailureSnapshot, subscribeChunkFailure } from "../lib/staleBuild";
 import { runBeforeManualReload } from "../lib/beforeManualReload";
 import { usePhoneShellShown } from "../mobile/useIsMobile";
@@ -26,11 +27,13 @@ import { usePhoneShellShown } from "../mobile/useIsMobile";
  * site. It stays OUTSIDE the public surfaces (survey, portal, reset) on purpose:
  * those are single-screen flows, and there is no reason to poll on them.
  *
- * This banner never reloads from under the operator — they click when they're
- * ready, so a deploy mid-data-entry can't wipe their work. (The one automatic
- * reload in this area is lib/chunkActionRecovery.ts, for a PRINT with no unsaved
- * work on screen; when it declines, this banner is what the operator gets, and
- * its button reopens that print after the reload.) Clicking enters a brief loading
+ * This banner never reloads the page the operator is on — they click when they're
+ * ready, so a deploy mid-data-entry can't wipe their work. Two reloads happen by
+ * themselves, both only with no unsaved work on screen: a tab open for two hours
+ * takes the new version as another page opens (hooks/useNewVersionOnPageChange.ts),
+ * and a PRINT that failed on a missing file (lib/chunkActionRecovery.ts; when it
+ * declines, this banner is what the operator gets, and its button reopens that
+ * print after the reload). Clicking enters a brief loading
  * state (spinning icon) so a double-click can't fire two reloads.
  *
  * useLocation is read HERE and not in App(): App creates the element tree for
@@ -46,6 +49,7 @@ export function NewVersionBanner() {
   const phoneShell = usePhoneShellShown();
   const { pathname } = useLocation();
   const { updateReady } = useVersionCheck({ routeKey: pathname });
+  useNewVersionOnPageChange({ updateReady, pathname });
   const chunkFailed = useSyncExternalStore(
     subscribeChunkFailure,
     chunkFailureSnapshot,

@@ -15,7 +15,7 @@ const KIND_LABEL: Record<string, string> = { electricity: 'Electricity', water: 
    owner's own part. */
 const PART_SEN = (x: string) => `(CASE WHEN coalesce(${x}.record_only, false) THEN ${x}.amount ELSE ${x}.amount + coalesce((SELECT -sum(o.amount) FROM owner_adjustments o WHERE o.expense_id = ${x}.id AND o.kind = 'charge'), 0) END)`;
 const HAS_PARTS = 'EXISTS (SELECT 1 FROM expenses p WHERE p.split_of = e.id)';
-const PAY_SEN = `(CASE WHEN ${HAS_PARTS} THEN (SELECT coalesce(sum(${PART_SEN('x')}), 0) FROM expenses x WHERE (x.id = e.id OR x.split_of = e.id) AND NOT coalesce(x.owner_paid, false))
+export const PAY_SEN = `(CASE WHEN ${HAS_PARTS} THEN (SELECT coalesce(sum(${PART_SEN('x')}), 0) FROM expenses x WHERE (x.id = e.id OR x.split_of = e.id) AND NOT coalesce(x.owner_paid, false))
   ELSE coalesce(s.bill_sen, e.amount + coalesce((SELECT -sum(o.amount) FROM owner_adjustments o WHERE o.expense_id = e.id AND o.kind = 'charge'), 0)) END)`;
 
 /** billDate: the day the bill's cost is booked on: its own date, in the month the bill is for, not the end of its printed

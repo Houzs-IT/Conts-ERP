@@ -65,6 +65,7 @@ vi.mock("../../vendor/scm/lib/sales-invoice-queries", () => ({
   useAddSalesInvoicePayment: addPayment,
   useDeleteSalesInvoicePayment: deletePayment,
   useUpdateSalesInvoiceHeader: updateHeader,
+  useSaveSalesInvoiceRemarks: updateHeader,
   /* The page mounts the Add line affordance (SalesInvoiceAddLine.tsx). It is
      not what this file tests, but a module mock must name every export the
      page reaches for or the mount throws before any assertion runs. */

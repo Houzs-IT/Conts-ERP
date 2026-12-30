@@ -72,14 +72,15 @@ export type ListedOrder = {
   /** Why it is not counted; null when it is. */
   why: NotCounted | null;
 };
-/** A kind over the period. `ratesBp`: the shares its months were worked out at, in the months' order. */
+/** A kind over a period. `ratesBp`: the shares its months were worked out at, in the months' order. */
 export type KindTotal = { kind: Kind; salesSen: number; costSen: number; ratesBp: number[] };
-export type Performance = {
+/** What the orders signed in a period come to. `discountSen`: Dream Crafter's discounts, below zero. */
+type Signed = { kinds: KindTotal[]; discountSen: number };
+export type Performance = Signed & {
   /** The first month there is anything to show of; null when no shares are set. */
   startMonth: string | null;
-  kinds: KindTotal[];
-  /** Dream Crafter's discounts, below zero. */
-  discountSen: number;
+  /** Each month that has orders counted, the oldest first; the period is their sum. */
+  months: Array<Signed & { month: string }>;
   orders: ListedOrder[];
   /** Products counted as a fee because no income account says what they are. */
   unsorted: string[];
@@ -100,10 +101,10 @@ export function ordersIn<T extends RenoOrder>(orders: readonly T[], rates: reado
 export function performanceOf(orders: ReadonlyArray<RenoOrder & { parts: OrderPart[] }>, rates: readonly RateSet[], from: string, to: string): Performance {
   const startMonth = startMonthOf(rates);
   const sets = [...rates].sort((a, b) => a.fromMonth.localeCompare(b.fromMonth));
-  const sales = new Map<Kind, Map<string, number>>();
+  /* The amounts of each month, by kind. */
+  const sales = new Map<string, Map<OrderPart['kind'], number>>();
   const unsorted = new Set<string>();
   const listed: ListedOrder[] = [];
-  let discountSen = 0;
 
   for (const o of ordersIn(orders, rates, from, to)) {
     const day = o.signedOn ?? o.orderDate;
@@ -117,28 +118,33 @@ export function performanceOf(orders: ReadonlyArray<RenoOrder & { parts: OrderPa
       salesSen: o.parts.reduce((n, p) => n + p.amountSen, 0), why,
     });
     if (why) continue;
+    const own = sales.get(day.slice(0, 7)) ?? new Map<OrderPart['kind'], number>();
+    sales.set(day.slice(0, 7), own);
     for (const p of o.parts) {
-      if (p.kind === 'discount') { discountSen += p.amountSen; continue; }
       if (p.unsorted) unsorted.add(p.unsorted);
-      const byMonth = sales.get(p.kind) ?? new Map<string, number>();
-      byMonth.set(day.slice(0, 7), (byMonth.get(day.slice(0, 7)) ?? 0) + p.amountSen);
-      sales.set(p.kind, byMonth);
+      own.set(p.kind, (own.get(p.kind) ?? 0) + p.amountSen);
     }
   }
 
-  const rateAt = (kind: Kind, month: string): number => sets.filter((s) => s.fromMonth <= month).at(-1)![kind];
-  const kinds = KINDS.filter((k) => sales.has(k)).map((kind): KindTotal => {
-    const months = [...sales.get(kind)!].sort(([a], [b]) => a.localeCompare(b));
+  const months = [...sales].sort(([a], [b]) => a.localeCompare(b)).map(([month, own]) => {
+    const rate = sets.filter((s) => s.fromMonth <= month).at(-1)!;
     return {
-      kind,
-      salesSen: months.reduce((n, [, sen]) => n + sen, 0),
-      costSen: months.reduce((n, [month, sen]) => n + Math.round((sen * rateAt(kind, month)) / WHOLE_BP), 0),
-      ratesBp: [...new Set(months.map(([month]) => rateAt(kind, month)))],
+      month, discountSen: own.get('discount') ?? 0,
+      kinds: KINDS.filter((k) => own.has(k)).map((kind): KindTotal => {
+        const salesSen = own.get(kind)!;
+        return { kind, salesSen, costSen: Math.round((salesSen * rate[kind]) / WHOLE_BP), ratesBp: [rate[kind]] };
+      }),
     };
+  });
+  const kinds = KINDS.flatMap((kind): KindTotal[] => {
+    const own = months.flatMap((m) => m.kinds.filter((k) => k.kind === kind));
+    return own.length === 0 ? [] : [{
+      kind, salesSen: own.reduce((n, k) => n + k.salesSen, 0), costSen: own.reduce((n, k) => n + k.costSen, 0), ratesBp: [...new Set(own.flatMap((k) => k.ratesBp))],
+    }];
   });
   const dayOf = (o: ListedOrder): string => o.signedOn ?? o.orderDate;
   listed.sort((a, b) => dayOf(a).localeCompare(dayOf(b)) || a.docNo.localeCompare(b.docNo));
-  return { startMonth, kinds, discountSen, orders: listed, unsorted: [...unsorted].sort() };
+  return { startMonth, kinds, discountSen: months.reduce((n, m) => n + m.discountSen, 0), months, orders: listed, unsorted: [...unsorted].sort() };
 }
 
 const failed = (what: string, e: unknown): Error => new Error(`renovation performance: ${what}: ${(e as { message?: string } | null)?.message ?? 'failed'}`);

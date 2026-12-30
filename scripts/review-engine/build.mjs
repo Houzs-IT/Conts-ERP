@@ -14,9 +14,11 @@
 // It refuses the live and staging projects, any other project than the one named, and a database holding tables that an
 // earlier run did not make. The log may be public: no address, password or row is printed.
 //
+// After an apply to a hosted project it sets the REST API's exposed schemas (public, scm) on the role authenticator.
+//
 // RE-RUN: each apply empties the copy and builds it again, so nothing is doubled; what reviewers typed is gone and the
 // dates move to that day.
-import { buildCopy, buildStructure, checkTarget, CONFIRM_PHRASE, freshDatabase, isLoopback, open, targetProblem } from './lib.mjs';
+import { buildCopy, buildStructure, checkTarget, CONFIRM_PHRASE, exposeSchemas, freshDatabase, isLoopback, open, targetProblem } from './lib.mjs';
 
 const env = (name) => String(process.env[name] ?? '').trim();
 const SCRATCH = env('SCRATCH_DATABASE_URL');
@@ -69,6 +71,9 @@ async function main() {
   }
   await buildCopy({ url: TARGET, structure, today, password: PASSWORD || null });
   say('the review copy is built and read back on a fresh connection');
+  if (isLoopback(TARGET)) return;
+  say(await exposeSchemas(TARGET) ? 'REST API: asked to serve the schemas public and scm (the publish workflow checks it)'
+    : 'REST API: could not set the exposed schemas; add public and scm in the project\'s API settings');
 }
 
 main().catch((e) => {

@@ -92,7 +92,9 @@ const SQL: Record<RenoDocKind, { head: (co: string) => string; lines: string; so
   },
   pro: {
     head: (co) => `SELECT project_id::int AS project_id, NULL::text AS building, NULL::text AS unit_no, NULL::text AS so_doc_no, category_group, sub_category FROM scm.production_orders WHERE id = ?::uuid${co}`,
-    lines: `SELECT id::text AS id, room, category_group, sub_category FROM scm.production_order_items WHERE production_order_id = ?::uuid`,
+    lines: `SELECT i.id::text AS id, i.room, i.category_group, i.sub_category, ${LINE_PROJECT} FROM scm.production_order_items i
+              JOIN scm.v_production_line_projects l ON l.production_item_id = i.id
+              LEFT JOIN projects p ON p.id = l.project_id AND p.project_kind = 'renovation' WHERE i.production_order_id = ?::uuid`,
     so: `SELECT DISTINCT i.doc_no FROM scm.production_order_items x JOIN scm.mfg_sales_order_items i ON i.id = x.so_item_id WHERE x.production_order_id = ?::uuid`,
     po: null,
   },
@@ -123,7 +125,7 @@ export async function readRenoDocInfo(db: Db, kind: RenoDocKind, id: string, com
     q.po ? db.prepare(q.po).bind(id).all<{ po_number: string }>() : Promise.resolve({ results: [] as Array<{ po_number: string }> }),
   ]);
   const rows = lines.results ?? [];
-  /* What a PO or GR is for is what its lines are for while they all say the same; its own project is the default they
+  /* What a PO, production order or GR is for is what its lines are for while they all say the same; its own project is the default they
      follow, so it speaks for the document only when they differ, or while it has none. */
   const shared = rows.at(0)?.project_id;
   const projectId = shared !== undefined && rows.every((l) => l.project_id === shared) ? shared : head.project_id;

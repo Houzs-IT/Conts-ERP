@@ -12,6 +12,7 @@ import { DELETE_BLOCKERS, OWN_ROWS, blockedText, deleteBlockers, deleteProjectRo
 type Stmt = { sql: string; args: unknown[] };
 /* A purchase order is on a project by itself or by one of its lines (chew, 16 Dec 2026), and counts once. */
 const PURCHASE_ORDERS = DELETE_BLOCKERS.find((b) => b.label === "purchase order")!.table;
+const PRODUCTION_ORDERS = DELETE_BLOCKERS.find((b) => b.label === "production order")!.table;
 
 /** Answers each blocker count from `counts` (by table); `missing` tables answer as Postgres does for an unknown relation. */
 function fakeDb(counts: Record<string, number> = {}, opts: { missing?: string[]; broken?: string } = {}) {
@@ -102,7 +103,8 @@ describe("the delete", () => {
     const deleted = new Set(OWN_ROWS.map((sql) => /^DELETE FROM (\S+) /.exec(sql)?.[1]));
     expect(NO_FOREIGN_KEY.filter((t) => !blocked.has(t) && !deleted.has(t))).toEqual([]);
     // The tables whose foreign key would quietly let go of the project (ON DELETE SET NULL) are blockers too.
-    for (const t of ["assr_cases", "scm.delivery_orders", "scm.production_orders", "scm.sales_invoices"]) expect(blocked.has(t)).toBe(true);
+    for (const t of ["assr_cases", "scm.delivery_orders", "scm.sales_invoices"]) expect(blocked.has(t)).toBe(true);
     for (const t of ["scm.purchase_orders", "scm.purchase_order_items"]) expect(PURCHASE_ORDERS).toContain(t);
+    for (const t of ["scm.production_orders", "scm.production_order_items"]) expect(PRODUCTION_ORDERS).toContain(t);
   });
 });

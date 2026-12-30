@@ -56,6 +56,8 @@ import {
   Section,
 } from "../../components/DetailLayout";
 import {
+  isForSeveralProjects,
+  SEVERAL_PROJECTS,
   type PoHeaderRow,
   type PoItemRow,
 } from "../../vendor/scm/lib/production-order-queries";
@@ -471,8 +473,10 @@ function ProductionOrderDetailReadOnly() {
   const orderExtra = purchaseOrder as unknown as { production_time_hours?: number | string | null; plan_start?: string | null; actual_start_at?: string | null; actual_start_by_name?: string | null } | null;
   const productionHours = orderExtra?.production_time_hours == null ? null : Number(orderExtra.production_time_hours);
   const started = Boolean(orderExtra?.actual_start_at);
-  const title = (page?.project?.building || page?.project?.unit_no)
-    ? [page.project.building, page.project.unit_no].filter(Boolean).join(" ")
+  const hasSeveralProjects = isForSeveralProjects(page?.items ?? []);
+  const site = hasSeveralProjects ? null : page?.project;
+  const title = (site?.building || site?.unit_no)
+    ? [site.building, site.unit_no].filter(Boolean).join(" ")
     : (reno || linkedSo?.so_kind === "RENOVATION" ? null : linkedSo?.debtor_name) || purchaseOrder?.po_number || "";
   const press = useProductionPress({ id: id ?? "", po_number: purchaseOrder?.po_number ?? "", title }, () => void detail.refetch());
   const photos = useAddPhotos(id ?? "");
@@ -784,7 +788,10 @@ function ProductionOrderDetailReadOnly() {
   ];
 
   /* The Works table of the board: Room, Item, Category, Qty. */
-  const workColumns = ["reno_room", "item", "reno_category", "qty"].flatMap((key) => [...renoLineColumns<PoItemRow>(reno, true), ...lineColumns].filter((col) => col.key === key));
+  const hasItemProject = Object.values(reno?.lines ?? {}).some((line) => line.project);
+  const renoColumns = renoLineColumns<PoItemRow>(reno, true, hasItemProject);
+  const workColumns = ["reno_room", "item", "reno_project", "reno_category", "qty"].flatMap((key) => [...renoColumns, ...lineColumns].filter((col) => col.key === key));
+  const projectColumn = renoColumns.find((col) => col.key === "reno_project");
 
   // ── Loading / error states ───────────────────────────────────────────
   if (!docRef) {
@@ -908,9 +915,9 @@ function ProductionOrderDetailReadOnly() {
                 <div className="text-[13px] text-ink-secondary">{press.tally.total === 0 ? "No raw materials on this order" : `Raw materials ${press.tally.tally}`}</div>
               </div>
               <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 p-3.5 sm:grid-cols-5">
-                <Field label="Unit number" value={page?.project?.unit_no || "—"} muted={!page?.project?.unit_no} />
-                <Field label="Building" value={page?.project?.building || "—"} muted={!page?.project?.building} />
-                <Field label="Project ID" muted={!page?.project} value={page?.project ? <Link className="text-primary hover:underline" to={`/projects/${page.project.id}`}>{page.project.code ?? page.project.id}</Link> : "—"} />
+                <Field label="Unit number" value={site?.unit_no || "—"} muted={!site?.unit_no} />
+                <Field label="Building" value={site?.building || "—"} muted={!site?.building} />
+                <Field label="Project ID" muted={!site} value={site ? <Link className="text-primary hover:underline" to={`/projects/${site.id}`}>{site.code ?? site.id}</Link> : hasSeveralProjects ? SEVERAL_PROJECTS : "—"} />
                 <Field label="Sales order" muted={!linkedSo} value={linkedSo ? <Link className="text-primary hover:underline" to={`/scm/sales-orders/${encodeURIComponent(linkedSo.doc_no)}`}>{linkedSo.doc_no}</Link> : "—"} />
                 <Field label="Purchase order" muted={!orderMeta.source_po} value={orderMeta.source_po ? <Link className="text-primary hover:underline" to={`/scm/purchase-orders/${orderMeta.source_po.id}`}>{orderMeta.source_po.po_number}</Link> : "—"} />
               </div>
@@ -976,14 +983,19 @@ function ProductionOrderDetailReadOnly() {
                 <table className="w-full border-collapse text-[13px]">
                   <thead>
                     <tr className="bg-surface-2 text-left">
-                      {workColumns.map((col) => <th key={col.key} className="px-3.5 py-2 text-[12px] font-semibold text-ink-secondary">{col.label}</th>)}
+                      {workColumns.map((col) => <th key={col.key} className={cn("px-3.5 py-2 text-[12px] font-semibold text-ink-secondary", col.key === "reno_project" && "hidden md:table-cell")}>{col.label}</th>)}
                     </tr>
                   </thead>
                   <tbody>
                     {items.length === 0 && <tr><td colSpan={workColumns.length} className="px-3.5 py-4 text-center text-ink-muted">No line items</td></tr>}
                     {items.map((l) => (
                       <tr key={l.id} className="border-t border-border-subtle align-top">
-                        {workColumns.map((col) => <td key={col.key} className="px-3.5 py-2.5">{col.render ? col.render(l) : null}</td>)}
+                        {workColumns.map((col) => (
+                          <td key={col.key} className={cn("px-3.5 py-2.5", col.key === "reno_project" && "hidden md:table-cell")}>
+                            {col.render ? col.render(l) : null}
+                            {col.key === "item" && projectColumn?.render && <div className="mt-1 md:hidden">{projectColumn.render(l)}</div>}
+                          </td>
+                        ))}
                       </tr>
                     ))}
                   </tbody>

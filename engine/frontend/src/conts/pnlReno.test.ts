@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { mergeColumns, type FlatLine, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
-import { actualComparison, actualLines, amountOf, brandColumns, countedOf, ordersSheets, performanceChecks, renoStatement, sharesAt, type CostShareSet, type RenoOrder, type RenoPerformanceAnswer } from "./pnlReno";
-import { linesAtLevel, statementSheet } from "./profitAndLossData";
+import {
+  actualComparison, actualLines, amountOf, brandColumns, countedOf, ordersSheets, performanceChecks, renoStatement, sharesAt,
+  type CostShareSet, type RenoOrder, type RenoPerformanceAnswer, type SignedOrders,
+} from "./pnlReno";
+import { linesAtLevel, periodColumns, statementSheet, tilesOf } from "./profitAndLossData";
 
 // Renovation's Performance (owner, 29 Dec 2026): the orders signed and what they are expected to cost, over the ledger's
 // own costs and expenses. A month in round figures, in sen.
 const order = (docNo: string, over: Partial<RenoOrder> = {}): RenoOrder =>
   ({ docNo, name: `Unit of ${docNo}`, brand: "dreamcrafter", orderDate: "2026-11-05", signedOn: null, salesSen: 0, why: null, ...over });
-const ANSWER: RenoPerformanceAnswer = {
-  startMonth: "2026-11",
+const SIGNED: SignedOrders = {
   kinds: [
     { kind: "package", salesSen: 100_000, costSen: 60_000, ratesBp: [6_000] },
     { kind: "fixture", salesSen: 40_000, costSen: 12_000, ratesBp: [3_000] },
@@ -16,6 +18,11 @@ const ANSWER: RenoPerformanceAnswer = {
     { kind: "fee", salesSen: 20_000, costSen: 0, ratesBp: [0] },
   ],
   discountSen: -5_000,
+};
+const ANSWER: RenoPerformanceAnswer = {
+  ...SIGNED,
+  startMonth: "2026-11",
+  months: [{ month: "2026-11", ...SIGNED }],
   orders: [
     order("SO-1", { brand: "theconts", salesSen: 100_000 }), order("SO-2", { salesSen: 65_000 }), order("SO-3", { salesSen: 40_000, signedOn: "2026-11-20" }),
     order("SO-4", { salesSen: 90_000, why: "autocount" }),
@@ -48,8 +55,12 @@ const THE_CONTS: FlatLine[] = [
   fixed("blk:expenses", "block"), row(1, "900-0010", 1_000), fixed("tot:expenses", "total", 1_000),
   fixed("net:net", "net", 3_000),
 ];
-const { lines, tiles } = renoStatement(ANSWER, SUPPLY, THE_CONTS);
-const amounts = (id: string, from: readonly MonthlyLine[] = lines) => ["theconts", "dreamcrafter", "total"].map((k) => from.find((l) => l.id === id)?.cells[k]?.amountSen);
+const NOV = "2026-11";
+/** A month's statement. */
+const statementOf = (signed: SignedOrders, theConts = THE_CONTS) => renoStatement([{ key: NOV, signed, supply: SUPPLY, theConts }]);
+const { lines, whole } = statementOf(SIGNED);
+const columnsOf = (period: string) => [`${period}:theconts`, `${period}:dreamcrafter`, period];
+const amounts = (id: string, from: readonly MonthlyLine[] = lines, period = NOV) => columnsOf(period).map((k) => from.find((l) => l.id === id)?.cells[k]?.amountSen);
 
 describe("Renovation's Performance", () => {
   it("is the orders signed less their expected cost, then the other costs and the expenses as the ledger has them", () => {
@@ -70,15 +81,15 @@ describe("Renovation's Performance", () => {
       ["tot:expenses", 1_000, 2_000, 3_000],
       ["Net profit", 35_000, 60_200, 95_200],
     ]);
-    expect(tiles).toEqual({ profitSen: 97_500, incomeSen: 205_000, costSen: 107_500, marginPct: 47.6 });
+    expect(tilesOf(whole)).toEqual({ profitSen: 97_500, incomeSen: 205_000, costSen: 107_500, marginPct: 47.6 });
   });
 
   it("goes by kind of work, each at its percentage; a discount lowers the orders and not their cost", () => {
-    expect(linesAtLevel(lines, 2).filter((l) => l.id.startsWith("perf:") && l.depth === 2).map((l) => [l.label, l.cells.total?.amountSen])).toEqual([
+    expect(linesAtLevel(lines, 2).filter((l) => l.id.startsWith("perf:") && l.depth === 2).map((l) => [l.label, l.cells[NOV]?.amountSen])).toEqual([
       ["Packages", 100_000], ["Fixture", 40_000], ["Carpentry", 50_000], ["Project management fee and others", 20_000], ["Discount", -5_000],
       ["Packages, at 60%", 60_000], ["Fixture, at 30%", 12_000], ["Carpentry, at 50%", 25_000], ["Project management fee and others, at 0%", 0],
     ]);
-    const two = renoStatement({ ...ANSWER, kinds: [{ kind: "carpentry", salesSen: 50_000, costSen: 26_000, ratesBp: [5_000, 5_525] }] }, SUPPLY, THE_CONTS);
+    const two = statementOf({ kinds: [{ kind: "carpentry", salesSen: 50_000, costSen: 26_000, ratesBp: [5_000, 5_525] }], discountSen: 0 });
     expect(two.lines.find((l) => l.id === "perf:cost:carpentry")!.label).toBe("Carpentry, at 50% and 55.25%");
   });
 
@@ -94,35 +105,62 @@ describe("Renovation's Performance", () => {
     const theirs = [...THE_CONTS];
     theirs.splice(theirs.findIndex((l) => l.code === "606-0010") + 1, 0, row(3, "606-0030", 700));
     const own = theirs.map((l) => (["tot:costOfSales", "acc:606-0000", "acc:620-0000"].includes(l.id) ? { ...l, amountSen: l.amountSen + 700 } : l.kind === "net" ? { ...l, amountSen: l.amountSen - 700 } : l));
-    const { lines: out } = renoStatement(ANSWER, SUPPLY, own);
+    const { lines: out } = statementOf(SIGNED, own);
     expect(amounts("costOfSales:row:acc:606-0030", out)).toEqual([700, -700, 0]);
     expect(amounts("tot:costOfSales", out)).toEqual([64_700, 42_800, 107_500]);
     expect(amounts("net:net", out)).toEqual([34_300, 60_900, 95_200]);
   });
 
-  it("prints a % on the profits alone, and a dash where a brand has no such kind of work", () => {
-    const sheet = statementSheet(brandColumns("Nov 2026"), linesAtLevel(lines, 5));
+  it("prints each figure's % of its own column's income, and a dash where a brand has no such kind of work", () => {
+    const sheet = statementSheet(brandColumns(periodColumns(NOV, 1)), linesAtLevel(lines, 5));
     const cells = (label: string) => sheet.rows.find((r) => r.label === label)!.cells;
-    expect(cells("Packages")).toEqual([100_000, "", "–", "", 100_000, ""]);
-    expect(cells("Fixture")).toEqual(["–", "", 40_000, "", 40_000, ""]);
+    expect(cells("Packages")).toEqual([100_000, 100, "–", "", 100_000, 48.8]);
+    expect(cells("Fixture")).toEqual(["–", "", 40_000, 38.1, 40_000, 19.5]);
+    expect(cells("900-0010 · X")).toEqual([1_000, 1, 2_000, 1.9, 3_000, 1.5]);
     expect(cells("Net profit")).toEqual([35_000, 35, 60_200, 57.3, 95_200, 46.4]);
   });
 
   it("with no order signed, still has the period's costs and expenses, and no margin", () => {
-    const nothing = renoStatement({ ...ANSWER, kinds: [], discountSen: 0, orders: [] }, SUPPLY, THE_CONTS);
-    expect(nothing.lines.find((l) => l.id === "net:net")!.cells.total!.amountSen).toBe(-12_800);
-    expect(nothing.tiles).toEqual({ profitSen: -10_500, incomeSen: 0, costSen: 10_500, marginPct: null });
+    const nothing = statementOf({ kinds: [], discountSen: 0 });
+    expect(nothing.lines.find((l) => l.id === "net:net")!.cells[NOV]).toEqual({ amountSen: -12_800, pct: null });
+    expect(tilesOf(nothing.whole)).toEqual({ profitSen: -10_500, incomeSen: 0, costSen: 10_500, marginPct: null });
+  });
+});
+
+describe("the brands in several months", () => {
+  const several = periodColumns("2026-12", 2);
+
+  it("have three columns in the period and in each month, under its name; a month alone says what each brand sells", () => {
+    expect(brandColumns(several).map((c) => [c.headerGroup, c.label, c.sub])).toEqual(["Total Nov–Dec 2026", "Dec 2026", "Nov 2026"].flatMap((name) =>
+      ["The Conts", "Dream Crafter", "Total renovation"].map((label) => [name, label, undefined])));
+    expect(brandColumns(several).map((c) => c.key)).toEqual(several.flatMap((c) => columnsOf(c.key)));
+    expect(brandColumns(periodColumns(NOV, 1)).map((c) => [c.headerGroup, c.label, c.sub])).toEqual([[undefined, "The Conts", "Whole packages"], [undefined, "Dream Crafter", "By kind of work"], [undefined, "Total renovation", "Nov 2026"]]);
+  });
+
+  it("each have their own orders over their own ledger, and the first of them is the page's", () => {
+    const december: SignedOrders = { kinds: [{ kind: "furniture", salesSen: 10_000, costSen: 4_000, ratesBp: [4_000] }], discountSen: 0 };
+    const [ledger, nothingBooked] = [{ supply: SUPPLY, theConts: THE_CONTS }, { supply: SUPPLY.map((l) => ({ ...l, amountSen: 0 })), theConts: THE_CONTS.map((l) => ({ ...l, amountSen: 0 })) }];
+    const both: SignedOrders = { kinds: [...SIGNED.kinds.slice(0, 3), ...december.kinds, SIGNED.kinds[3]!], discountSen: SIGNED.discountSen };
+    const out = renoStatement([{ key: "cumulative", signed: both, ...ledger }, { key: "2026-12", signed: december, ...nothingBooked }, { key: NOV, signed: SIGNED, ...ledger }]);
+    const of = (id: string) => ["cumulative", "2026-12", NOV].map((period) => amounts(id, out.lines, period));
+    expect(of("perf:sales")).toEqual([[100_000, 115_000, 215_000], [0, 10_000, 10_000], [100_000, 105_000, 205_000]]);
+    expect(of("perf:sales:furniture")).toEqual([[undefined, 10_000, 10_000], [undefined, 10_000, 10_000], [undefined, undefined, undefined]]);
+    expect(of("net:net")).toEqual([[35_000, 66_200, 101_200], [0, 6_000, 6_000], [35_000, 60_200, 95_200]]);
+    expect(out.lines.find((l) => l.id === "net:net")!.cells).toMatchObject({ "2026-12:theconts": { pct: null }, "2026-12:dreamcrafter": { pct: 60 }, [NOV]: { pct: 46.4 } });
+    // The kinds of work keep their order, whichever month has them.
+    expect(out.lines.filter((l) => l.id.startsWith("perf:sales:")).map((l) => l.label)).toEqual(["Packages", "Fixture", "Carpentry", "Furniture and fittings", "Project management fee and others", "Discount"]);
+    expect(tilesOf(out.whole)).toMatchObject({ incomeSen: 215_000 });
   });
 });
 
 describe("Renovation's Actual", () => {
-  const actual = (theConts: FlatLine[]) => mergeColumns(actualLines(SUPPLY, theConts, "2026-11"));
-  const cellsOf = (id: string, from: readonly MonthlyLine[]) => ["theconts", "dreamcrafter", "2026-11"].map((k) => { const c = from.find((l) => l.id === id)?.cells[k]; return c ? [c.amountSen, c.pct] : null; });
+  const actual = (theConts: FlatLine[]) => mergeColumns(actualLines({ key: NOV, supply: SUPPLY, theConts }));
+  const cellsOf = (id: string, from: readonly MonthlyLine[]) => columnsOf(NOV).map((k) => { const c = from.find((l) => l.id === id)?.cells[k]; return c ? [c.amountSen, c.pct] : null; });
 
   it("is the ledger's own statement with each brand's part of it: what is not The Conts' is Dream Crafter's, the stock too", () => {
     const own = actual(THE_CONTS);
     expect(own.map((l) => l.id)).toEqual(SUPPLY.map((l) => l.id));
-    expect(own.map((l) => l.cells["2026-11"]!.amountSen)).toEqual(SUPPLY.map((l) => l.amountSen));
+    expect(own.map((l) => l.cells[NOV]!.amountSen)).toEqual(SUPPLY.map((l) => l.amountSen));
     expect(cellsOf("tot:tradingIncome", own)).toEqual([[10_000, 100], [20_000, 100], [30_000, 100]]);
     expect(cellsOf("acc:602-0010", own)).toEqual([[2_000, 20], [7_000, 35], [9_000, 30]]);
     // An account one brand alone has is not the other's at 0.00.
@@ -140,7 +178,7 @@ describe("Renovation's Actual", () => {
 
 describe("Performance compared with Actual", () => {
   it("goes from one net profit to the other by the income and the cost of the projects", () => {
-    const steps = actualComparison(lines, SUPPLY).map((l) => [l.label, l.depth, l.cells.total!.amountSen] as const);
+    const steps = actualComparison(whole, SUPPLY).map((l) => [l.label, l.depth, l.cells.total!.amountSen] as const);
     expect(steps).toEqual([
       ["Net profit on this page", 0, 95_200],
       ["Income", 1, -175_000], ["Orders signed", 2, -205_000], ["Invoiced, in the ledger", 2, 30_000],

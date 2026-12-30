@@ -246,6 +246,17 @@ export async function regenerateProjectName(db: Db, projectId: number): Promise<
   ).bind(projectId).run();
 }
 
+/** The customer's phone was taken off on purpose, on the project or on one of its orders (finance, 30 Dec 2026): it comes
+    off the project and every order of it that is not cancelled. A blank clears nothing in the copies either way (above
+    and below), so without this the project put the old number straight back on the order. */
+export async function clearSharedPhone(db: Db, projectId: number): Promise<void> {
+  await db.prepare(
+    `WITH p AS (UPDATE projects SET customer_phone = NULL WHERE id = ? AND project_kind = 'renovation' RETURNING id)
+     UPDATE scm.mfg_sales_orders o SET phone = NULL, updated_at = now() FROM p
+      WHERE o.project_id = p.id AND o.status::text <> 'CANCELLED' AND coalesce(o.phone, '') <> ''`,
+  ).bind(projectId).run();
+}
+
 /** "Link existing SO" on the project (owner, 14 Oct 2026): the SO's shared fields come into the project at
     once, by the same rule as saving the SO. */
 export async function copySoIntoProject(db: Db, docNo: string, projectId: number, actorId: number, companyId: number,
@@ -368,7 +379,7 @@ export async function readProjectCustomerInfo(db: Db, b: Record<string, unknown>
     if (!ok) problems.push({ code: "salesperson_unknown", message: "That salesperson is not an employee here.", field: "Salesperson" });
   }
   const invalid = new Set(problems.map((p) => p.field));
-  for (const requiredProblem of renoSoRequiredProblems({ customerName: String(value.customerName), phone: String(value.customerPhone), address1: String(value.address1), address2: String(value.address2), state: String(value.state), city: String(value.city), postcode: String(value.postcode), unitNo: String(value.unitNo), isNew, property: prop })) {
+  for (const requiredProblem of renoSoRequiredProblems({ customerName: String(value.customerName), address1: String(value.address1), address2: String(value.address2), state: String(value.state), city: String(value.city), postcode: String(value.postcode), unitNo: String(value.unitNo), isNew, property: prop })) {
     if (!invalid.has(requiredProblem.field)) problems.push(requiredProblem);
   }
   return { value, problems };

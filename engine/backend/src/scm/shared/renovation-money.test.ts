@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import {
+  agreedPaymentRow,
   docTotals,
   formatMeasure,
   formatRm,
@@ -12,10 +13,14 @@ import {
   lineCostSen,
   nextInstalmentAmount,
   parseMeasureMilli,
+  percentsOfAgreedAmounts,
   poInstalmentAmounts,
   qtyLabel,
   roundDiv,
+  setAgreedAmount,
+  setAgreedPercent,
   soMirrorRow,
+  unplacedSen,
   type MoneyLine,
 } from './renovation-money';
 
@@ -269,5 +274,65 @@ describe('PO instalments', () => {
     const a = poInstalmentAmounts([3000, 6500, 500], 100001);
     expect(a).toEqual([30000, 65001, 5000]);
     expect(a.reduce((x, y) => x + y, 0)).toBe(100001);
+  });
+});
+
+describe('agreed RM per payment', () => {
+  const agreed = [
+    { seq: 1, pctBp: 1500, amountSen: RM(6000) },
+    { seq: 2, pctBp: 4500, amountSen: RM(18000) },
+    { seq: 3, pctBp: 3000, amountSen: RM(12000) },
+    { seq: 4, pctBp: 1000, amountSen: RM(4000) },
+  ];
+  const amountsOf = (preview: ReturnType<typeof instalmentPreview>) => preview.map((payment) => payment.amountSen);
+
+  test('each payment bills its agreed amount', () => {
+    expect(amountsOf(instalmentPreview(agreed, RM(40000), new Map()))).toEqual([RM(6000), RM(18000), RM(12000), RM(4000)]);
+  });
+
+  test('a later variation order lands on the last payment', () => {
+    expect(amountsOf(instalmentPreview(agreed, RM(43000), new Map([[1, RM(6000)]])))).toEqual([RM(6000), RM(18000), RM(12000), RM(7000)]);
+  });
+
+  test('a contract credit after the terms were agreed leaves the next payments alone', () => {
+    expect(amountsOf(instalmentPreview(agreed, RM(39500), new Map([[1, RM(6000)]]), RM(500)))).toEqual([RM(6000), RM(18000), RM(12000), RM(4000)]);
+  });
+
+  test('what AutoCount invoiced still covers the first payment only', () => {
+    const preview = instalmentPreview(agreed, RM(40000), new Map(), 0, RM(6000));
+    expect(preview.map((payment) => payment.beforeGoLive)).toEqual([true, false, false, false]);
+    expect(amountsOf(preview)).toEqual([0, RM(18000), RM(12000), RM(4000)]);
+  });
+
+  test('typing a percent or an amount moves the other, and locked payments stay', () => {
+    const rows = agreed.map((row) => ({ ...row, isLocked: row.seq === 1 }));
+    const byAmount = setAgreedAmount(rows, 2, RM(17000), RM(40000));
+    expect(byAmount[1]).toMatchObject({ amountSen: RM(17000), pctBp: 4250 });
+    expect(unplacedSen(byAmount, RM(40000))).toBe(RM(1000));
+    expect(unplacedSen(setAgreedPercent(byAmount, 2, 4500, RM(40000)), RM(40000))).toBe(0);
+    expect(setAgreedPercent(rows, 1, 9000, RM(40000))[0]).toEqual(rows[0]);
+  });
+
+  test('the percent that completes 100% takes what is left, and typed amounts stay', () => {
+    const rows = [
+      { seq: 1, pctBp: 3000, amountSen: RM(4116), isLocked: true },
+      { seq: 2, pctBp: 3000, amountSen: RM(4116), isLocked: false },
+      { seq: 3, pctBp: 3500, amountSen: RM(4802), isLocked: false },
+      { seq: 4, pctBp: 500, amountSen: RM(686), isLocked: false },
+    ];
+    const completed = setAgreedPercent(setAgreedAmount(rows, 2, RM(5000), RM(13720)), 3, 2856, RM(13720));
+    expect(completed.map((row) => row.amountSen)).toEqual([RM(4116), RM(5000), RM(3918), RM(686)]);
+  });
+
+  test('stored percentages add up to 100% and never ask for more than the agreed amount', () => {
+    const rows = [RM(6000), RM(18000.07), RM(11999.95), RM(3999.98)].map((amountSen, i) => ({ seq: i + 1, pctBp: 2500, amountSen, isLocked: false }));
+    const percents = percentsOfAgreedAmounts(rows, RM(40000));
+    expect([...percents.values()].reduce((sum, pctBp) => sum + pctBp, 0)).toBe(10000);
+    expect((RM(40000) * ((percents.get(1) ?? 0) + (percents.get(2) ?? 0))) / 10000).toBeLessThanOrEqual(RM(24000.07));
+  });
+
+  test('a payment partly invoiced before go-live is locked at its full amount', () => {
+    expect(agreedPaymentRow({ seq: 2, pctBp: 5000, amountSen: RM(300), bill: null, billedBeforeGoLive: false, beforeGoLiveSen: RM(200) }))
+      .toEqual({ seq: 2, pctBp: 5000, amountSen: RM(500), isLocked: true });
   });
 });

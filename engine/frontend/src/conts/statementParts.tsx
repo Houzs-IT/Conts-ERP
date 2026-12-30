@@ -7,7 +7,8 @@
 //   · StatTiles          — the four figures for the period;
 //   · SideTable          — a small table beside the statement;
 //   · ChecksCard         — what finance should check beside it;
-//   · StatementTable     — one column for one month, or the months together first and then each month, newest first.
+//   · StatementTable     — one column for one month, or the months together first and then each month, newest first; or
+//                          several columns for each of them, under its name.
 // A figure is the positive amount it is; only one below zero prints in parentheses (fmtSenPlain, as every Finance report).
 import { Fragment, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -20,7 +21,11 @@ import { generateReportPdf } from "../vendor/scm/lib/report-sheet-pdf";
 import { fiscalYearStart, useLedgerSettings } from "./ledgerSettings";
 import { shiftMonth, thisMonth } from "./months";
 import { VisibleWidth } from "./VisibleWidth";
-import { LEVELS, MONTH_NAMES, PNL_VIEWS, SPANS, cellOf, monthWords, periodColumns, spanLabel, spanMonths, type PnlView, type PnlViewInfo, type SideColumn, type Span, type Tiles } from "./profitAndLossData";
+import { headerRuns } from "../components/dataTableHeaderGroups";
+import {
+  LEVELS, MONTH_NAMES, PNL_VIEWS, SPANS, cellOf, monthWords, periodColumns, periodWords, spanLabel, spanMonths,
+  type PnlView, type PnlViewInfo, type SideColumn, type Span, type Tiles,
+} from "./profitAndLossData";
 
 /* The design's look, on the engine's own colours, so night mode follows. */
 export const C = {
@@ -47,8 +52,8 @@ export const card: CSSProperties = { overflowX: "auto", scrollbarWidth: "thin", 
 const nameLeft = (depth: number, layered = false): string => `calc(14px + ${depth} * ${layered ? "min(16px, 2vw)" : "16px"})`;
 const indent = (depth: number, layered = false): string => `8px 12px 8px ${nameLeft(depth, layered)}`;
 
-/** How a line is dressed: headings bold, totals banded, the profits shaded with their % beside. `layered`: a heading is a
-    subtotal, and banded as one. */
+/** How a line is dressed: headings bold, totals banded, the profits shaded. `layered`: a heading is a subtotal, and banded as
+    one. */
 const rowLook = (l: StatementLine, layered = false): { bg: string; weight: number } => {
   if (l.kind === "net") return { bg: C.shade, weight: 700 };
   if (l.kind === "total" || l.hint) return { bg: C.band, weight: 600 };
@@ -86,7 +91,7 @@ export function useStatementPeriod() {
     /** The period's own column first, then its months when there are several. */
     columns,
     /** "Nov 2026", "Sep–Nov 2026". */
-    words: columns[0]!.label.replace(/^Total /, ""),
+    words: periodWords(columns[0]!),
     /** What the page says of the months themselves; null when there is nothing to say. */
     cut: months.length < asked ? `The books start in ${monthWords(startMonth)}, so earlier months are not shown.` : null,
     open: latest === latestOpen ? `${monthWords(latest)} is still open: its figures are to date.` : null,
@@ -276,8 +281,9 @@ export function ChecksCard({ checks, children }: { checks: readonly string[]; ch
 
 const percent = (pct: number | null): string => (pct === null ? "" : `${pct.toFixed(1)}%`);
 
-/** A column of the statement. `share`: each line's share, beside a month alone. */
-export type StatementColumn = MonthColumn & { sub?: string; share?: true };
+/** A column of the statement. `headerGroup`: the months it is of, written once over the columns side by side that have the
+    same; `share`: each line's share, beside a month alone. */
+export type StatementColumn = MonthColumn & { sub?: string; headerGroup?: string; share?: true };
 /** A line of the statement. `hint`: a word after its name, on a subtotal among the names. */
 export type StatementLine = MonthlyLine & { hint?: string };
 
@@ -316,10 +322,11 @@ function useFits(watch: boolean) {
   return { box, table, fits };
 }
 
-/** The statement. `pct`: a % beside each amount (the P&L's profits). `names`: what a click on a line's name does, null where
-    nothing. `under`: what is open right under a line, as wide as can be seen, starting where its name does. `pinHead`: a long
-    one keeps its months at the top of the page while its lines go by, where it is not wider than the page. `layered`: one with
-    subtotals under subtotals, each on a band, its names stepping in less on a phone and its columns closer once there are many. */
+/** The statement. `pct`: a % beside each amount (the P&L's). `names`: what a click on a line's name does, null where nothing.
+    `under`: what is open right under a line, as wide as can be seen, starting where its name does. `pinHead`: a long one keeps
+    its months at the top of the page while its lines go by, where it is not wider than the page; for columns with no heading
+    over them. `layered`: one with subtotals under subtotals, each on a band, its names stepping in less on a phone. Once there
+    are many columns, its and those under headings are closer together. */
 export function StatementTable<L extends StatementLine>({ title, heading, columns, lines, pct: withPct = false, names, under, pinHead = false, layered = false }: {
   title: string; heading: string; columns: readonly StatementColumn[]; lines: readonly L[]; pct?: boolean;
   names?: (line: L) => NameClick | null;
@@ -331,15 +338,33 @@ export function StatementTable<L extends StatementLine>({ title, heading, column
   /* Under the app's own bars, or at the very top inside Property OS (embed.css). A cell that stays put leaves its border
      behind, so its line is a shadow. */
   const pinned = fits ? { className: "sticky top-14 lg:top-[52px]", style: { zIndex: 2, borderBottom: 0, boxShadow: `inset 0 -1px 0 ${C.border}` } } : null;
-  const closer = layered && columns.length > 6;
+  const across = withPct ? 2 : 1;
+  const groups = headerRuns(columns, 0, 0);
+  const closer = (layered || groups.length > 0) && columns.length > 6;
+  /* The line on a column's left, darker where the columns under a heading start. */
+  const borderLeft = columns.map((_, i) => `1px solid ${groups.some((g) => g.from === i) ? C.border : C.rule}`);
+  const namesHead = (
+    <th rowSpan={groups.length > 0 ? 2 : 1} className={pinned?.className} style={{ ...th, textAlign: "left", position: "sticky", left: 0, zIndex: 2, background: C.surface, boxShadow: `1px 0 0 ${C.rule}`, ...pinned?.style }}>{heading}</th>
+  );
   return (
     <div ref={scroller} style={fits ? { ...card, overflowX: "clip", overflowY: "clip" } : card}>
       <table ref={table} aria-label={title} style={{ width: "100%", borderCollapse: "collapse" }}>
         <thead>
+          {groups.length > 0 && (
+            <tr>
+              {namesHead}
+              {groups.map((g) => (
+                <th key={g.from} scope="colgroup" colSpan={(g.to - g.from + 1) * across} style={{ ...th, textAlign: "center", color: C.ink, borderBottom: `1px solid ${C.rule}`, borderLeft: borderLeft[g.from] }}>
+                  {/* In sight beside the names for as long as one of its columns is. */}
+                  <span style={{ display: "inline-block", position: "sticky", left: `calc(${NAMES_WIDTH} + 12px)`, right: 12 }}>{g.label}</span>
+                </th>
+              ))}
+            </tr>
+          )}
           <tr>
-            <th className={pinned?.className} style={{ ...th, textAlign: "left", position: "sticky", left: 0, zIndex: 2, background: C.surface, boxShadow: `1px 0 0 ${C.rule}`, ...pinned?.style }}>{heading}</th>
-            {columns.map((c) => (
-              <th key={c.key} colSpan={withPct ? 2 : 1} className={pinned?.className} style={{ ...th, ...(closer ? { padding: "10px 8px" } : {}), background: c.cumulative ? C.band : C.surface, borderLeft: `1px solid ${C.rule}`, ...pinned?.style }}>
+            {groups.length === 0 && namesHead}
+            {columns.map((c, i) => (
+              <th key={c.key} colSpan={across} className={pinned?.className} style={{ ...th, ...(closer ? { padding: "10px 8px" } : {}), background: c.cumulative ? C.band : C.surface, borderLeft: borderLeft[i], ...pinned?.style }}>
                 {c.label}
                 {c.sub && <div style={{ fontSize: 11, letterSpacing: 0, textTransform: "none", fontWeight: 400, color: C.muted, marginTop: 2, ...(layered ? { whiteSpace: "normal", textWrap: "balance" } : {}) }}>{c.sub.replace(" ·", "\u00a0·")}</div>}
               </th>
@@ -354,20 +379,20 @@ export function StatementTable<L extends StatementLine>({ title, heading, column
               <Fragment key={l.id}>
                 <tr style={{ background: look.bg }}>
                   <td style={{ ...td, textAlign: "left", padding: indent(l.depth, layered), fontWeight: look.weight, position: "sticky", left: 0, zIndex: 1, background: look.bg, boxShadow: `1px 0 0 ${C.rule}`, whiteSpace: "normal", minWidth: NAMES_WIDTH }}><LineName line={l} click={names?.(l) ?? null} /></td>
-                  {columns.map((c) => {
-                    const own: CSSProperties = { ...td, ...(closer ? { padding: 8 } : withPct ? {} : { paddingRight: 12 }), borderLeft: `1px solid ${C.rule}` };
+                  {columns.map((c, i) => {
+                    const own: CSSProperties = { ...td, ...(closer ? { padding: withPct ? "8px 4px 8px 8px" : 8 } : withPct ? {} : { paddingRight: 12 }), borderLeft: borderLeft[i] };
                     if (c.share) return <td key={c.key} style={{ ...own, color: C.muted }}>{percent(l.cells[c.key]?.pct ?? null)}</td>;
                     const { amountSen, text, pct } = cellOf(l, c.key);
                     const band = c.cumulative && l.kind !== "net" && l.kind !== "total" ? { background: C.band } : {};
                     return [
                       <td key={`${c.key}-v`} style={{ ...own, ...band, fontWeight: look.weight, color: (amountSen ?? 0) < 0 && l.kind === "net" ? C.bad : "inherit" }}>{amountSen === null ? text : fmtSenPlain(amountSen)}</td>,
-                      ...(withPct ? [<td key={`${c.key}-p`} style={{ ...pctTd, ...band }}>{percent(pct)}</td>] : []),
+                      ...(withPct ? [<td key={`${c.key}-p`} style={{ ...pctTd, ...(closer ? { padding: "8px 8px 8px 4px" } : {}), ...band }}>{percent(pct)}</td>] : []),
                     ];
                   })}
                 </tr>
                 {below && (
                   <tr>
-                    <td colSpan={1 + columns.length * (withPct ? 2 : 1)} style={{ borderBottom: `1px solid ${C.rule}`, padding: "6px 12px 14px", background: C.surface }}>
+                    <td colSpan={1 + columns.length * across} style={{ borderBottom: `1px solid ${C.rule}`, padding: "6px 12px 14px", background: C.surface }}>
                       <VisibleWidth scrollRef={scroller}>
                         <div style={{ overflowX: "auto", scrollbarWidth: "thin", marginLeft: `min(${nameLeft(l.depth, layered)} + ${ARROW + ARROW_GAP - 12}px, max(12px, 100vw - 600px))` }}>{below}</div>
                       </VisibleWidth>

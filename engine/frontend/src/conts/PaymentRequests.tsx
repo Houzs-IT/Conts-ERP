@@ -25,8 +25,8 @@ import { TabStrip } from "../components/TabStrip";
 import { usePrompt } from "../vendor/scm/components/PromptDialog";
 import { useAuth } from "../auth/AuthContext";
 import {
-  REQUEST_STATUS, RECEIPT_STATUS, type RequestBill, financeReceiptFileUrl, pettyPath, requestFileUrl, requestStatusNote, requestsPath, useFinanceAction, useFinanceReceipts,
-  useFormalInvoices, usePaymentRequests, type PaymentRequest, type Receipt,
+  REQUEST_STATUS, RECEIPT_STATUS, type RequestBill, financeReceiptFileUrl, pettyPath, requestFileUrl, requestStatusNote, requestsPath, useFinanceAction, useFinanceReceipt, useFinanceReceipts,
+  useFormalInvoices, usePaymentRequest, usePaymentRequests, type PaymentRequest, type Receipt,
 } from "./claimsQueries";
 import { FormalInvoiceControl, fiDay, formalInvoiceLine } from "./FormalInvoiceControl";
 import { FormalCheckButtons, FormalReadCell, quotationOf, useFormalReads } from "./FormalInvoiceCheck";
@@ -713,19 +713,20 @@ function OwnerRecovery({ r }: { r: Row }) {
 
 /** A request or claim on its own page (chew, 19 Nov 2026: double-click a row to see what was handed in; no pop-out). */
 export function PaymentRequestDetail() {
-  const { kind, id } = useParams<{ kind: string; id: string }>();
-  const q = usePaymentRequests("");
-  const claimsQ = useFinanceReceipts("");
+  const { kind, id = "" } = useParams<{ kind: string; id: string }>();
+  const isClaim = kind === "c";
+  const q = usePaymentRequest(id, !isClaim);
+  const claimsQ = useFinanceReceipt(id, isClaim);
   /* A petty cash receipt owing its formal invoice opens here too, from the Formal invoices tab (chew, 18 Dec 2026). */
-  const fiQ = useFormalInvoices();
+  const fiQ = useFormalInvoices(isClaim);
   const deptLabel = useLineDepartmentLabel();
-  const r: Row | null = kind === "c"
+  const r: Row | null = isClaim
     ? (() => { const c = claimsQ.data?.receipts.find((x) => x.id === id) ?? fiQ.data?.receipts.find((x) => x.id === id); return c ? { kind: "claim" as const, id: `claim:${c.id}`, c } : null; })()
     : (() => { const x = q.data?.requests.find((y) => y.id === id); return x ? { kind: "request" as const, id: x.id, q: x } : null; })();
-  const loading = kind === "c" ? claimsQ.isLoading || fiQ.isLoading : q.isLoading;
+  const loading = isClaim ? claimsQ.isLoading || fiQ.isLoading : q.isLoading;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      <PageHeader back="/scm/payment-requests" eyebrow="Finance" title={r ? no(r) : kind === "c" ? "Claim" : "Payment request"} />
+      <PageHeader back="/scm/payment-requests" eyebrow="Finance" title={r ? no(r) : isClaim ? "Claim" : "Payment request"} />
       {r ? <RowDetail r={r} lineText={(l) => [deptLabel(l), l.targetLabel, l.accountCode, l.description].filter(Boolean).join(" · ")} />
         : <div className="text-ink-muted">{loading ? "Loading…" : "This request was not found."}</div>}
     </div>

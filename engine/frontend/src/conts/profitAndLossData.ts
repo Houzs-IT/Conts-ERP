@@ -137,6 +137,9 @@ export const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 /** YYYY-MM as the page writes it: Nov 2026. */
 export const monthWords = (ym: string): string => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
 
+/** A column's own months, without the Total of the months together: "Nov 2026", "Sep–Nov 2026". */
+export const periodWords = (column: Pick<MonthColumn, "label">): string => column.label.replace(/^Total /, "");
+
 /** The columns: one month alone; or the months together first, then each month, newest first. `start`, the day the books
     start: no month before it (finance, 21 Dec 2026: the opening entry, last year's whole figures dated the day before, read
     as that month's own). */
@@ -168,17 +171,23 @@ const NET_LABEL: Record<string, string> = { "net:gross": "Gross profit", "net:pb
 export const linesAtLevel = (lines: MonthlyLine[], level: number): MonthlyLine[] =>
   monthlyLinesAtLevel(lines, level).map((l) => (NET_LABEL[l.id] ? { ...l, label: NET_LABEL[l.id]! } : l));
 
-/** A line's figure in a column. `text` stands for a missing one: a dash where a contract type or a brand can have no figure
-    on a line of the records (pnlRental.ts, pnlReno.ts), else nothing. Only the profits carry their % (the design). */
+/** What the page says of the %s. */
+export const PCT_NOTE = "Each % is of its own column's income.";
+
+/** A line's figure in a column, with its % of the column's income (owner, 30 Dec 2026: every line has its own). `text` stands
+    for a missing one: a dash where a contract type or a brand can have no figure on a line of the records (pnlRental.ts,
+    pnlReno.ts), else nothing. */
 export function cellOf(l: MonthlyLine, key: string): { amountSen: number | null; text: "" | "–"; pct: number | null } {
   const cell = l.kind === "block" ? undefined : l.cells[key];
   if (!cell) return { amountSen: null, text: l.kind !== "block" && /^(split|perf):/.test(l.id) ? "–" : "", pct: null };
-  return { amountSen: cell.amountSen, text: "", pct: l.kind === "net" ? cell.pct : null };
+  return { ...cell, text: "" };
 }
 
 /** The statement as Excel and the PDF draw it: the page's own lines, columns, dashes and blanks. */
-export const statementSheet = (columns: readonly MonthColumn[], shown: readonly MonthlyLine[]): SheetTable => ({
-  columns: columns.flatMap((c) => [{ label: c.label, kind: "amount" as const }, { label: "%", kind: "pct" as const, beside: true, edge: c.cumulative }]),
+export const statementSheet = (columns: ReadonlyArray<MonthColumn & { headerGroup?: string }>, shown: readonly MonthlyLine[]): SheetTable => ({
+  columns: columns.flatMap(({ label, cumulative, headerGroup }) => [
+    { label, kind: "amount" as const, headerGroup }, { label: "%", kind: "pct" as const, beside: true, edge: cumulative, headerGroup },
+  ]),
   rows: shown.map((l) => ({
     kind: l.kind, depth: l.depth, label: l.label,
     cells: l.kind === "block" ? [] : columns.flatMap((c): SheetValue[] => {
