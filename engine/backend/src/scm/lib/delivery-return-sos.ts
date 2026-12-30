@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { chunkIn } from './paginate-all';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the scm client's schema generics, as in the routes that call this
 type Sb = SupabaseClient<any, any, any>;
 
 /**
@@ -19,7 +20,7 @@ export async function soDocNosTouchedByReturn(sb: Sb, deliveryReturnId: string):
     .select('do_item_id').eq('delivery_return_id', deliveryReturnId);
   if (iErr) throw new Error(`delivery_return_items: ${iErr.message}`);
 
-  const doItemIds = [...new Set(((drItems ?? []) as Array<{ do_item_id: string | null }>)
+  const doItemIds = [...new Set((drItems as Array<{ do_item_id: string | null }>)
     .map((r) => r.do_item_id).filter((x): x is string => !!x))];
   const doIds = new Set<string>();
   const headerDo = (drHdr as { delivery_order_id: string | null } | null)?.delivery_order_id ?? null;

@@ -2,6 +2,7 @@
 // money on a dead order. It stays open, so it can be rejected.
 import { beforeEach, expect, test, vi } from 'vitest';
 import { Hono } from 'hono';
+import type { User } from '@supabase/supabase-js';
 import { fakeSb } from '../lib/fake-postgrest';
 import type { Env, Variables } from '../env';
 
@@ -16,9 +17,9 @@ const { approvePoCommandHandler, approveSoCommandHandler } = await import('./so-
 const sb = fakeSb({ so_amendments: [], so_amendment_lines: [], mfg_sales_orders: [], mfg_sales_order_items: [] });
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
 app.use('*', async (c, next) => {
-  c.set('user' as never, { id: 'staff-1' } as never);
-  c.set('houzsUser' as never, { id: 1, name: 'Approver', permissions_set: new Set(['*']) } as never);
-  c.set('companyId' as never, 1 as never);
+  c.set('user', { id: 'staff-1' } as unknown as User);
+  c.set('houzsUser', { id: 1, name: 'Approver', permissions_set: new Set(['*']) } as unknown as Variables['houzsUser']);
+  c.set('companyId', 1);
   await next();
 });
 app.patch('/:id/approve-so', (c) => approveSoCommandHandler(c, sb));
