@@ -1,8 +1,8 @@
 // Unit tests for the GR delivery-order extraction normaliser — the defensive
 // coercion that guarantees downstream code a well-shaped GrnExtracted whatever
 // the model returns.
-import { describe, expect, test } from 'vitest';
-import { normalizeGrnExtract } from './grn-scan-extract';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { callClaudeGrExtract, normalizeGrnExtract } from './grn-scan-extract';
 
 describe('normalizeGrnExtract', () => {
   test('coerces a clean delivery order', () => {
@@ -54,5 +54,21 @@ describe('normalizeGrnExtract', () => {
   test('non-ISO delivery date is dropped to null', () => {
     expect(normalizeGrnExtract({ deliveryDate: '18/09/2026' }).deliveryDate).toBeNull();
     expect(normalizeGrnExtract({ deliveryDate: '2026-09-18' }).deliveryDate).toBe('2026-09-18');
+  });
+});
+
+describe('callClaudeGrExtract', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  test('tells the reader that dates are printed day first (the date becomes the received date)', async () => {
+    const sent: string[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      sent.push(String(init.body));
+      return new Response(JSON.stringify({ content: [{ type: 'text', text: '{"deliveryDate":"2026-11-03","lines":[]}' }] }));
+    });
+    const out = await callClaudeGrExtract('test', [], '');
+    expect(out.parsed?.deliveryDate).toBe('2026-11-03');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain('DAY first: 03/11/2026 is 3 November 2026');
   });
 });
