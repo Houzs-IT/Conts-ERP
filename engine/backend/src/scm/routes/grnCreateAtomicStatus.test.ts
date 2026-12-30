@@ -11,6 +11,7 @@ import type { User } from '@supabase/supabase-js';
 
 import { fakeSb, type Row } from '../lib/fake-postgrest';
 import type { Env, Variables } from '../env';
+import type { StockTx, StockTxFailure } from '../lib/stock-post-tx';
 
 const grnInserts: Row[] = [];
 
@@ -47,6 +48,13 @@ const sb = Object.assign(
   { rpc: async () => ({ data: true, error: null }) },
 );
 
+/* What the one transaction of the post answers, and what it left behind. */
+let post: () => Promise<StockTxFailure>;
+vi.mock('../lib/stock-post-tx', async (original) => ({
+  ...(await original<typeof import('../lib/stock-post-tx')>()),
+  stockTxFor: (): StockTx => () => post(),
+}));
+
 vi.mock('../../db/supabase', () => ({ getSupabaseService: () => sb }));
 
 const CALLER = {
@@ -81,14 +89,34 @@ async function createPosted() {
   });
 }
 
+const refused: StockTxFailure = { ok: false, reason: 'stock_tx_rolled_back', status: 503 };
+
 describe('GRN create is atomic — inserted DRAFT, never a phantom POSTED', () => {
   it('inserts a create-as-posted GRN with status DRAFT and null posted_at', async () => {
-    // The post chokepoint may or may not run to completion under the fake; either
-    // way the header must have been INSERTED as DRAFT, which is the fix.
-    await createPosted().catch(() => undefined);
+    post = async () => refused;
+    await createPosted();
     expect(grnInserts.length).toBeGreaterThan(0);
     const header = grnInserts[grnInserts.length - 1]!;
     expect(header.status).toBe('DRAFT');
     expect(header.posted_at).toBeNull();
+  });
+
+  it('a post that was rolled back leaves no receipt behind and says nothing was posted', async () => {
+    post = async () => refused;
+    const res = await createPosted();
+    expect([res.status, ((await res.json()) as Row).error]).toEqual([503, 'stock_tx_rolled_back']);
+    expect(base.tables.grns).toEqual([]);
+    expect(base.tables.grn_items).toEqual([]);
+  });
+
+  it('a post that did commit before the connection dropped keeps the receipt and asks staff to look first', async () => {
+    post = async () => {
+      base.tables.grns![0]!.status = 'POSTED';
+      return refused;
+    };
+    const res = await createPosted();
+    expect([res.status, ((await res.json()) as Row).error]).toEqual([503, 'post_answer_lost']);
+    expect(base.tables.grns).toHaveLength(1);
+    expect(base.tables.grn_items).toHaveLength(1);
   });
 });

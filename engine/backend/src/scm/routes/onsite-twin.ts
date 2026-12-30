@@ -18,6 +18,7 @@ import { isOnSiteWarehouse } from '../lib/non-selling-warehouse';
 import { callHandler } from './production-orders';
 import { createDoFromSoLinesHandler, patchDeliveryOrderStatusHandler, soDeliverableRemaining } from './delivery-orders-mfg';
 import { postGrnAndRollup, recordGrnCreate } from './grns';
+import { postRefusalWords, stockTxFor } from '../lib/stock-post-tx';
 import { addUp, deliverOrWithdraw, deliveriesToRaise, podKeysOfSitePhotos, receiptPicks } from '../lib/onsite-twin-rules';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- the same loosely typed client and context as production-orders.ts */
@@ -253,9 +254,8 @@ async function receiveDelivery(c: any, sb: any, id: string, companyId: number): 
     await sb.from('grns').update({ warehouse_id: dord.warehouse_id ?? undefined }).eq('id', draft.id).eq('status', 'DRAFT');
     await sb.from('grn_items').update({ zero_cost_ack: true, zero_cost_reason: `Received on site with ${dord.do_number}`, zero_cost_ack_by: c.get('user').id, zero_cost_ack_at: new Date().toISOString() })
       .eq('grn_id', draft.id).eq('unit_price_sen', 0);
-    const posted = await postGrnAndRollup(sb, draft.id, c.get('user').id, draft.companyId);
-    if (!posted.ok) { problems.push(`The goods receipt was raised but not posted: ${posted.reason}`); continue; }
-    if (posted.movementErrors?.length) problems.push(`The goods receipt posted but its stock did not move: ${posted.movementErrors.join('; ')}`);
+    const posted = await postGrnAndRollup(sb, draft.id, c.get('user').id, draft.companyId, 'DRAFT', stockTxFor(c.env));
+    if (!posted.ok) { problems.push(`The goods receipt was raised but not posted: ${postRefusalWords(posted)}`); continue; }
     await recordGrnCreate(sb, c.get('houzsUser'), co.companyId, draft.id, draft.lineCount, `Received from ${draft.poNumbers.join(', ')} on confirming ${dord.do_number}`);
     await link(sb, co.companyId, draft.id, id);
     raised.push(draft.grnNumber ?? draft.id);
