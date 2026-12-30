@@ -1842,7 +1842,7 @@ mfgSalesOrders.get('/:docNo', async (c) => {
     const { data: payRows, error: payErr } = (await paymentsRead)();
     // A failed read would print "paid 0.00" and the whole total as owing.
     if (payErr) return c.json(readFailure('so_payments', payErr), 500);
-    for (const p of (payRows ?? []) as Array<{ amount_sen: number; is_deposit?: boolean | null }>) {
+    for (const p of payRows as Array<{ amount_sen: number; is_deposit?: boolean | null }>) {
       paidLedgerSen += p.amount_sen ?? 0;
       if (p.is_deposit) depositInLedger = true;
     }
