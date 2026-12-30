@@ -6,8 +6,22 @@
 // rows — reverseInventoryForDo no-ops on a fake whose fn_reverse_do_out rpc
 // "succeeds", which is exactly what we want here.
 import { Hono } from 'hono';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
+import type { StockTx } from '../src/scm/lib/stock-post-tx';
 import { revertDeliveryOrderHandler } from '../src/scm/routes/delivery-order-revert';
+
+/* Like the database: work that does not end well leaves the delivery order as it was. */
+let store: { from: (t: string) => unknown };
+let deliveryOrders: Array<Record<string, unknown>> = [];
+vi.mock('../src/scm/lib/stock-post-tx', async (orig) => ({
+  ...(await orig<object>()),
+  stockTxFor: (): StockTx => async (work) => {
+    const before = structuredClone(deliveryOrders);
+    const out = await work(store as unknown as Parameters<Parameters<StockTx>[0]>[0]);
+    if (!out.ok) deliveryOrders.splice(0, Infinity, ...before);
+    return out;
+  },
+}));
 
 type Row = Record<string, any>;
 
@@ -72,14 +86,17 @@ function revertApp(opts: {
   };
   const app = new Hono();
   app.use('*', async (c, next) => {
-    c.set('supabase' as never, {
+    const db = {
       from: (t: string) => new FakeQuery((tables[t] ||= [])),
       rpc: async (name: string) => {
         rpcCalls.push(name);
         if (name === 'fn_retire_do_stock_cycle' && opts.retireError) return { data: null, error: { message: opts.retireError } };
         return { data: true, error: null };
       },
-    } as never);
+    };
+    store = db;
+    deliveryOrders = tables.delivery_orders!;
+    c.set('supabase' as never, db as never);
     c.set('companyId' as never, 1 as never);
     c.set('user' as never, { id: 'staff-uuid' } as never);
     c.set('houzsUser' as never, {
@@ -185,7 +202,6 @@ describe('DO revert — the reverted ship is retired so the DO can ship again (D
     expect(b.inventoryReversed).toBe(true);
     expect(rpcCalls).toContain('fn_retire_do_stock_cycle');
     expect(rpcCalls.indexOf('fn_retire_do_stock_cycle')).toBeGreaterThan(rpcCalls.indexOf('fn_reverse_do_out'));
-    expect(b.warnings).toBeUndefined();
   });
 
   test('DISPATCHED -> LOADED retires nothing: no stock moved', async () => {
@@ -194,10 +210,12 @@ describe('DO revert — the reverted ship is retired so the DO can ship again (D
     expect(rpcCalls).not.toContain('fn_retire_do_stock_cycle');
   });
 
-  test('a failed retire is reported, not swallowed', async () => {
-    const { app } = revertApp({ doStatus: 'LOADED', retireError: 'boom' });
-    const b = await bodyOf(await revert(app, 'DRAFT'));
-    expect(b.warnings?.join(' ')).toContain('will not take it out again');
+  test('a failed retire puts nothing back: the delivery order stays as it was', async () => {
+    const { app, tables } = revertApp({ doStatus: 'LOADED', retireError: 'boom' });
+    const res = await revert(app, 'DRAFT');
+    expect(res.status).toBe(503);
+    expect((await bodyOf(res)).message).toContain('Nothing was changed');
+    expect(tables.delivery_orders[0].status).toBe('LOADED');
   });
 });
 

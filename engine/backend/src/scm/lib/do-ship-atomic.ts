@@ -83,3 +83,31 @@ export async function keepCreatedDoAsDraft(sb: Db, id: string, doNo: string, err
     reason: errors.join('; '),
   };
 }
+
+export type DoUnshipOutcome<T> =
+  | { ok: true; data: { id: string; status: string }; moved: T }
+  | { ok: false; reason: 'status_not_written'; write: StatusWrite }
+  | { ok: false; reason: string; detail?: string };
+
+/** The way back: a shipped delivery is cancelled, or put back to Draft, with its goods back in stock, or not at all. */
+export function unshipDoAtomically<T>(
+  tx: StockTx,
+  writeStatus: (db: Db) => PromiseLike<StatusWrite>,
+  putBack: (db: Db) => Promise<{ errors: readonly string[]; moved: T }>,
+): Promise<DoUnshipOutcome<T>> {
+  return tx(async (db): Promise<DoUnshipOutcome<T>> => {
+    let write: StatusWrite;
+    try { write = await writeStatus(db); }
+    catch (e) { write = { data: null, error: e as { message: string; code?: string } }; }
+    if (write.error || !write.data) return { ok: false, reason: 'status_not_written', write };
+    const stock = await putBack(db);
+    if (stock.errors.length > 0) return { ok: false, reason: STOCK_TX_ROLLED_BACK, detail: stock.errors.join('; ') };
+    return { ok: true, data: write.data, moved: stock.moved };
+  });
+}
+
+export const doUnshipRefusal = (detail?: string) => ({
+  error: STOCK_TX_ROLLED_BACK,
+  message: 'Nothing was changed: the goods on this delivery order could not be put back into stock, so it stays as it was. Please try again.',
+  ...(detail ? { reason: detail } : {}),
+});
