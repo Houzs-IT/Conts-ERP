@@ -15,10 +15,10 @@ test('a from-to filter runs from Malaysian midnight to Malaysian midnight', () =
 test('stock moved at 7:30 in the morning is listed on its own day', async () => {
   const row = (id: string, created_at: string) => ({ id, company_id: 1, created_at, item_code: 'BED', qty: 1 });
   const sb = fakeSb({ inventory_movements: [row('early', '2026-12-29T23:30:00.000Z'), row('next-day', '2026-12-30T16:10:00.000Z')] });
-  const app = new Hono();
+  const app = new Hono<{ Variables: Record<string, unknown> }>();
   app.use('*', async (c, next) => {
-    c.set('supabase' as never, sb as never); c.set('companyId' as never, 1 as never);
-    c.set('houzsUser' as never, { id: 9, name: 'T', permissions_set: new Set(['*']) } as never);
+    c.set('supabase', sb); c.set('companyId', 1);
+    c.set('houzsUser', { id: 9, name: 'T', permissions_set: new Set(['*']) });
     await next();
   });
   app.route('/', inventory);
