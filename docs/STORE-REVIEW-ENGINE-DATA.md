@@ -38,10 +38,19 @@ against a hosted project).
 | `REVIEW_ENGINE_DATABASE_URL` | the admin login of the copy's own database project |
 | `REVIEW_ENGINE_PROJECT_REF` | that project's ref; the address must belong to it |
 | `REVIEW_ENGINE_APP_PASSWORD` | the password of the `review_app` login the copy's Worker uses (24 or more letters, digits, `-` or `_`) |
+| `REVIEW_ENGINE_SERVICE_KEY` | that project's `service_role` or `sb_secret_` key, for the publish workflow only; never another project's |
+
+Take the address from the project's **Session pooler** string (the direct address may not be reachable from GitHub).
 
 It refuses the live and staging projects, any project other than the named one, and a database holding tables it did not
-make. In the project's API settings, the schemas `public` and `scm` must be exposed (the engine reads them through the
-REST API).
+make.
+
+The engine reads the schemas `public` and `scm` through the project's REST API. After an apply the script asks for that
+itself (`alter role authenticator set pgrst.db_schemas`, then `notify pgrst`;
+[Supabase's note](https://supabase.com/docs/guides/troubleshooting/pgrst106-the-schema-must-be-one-of-the-following-error-when-querying-an-exposed-schema)).
+This overrides the dashboard's Exposed schemas; `alter role authenticator reset pgrst.db_schemas` undoes it. Tried with
+a local PostgREST only, **not on a hosted project**: the publish workflow's `plan` says whether both schemas answer, and
+if not, add them under Exposed schemas in the project's API settings.
 
 ## Checking it with the running engine
 
