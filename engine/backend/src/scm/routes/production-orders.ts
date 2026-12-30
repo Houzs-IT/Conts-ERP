@@ -40,6 +40,7 @@ import { readMfgProductBindings } from '../lib/supplier-bindings';
 import { VALID_STATUSES, addPoLineHandler, parseBulkSupplierDateBody, createMfgPurchaseOrderHandler, cancelPurchaseOrderHandler, reopenPurchaseOrderHandler, BULK_SUPPLIER_DATE_CONCURRENCY, splitBulkDateOutcomes, type BulkDateOutcome } from './mfg-purchase-orders';
 import { computeMrp } from './mrp';
 import { postGrnAndRollup, recordGrnCreate } from './grns';
+import { postRefusalWords, stockTxFor } from '../lib/stock-post-tx';
 import { createDoFromSoLinesHandler, deductInventoryForDo, patchDeliveryOrderStatusHandler, soDeliverableRemaining } from './delivery-orders-mfg';
 import { createDraftGrnsFromPoItemsCore, type GrnFromPoItemsContext } from '../lib/grn-from-po-core';
 import { isBuiltInCategory } from '../lib/unit-bound-sku';
@@ -1752,9 +1753,9 @@ async function completeGrnStep(c: any, sb: any, companyId: number, o: Completion
     if (status && status !== 'CANCELLED') {
       /* Posted with no stock behind it is an earlier failed move: posting again books only what is missing. */
       if (status === 'POSTED' && await movedStock(sb, 'GRN', o.completion_grn_id, 'IN')) return null;
-      const posted = await postGrnAndRollup(sb, o.completion_grn_id, c.get('user').id, companyId);
-      if (!posted.ok && !staleCompletionDraft(status, posted.reason)) return `The goods receipt was raised but not posted: ${posted.reason}`;
-      if (posted.ok) return posted.movementErrors?.length ? `The goods receipt posted but its stock did not move: ${posted.movementErrors.join('; ')}` : null;
+      const posted = await postGrnAndRollup(sb, o.completion_grn_id, c.get('user').id, companyId, undefined, stockTxFor(c.env));
+      if (!posted.ok && !staleCompletionDraft(status, posted.reason)) return `The goods receipt was raised but not posted: ${postRefusalWords(posted)}`;
+      if (posted.ok) return null;
       /* The PO line was received by hand after this draft was made, so the database cap (migration 0272) refuses it on
          every retry. It moved no stock: drop it and receive only what is still open below (nothing, if all of it was). */
       await sb.from('grn_items').delete().eq('grn_id', o.completion_grn_id);
@@ -1786,10 +1787,9 @@ async function completeGrnStep(c: any, sb: any, companyId: number, o: Completion
   /* The team's own works carry no purchase cost until labour is costed, and the receipt says so. */
   await sb.from('grn_items').update({ zero_cost_ack: true, zero_cost_reason: `In-house works, ${o.po_number}`, zero_cost_ack_by: c.get('user').id, zero_cost_ack_at: new Date().toISOString() })
     .eq('grn_id', draft.id).eq('unit_price_sen', 0);
-  const posted = await postGrnAndRollup(sb, draft.id, c.get('user').id, draft.companyId);
-  if (!posted.ok) return `The goods receipt was raised but not posted: ${posted.reason}`;
+  const posted = await postGrnAndRollup(sb, draft.id, c.get('user').id, draft.companyId, 'DRAFT', stockTxFor(c.env));
+  if (!posted.ok) return `The goods receipt was raised but not posted: ${postRefusalWords(posted)}`;
   await recordGrnCreate(sb, c.get('houzsUser'), companyId, draft.id, draft.lineCount, `Received from ${draft.poNumbers.join(', ')} on completing ${o.po_number}`);
-  if (posted.movementErrors?.length) return `The goods receipt posted but its stock did not move: ${posted.movementErrors.join('; ')}`;
   return null;
 }
 

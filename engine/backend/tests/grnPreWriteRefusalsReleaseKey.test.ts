@@ -92,6 +92,10 @@ const RELEASES_PAST_A_WRITE: Record<string, string> = {
     'DELETE /:id/items/:itemId: runs in runScmPgCommand, which rolls the line delete back on any non-2xx answer.',
   "if (!warehouseId) return refuseWithoutWriting(c, { error: 'warehouse_required', message: 'This receipt has no warehouse to take the goods back out of, so the line was not removed. Set the warehouse first.' }, 409);":
     'DELETE /:id/items/:itemId: runs in runScmPgCommand, which rolls the line delete back on any non-2xx answer.',
+  'if (isStockTxFailure(postRes)) return refuseWithoutWriting(c, STOCK_TX_REFUSAL, 503);':
+    'POST / and POST /from-pos: the post is one transaction that rolled back, and dropDraftReceipt has just removed the DRAFT these handlers inserted.',
+  'if (isStockTxFailure(res)) return refuseWithoutWriting(c, STOCK_TX_REFUSAL, 503);':
+    'PATCH /:id/post: the post is one transaction that rolled back, so the GRN is still DRAFT and nothing moved.',
   'return refuseZeroCostReceipt(c, postRes.zeroCost, { nothingWritten: true });':
     'POST / and POST /from-pos: both delete their grn_items and grns rows in the two lines above, and the zero-cost gate returns before postGrnAndRollup flips status or moves stock.',
   'if (res.zeroCost) return refuseZeroCostReceipt(c, res.zeroCost, { nothingWritten: true });':

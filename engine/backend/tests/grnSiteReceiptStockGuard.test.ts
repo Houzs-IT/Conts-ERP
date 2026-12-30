@@ -75,8 +75,12 @@ describe("every stock write for a receipt asks whether it was taken on site", ()
     expect(body).toContain("if (siteFlag === 'unknown') return");
     expect(body).toContain("booksStock ? await checkGrnZeroCost(");
     expect(body).toContain("if (warehouseId && items && booksStock)");
-    expect(body).toContain("if (booksStock) try {\n    const { placeGrnLinesOnRacks }");
-    expect(body).toContain("if (booksStock) try {\n    const { queueAllocationRecompute }");
+    expect(body).toContain("booked, booksStock }");
+    const tail = readFileSync(path.resolve(__dirname, "../src/scm/lib/grn-post-tail.ts"), "utf8");
+    const gate = tail.indexOf("if (!tail.booksStock) return;");
+    expect(gate).toBeGreaterThan(0);
+    expect(gate).toBeLessThan(tail.indexOf("placeGrnLinesOnRacks }"));
+    expect(gate).toBeLessThan(tail.indexOf("queueAllocationRecompute }"));
   });
 
   test("cancel and every line edit refuse when the flag cannot be read", () => {

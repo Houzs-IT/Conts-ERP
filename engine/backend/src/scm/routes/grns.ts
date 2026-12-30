@@ -17,7 +17,9 @@ import type { Env, Variables } from '../env';
 import { createDraftGrnsFromPoItemsCore, IN_HOUSE_PO_REFUSAL, inHouseReceiptRefused, poIdsReceivedByProduction, type GrnFromPoItemsContext } from '../lib/grn-from-po-core';
 import { getSupabaseService } from '../../db/supabase';
 import { noteGrnScanAccepted } from '../lib/grn-scan-review';
-import { writeMovements, defaultWarehouseId, reconcileDropshipBatches } from '../lib/inventory-movements';
+import { writeMovements, defaultWarehouseId } from '../lib/inventory-movements';
+import { isoDayOf, runGrnPostTail, type GrnPostTail } from '../lib/grn-post-tail';
+import { isStockTxFailure, STOCK_TX_REFUSAL, STOCK_TX_ROLLED_BACK, stockTxFor, type StockTx } from '../lib/stock-post-tx';
 import { dateOrNull, coerceEmptyDates } from '../lib/date-coerce';
 import { grnHasDownstream } from '../lib/downstream-lock';
 import { isPoLineOverReceived, qtyCapRefusal } from '../lib/qty-cap';
@@ -34,7 +36,7 @@ import { scheduleStockAllocationAfterCommand } from '../lib/stock-allocation-job
 
 /* ERP -> AutoCount GRN edit. See queueAcDoEdit in delivery-orders-mfg.ts for
    the shape and why it never throws. AcSyncService.cs:445 is `case "GR"`. */
-import { reconcileUncostedOuts, reconcileUncostedAfterIn } from '../lib/oversell-retrocost';
+import { reconcileUncostedAfterIn } from '../lib/oversell-retrocost';
 import { catalogServiceCodes, markCatalogService } from '../lib/service-line-guard';
 import { buildVariantSummary, computeVariantKey, effectiveDelivery, isServiceLine, type VariantAttrs } from '../shared';
 import {
@@ -390,14 +392,28 @@ async function checkGrnZeroCost(
 /* ── Shared helper: post a GRN, roll up to PO items, write inventory IN ──
    Pulled out of the PATCH /:id/post handler so both single-doc post and
    the multi-PO `/from-po-items` route can reuse the same logic.
-   Best-effort inventory write (matches existing /post behaviour). */
+   The one place a receipt posts. */
 /* companyId is REQUIRED, not optional, and it is not defaulted. This function is
    the single chokepoint that writes inventory IN and rolls PO received_qty, so
    an omitted scope here would let one company's confirm commit stock against
    another's GRN. Callers get it from requireActiveCompanyId and refuse first. */
 /* expectedStatus: what the caller saw when it decided to post. A confirm saw DRAFT, so a row that has since become POSTED
    is another confirm's, and reading the status afresh would let this call past the swap and book the stock again. */
-export async function postGrnAndRollup(sb: any, grnId: string, userId: string, companyId: number, expectedStatus?: string): Promise<{ ok: true; movementErrors?: string[]; recountError?: string } | { ok: false; reason: string; status?: number; zeroCost?: ZeroCostRefusal }> {
+/* The status, the PO count, the landed cost and the stock IN are one transaction (`tx`), or none of them; the reconciles,
+   racks and allocation follow after the commit on `sb` (lib/grn-post-tail.ts). */
+export async function postGrnAndRollup(sb: any, grnId: string, userId: string, companyId: number, expectedStatus: string | undefined, tx: StockTx): Promise<GrnPostResult> {
+  const core = await tx((t) => postGrnCore(t, grnId, userId, companyId, expectedStatus));
+  if (!core.ok) return core;
+  await runGrnPostTail(sb, core.tail);
+  return { ok: true };
+}
+
+type GrnPostResult = { ok: true } | { ok: false; reason: string; status?: number; zeroCost?: ZeroCostRefusal; detail?: string };
+
+const nothingPosted = (detail: string) => ({ ok: false as const, reason: STOCK_TX_ROLLED_BACK, status: 503, detail });
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the transaction client stands in for the Supabase client
+async function postGrnCore(sb: any, grnId: string, userId: string, companyId: number, expectedStatus?: string): Promise<(GrnPostResult & { ok: false }) | { ok: true; tail: GrnPostTail }> {
   const { data: grnHeader, error: headErr } = await scopeToCompanyId(sb.from('grns')
     .select('grn_number, warehouse_id, company_id, exchange_rate, allocation_method, received_at')
     .eq('id', grnId), companyId).maybeSingle();
@@ -466,7 +482,9 @@ export async function postGrnAndRollup(sb: any, grnId: string, userId: string, c
     status: 'POSTED',
     posted_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
-  }).eq('id', grnId), companyId).eq('status', expectedStatus ?? preStatus).select('id, status, posted_at').maybeSingle();
+  }).eq('id', grnId), companyId).eq('status', expectedStatus ?? preStatus).select('id, status, posted_at').maybeSingle()
+    /* The transaction client throws a refused statement; read as `error`, the cap still answers qty_exceeds_remaining. */
+    .then((res: unknown) => res as { data: unknown; error: { message: string; code?: string } | null }, (e: { message: string; code?: string }) => ({ data: null, error: e }));
   // Database cap (migration 0272): posting would receive more than a PO line ordered.
   if (isPoLineOverReceived(error)) return { ok: false, reason: 'qty_exceeds_remaining', status: 409 };
   if (error) return { ok: false, reason: error.message, status: 500 };
@@ -479,42 +497,12 @@ export async function postGrnAndRollup(sb: any, grnId: string, userId: string, c
   const touchedPoItemIds = (items ?? [])
     .map((it: { purchase_order_item_id: string | null }) => it.purchase_order_item_id);
   const recount = await recomputePoReceived(sb, touchedPoItemIds);
-  /* THE GAP THIS CLOSES (2026-07-31). Everything above already committed: the
-     GRN is POSTED and the stock IN follows below. If the recount did not run,
-     its POs now under-report what was received — they keep offering the same
-     lines to the convert-to-GRN picker and keep counting as outstanding money —
-     and until today the ONLY trace was a console.error in a log with no
-     retention. That is how eleven receipts (2990-GRN-2607-011..-021) rotted for
-     nine days unnoticed.
+  /* Eleven receipts once stood POSTED with their POs under-counted, because the recount failed after the flip had
+     committed (2026-07-31). It is in the same transaction now, so a failure takes the flip back with it. */
+  if (!recount.ok) return nothingPosted(`PO received recount: ${recount.reason ?? 'unknown'}`);
 
-     Two durable traces now, neither of which can roll back the receipt:
-       • a row on the GRN's own audit trail, where anyone investigating THIS
-         document already looks;
-       • recountError on the response, alongside movementErrors, which is this
-         file's existing convention for "the post succeeded, a best-effort step
-         after it did not".
-     Detection still does not depend on either: diag-po-receipt-drift compares
-     received_qty against live GRN lines on a schedule and fails loudly, which
-     catches drift from causes nobody predicted — including whatever caused
-     this one, which remains unidentified. */
-  if (!recount.ok) {
-    try {
-      await recordEntityAudit(sb, {
-        entityType: 'GRN',
-        entityId: grnId,
-        entityDocNo: (grnHeader as { grn_number?: string | null } | null)?.grn_number ?? null,
-        action: 'RECOUNT_FAILED',
-        companyId,
-        source: 'postGrnAndRollup',
-        note:
-          `Receipt committed (GRN POSTED + stock IN) but the PO received_qty recount did not run: ` +
-          `${recount.reason ?? 'unknown'}. The linked PO lines under-report until recounted.`,
-      });
-    } catch { /* the trail is the backstop, not another way to lose the receipt */ }
-  }
-
-  // ── Inventory IN per item — best effort, doesn't roll back the post. ─
-  const movementErrors: string[] = [];
+  // ── Inventory IN per item. ─
+  let booked: GrnPostTail['booked'] = null;
   const grnNo = (grnHeader as { grn_number: string } | null)?.grn_number ?? grnId;
   let warehouseId = (grnHeader as { warehouse_id: string | null } | null)?.warehouse_id
     /* Per-company default (2026-08-03) — this used to be a company-blind draw
@@ -590,7 +578,7 @@ export async function postGrnAndRollup(sb: any, grnId: string, userId: string, c
         source_doc_type: 'GRN' as const,
         source_doc_id: grnId,
         // movement_date = the RECEIVED date (GL item 4): a late-keyed GRN counts in its own month.
-        source_doc_no: grnNo, movement_date: String((grnHeader as { received_at?: string | null } | null)?.received_at ?? '').slice(0, 10) || undefined,
+        source_doc_no: grnNo, movement_date: isoDayOf((grnHeader as { received_at?: unknown } | null)?.received_at) ?? undefined,
         // Production batch = source PO number (migration 0120). NULL for free GRNs.
         batch_no: it.purchase_order_item_id ? (batchByItem.get(it.purchase_order_item_id) ?? null) : null,
         performed_by: userId,
@@ -612,100 +600,37 @@ export async function postGrnAndRollup(sb: any, grnId: string, userId: string, c
         .eq('movement_type', 'IN');
       alreadyBooked = (existingIn ?? 0) > 0;
       /* Not known is not "no": booking on a failed check could receive the goods twice. */
-      if (existingErr) {
-        alreadyBooked = true;
-        movementErrors.push(`IN ${grnNo}: stock was not booked, because the earlier bookings could not be read (${existingErr.message ?? 'unknown'})`);
-      }
+      if (existingErr) return nothingPosted(`earlier bookings of ${grnNo}: ${existingErr.message ?? 'unknown'}`);
     }
     if (movements.length > 0 && !alreadyBooked) {
-      /* Capture the best-effort write result so the caller can surface a failed
-         stock IN (was silently swallowed — GRN flipped POSTED with stock NOT
-         booked and the caller never told). No rollback; just make it loud. */
       const res = await writeMovements(sb, movements, grnHeader?.company_id ?? null);
-      if (!res.ok) movementErrors.push(`IN ${grnNo}: ${res.reason ?? 'unknown'}`);
-      /* Receipt cutoff for the retro-cost reconciles below: the moment the IN rows
-         posted. Only OUTs that shipped BEFORE this are eligible to draw on the
-         arriving lots — a later order consumes them through the normal FIFO trigger
-         at its own ship time (coverage-theft guard, migration 0154). */
-      const receiptCutoffTs = new Date().toISOString();
-      /* Drop-ship receipt reconcile (mig 0057) — the IN just created fresh
-         batched lots. If a sofa was drop-shipped against this batch before
-         receipt, its OUT consumed no lot; consume that outstanding shortfall
-         from the new lots now so coverage + valuation don't double-count the
-         already-shipped units. Ledger-driven + idempotent; best-effort (never
-         rolls back the post). Only batched (sofa) lines have drop-ship semantics. */
-      const reconcile = await reconcileDropshipBatches(
-        sb,
-        movements.map((m) => ({
-          warehouse_id: m.warehouse_id,
-          item_code: m.item_code,
-          variant_key: m.variant_key,
-          batch_no: m.batch_no ?? null,
-        })),
-        userId,
-      );
-      /* COGS — the reconcile bumped each drop-ship DO OUT movement's cost from
-         the arriving lot. Re-stamp those DO lines (+ their Sales Invoices) so
-         margins reflect the real cost, exactly like a normal short-ship that
-         later receives stock. Best-effort; restamp is idempotent + bucket-keyed. */
-      if (reconcile.affectedDoIds.length > 0) {
-        try {
-          const { restampDoActualCost } = await import('./delivery-orders-mfg');
-          const { restampSiFromDo } = await import('../lib/recost');
-          for (const doId of reconcile.affectedDoIds) {
-            await restampDoActualCost(sb, doId);
-            try { await restampSiFromDo(sb, doId); } catch { /* best-effort */ }
-          }
-        } catch (e) { /* eslint-disable-next-line no-console */ console.error('[dropship] DO restamp failed:', e); }
-      }
-      /* Oversell retro-cost (migration 0154) — NORMAL (non-drop-ship) DO short-
-         ships. When a DO oversold via the soft "ship anyway" path, its short units
-         shipped UNBATCHED and UNCOSTED (fn_consume_fifo discarded the qty_short) and
-         inventory_balances went negative. The arriving lots let us retro-cost that
-         outstanding shortfall now (plain FIFO, real lot cost) so COGS catches up and
-         the signed-balance vs lot-value views re-converge. Scoped to prior shipments
-         only (receiptCutoffTs) + non-drop-ship + non-cancelled + idempotent; drop-
-         ship shorts are owned by the batched reconcile above (0088). Best-effort. */
-      const oversell = await reconcileUncostedOuts(
-        sb,
-        movements.map((m) => ({
-          warehouse_id: m.warehouse_id,
-          item_code: m.item_code,
-          variant_key: m.variant_key,
-        })),
-        receiptCutoffTs,
-        userId,
-      );
-      if (oversell.affectedDoIds.length > 0) {
-        try {
-          const { restampDoActualCost } = await import('./delivery-orders-mfg');
-          const { restampSiFromDo } = await import('../lib/recost');
-          for (const doId of oversell.affectedDoIds) {
-            await restampDoActualCost(sb, doId);
-            try { await restampSiFromDo(sb, doId); } catch { /* best-effort */ }
-          }
-        } catch (e) { /* eslint-disable-next-line no-console */ console.error('[oversell] DO restamp failed:', e); }
-      }
+      if (!res.ok) return nothingPosted(`stock IN ${grnNo}: ${res.reason ?? 'unknown'}`);
+      /* Only OUTs that shipped before the IN rows may draw on the arriving lots; a later order takes them through FIFO at
+         its own ship time (coverage-theft guard, migration 0154). */
+      booked = {
+        buckets: movements.map((m) => ({ warehouse_id: m.warehouse_id, item_code: m.item_code, variant_key: m.variant_key, batch_no: m.batch_no ?? null })),
+        receiptCutoffTs: new Date().toISOString(),
+      };
     }
   }
-  /* Physical rack placement — lines that chose a rack on the GRN form get
-     placed onto that rack (separate ledger, migration 0151). Best-effort. */
-  if (booksStock) try {
-    const { placeGrnLinesOnRacks } = await import('../lib/grn-rack-sync');
-    await placeGrnLinesOnRacks(sb, grnId, grnNo, userId);
-  } catch (e) { /* eslint-disable-next-line no-console */ console.error('[grn-rack] place failed:', e); }
-  /* B2C SO auto-allocation — stock just came in, re-walk every PENDING SO line
-     and flip to READY where the new inventory covers it. Best-effort. */
-  if (booksStock) try {
-    const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
-    await queueAllocationRecompute(sb, 'post-grn');
-  } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-grn failed:', e); }
-  return {
-    ok: true,
-    movementErrors: movementErrors.length ? movementErrors : undefined,
-    recountError: recount.ok ? undefined : (recount.reason ?? 'unknown'),
-  };
+  return { ok: true, tail: { grnId, grnNo, userId, booked, booksStock } };
 }
+
+/** Drops the receipt a refused post left behind, only while it is still a DRAFT: with the answer to a COMMIT lost, it may
+    stand POSTED with its stock in. False when it was kept. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the request's Supabase client, untyped across this file
+async function dropDraftReceipt(sb: any, grnId: string): Promise<boolean> {
+  const { data } = await sb.from('grns').select('status').eq('id', grnId).maybeSingle();
+  if ((data as { status?: string } | null)?.status !== 'DRAFT') return false;
+  await sb.from('grn_items').delete().eq('grn_id', grnId);
+  await sb.from('grns').delete().eq('id', grnId).eq('status', 'DRAFT');
+  return true;
+}
+
+const POST_ANSWER_LOST = {
+  error: 'post_answer_lost',
+  message: 'The connection dropped while the goods receipt was being posted. Open the goods receipt list and check whether it is there before you key it again.',
+};
 
 /* The header columns live with the list's filter (lib/grn-list-read.ts), which
    the list and its two exports share. */
@@ -1760,22 +1685,16 @@ grns.post('/', async (c) => {
      single chokepoint that writes inventory IN + rolls up the PO received_qty.
      Skip it for a draft; the confirm transition (PATCH /:id/post) runs it. */
   let postRes: Awaited<ReturnType<typeof postGrnAndRollup>> | undefined;
-  if (!asDraft) postRes = await postGrnAndRollup(sb, h.id, user.id, h.company_id);
-  /* ATOMIC CREATE — the row was inserted DRAFT, so any post failure means the
-     chokepoint did NOT flip it: it is still DRAFT with no stock and no PO
-     rollup. Roll the whole create back rather than leave a half-made document.
-     postGrnAndRollup only returns !ok BEFORE its status flip (zero-cost gate,
-     a lost CAS, a not-found, or a DB error on the flip), so nothing it did needs
-     unwinding beyond the rows this handler inserted. zero-cost keeps its own
-     refusal message; every other reason surfaces so the operator retries instead
-     of seeing a "posted" receipt that never posted. */
+  if (!asDraft) postRes = await postGrnAndRollup(sb, h.id, user.id, h.company_id, undefined, stockTxFor(c.env));
+  /* The row was inserted DRAFT and the post is one transaction, so a failure left it a DRAFT with no stock and no PO
+     count: it goes too, rather than a half-made document. zero-cost keeps its own refusal; the others say why. */
   if (postRes && !postRes.ok) {
-    await sb.from('grn_items').delete().eq('grn_id', h.id);
-    await sb.from('grns').delete().eq('id', h.id);
+    if (!(await dropDraftReceipt(sb, h.id))) return c.json(POST_ANSWER_LOST, 503);
     if (postRes.zeroCost) {
       return refuseZeroCostReceipt(c, postRes.zeroCost, { nothingWritten: true });
     }
     if (postRes.reason === 'qty_exceeds_remaining') return c.json({ error: 'qty_exceeds_remaining', message: 'Another receipt already covers this Purchase Order line. Refresh and check the remaining qty.' }, 409);
+    if (isStockTxFailure(postRes)) return refuseWithoutWriting(c, STOCK_TX_REFUSAL, 503);
     return c.json({ error: 'post_failed', reason: postRes.reason }, (postRes.status ?? 409) as 409 | 500);
   }
   // Migration 0101 — populate header money rollups from the inserted lines.
@@ -1802,9 +1721,7 @@ grns.post('/', async (c) => {
     await recordParentlessCreate(sb, { ...acBase, missing: 'no source Purchase Order' });
   }
 
-  const movementErrors = postRes && postRes.ok ? postRes.movementErrors : undefined;
-  const recountError = postRes && postRes.ok ? postRes.recountError : undefined;
-  return c.json({ id: h.id, grnNumber: h.grn_number, movementErrors: movementErrors?.length ? movementErrors : undefined, recountError }, 201);
+  return c.json({ id: h.id, grnNumber: h.grn_number }, 201);
 });
 
 // ── POST /from-pos ─────────────────────────────────────────────────────
@@ -1946,9 +1863,9 @@ export const createGrnFromPosHandler = async (c: Context<{ Bindings: Env; Variab
     exchange_rate: batchFx.exchange_rate,
     allocation_method: normalizeAllocationMethod((body as { allocationMethod?: unknown }).allocationMethod),
     notes: `Batch-converted from ${poList.length} POs: ${poNumbersJoined}${body.notes ? ` · ${body.notes}` : ''}`,
-    /* PR-DRAFT-removal — auto-POSTED on create. */
-    status: 'POSTED',
-    posted_at: new Date().toISOString(),
+    /* PR-DRAFT-removal — auto-POSTED on create. Inserted DRAFT, as POST / does: the post below flips it. */
+    status: 'DRAFT',
+    posted_at: null,
     created_by: user.id,
     }).select('id, grn_number, company_id').single(),
   );
@@ -2019,13 +1936,16 @@ export const createGrnFromPosHandler = async (c: Context<{ Bindings: Env; Variab
   }
 
   /* PR-DRAFT-removal — auto-rollup + inventory IN after items insert. */
-  const postRes = await postGrnAndRollup(sb, h.id, user.id, h.company_id);
-  /* ZERO-COST refusal — same rollback as POST /: this path also inserts POSTED
-     before calling the chokepoint, so the document must not survive a refusal. */
-  if (!postRes.ok && postRes.zeroCost) {
-    await sb.from('grn_items').delete().eq('grn_id', h.id);
-    await sb.from('grns').delete().eq('id', h.id);
-    return refuseZeroCostReceipt(c, postRes.zeroCost, { nothingWritten: true });
+  const postRes = await postGrnAndRollup(sb, h.id, user.id, h.company_id, 'DRAFT', stockTxFor(c.env));
+  /* Same rollback as POST /: a refused post left only this DRAFT behind. */
+  if (!postRes.ok) {
+    if (!(await dropDraftReceipt(sb, h.id))) return c.json(POST_ANSWER_LOST, 503);
+    if (postRes.zeroCost) {
+      return refuseZeroCostReceipt(c, postRes.zeroCost, { nothingWritten: true });
+    }
+    if (postRes.reason === 'qty_exceeds_remaining') return c.json({ error: 'qty_exceeds_remaining', message: 'Another receipt already covers these Purchase Order lines. Refresh the picker and try again.' }, 409);
+    if (isStockTxFailure(postRes)) return refuseWithoutWriting(c, STOCK_TX_REFUSAL, 503);
+    return c.json({ error: 'post_failed', reason: postRes.reason }, (postRes.status ?? 409) as 409 | 500);
   }
   // Migration 0101 — populate header money rollups from the inserted lines.
   await recomputeGrnTotals(sb, h.id);
@@ -2055,9 +1975,7 @@ export const createGrnFromPosHandler = async (c: Context<{ Bindings: Env; Variab
       createdBy: c.get('houzsUser')?.id ?? null,
   }) : null;
 
-  const movementErrors = postRes.ok ? postRes.movementErrors : undefined;
-  const recountError = postRes.ok ? postRes.recountError : undefined;
-  return c.json({ id: h.id, grnNumber: h.grn_number, poCount: poList.length, lineCount: itemList.length, movementErrors: movementErrors?.length ? movementErrors : undefined, recountError, ...(ac?.problems.length ? { acNotSent: ac.problems } : {}) }, 201);
+  return c.json({ id: h.id, grnNumber: h.grn_number, poCount: poList.length, lineCount: itemList.length, ...(ac?.problems.length ? { acNotSent: ac.problems } : {}) }, 201);
 };
 grns.post('/from-pos', createGrnFromPosHandler);
 
@@ -2114,7 +2032,7 @@ export const postGrnHandler = async (c: any) => {
   const pf = await assertAuditWritable(sb, { entityType: 'GRN', entityId: id, action: 'POST', companyId: activeCompanyId(c) });
   if (!pf.ok) return refuseWithoutWriting(c, auditUnavailableBody(), 409);
 
-  const res = await postGrnAndRollup(sb, id, user.id, co.companyId, row.status);
+  const res = await postGrnAndRollup(sb, id, user.id, co.companyId, row.status, stockTxFor(c.env));
   /* Honour the chokepoint's own status. A lost confirm race (409
      'already_posting') is a normal outcome — the other call committed the stock —
      not a server fault; it used to surface as a 500 because res.status was
@@ -2130,6 +2048,7 @@ export const postGrnHandler = async (c: any) => {
         .select('id, status, posted_at, total_sen').eq('id', id), co.companyId).maybeSingle();
       return c.json({ error: 'cannot_confirm', reason: res.reason, grn: now ?? undefined }, 409);
     }
+    if (isStockTxFailure(res)) return refuseWithoutWriting(c, STOCK_TX_REFUSAL, 503);
     return c.json({ error: 'post_failed', reason: res.reason }, res.status === 404 ? 404 : 500);
   }
   // Header money rollup (no stock) — keep it in sync on confirm.
@@ -2148,9 +2067,6 @@ export const postGrnHandler = async (c: any) => {
     actor: c.get('houzsUser'),
     companyId: activeCompanyId(c),
     statusSnapshot: 'POSTED',
-    note: res.movementErrors?.length
-      ? `Stock IN reported errors: ${res.movementErrors.join('; ')}`
-      : undefined,
     fieldChanges: compactChanges([
       ...statusChange(row.status, 'POSTED'),
       fieldChange('warehouseId', null, row.warehouse_id),
@@ -2172,7 +2088,7 @@ export const postGrnHandler = async (c: any) => {
     catch { /* non-Workers runtime (tests) — let the floating promise run */ }
   } catch { /* learning is best-effort (e.g. no service client configured) — never blocks the post */ }
 
-  return c.json({ grn: data, movementErrors: res.movementErrors?.length ? res.movementErrors : undefined, recountError: res.recountError });
+  return c.json({ grn: data });
 };
 grns.patch('/:id/post', postGrnHandler);
 
@@ -2210,7 +2126,7 @@ export const createGrnsFromPoItemsHandler = async (c: Context<{ Bindings: Env; V
   if (!coreRes.ok) return refuseWithoutWriting(c, coreRes.body, coreRes.status);
 
   const sb = c.get('supabase'); const user = c.get('user');
-  const created: Array<{ id: string; grnNumber: string; purchaseOrderId: string; poNumber: string; lineCount: number; posted?: boolean; postError?: string; movementErrors?: string[]; recountError?: string }> = [];
+  const created: Array<{ id: string; grnNumber: string; purchaseOrderId: string; poNumber: string; lineCount: number; posted?: boolean; postError?: string }> = [];
   // The over-receipt rollback happens in the core (draft-side); carry its verdict
   // out so the 409 below keeps the add-line error shape.
   const overReceipt = coreRes.overReceipt;
@@ -2220,7 +2136,7 @@ export const createGrnsFromPoItemsHandler = async (c: Context<{ Bindings: Env; V
   for (const draft of coreRes.created) {
     // Immediately post — rolls up received_qty, flips PO status, writes inventory.
     // The UI create is auto-posted; the draft-only core left this to the handler.
-    const postRes = await postGrnAndRollup(sb, draft.id, user.id, draft.companyId);
+    const postRes = await postGrnAndRollup(sb, draft.id, user.id, draft.companyId, 'DRAFT', stockTxFor(c.env));
     /* ZERO-COST refusal — the core inserted this draft, so roll it back exactly
        like the over-receipt branch inside the core and carry the refusal out of
        the loop. Buckets that received cleanly keep their documents; only the
@@ -2243,10 +2159,7 @@ export const createGrnsFromPoItemsHandler = async (c: Context<{ Bindings: Env; V
       // Post failed — leave the GRN as DRAFT (it's created), report counts.
       // Don't delete — commander can inspect and post manually.
     }
-    /* Per-bucket posted/error flag — a bucket can post-succeed but still have its
-       inventory IN silently fail (writeMovements {ok:false}), or fail the post
-       outright. Surface both per entry so a partial multi-PO receive is LOUD
-       instead of the whole call returning a flat 201. */
+    /* Each bucket says whether it posted, so a partial multi-PO receive is LOUD instead of a flat 201. */
     /* CREATE recorded HERE, past the post — the core deliberately leaves it to
        the caller so a bucket the post rolls back (zero-cost above) never leaves
        an orphan CREATE row. Each bucket is its own document and its own CREATE. */
@@ -2270,16 +2183,12 @@ export const createGrnsFromPoItemsHandler = async (c: Context<{ Bindings: Env; V
         createdBy: c.get('houzsUser')?.id ?? null,
     }) : null;
     const postFailReason = postRes.ok ? undefined : postRes.reason;
-    const bucketMovementErrors = postRes.ok ? postRes.movementErrors : undefined;
-    const bucketRecountError = postRes.ok ? postRes.recountError : undefined;
     created.push({
       id: draft.id, grnNumber: draft.grnNumber,
       purchaseOrderId: draft.primaryPoId, poNumber: draft.poNumbers.join(', '),
       lineCount: draft.lineCount,
       posted: postRes.ok,
       ...(postFailReason ? { postError: postFailReason } : {}),
-      ...(bucketMovementErrors?.length ? { movementErrors: bucketMovementErrors } : {}),
-      ...(bucketRecountError ? { recountError: bucketRecountError } : {}),
       // PER BUCKET: each bucket IS its own receipt, with its own gaps.
       ...(bucketAc?.problems.length ? { acNotSent: bucketAc.problems } : {}),
     });
