@@ -107,11 +107,8 @@ const STAGE_LABEL: Record<string, string | undefined> = {
   po_line_receipts: 'what each line has received',
   po_picker_suppliers: 'the main supplier of each item',
   document_flow: 'the document flow',
-<<<<<<< HEAD
   lorry_repairs: 'the lorry repair days',
   lorry_trips: 'the lorry trips',
-=======
->>>>>>> conts/main
 };
 
 /**
