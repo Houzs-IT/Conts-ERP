@@ -678,13 +678,13 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
         unplanned,
         (batch, from, to) => supabase.from('purchase_order_items')
           .select('so_item_id, qty, purchase_order:purchase_orders!inner(status)')
-          .in('so_item_id', batch).neq('purchase_order.status', 'CANCELLED').range(from, to),
+          .in('so_item_id', batch).neq('purchase_order.status', 'CANCELLED').order('id').range(from, to),
       ),
       chunkIn<{ so_item_id: string; qty: number | string | null }>(
         unplanned,
         (batch, from, to) => supabase.from('production_order_items')
           .select('so_item_id, qty, production_order:production_orders!inner(status)')
-          .in('so_item_id', batch).neq('production_order.status', 'CANCELLED').range(from, to),
+          .in('so_item_id', batch).neq('production_order.status', 'CANCELLED').order('id').range(from, to),
       ),
     ]);
     for (const poRow of poRows) onPo.set(poRow.so_item_id, (onPo.get(poRow.so_item_id) ?? 0) + Number(poRow.qty ?? 0));

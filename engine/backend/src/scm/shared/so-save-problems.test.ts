@@ -443,3 +443,21 @@ describe('proceedGateUnmetBody', () => {
     expect(body.reason).toBe('A; B');
   });
 });
+
+describe('a stored Processing Date with no Delivery Date', () => {
+  const stored = {
+    procDate: '2025-12-09', delivDate: null, todayMY: '2026-12-16', origProcDate: '2025-12-09', origDelivDate: null,
+    completeness: { hasCustomerName: true, hasAddress: true, hasPostcode: true },
+  };
+  const fields = (facts: Parameters<typeof collectProcessingGateProblems>[0]) => collectProcessingGateProblems(facts).map((p) => p.field);
+
+  it('saves when the edit touches neither date, and still names a missing address', () => {
+    expect(fields(stored)).toEqual([]);
+    expect(fields({ ...stored, completeness: { ...stored.completeness, hasAddress: false } })).toEqual(['Address']);
+  });
+
+  it('asks for the Delivery Date when the edit moves the Processing Date or clears the Delivery Date', () => {
+    expect(fields({ ...stored, procDate: '2026-12-20' })).toEqual(['Delivery date']);
+    expect(fields({ ...stored, origDelivDate: '2027-01-05' })).toEqual(['Delivery date']);
+  });
+});

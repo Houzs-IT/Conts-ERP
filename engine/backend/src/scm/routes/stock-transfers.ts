@@ -149,7 +149,7 @@ stockTransfers.get('/', async (c) => {
       ))
       .select('stock_transfer_id')
       .in('stock_transfer_id', batch)
-      .range(pFrom, pTo));
+      .order('id').range(pFrom, pTo));
     const lineList = (lineRows as unknown as Array<{ stock_transfer_id: string }>) ?? [];
     for (const l of lineList) {
       countByXfer.set(l.stock_transfer_id, (countByXfer.get(l.stock_transfer_id) ?? 0) + 1);

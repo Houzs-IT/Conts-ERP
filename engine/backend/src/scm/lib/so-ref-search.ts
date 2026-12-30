@@ -110,7 +110,7 @@ export async function projectTextBySoDocNo(sb: Sb, c: CompanyScopeCtx, docNos: r
 export async function poIdsForSoDocNos(sb: Sb, docNos: readonly string[]): Promise<string[]> {
   if (docNos.length === 0) return [];
   const soItems = await chunkIn<{ id: string }>(docNos, (batch, from, to) =>
-    sb.from('mfg_sales_order_items').select('id').in('doc_no', batch).range(from, to),
+    sb.from('mfg_sales_order_items').select('id').in('doc_no', batch).order('id').range(from, to),
   );
   if (soItems.error) throw new Error(`SO line lookup failed: ${soItems.error.message}`);
   const soItemIds = soItems.data.map((r) => r.id);
