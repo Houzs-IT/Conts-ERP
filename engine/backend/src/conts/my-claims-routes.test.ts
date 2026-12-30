@@ -363,7 +363,7 @@ describe('several production orders on one claim (finance, 30 Dec 2026: a Grab t
     expect(await status([TRIPS[0], { purchaseOrderId: 'PO1', projectId: 7, amountSen: 50 }])).toBe(422);
     expect(await status([TRIPS[0]], { purchaseOrderId: 'PO1' })).toBe(422);
     expect(await status([TRIPS[0]], {}, TECH)).toBe(422);
-    expect(sb.tables.staff_receipts ?? []).toHaveLength(0);
+    expect(sb.tables.staff_receipts).toHaveLength(0);
   });
 });
 
