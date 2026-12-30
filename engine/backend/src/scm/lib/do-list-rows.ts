@@ -14,6 +14,7 @@
 
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
+import { eager } from './concurrency';
 import { canViewScmFinance } from './houzs-perms';
 import { resolveDoHeaderSources, resolveDoSourceSos } from './source-po-trace';
 
@@ -44,8 +45,15 @@ export async function buildDoListRows(
   const invoicedSiByDo = new Map<string, Set<string>>();
   const returnedDrByDo = new Map<string, Set<string>>();
   let lifecycleByDo = new Map<string, DoLifecycle>();
+  const ids = rows.map((r) => r.id);
+  const soDocNos = [...new Set(rows.map((r) => r.so_doc_no as string | null).filter((d): d is string => !!d))];
+  // None of these reads needs another's answer; each is used, and reports its error, where it always did.
+  const soDatesRead = eager((async () => (soDocNos.length > 0
+    ? sb.from('mfg_sales_orders').select('doc_no, processing_date').in('doc_no', soDocNos)
+    : { data: [] }))());
+  const headerSourcesRead = eager(resolveDoHeaderSources(sb, ids));
+  const sourceSosRead = eager(resolveDoSourceSos(sb, ids));
   if (rows.length > 0) {
-    const ids = rows.map((r) => r.id);
     const [drRes, siRes, lc] = await Promise.all([
       sb.from('delivery_returns').select('delivery_order_id, return_number').in('delivery_order_id', ids).neq('status', 'CANCELLED'),
       sb.from('sales_invoices').select('delivery_order_id, invoice_number').in('delivery_order_id', ids).neq('status', 'CANCELLED'),
@@ -79,15 +87,9 @@ export async function buildDoListRows(
      date; one batched read keyed by so_doc_no, same pattern as the DR/SI child
      reads above. */
   const soProcByDoc = new Map<string, string | null>();
-  {
-    const soDocNos = [...new Set(rows.map((r) => r.so_doc_no as string | null).filter((d): d is string => !!d))];
-    if (soDocNos.length > 0) {
-      const { data: soRows } = await sb.from('mfg_sales_orders')
-        .select('doc_no, processing_date').in('doc_no', soDocNos);
-      for (const s of ((soRows ?? []) as Array<{ doc_no: string | null; processing_date: string | null }>)) {
-        if (s.doc_no) soProcByDoc.set(s.doc_no, s.processing_date ?? null);
-      }
-    }
+  const { data: soRows } = (await soDatesRead)();
+  for (const s of ((soRows ?? []) as Array<{ doc_no: string | null; processing_date: string | null }>)) {
+    if (s.doc_no) soProcByDoc.set(s.doc_no, s.processing_date ?? null);
   }
   /* Source PO(s) each DO's goods shipped from (owner 2026-07-31): a DO/SI is a
      SALES-side doc, so it shows the durable batch_no = source-PO hard link, not
@@ -99,16 +101,12 @@ export async function buildDoListRows(
      variant keys) as phantom chips no item line could explain. Header ≡ ∪(lines)
      by construction now; the orphan buckets stay visible to the read-only check
      (check-so-source-trace.mjs), not to this cell. */
-  const sourceTraceByDo = rows.length > 0
-    ? await resolveDoHeaderSources(sb, rows.map((r) => r.id))
-    : new Map<string, { pos: string[]; adjQty: number }>();
+  const sourceTraceByDo = (await headerSourcesRead)();
   /* The SOs this DO's LINES draw on — see resolveDoSourceSos. so_doc_no is a
      header LABEL (from-sos copies the first pick's SO), so a merged DO shows one
      source and hides the rest, and two DOs can appear to ship one Sales Order
      while sharing no quantity at all. */
-  const sourceSosByDo = rows.length > 0
-    ? await resolveDoSourceSos(sb, rows.map((r) => r.id))
-    : new Map<string, string[]>();
+  const sourceSosByDo = (await sourceSosRead)();
   /* Finance gate — cost / margin / per-category subtotals reach ONLY a
      finance-viewer; stripped from every row otherwise. */
   const showFinance = canViewScmFinance(c);
