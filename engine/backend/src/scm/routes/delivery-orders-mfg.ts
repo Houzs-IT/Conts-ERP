@@ -36,7 +36,7 @@ import { startTripIfPlanned } from './delivery-job-progress';
 import { claimPodPhotos } from '../lib/pod-photo-claim';
 import { revertDeliveryOrderHandler } from './delivery-order-revert';
 import type { Env, Variables } from '../env';
-import { writeMovements, defaultWarehouseId } from '../lib/inventory-movements';
+import { type MovementInput, writeMovements, defaultWarehouseId } from '../lib/inventory-movements';
 import { dateOrNull, coerceEmptyDates, normalizeEventDay } from '../lib/date-coerce';
 import { allocateAcrossBuckets } from '../lib/bucket-cost-allocation';
 import { doCancelDbRefusal, doHasDownstream } from '../lib/downstream-lock';
@@ -145,7 +145,7 @@ import { onSiteLinesWithNothingComing, orderedSoItemIds } from '../lib/renovatio
 import { ReadFailedError, readFailure, readFailureError } from '../lib/read-failure';
 import { takeOffRacks } from '../lib/rack-take-off';
 import { stockTxFor } from '../lib/stock-post-tx';
-import { doShipRefusal, keepCreatedDoAsDraft, shipDoAtomically, type DoShipPlan, type DoShipPlanned } from '../lib/do-ship-atomic';
+import { doShipRefusal, keepCreatedDoAsDraft, shipDoAtomically, type DoShipPlan, type DoShipPlanned, doUnshipRefusal, unshipDoAtomically } from '../lib/do-ship-atomic';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
 
 export const deliveryOrdersMfg = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -2013,6 +2013,25 @@ export async function resyncInventoryForDo(sb: any, deliveryOrderId: string, per
    catches nothing: discarding this result is how a cancelled DO whose reversal
    failed returned a clean 200 with the shipped stock still deducted. */
 export async function reverseInventoryForDo(sb: any, deliveryOrderId: string, performedBy: string): Promise<string[]> {
+  const { errors, moved } = await reverseDoStockCore(sb, deliveryOrderId, performedBy);
+  await costAfterDoReversal(sb, moved, performedBy);
+  return errors;
+}
+
+/** Oversell retro-cost (0154): a cancelled DO puts its shipment back on the shelf, so an earlier "ship anyway" DO that
+ *  went out at RM0 in this warehouse can now be costed. Best-effort, and only once the rows are committed. */
+export async function costAfterDoReversal(sb: Parameters<typeof writeMovements>[0], moved: MovementInput[], performedBy: string): Promise<void> {
+  if (moved.length > 0) await reconcileUncostedAfterIn(sb, moved, performedBy);
+}
+
+/** The stock rows alone, so a cancel can write them in the same transaction as its status. */
+export async function reverseDoStockCore(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the request client or the transaction client
+  sb: any,
+  deliveryOrderId: string,
+  performedBy: string,
+): Promise<{ errors: string[]; moved: MovementInput[] }> {
+  const failed = (why: string) => ({ errors: [why], moved: [] });
   // Idempotency guard — has this DO already been reversed? Reversal rows are
   // tagged source_doc_type='ADJUSTMENT' + this DO's id. They may be ADJUSTMENT
   // (non-sofa) OR a batch-restoring IN (sofa, Stage 4), so DON'T filter on
@@ -2022,8 +2041,8 @@ export async function reverseInventoryForDo(sb: any, deliveryOrderId: string, pe
     .select('id', { head: true, count: 'exact' })
     .eq('source_doc_type', 'ADJUSTMENT')
     .eq('source_doc_id', deliveryOrderId);
-  if (existingErr) return [`The stock was not put back: could not check whether it already was (${existingErr.message ?? 'unknown'}). Cancel the DO again.`];
-  if ((existing ?? 0) > 0) return []; // already reversed — no-op
+  if (existingErr) return failed(`The stock was not put back: could not check whether it already was (${existingErr.message ?? 'unknown'}). Cancel the DO again.`);
+  if ((existing ?? 0) > 0) return { errors: [], moved: [] }; // already reversed — no-op
 
   /* Forward-compat (mig 0057): is_dropship column may not exist yet — retry without it. */
   let hdrRes = await sb.from('delivery_orders')
@@ -2034,6 +2053,8 @@ export async function reverseInventoryForDo(sb: any, deliveryOrderId: string, pe
       .select('do_number, warehouse_id, company_id')
       .eq('id', deliveryOrderId).maybeSingle();
   }
+  // Read as "not a drop-ship", a drop-ship's goods came back as stock nobody ever received.
+  if (hdrRes.error) return failed(`The stock was not put back: the delivery order could not be read (${hdrRes.error.message ?? 'unknown'}). Cancel the DO again.`);
   const doHeader = hdrRes.data;
   const doNo = (doHeader as { do_number: string } | null)?.do_number ?? deliveryOrderId;
   const isDropship = (doHeader as { is_dropship?: boolean } | null)?.is_dropship === true;
@@ -2131,7 +2152,7 @@ export async function reverseInventoryForDo(sb: any, deliveryOrderId: string, pe
         note: `DO cancelled but its stock movements could not be read, so the stock was NOT put back: ${reason}. Cancel the DO again to retry.`,
       });
     } catch { /* the reason is returned to the caller below */ }
-    return [`The stock was not put back: the DO's stock movements could not be read (${reason}). Cancel the DO again.`];
+    return failed(`The stock was not put back: the DO's stock movements could not be read (${reason}). Cancel the DO again.`);
   }
   const movs = movsRes.data;
 
@@ -2176,16 +2197,10 @@ export async function reverseInventoryForDo(sb: any, deliveryOrderId: string, pe
         });
       } catch { /* audit is best-effort too — the console line above still stands */ }
       // The ledger did not move, so re-costing would only re-read stale state.
-      return [`DO reversal movements failed: ${reason}`];
+      return failed(`DO reversal movements failed: ${reason}`);
     }
-    /* Oversell retro-cost (0154) — a cancelled DO puts its shipment back on the
-       shelf (a reversing IN, or a positive ADJUSTMENT for a plain bucket), so a
-       prior "ship anyway" DO that went out at RM0 in this warehouse can now be
-       costed from the re-opened lots. Wired 2026-07-29; until then only the GRN
-       post reconciled (COE §2). Best-effort — never un-cancels the DO. */
-    await reconcileUncostedAfterIn(sb, movements, performedBy);
   }
-  return [];
+  return { errors: [], moved: movements };
 }
 
 /* ── doLineConsumedQty (Commander 2026-05-30, TASK #24) ───────────────────────
@@ -5585,11 +5600,20 @@ export const patchDeliveryOrderStatusHandler = async (c: any) => {
      else already cancelled → idempotent echo, NO second reversal (Postgres serialises). */
   let data: { id: string; status: string } | null;
   let shippedNow = false;   // the first ship wrote its status and its stock together
+  let putBack: MovementInput[] | null = null;   // so did the cancel of a shipped one
   if (toStatus === 'CANCELLED') {
-    const { data: updated, error } = await scopeToCompanyId(sb.from('delivery_orders')
+    const write = (db: typeof sb) => scopeToCompanyId(db.from('delivery_orders')
       .update({ status: toStatus, ...ts, ...tsNum, ...tsJson })
       .eq('id', id), co.companyId).neq('status', 'CANCELLED')
       .select('id, status').maybeSingle();
+    let written: { data: { id: string; status: string } | null; error: { message: string; code?: string } | null };
+    if ((DO_STOCK_OUT_STATES as readonly string[]).includes(prevStatus.toUpperCase())) {
+      const out = await unshipDoAtomically(stockTxFor(c.env), write, (db) => reverseDoStockCore(db, id, user.id));
+      if (!out.ok && !('write' in out)) return refuseWithoutWriting(c, doUnshipRefusal(out.detail), 503);
+      written = out.ok ? { data: out.data, error: null } : out.write;
+      if (out.ok) putBack = out.moved;
+    } else written = await write(sb);
+    const { data: updated, error } = written;
     // Database lock (migration 0271): an SI line raced in after the doHasDownstream check above.
     if (isDeadlock(error)) return c.json(DEADLOCK_RETRY, 409);
     const dbLock = doCancelDbRefusal(error);
@@ -5600,7 +5624,7 @@ export const patchDeliveryOrderStatusHandler = async (c: any) => {
       // reverse again; echo the cancelled state.
       return c.json({ deliveryOrder: { id, status: 'CANCELLED' } });
     }
-    data = updated as { id: string; status: string };
+    data = updated;
   } else {
     /* Written only over the status every guard above read: a cancel landing in between must not be overwritten, or a
        cancelled DO reads shipped with its stock already back on the shelf. */
@@ -5666,7 +5690,8 @@ export const patchDeliveryOrderStatusHandler = async (c: any) => {
     /* REPORTED, not just best-effort: this branch never populated movementErrors.
        The catch stays — an unexpected throw must not un-cancel the DO. */
     try {
-      movementErrors.push(...(await reverseInventoryForDo(sb, id, user.id)));
+      if (putBack) await costAfterDoReversal(sb, putBack, user.id);
+      else movementErrors.push(...(await reverseInventoryForDo(sb, id, user.id)));
     } catch (e) {
       movementErrors.push(`DO reversal threw: ${(e as Error)?.message ?? 'unknown'}`);
     }
