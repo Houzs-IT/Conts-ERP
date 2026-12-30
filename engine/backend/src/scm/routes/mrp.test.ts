@@ -1277,6 +1277,22 @@ describe('company 1: a bound line is planned from its own purchase order only', 
     expect(row.lines[0]!.poNumber).toBe('PO-OWN');
   });
 
+  test.each([
+    ['its PO bought only what is delivered: the rest is short', 1, 1, 1, null],
+    ['its PO still brings the rest', 2, 1, 0, 'PO-OWN'],
+    ['the rest is received and waiting', 2, 2, 0, null],
+  ] as const)('1 of 2 delivered, %s', async (_name, ordered, received, shortage, poNumber) => {
+    const sb = world({
+      mfg_sales_order_items: [demandRed(2)],
+      purchase_order_items: [boundPo('PO-OWN', ordered, received, 'si-red', { fabricCode: 'RED' }, '2026-10-01')],
+      delivery_order_items: [{ id: 'dl-1', delivery_order_id: 'do-1', so_item_id: 'si-red', qty: 1, parent: { status: 'DELIVERED' }, so_line: { doc_no: 'SO-1' }, 'so_line.doc_no': 'SO-1' }],
+      delivery_orders: [{ id: 'do-1', status: 'DELIVERED' }],
+    });
+    const row = (await computeMrp(asSb(sb), co1)).skus.find((s) => s.variantKey === 'fabriccode=red')!;
+    expect(row.lines[0]).toMatchObject({ qty: 1, shortageQty: shortage, poNumber });
+    expect(row.shortage).toBe(shortage);
+  });
+
   test('NO purchase order of its own: short, even with matching stock sitting in its bucket', async () => {
     /* The exclusivity half, and the one that changes an answer the old code was
        happy with: exact-variant stock in the line's own bucket does NOT light a
