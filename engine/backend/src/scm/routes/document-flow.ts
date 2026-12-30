@@ -49,6 +49,7 @@ import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { activeCompanyId, scopeToCompany } from '../lib/companyScope';
+import { readFailureError } from '../lib/read-failure';
 import { parseProvenanceNote } from '../shared/transfer-vocabulary';
 import { chunkIn } from '../lib/paginate-all';
 import type { Env, Variables } from '../env';
@@ -580,8 +581,11 @@ const SI_HEADER_COLUMNS = 'id, invoice_number, status, so_doc_no, delivery_order
 const GRN_HEADER_COLUMNS = 'id, grn_number, status, purchase_order_id';
 const PI_HEADER_COLUMNS = 'id, invoice_number, status, grn_id';
 
-async function rowsOf<T>(query: PromiseLike<{ data: unknown }>): Promise<T[]> {
-  return ((await query).data ?? []) as T[];
+/* A failed read throws: an empty answer would draw an order with no delivery, invoice or payment. */
+async function rowsOf<T>(query: PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
+  const { data, error } = await query;
+  if (error) throw readFailureError('document_flow', error);
+  return (data ?? []) as T[];
 }
 
 /** The rows of a table whose `column` is one of `ids`; no ids, no read. */
