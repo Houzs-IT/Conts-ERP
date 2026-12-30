@@ -50,7 +50,7 @@ import {
   MEDIA_ACTION, cleanMediaList, mediaKindOf, mediaRowsJson, metaOf, parseTarget, sortPhotos, targetCode,
   type MediaItemIn, type ProjectPhoto,
 } from "../services/renovation/betaMedia";
-import { projectDocSql } from "../services/renovation/documents";
+import { expand, projectDocSql, PROS } from "../services/renovation/documents";
 import { HANDOVER_NOT_READY, itemFailRefusal } from "../services/renovation/handoverChecks";
 import { chainTimeline, statusWords } from "../services/renovation/betaTimelineChain";
 import { datedAt, plainEntry, readProjectTimeline, taskCodeLabel, timelineNotesReady, type TimelineCategory, type TimelineDoc, type TimelineEntry } from "../services/renovation/timeline";
@@ -1377,7 +1377,7 @@ async function betaTimelineExtras(c: Ctx, projectId: number, companyId: number):
                              o.actual_start_by_name AS started_by, ${TS("least(o.received_at, g.created_at, d.created_at)")} AS done_at
                         FROM scm.production_orders o LEFT JOIN scm.purchase_orders po ON po.id = o.source_po_id
                         LEFT JOIN scm.grns g ON g.id = o.completion_grn_id LEFT JOIN scm.delivery_orders d ON d.id = o.completion_do_id
-                       WHERE o.company_id = ?2 AND o.status::text <> 'CANCELLED' AND (o.project_id = ?1 OR o.source_po_id IN (__POS__))`))),
+                       WHERE o.company_id = ?2 AND o.status::text <> 'CANCELLED' AND (o.id IN (__PROS__) OR o.source_po_id IN (__POS__))`))),
     safe(rowsOf(c, q(`SELECT s.id::text AS id, s.invoice_number, s.invoice_date::date::text AS invoice_date, ${TS("s.created_at")} AS created_at, s.status::text AS status,
                              s.total_sen::bigint AS total_sen
                         FROM scm.sales_invoices s WHERE s.id IN (__SIS__)`))),
@@ -1570,14 +1570,15 @@ app.get("/projects/:id/photos", requirePageAccess("projects.list"), async (c) =>
     const poFiles = ready && shownPos.length ? await listFilesFor(db(c), shownPos.map((p) => ({ type: "purchase_order" as const, id: String(p.id) })), co) : new Map<string, DocFile[]>();
     /* Every production order of the project, through its PO or its own project mark: its photos are on Site from the
        first day, before any GR or DO. A restricted role keeps to the POs it may see. */
+    const prosOfProject = expand(PROS, id, co);
     const orders = ready ? await rowsOf(c, { text: `SELECT o.id::text AS id, o.po_number AS no, g.grn_number AS gr_no, d.do_number AS do_no,
                                                            (SELECT min(pi.room) FROM scm.production_order_items pi WHERE pi.production_order_id = o.id
                                                              HAVING count(DISTINCT pi.room) = 1) AS room
                                                       FROM scm.production_orders o LEFT JOIN scm.grns g ON g.id = o.completion_grn_id
                                                       LEFT JOIN scm.delivery_orders d ON d.id = o.completion_do_id
                                                      WHERE o.company_id = ? AND o.status::text <> 'CANCELLED'
-                                                       AND (o.source_po_id::text = ANY(?::text[]) OR (?::boolean AND o.project_id = ?)) ORDER BY o.po_number`,
-      args: [co, textArray(shownPos.map((p) => String(p.id))), scope === null, id] }) : [];
+                                                       AND (o.source_po_id::text = ANY(?::text[]) OR (?::boolean AND o.id IN (${prosOfProject.text}))) ORDER BY o.po_number`,
+      args: [co, textArray(shownPos.map((p) => String(p.id))), scope === null, ...prosOfProject.args] }) : [];
     const orderIds = orders.map((o) => String(o.id));
     const [orderFiles, orderLines] = await Promise.all([
       listFilesFor(db(c), orderIds.map((oid) => ({ type: "production_order" as const, id: oid })), co),

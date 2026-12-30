@@ -10,7 +10,7 @@
 //                                  { ...as POST /requests, keepFileIds }
 //   POST /requests/:id/balance     the rest of a paid deposit's AP invoice (request-ap-invoice.ts)
 // Finance (under /accounting, behind the Ledger guard):
-//   GET  /accounting/payment-requests?status=&type=
+//   GET  /accounting/payment-requests?status=&type=&id=   (id: that one alone, for its own page)
 //   POST /accounting/payment-requests/:id/voucher    { bankAccountCode, debitAccountCode? }  (Ledger full)
 //   POST /accounting/payment-requests/:id/reject     { reason }    (Ledger edit; while no voucher exists)
 //   POST /accounting/payment-requests/:id/close      { reason }    (Ledger full; part paid)
@@ -519,10 +519,12 @@ export const listRequestsHandler = async (c: Ctx): Promise<Response> => {
   const sb = c.get('supabase');
   const status = String(c.req.query('status') ?? '');
   const type = String(c.req.query('type') ?? '');
+  const id = String(c.req.query('id') ?? '');
   const all = await allRows<ReqRow>((f, t) => {
     let q = sb.from('payment_requests').select(REQ_COLS).eq('company_id', co.companyId);
     if (status) q = q.eq('status', status);
     if (type) q = q.eq('type', type);
+    if (id) q = q.eq('id', id);
     return q.order('id').range(f, t);
   });
   /* Waiting first, oldest first; the rest newest first. */

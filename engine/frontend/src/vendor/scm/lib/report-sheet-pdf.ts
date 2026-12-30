@@ -18,11 +18,13 @@ import autoTable from 'jspdf-autotable';
 import {
   DOC_TABLE_HEAD_STYLES, DOC_TABLE_STYLES, deliverPdf, drawHeader, ensurePdfCjkFont, fmtDocStamp, type PdfAction,
 } from './pdf-common';
+import { headerRuns } from '../../../components/dataTableHeaderGroups';
 import { fmtSenPlain } from '../../shared/format';
 import { sheetText, type ReportSheet, type SheetRow, type SheetRowKind, type SheetTable } from './report-sheet';
 
-/** A printed column: which sheet columns it carries (an amount and the % beside it), and whether a rule follows it. */
-export type PrintedColumn = { label: string; cols: number[]; edge: boolean };
+/** A printed column: which sheet columns it carries (an amount and the % beside it), whether a rule follows it, and the
+    heading over it. */
+export type PrintedColumn = { label: string; cols: number[]; edge: boolean; headerGroup?: string };
 
 /** The columns as printed: a % that rides beside an amount merges into its cell. */
 export const printedColumns = (t: SheetTable): PrintedColumn[] => {
@@ -34,9 +36,29 @@ export const printedColumns = (t: SheetTable): PrintedColumn[] => {
       if (c.edge) last.edge = true;
       return;
     }
-    out.push({ label: c.label, cols: [i], edge: Boolean(c.edge) });
+    out.push({ label: c.label, cols: [i], edge: Boolean(c.edge), ...(c.headerGroup ? { headerGroup: c.headerGroup } : {}) });
   });
   return out;
+};
+
+/** Conts: the most columns under headings that fit side by side on the largest paper: four months of three brands. */
+const MOST_UNDER_HEADINGS = 12;
+/** Conts: a table as it is cut for paper. One with headings over its columns and too many of them for a page goes on in
+    another, by whole headings, each with every name; any other is one piece. */
+export const printedParts = (t: SheetTable): SheetTable[] => {
+  const printed = printedColumns(t);
+  if (printed.length <= MOST_UNDER_HEADINGS) return [t];
+  const parts: number[][] = [];
+  let taken = 0;
+  for (const { from, to } of headerRuns(printed, 0, 0)) {
+    const own = printed.slice(from, to + 1).flatMap((p) => p.cols);
+    if (parts.length === 0 || taken + to - from + 1 > MOST_UNDER_HEADINGS) { parts.push([]); taken = 0; }
+    parts.at(-1)!.push(...own);
+    taken += to - from + 1;
+  }
+  return parts.length < 2 ? [t] : parts.map((cols) => ({
+    ...t, columns: cols.map((i) => t.columns[i]!), rows: t.rows.map((r) => (r.cells.length === 0 ? r : { ...r, cells: cols.map((i) => r.cells[i] ?? null) })),
+  }));
 };
 
 /** The table exactly as printed — pure, so a test reads it without a PDF.
@@ -73,7 +95,7 @@ export const printedStyle = (kind: SheetRowKind): PrintedStyle => {
     narrow statement sideways, for the room they get there. */
 export type PrintedPage = { format: 'a4' | 'a3'; orientation: 'portrait' | 'landscape'; fontSize: number; labelW: number };
 export const pageFor = (sheet: ReportSheet): PrintedPage => {
-  const own = sheet.tables.filter((t) => !t.side);
+  const own = sheet.tables.filter((t) => !t.side).flatMap(printedParts);
   const widest = Math.max(0, ...own.map((t) => printedColumns(t).length));
   const most = own.some((t) => t.columns.some((c) => c.beside)) ? 7 : 8;
   const long = own.some((t) => t.longNames);
@@ -134,15 +156,28 @@ export async function generateReportPdf(sheet: ReportSheet, opts: { fileName: st
   doc.setTextColor(0);
   y += 7;
 
-  for (const t of sheet.tables) {
-    const p = printedTable(t, fmt);
-    const fit = t.side ? sideFit(t, page, avail) : null;
+  /* The parts a wide table is cut into, side by side in the reader's hand: the same widths in each. */
+  const pieces = sheet.tables.flatMap((whole) => {
+    const fit = whole.side ? sideFit(whole, page, avail) : null;
     const fontSize = fit ? fit.fontSize : page.fontSize;
-    const slots = p.printed.map((c, i) => (c.cols.length > 1 ? Math.max(page.fontSize * 1.05, widest(p.beside.map((r) => r[i + 1]), pctFont) + 0.8) : 0));
-    const { labelW, figureW } = fit ?? columnRoom(page, avail, slots.map((slot, i) => widest(p.body.map((r) => r[i + 1]), fontSize) + slot + 3));
+    const parts = printedParts(whole).map((t) => {
+      const p = printedTable(t, fmt);
+      const slots = p.printed.map((c, i) => (c.cols.length > 1 ? Math.max(page.fontSize * 1.05, widest(p.beside.map((r) => r[i + 1]), pctFont) + 0.8) : 0));
+      return { t, p, slots, need: slots.map((slot, i) => widest(p.body.map((r) => r[i + 1]), fontSize) + slot + 3) };
+    });
+    const needs = parts.map((x) => x.need);
+    const room = fit ?? columnRoom(page, avail, needs.length === 1 ? needs[0]! : Array<number>(Math.max(...needs.map((n) => n.length))).fill(Math.max(...needs.flat())));
+    return parts.map((x, i) => ({ ...x, ...room, fontSize, goesOn: i > 0 }));
+  });
+  for (const { t, p, slots, labelW, figureW, fontSize, goesOn } of pieces) {
+    if (goesOn) { doc.addPage(); y = margin; }
+    const over = headerRuns(p.printed, 0, 0);
     autoTable(doc, {
       startY: y,
-      head: [p.head],
+      head: over.length === 0 ? [p.head] : [
+        [{ content: p.head[0]!, rowSpan: 2 }, ...over.map((g) => ({ content: g.label ?? '', colSpan: g.to - g.from + 1 }))],
+        p.head.slice(1),
+      ],
       body: p.body,
       theme: 'plain',
       rowPageBreak: 'avoid',
@@ -156,7 +191,8 @@ export async function generateReportPdf(sheet: ReportSheet, opts: { fileName: st
       didParseCell: (data) => {
         const pc = data.column.index > 0 ? p.printed[data.column.index - 1] : null;
         if (data.section === 'head') {
-          if (data.column.index === 0) data.cell.styles.halign = 'left';
+          if (data.column.index === 0) Object.assign(data.cell.styles, { halign: 'left', valign: 'bottom' });
+          else if (over.length > 0) Object.assign(data.cell.styles, data.row.index === 0 ? { halign: 'center', lineWidth: lines({ top: 0.4, bottom: 0.1 }) } : { lineWidth: lines({ bottom: 0.4 }) });
           return;
         }
         const row = t.rows.at(data.row.index);
@@ -167,7 +203,10 @@ export async function generateReportPdf(sheet: ReportSheet, opts: { fileName: st
         if (s.soft) data.cell.styles.textColor = 120;
         if (s.fill) data.cell.styles.fillColor = s.fill;
         const edge = pc?.edge ? { right: 0.4 } : {};
-        if (s.rule > 0 || pc?.edge) data.cell.styles.lineWidth = lines({ top: s.rule, ...edge });
+        /* Conts: a column with a rule after it keeps the hairlines of the others. */
+        const hair = DOC_TABLE_STYLES.lineWidth;
+        if (s.rule > 0) data.cell.styles.lineWidth = lines({ top: s.rule, ...edge });
+        else if (pc?.edge) data.cell.styles.lineWidth = { top: hair, bottom: hair, left: hair, ...edge };
         if (data.column.index === 0) {
           data.cell.styles.cellPadding = { top: row.kind === 'block' ? 3.5 : 1.2, bottom: 1.2, left: 1.5 + 3 * row.depth, right: 1.5 };
         } else if (pc && pc.cols.length > 1) {

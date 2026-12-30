@@ -28,7 +28,7 @@ const world = (over: Record<string, Row[]> = {}) => fakeSb({
     { id: 'A1', company_id: CO, invoice_number: 'TC-API-2612-005', supplier_id: 'S-CLV', supplier_invoice_ref: 'INV2611046', total_sen: 123_110, status: 'POSTED', invoice_date: '2026-12-02', payment_request_id: 'R9' },
   ],
   ap_invoice_lines: [
-    { id: 'AL1', ap_invoice_id: 'A1', description: 'Curvo tempered glass panel' },
+    { id: 'AL1', invoice_id: 'A1', description: 'Curvo tempered glass panel' },
   ],
   purchase_invoices: [
     { id: 'P1', company_id: CO, invoice_number: 'PINV2610015', supplier_id: 'S-CLV', supplier_invoice_ref: null, total_sen: 197_500, status: 'POSTED', invoice_date: '2026-12-10' },
@@ -79,6 +79,12 @@ describe('has this bill been booked before', () => {
     expect(items.map(x => x.docNo)).toEqual(['CLM-2612-001']);
     const differ = await findBooked(world(), CO, ask({ amountSen: 4_590, name: 'Lalamove', date: '2026-12-20', items: 'Grocery run Puchong' }));
     expect(nos(differ)).toEqual(['CLM-2612-004']); /* no items kept on that one: same company and amount within 30 days */
+  });
+
+  test('an AP invoice from another month is the same bill when its lines list the same items', async () => {
+    const far = { amountSen: 123_110, supplierId: 'S-CLV', date: '2027-03-01' };
+    expect((await findBooked(world(), CO, ask({ ...far, items: 'Tempered glass panel, Curvo' })))[0]).toMatchObject({ docNo: 'TC-API-2612-005' });
+    expect(await findBooked(world(), CO, ask({ ...far, items: 'Grocery run Puchong' }))).toEqual([]);
   });
 
   test('a voucher to the same payee for the same amount, close in time', async () => {

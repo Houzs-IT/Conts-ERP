@@ -109,35 +109,35 @@ describe("a renovation draft on its own page", () => {
     await waitFor(() => expect(statusSent()).toBe("CONFIRMED"));
     expect(h.confirm.mock.calls[0]?.[0].body).toContain("It cannot go back to a draft.");
   });
-  it("asks for the name and phone in one box when it has no phone, saves both, then confirms", async () => {
-    h.missing = ["Phone number"];
+  it("asks for the name when it has none, and not for a phone, then confirms", async () => {
+    h.missing = ["Customer name"];
     h.prompt.mockImplementationOnce(async ({ title, renderField, validate }) => {
       const box = within(render(<>{renderField?.({ value: "", onChange: () => undefined })}</>).container);
       const nameField = box.getByLabelText<HTMLInputElement>("Customer name");
-      expect([title, nameField.value]).toEqual(["Customer name and phone", "Ada"]);
+      expect([title, box.queryByLabelText("Phone")]).toEqual(["Customer name", null]);
+      fireEvent.change(nameField, { target: { value: " " } });
+      expect(validate?.("")).toBe("Enter the customer name.");
       fireEvent.change(nameField, { target: { value: " Lim Mei Hua " } });
-      expect(validate?.("")).toBe("Enter a valid phone number.");
-      fireEvent.change(box.getByLabelText("Phone"), { target: { value: "0123456789" } });
       expect(validate?.("")).toBeNull();
       return "";
     });
     mount();
     fireEvent.click(await screen.findByRole("button", { name: /^Confirm/ }));
     await waitFor(() => expect(statusSent()).toBe("CONFIRMED"));
-    expect(h.sent[0]).toEqual({ path: `/mfg-sales-orders/${DOC}`, body: { version: 1, debtorName: "Lim Mei Hua", phone: "+60123456789", recustomer: true } });
+    expect(h.sent[0]).toEqual({ path: `/mfg-sales-orders/${DOC}`, body: { version: 1, debtorName: "Lim Mei Hua", recustomer: true } });
     expect(h.sent[1]?.body.version).toBe(2);
   });
-  it("lists everything missing, the phone too, and asks nothing when more than the customer is missing", async () => {
-    h.missing = ["Phone number", "Layout"];
+  it("lists everything missing and asks nothing when more than the customer is missing", async () => {
+    h.missing = ["Customer name", "Layout"];
     mount();
     fireEvent.click(await screen.findByRole("button", { name: /^Confirm/ }));
     await waitFor(() => expect(h.notify).toHaveBeenCalledTimes(1));
     render(h.notify.mock.calls[0]?.[0].body);
-    expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(expect.arrayContaining(["Phone number is required.", "Layout is required."]));
+    expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(expect.arrayContaining(["Customer name is required.", "Layout is required."]));
     expect([h.confirm.mock.calls.length, h.prompt.mock.calls.length, h.sent.length]).toEqual([0, 0, 0]);
   });
-  it("stays a draft, with nothing saved, when the phone is not given", async () => {
-    h.missing = ["Phone number"];
+  it("stays a draft, with nothing saved, when the name is not given", async () => {
+    h.missing = ["Customer name"];
     mount();
     fireEvent.click(await screen.findByRole("button", { name: /^Confirm/ }));
     await waitFor(() => expect(h.prompt).toHaveBeenCalledTimes(1));

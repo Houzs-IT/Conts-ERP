@@ -53,6 +53,7 @@ const POWER_AREAS: Record<string, (levelsBeforeSplit: ContsAccess) => ContsLevel
   soPickSalesperson: () => "none",
   soSeeAllOrders: (levelsBeforeSplit) => levelsBeforeSplit.scInvoices,
   renoTerms: (levelsBeforeSplit) => (levelsBeforeSplit.scSales === "full" ? "full" : "none"),
+  renoTermsSigned: () => "none",
   renoBillOwn: (levelsBeforeSplit) => (rank(levelsBeforeSplit.scSales) >= 2 ? levelsBeforeSplit.scSales : "none"),
   skuCreate: () => "none",
   skuEdit: () => "none",
@@ -164,6 +165,7 @@ export function contsPermissions(a: ContsAccess): string[] {
   // A VO applies at once, so whoever records it holds the amendment keys (scm/lib/renovation-vo-rule.ts).
   keys.push(...ladder(a.scVariationOrders, [], ["scm.renovation.vo.apply", "scm.amendment.create", "scm.amendment.approve_lines", "scm.amendment.approve_delivery", "scm.amendment.approve_price"], []));
   keys.push(...ladder(a.renoTerms, [], ["scm.renovation.terms"], []));
+  keys.push(...ladder(a.renoTermsSigned, [], ["scm.renovation.terms_signed"], []));
   keys.push(...ladder(a.soPickSalesperson, [], ["scm.so.attribute_other"], []));
   keys.push(...ladder(a.skuCreate, [], ["scm.products.create_sku"], []));
   keys.push(...ladder(a.skuEdit, [], ["scm.products.edit_sku"], []));

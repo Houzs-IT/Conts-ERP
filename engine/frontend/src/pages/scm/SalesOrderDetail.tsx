@@ -51,6 +51,8 @@ import { RenovationSoOrderInfo } from './RenovationSoOrderInfo';
 import { SoAreaLines, SoLinesViewToggle, type SoLinesView } from './renovationSoAreaLines';
 import { useConfirmRenovationDraft } from '../../conts/useConfirmRenovationDraft';
 import { SoInstalments, SoInstalmentsEdit, instalmentRows, nextInstalmentSen, paymentSlots, useSoInstalments } from './renovationSoInstalments';
+import { SignedTermsEditor } from './renovationSignedTerms';
+import { agreedPaymentRow } from '../../vendor/shared/renovation-money';
 import { BillHoldTick } from './BillHoldTick';
 import { ContractProjectCard } from '../renovation/ContractProjectCard';
 import { ContractQuickLinks, ContractSections, InstalmentBillDialog } from '../renovation/RenovationSalesOrder';
@@ -875,6 +877,7 @@ export const SalesOrderDetail = () => {
   const [isSavingPackage, setIsSavingPackage] = useState(false);
   const [billingId, setBillingId] = useState<string | null>(null);
   const [isEditingInstalments, setIsEditingInstalments] = useState(false);
+  const [isEditingSignedTerms, setIsEditingSignedTerms] = useState(false);
   /* Every salesperson bills their own contracts (chew, 21 Nov 2026): scm.renovation.bill_own, which the bill route holds
      to the orders in their sales scope; this page only opens for an order they may see. */
   const canBill = (can('scm.renovation.bill') || can('scm.renovation.bill_own')) && ['RENO_CONFIRMED', 'RENO_IN_PROGRESS', 'RENO_COMPLETED'].includes(contractQ.data?.status ?? '');
@@ -1090,7 +1093,7 @@ export const SalesOrderDetail = () => {
     const deliv = header?.customer_delivery_date ? String(header.customer_delivery_date).slice(0, 10) : '';
     return {
       isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...customerCardRef.current?.fairDayKeys(),
-      phone: header?.phone, origPhone: header?.phone ?? '', debtorName: header?.debtor_name,
+      debtorName: header?.debtor_name,
       address1: header?.address1, postcode: header?.postcode, customerState: header?.customer_state, ...contactDraft,
       items: editedDraftGroups.map((d) => ({ itemCode: d.itemCode, itemGroup: d.itemGroup, variants: d.variants, qty: d.qty })),
       origItemGroups: items.map((it) => it.item_group),
@@ -1626,7 +1629,7 @@ export const SalesOrderDetail = () => {
         method: 'POST',
         body: JSON.stringify({
           isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...handle.fairDayKeys(),
-          processingDate: '', customerDeliveryDate: '', phone: contactDraft?.phone ?? header.phone, origPhone: header.phone ?? '', debtorName: contactDraft?.debtorName ?? header.debtor_name,
+          processingDate: '', customerDeliveryDate: '', debtorName: contactDraft?.debtorName ?? header.debtor_name,
           items: items.map((it) => ({ itemCode: it.item_code, itemGroup: it.item_group, variants: {}, qty: it.qty })),
           origItemGroups: items.map((it) => it.item_group),
         }),
@@ -2257,6 +2260,12 @@ export const SalesOrderDetail = () => {
     && !instalmentsQ.data.instalments.some((instalment) => instalment.bill || instalment.billedBeforeGoLive)
     && (instalmentsQ.data.instalments.length === 0 || (instalmentsQ.data.orderPaidSen ?? 0) + (instalmentsQ.data.orderWaitingSen ?? 0) === 0)
     && (can('scm.renovation.terms') || can('scm.renovation.quote'));
+  const canChangeSignedTerms = printLayoutState.renoMode && !isCancelled && soKind === 'RENOVATION'
+    && (instalmentsQ.data?.instalments.length ?? 0) > 0 && can('scm.renovation.terms_signed');
+  const hasOpenPayment = instalmentsQ.data?.instalments.some((instalment) => !agreedPaymentRow(instalment).isLocked) ?? false;
+  const isSignedTermsOpen = canChangeSignedTerms && hasOpenPayment && isEditingSignedTerms;
+  const changeTermButton = (className: string) => canChangeSignedTerms && hasOpenPayment && !isSignedTermsOpen && !isEditingInstalments
+    && <Button variant="secondary" className={className} onClick={() => setIsEditingSignedTerms(true)}>Change payment term</Button>;
   /* The brand whose payment terms are offered: the contract's, else its project's, else the one written on the order. */
   const termsBrandId = printLayoutState.renoRooms?.brand?.id
     ?? quoteBrandFor({ brand: printLayoutState.renoRooms?.project?.brand ?? header.branding }, brandsQ.data?.brands ?? []);
@@ -3056,19 +3065,30 @@ export const SalesOrderDetail = () => {
                   ? <SoInstalmentsEdit docNo={header.doc_no} view={instalmentsQ.data} totalSen={instalmentsQ.data.revisedContractSen}
                       brandId={termsBrandId} canCustomise={can('scm.renovation.terms')} onClose={() => setIsEditingInstalments(false)}
                       onError={(message) => { void notify({ title: 'Payment percentages did not save', body: message, tone: 'error' }); }} />
-                  : <div className="mb-2 flex justify-end"><Button variant="secondary" className="min-h-11 md:h-7 md:min-h-0" onClick={() => setIsEditingInstalments(true)}>Change payment schedule</Button></div>)}
-                {!isEditingInstalments && <SoInstalments
+                  : !canChangeSignedTerms && <div className="mb-2 flex justify-end"><Button variant="secondary" className="min-h-11 md:h-7 md:min-h-0" onClick={() => setIsEditingInstalments(true)}>Change payment schedule</Button></div>)}
+                {changeTermButton('mb-2 min-h-11 w-full md:hidden')}
+                {canChangeSignedTerms && !hasOpenPayment && <p className="mb-2 text-[12.5px] text-ink-secondary">Payment terms are locked: every payment is invoiced.</p>}
+                {isSignedTermsOpen && instalmentsQ.data && <SignedTermsEditor docNo={header.doc_no} view={instalmentsQ.data}
+                  autocountReceivedSen={autocountReceivedSen} onClose={() => setIsEditingSignedTerms(false)}
+                  onError={(message) => { void notify({ title: 'Payment terms did not save', body: message, tone: 'error' }); }}
+                  onPickTerm={canEditInstalments ? () => { setIsEditingSignedTerms(false); setIsEditingInstalments(true); } : undefined} />}
+                {!isEditingInstalments && !isSignedTermsOpen && <SoInstalments
                   rows={instalments.length > 0 ? instalments : instalmentsQ.data ? paymentSlots(printPaymentsQ.data ?? []) : []}
                   money={(sen) => fmtMoney(sen, header.currency)}
                   onBill={canBill ? setBillingId : undefined}
                   onPrintInvoice={instalments.length > 0 ? (id) => { void printInstalmentInvoice(id); } : undefined} />}
-                {canBill && !isEditingInstalments && <BillHoldTick docNo={header.doc_no} />}
+                {canBill && !isEditingInstalments && !isSignedTermsOpen && <BillHoldTick docNo={header.doc_no} />}
               </>}
-              headerAction={canOfferPayEdit ? (
-                <Button variant="secondary" onClick={() => { void togglePayEditing(); }} icon={<Wallet size={14} />}>
-                  {payEditing ? 'Done' : 'Collect payment'}
-                </Button>
-              ) : null}
+              headerAction={
+                <div className="flex min-w-0 flex-wrap justify-end gap-2">
+                  {changeTermButton('max-md:hidden')}
+                  {canOfferPayEdit && (
+                    <Button variant="secondary" onClick={() => { void togglePayEditing(); }} icon={<Wallet size={14} />}>
+                      {payEditing ? 'Done' : 'Collect payment'}
+                    </Button>
+                  )}
+                </div>
+              }
             />
           </div>
 
@@ -3972,7 +3992,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
             </label>
             )}
             <label className={`${styles.field} ${reno ? styles.renoSpan2 : ''}`}>
-              <span className={styles.fieldLabel}>Phone *</span>
+              <span className={styles.fieldLabel}>Phone</span>
               {/* Task #91 — PhoneInput normalizes to E.164 on blur and shows
                   the pretty Malaysian format when unfocused. */}
               <PhoneInput

@@ -1104,6 +1104,7 @@ export function MfgSalesOrdersList() {
     sort,
     filters: soFilters,
     enabled: sortReady,
+    thenStatus: true,
     ...serverFunnels,
   });
   const isNarrowed = Object.values(serverFunnels).some((v) => (Array.isArray(v) ? v.length > 0 : Boolean(v)));

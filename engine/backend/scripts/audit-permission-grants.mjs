@@ -49,7 +49,7 @@ const notice = (msg) =>
 const MONEY_KEYS = [
   "scm.payment_voucher.create", "scm.payment_voucher.write",
   "scm.payment_voucher.post", "scm.payment_voucher.cancel",
-  "scm.so.price_override", "scm.hr.manage", "scm.hr.close", "scm.hr.reopen",
+  "scm.so.price_override", "scm.renovation.terms_signed", "scm.hr.manage", "scm.hr.close", "scm.hr.reopen",
   "scm.currency.manage", "scm.autocount.requeue", "scm.hr.read",
 ];
 const STOCK_KEYS = [

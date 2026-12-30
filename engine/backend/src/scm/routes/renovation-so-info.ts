@@ -353,9 +353,9 @@ renovationSoInfo.put('/:docNo', ownOrder, async (c: C) => {
   const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) return c.json({ error: 'invalid_json' }, 400);
   const so = await db.prepare(
-    `SELECT doc_no, coalesce(so_kind, 'STANDARD') AS so_kind, status::text AS status, debtor_name, phone, address1, company_id::int AS company_id
+    `SELECT doc_no, coalesce(so_kind, 'STANDARD') AS so_kind, status::text AS status, debtor_name, address1, company_id::int AS company_id
        FROM scm.mfg_sales_orders WHERE doc_no = ?${activeCompanySql(c)}`,
-  ).bind(docNo).first<{ so_kind: string; status: string; debtor_name: string | null; phone: string | null; address1: string | null; company_id: number }>();
+  ).bind(docNo).first<{ so_kind: string; status: string; debtor_name: string | null; address1: string | null; company_id: number }>();
   if (!so) return c.json({ error: 'so_not_found', message: `Sales order ${docNo} does not exist.` }, 404);
   if (so.status === 'CANCELLED' || so.status === 'CLOSED') return c.json({ error: 'so_closed', message: `Sales order ${docNo} is ${so.status.toLowerCase()}.` }, 409);
   /* A renovation contract shares its customer and property with the project both ways like any SO (owner, 1 Nov
@@ -363,11 +363,9 @@ renovationSoInfo.put('/:docNo', ownOrder, async (c: C) => {
      made every VO saved from the SO page fail on a contract. */
   const read = readRenovationBlock(body);
   const input = so.so_kind === 'STANDARD' ? read : { ...read, roomSections: null };
-  const isPhoneNeverSaved = (so.phone ?? '').trim() === '';
   /* A draft saves with what is known so far: confirming it asks for the rest (lib/renovation-new-order
      draftContractProblems). Only a value that cannot be read stops it. */
-  const problems = (so.status === 'DRAFT' ? input.problems : renovationSoProblems(input, { customerName: so.debtor_name ?? '', phone: so.phone ?? '', address1: so.address1 ?? '', isNew: false }))
-    .filter((problem) => !(isPhoneNeverSaved && problem.field === 'Phone number'));
+  const problems = (so.status === 'DRAFT' ? input.problems : renovationSoProblems(input, { customerName: so.debtor_name ?? '', address1: so.address1 ?? '', isNew: false }));
   if (problems.length) return c.json({ error: 'validation_failed', problems }, 422);
   const r = await applyRenovationSoInfo(db, docNo, input, {
     companyId: activeCompanyId(c) ?? so.company_id, companySql: activeCompanySql(c, 'p.company_id'),

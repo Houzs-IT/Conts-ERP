@@ -17,7 +17,7 @@ vi.mock('../../lib/workspaceTabs', async (orig) => ({
   markWorkspaceOpenIntent: (doc: boolean) => { opened.intents.push(doc); },
 }));
 
-import { EntryDocument, EntryNumber, entryDocHref, entryDocText, orderLinkParts } from './bank-entry-doc';
+import { EntryDocument, EntryNumber, ReceiptNumber, entryDocHref, entryDocText, orderLinkParts } from './bank-entry-doc';
 import { RETURN_SCROLL_KEY } from '../../lib/returnScroll';
 
 afterEach(() => {
@@ -86,5 +86,20 @@ describe('every other document opens too (finance, 22 Dec 2026)', () => {
     expect(screen.getByRole('link', { name: 'JE-2611-0322' }).getAttribute('href')).toBe(journal);
     render(<MemoryRouter><EntryDocument text="TC-OR-2612-001 · TC-SO-2612-005" entry={{ ...at, sourceType: 'SOPAY', sourceDocNo: 'p-1' }} /></MemoryRouter>);
     expect(screen.getByRole('link', { name: 'TC-SO-2612-005' }).getAttribute('href')).toBe('/scm/sales-orders/TC-SO-2612-005');
+  });
+});
+
+/* Finance, 30 Dec 2026: "for bank reconciliation, can add a hyperlink for the OR and also SO?" */
+describe('a receipt waiting for this money', () => {
+  test('its number opens that receipt, by its id and the month it was paid', () => {
+    render(<MemoryRouter><ReceiptNumber receipt={{ id: 54, orNumber: 'TC-DraftOR-2612-054', paidAt: '2026-11-18' }} /></MemoryRouter>);
+    const link = screen.getByRole('link', { name: 'TC-DraftOR-2612-054' });
+    expect(link.getAttribute('href')).toBe('/scm/official-receipts?receipt=54&month=2026-11');
+    fireEvent.click(link);
+    expect(opened.intents).toEqual([true]);
+  });
+  test('with no payment day it still opens the receipt', () => {
+    render(<MemoryRouter><ReceiptNumber receipt={{ id: 7, orNumber: 'TC-DraftOR-2612-007', paidAt: null }} /></MemoryRouter>);
+    expect(screen.getByRole('link').getAttribute('href')).toBe('/scm/official-receipts?receipt=7');
   });
 });

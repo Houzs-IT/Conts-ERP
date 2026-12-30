@@ -117,13 +117,19 @@ export const OfficialReceipts = () => {
   const choose = useChoice();
   const notify = useNotify();
   /* ?status=DRAFT (Finance's To do: payments to confirm) opens on the drafts of any month. */
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  /* ?receipt=<id>&month= (a receipt's link on the bank reconciliation): that receipt alone, whatever the list showed
+     last, and the list's own filters stay as they were left. */
+  const onlyId = /^\d+$/.test(searchParams.get('receipt') ?? '') ? Number(searchParams.get('receipt')) : null;
   const askedDrafts = searchParams.get('status') === 'DRAFT';
-  const [status, setStatus] = useListMemory<'' | 'DRAFT' | 'FORMAL'>('official-receipts', 'status', askedDrafts ? 'DRAFT' : '', oneOf('', 'DRAFT', 'FORMAL'));
+  const [listStatus, setStatus] = useListMemory<'' | 'DRAFT' | 'FORMAL'>('official-receipts', 'status', askedDrafts ? 'DRAFT' : '', oneOf('', 'DRAFT', 'FORMAL'));
   /* '' = any month: the newest 100 receipts. */
-  const [month, setMonth] = useListMemory<string>('official-receipts', 'month', askedDrafts ? '' : mytMonth(), isMonthOrEmpty);
+  const [listMonth, setMonth] = useListMemory<string>('official-receipts', 'month', askedDrafts ? '' : mytMonth(), isMonthOrEmpty);
   /* The To do link opens on the drafts of any month, whatever the list showed last. */
   useEffect(() => { if (askedDrafts) { setStatus('DRAFT'); setMonth(''); } }, [askedDrafts, setStatus, setMonth]);
+  const askedMonth = searchParams.get('month') ?? '';
+  const status = onlyId === null ? listStatus : '';
+  const month = onlyId === null ? listMonth : isMonthOrEmpty(askedMonth) ? askedMonth : '';
   const [filesFor, setFilesFor] = useState<ReceiptRow | null>(null);
   /* Print opens the app's one Print preview, as every other document does (owner, 3 Nov 2026). */
   const [printFor, setPrintFor] = useState<ReceiptRow | null>(null);
@@ -136,7 +142,7 @@ export const OfficialReceipts = () => {
   const check = useQuery({
     queryKey: ['official-receipts-check', month],
     queryFn: () => authedFetch<ReceiptsCheck>(`/accounting/receipts/check?month=${encodeURIComponent(month)}`),
-    enabled: Boolean(month),
+    enabled: Boolean(month) && onlyId === null,
     staleTime: 15_000,
   });
   const banks = useQuery({
@@ -192,7 +198,7 @@ export const OfficialReceipts = () => {
     if (!code) return;
     formalise.mutate({ id: r.id, accountCode: code });
   };
-  const rows = useMemo(() => q.data?.receipts ?? [], [q.data]);
+  const rows = useMemo(() => (q.data?.receipts ?? []).filter((r) => onlyId === null || r.id === onlyId), [q.data, onlyId]);
   /* The rows on screen after the table's own funnels: the total adds up THOSE. */
   const [shown, setShown] = useState<ReceiptRow[]>([]);
   const totalSen = shown.reduce((s, r) => s + Number(r.amount_sen), 0);
@@ -249,7 +255,13 @@ export const OfficialReceipts = () => {
           onDownload={async () => { await generateReceiptPdf(printFor, { action: 'save' }); setPrintFor(null); }} />
       )}
       <PageHeader eyebrow="Finance" title="Official receipts" />
-      <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
+      {onlyId !== null && (
+        <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap', fontSize: 'var(--fs-13)' }}>
+          <span>Showing one receipt{rows[0] ? <>: <b>{rows[0].or_number}</b></> : ''}</span>
+          <button type="button" className="max-sm:min-h-11" style={btn()} onClick={() => setSearchParams({}, { replace: true })}>Show all receipts</button>
+        </div>
+      )}
+      {onlyId === null && <div style={{ display: 'flex', gap: 'var(--space-2)', alignItems: 'center', flexWrap: 'wrap' }}>
         {([['', 'All'], ['DRAFT', 'Waiting for finance to confirm'], ['FORMAL', 'Confirmed']] as const).map(([v, label]) => (
           <button key={v || 'all'} type="button" className="max-sm:min-h-11" style={btn(status === v)} onClick={() => setStatus(v)}>{label}</button>
         ))}
@@ -259,9 +271,9 @@ export const OfficialReceipts = () => {
           ? <button type="button" className="max-sm:min-h-11" style={btn()} onClick={() => setMonth('')}>Any month</button>
           : <button type="button" className="max-sm:min-h-11" style={btn()} onClick={() => setMonth(mytMonth())}>This month</button>}
         <span style={soft}>Cash and transfers: finance checks the bank statement, then Confirm received. Card payments are confirmed by merchant reconciliation.</span>
-      </div>
+      </div>}
 
-      {month && (
+      {month && onlyId === null && (
         <section aria-label="Receipts check" data-testid="receipts-check"
           style={{ padding: '10px 14px', border: `1px solid ${check.isError ? bad : clean ? good : c ? bad : 'var(--c-line, rgba(34,31,32,0.18))'}`, borderRadius: 10, fontSize: 'var(--fs-13)', display: 'flex', flexDirection: 'column', gap: 6 }}>
           {check.isLoading && <span style={soft}>Checking {monthWord(month)}…</span>}
@@ -311,6 +323,9 @@ export const OfficialReceipts = () => {
         </div>
       )}
       <DataTable<ReceiptRow>
+        /* One receipt asked for: the list's kept funnels must not hide it. */
+        key={onlyId === null ? 'list' : 'one'}
+        persistFilters={onlyId === null}
         tableId="official-receipts"
         exportName="official-receipts"
         exportXlsx
@@ -318,7 +333,7 @@ export const OfficialReceipts = () => {
         rows={q.data ? rows : null}
         loading={q.isLoading}
         error={q.isError ? 'The receipts did not load.' : null}
-        emptyLabel={month ? `No receipts for ${monthWord(month)}.` : 'No receipts yet — one is born with every customer payment recorded from now on.'}
+        emptyLabel={onlyId !== null ? 'This receipt was not found. It may have been removed with its payment.' : month ? `No receipts for ${monthWord(month)}.` : 'No receipts yet — one is born with every customer payment recorded from now on.'}
         getRowKey={(r) => r.id}
         onFilteredRowsChange={setShown}
       />

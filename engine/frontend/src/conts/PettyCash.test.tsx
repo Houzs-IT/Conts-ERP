@@ -40,6 +40,8 @@ vi.mock("./claimsQueries", async (importOriginal) => ({
   useFinanceReceipts: () => ({ data: { receipts: claims }, isLoading: false, isError: false, refetch: async () => ({ data: { receipts: claimsNow ?? claims }, isError: !claimsNow }) }),
   useOverrides: () => ({ data: { overrides: [] } }),
   usePaymentRequests: () => ({ data: { requests: requests ?? [request] }, isLoading: false, isError: false }),
+  usePaymentRequest: () => ({ data: { requests: requests ?? [request] }, isLoading: false, isError: false }),
+  useFinanceReceipt: () => ({ data: { receipts: claims }, isLoading: false, isError: false }),
   useFormalInvoices: () => ({ data: formal, isLoading: false, isError: false }),
   useFinanceAction: () => ({ mutateAsync: act, isPending: false }),
 }));

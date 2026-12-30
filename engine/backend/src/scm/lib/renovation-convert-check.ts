@@ -55,10 +55,9 @@ export async function convertProblems(db: RenoDb, companyId: number, facts: Conv
   return problems;
 }
 
-export function customerProblem(name: string, phone: string): ConvertProblem | null {
-  if (name && phone) return null;
-  const missing = name ? 'phone' : phone ? 'name' : 'name and phone';
-  return { code: 'customer_details_missing', message: `Add the customer ${missing}.` };
+/** The phone may be blank (finance, 30 Dec 2026). */
+export function customerProblem(name: string): ConvertProblem | null {
+  return name ? null : { code: 'customer_details_missing', message: 'Add the customer name.' };
 }
 
 export function unitProblem(unitNo: string): ConvertProblem | null {

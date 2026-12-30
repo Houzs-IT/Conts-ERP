@@ -16,7 +16,7 @@ const ready: ConvertFacts = {
 describe('what a quotation needs before it converts', () => {
   it('needs nothing when it is complete', async () => {
     expect(await convertProblems(dbWith(), 1, ready)).toEqual([]);
-    expect(customerProblem('Ada', '+60123456789')).toBeNull();
+    expect(customerProblem('Ada')).toBeNull();
   });
 
   it('lists every gap at once, naming the items', async () => {
@@ -28,10 +28,8 @@ describe('what a quotation needs before it converts', () => {
     expect(problems[2].message).toContain('OLD-1');
   });
 
-  it('names only the customer details that are missing', () => {
-    expect(customerProblem('', '')?.message).toBe('Add the customer name and phone.');
-    expect(customerProblem('Ada', '')?.message).toBe('Add the customer phone.');
-    expect(customerProblem('', '+60123456789')?.message).toBe('Add the customer name.');
+  it('needs the customer name, not the phone', () => {
+    expect(customerProblem('')?.message).toBe('Add the customer name.');
   });
 
   it('needs a unit', () => {
@@ -49,8 +47,8 @@ describe('what a quotation needs before it converts', () => {
 
   it('reads as one sentence for one gap and as a list for more', () => {
     const terms = { code: 'no_payment_terms', message: 'Add the payment terms.' };
-    const phone = { code: 'customer_details_missing', message: 'Add the customer phone.' };
+    const name = { code: 'customer_details_missing', message: 'Add the customer name.' };
     expect(convertChecklist([terms])).toBe('Add the payment terms.');
-    expect(convertChecklist([terms, phone])).toBe('2 things are needed before this quotation can convert:\n- Add the payment terms.\n- Add the customer phone.');
+    expect(convertChecklist([terms, name])).toBe('2 things are needed before this quotation can convert:\n- Add the payment terms.\n- Add the customer name.');
   });
 });

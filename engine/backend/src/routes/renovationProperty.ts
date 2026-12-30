@@ -20,6 +20,7 @@ import type { Db } from "../services/renovation/load";
 import { refreshProjectDates } from "../services/renovation/projectDates";
 import {
   propertyColumnsReady,
+  clearSharedPhone,
   pushProjectToOpenSos,
   readProjectCustomerInfo,
   writeProjectShared,
@@ -162,6 +163,7 @@ app.patch("/:id/customer-info", requirePermission("projects.write"), async (c) =
   /* The same fields and the same required rules as the renovation sales order (owner, 14 Oct 2026). */
   const { value, problems } = await readProjectCustomerInfo(db(c), await body(c), false);
   if (problems.length) return c.json({ error: "validation_failed", problems }, 422);
+  if (before.customerPhone && !value.customerPhone) await clearSharedPhone(db(c), id);
   await writeProjectShared(db(c), id, value);
   const pushed = await pushProjectToOpenSos(db(c), id);
   await db(c).prepare(`INSERT INTO project_activity (project_id, action, to_value, note, user_id, company_id) VALUES (?, 'customer_info_saved', ?, ?, ?, (SELECT company_id FROM projects WHERE id = ?))`)

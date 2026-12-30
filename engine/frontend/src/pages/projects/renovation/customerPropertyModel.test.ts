@@ -74,7 +74,7 @@ describe("what is sent and what is missing", () => {
 
   test("missing and invalid fields ring, same list as the server", () => {
     const m = missingFields({ ...EMPTY_CUSTOMER_PROPERTY, customerName: "Tan", propertyType: "Condo" }, false);
-    expect([...m].sort()).toEqual(["Address line 1", "Layout", "Phone number", "Unit"]);
+    expect([...m].sort()).toEqual(["Address line 1", "Layout", "Unit"]);
     expect(missingFields(fromProject(PROJECT), false).size).toBe(0);
   });
 

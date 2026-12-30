@@ -80,7 +80,7 @@ import { netDeliveredBySoItem, readLinkedDoLinesBySoDoc, readReturnedBySoItem, r
 import { eager } from '../lib/concurrency';
 import { measureStep, type StepTimer } from '../lib/step-timer';
 import { buildDoListRows } from '../lib/do-list-rows';
-import { attachDoLines } from '../lib/do-list-lines';
+import { readDoLines } from '../lib/do-list-lines';
 import {
   resolveDoLineSources,
   resolveDoLineSourcePosImpl,
@@ -2828,6 +2828,12 @@ deliveryOrdersMfg.get('/', async (c) => {
   let statusCounts: Record<string, number> | undefined;
   let typeCounts: Record<string, number> | undefined;
   let countError: string | null = null; // held, not returned here, so the LIST read's own error still wins the report
+  type ListedDo = { id: string } & Record<string, unknown>;
+  /* Every per-row field the list shows — ONE builder the list and the export
+     share (lib/do-list-rows.ts). The finance gate runs inside it. */
+  const buildRows = (listed: ListedDo[]) => eager(buildDoListRows(sb, c, listed, DO_LIST_ROW_DEPS));
+  let rowsRead: ReturnType<typeof buildRows> | null = null;
+  let linesRead: Promise<() => Awaited<ReturnType<typeof readDoLines>>> | null = null;
 
   if (!paginate) {
     /* --- LEGACY PATH (unchanged) --- */
@@ -2850,10 +2856,8 @@ deliveryOrdersMfg.get('/', async (c) => {
     const listParams = await withSoRefDocNos(sb, c, readDoListParams((k) => c.req.query(k)));
     let q = filterDoList(orderDoList(fromDoList(sb, HEADER, { count: 'exact' }, scopeIds), listParams.sort), listParams, c, scopeIds);
     q = q.range(page * pageSize, page * pageSize + pageSize - 1);
-    const res = await q;
-    data = res.data;
-    error = res.error;
-    total = res.count ?? (res.data?.length ?? 0);
+    // Sent before the counts: a Worker holds six connections, and the page is what the rest of the list waits for.
+    const pageRead = eager((async () => q)());
 
     /* Status counts mirror the FE filter-pill buckets (open / in_transit /
        delivered / cancelled) over the SAME scope filter but WITHOUT status /
@@ -2868,31 +2872,42 @@ deliveryOrdersMfg.get('/', async (c) => {
        exhaustive partition of scm.do_status (statusBucketsEnumMembership.test.mjs)
        and this is a column. Counted here as an OVERLAY: a held DO is counted
        under its real status too, so these do not sum to `all`. */
-    const [allC, heldC, ...bucketC] = await Promise.all([
+    const countsRead = eager(Promise.all([
       countBase(),
       countBase().eq('on_hold', true), // marker only — see the tab filter above
       ...bucketNames.map((b) => countBase().in('status', DO_STATUS_BUCKETS[b])),
-    ]);
+    ]));
+    /* The type tabs' numbers (owner, 6 Nov 2026). Their own read: a failed one drops the numbers, never the list. */
+    const typeCountsRead = eager(Promise.all(DO_LIST_TYPES.map((t) => countBase().eq('do_list_type', t))));
+
+    const res = (await pageRead)();
+    data = res.data;
+    error = res.error;
+    total = res.count ?? (res.data?.length ?? 0);
+    if (!error) {
+      const listed = (data ?? []) as unknown as ListedDo[];
+      rowsRead = buildRows(listed);
+      /* The page's lines and AutoCount header spellings, for the grid's line
+         columns — the same read the export uses (lib/do-list-lines.ts). */
+      linesRead = eager(readDoLines(sb, c, listed));
+    }
+    const [allC, heldC, ...bucketC] = (await countsRead)();
     // A count that could not be READ is reported, never served as 0; an empty bucket still answers 0 (lib/status-counts.ts).
     const counted = readStatusCounts(Object.fromEntries([
       ['all', allC], ['on_hold', heldC], ...bucketNames.map((b, i) => [b, bucketC[i]]),
     ]));
     if (counted.ok) statusCounts = counted.counts; else countError = counted.reason;
-    /* The type tabs' numbers (owner, 6 Nov 2026). Their own read: a failed one drops the numbers, never the list. */
-    const typeC = await Promise.all(DO_LIST_TYPES.map((t) => countBase().eq('do_list_type', t)));
+    const typeC = (await typeCountsRead)();
     if (typeC.every((r) => !r.error)) typeCounts = Object.fromEntries(DO_LIST_TYPES.map((t, i) => [t, typeC[i].count ?? 0]));
   }
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   if (countError) return c.json({ error: 'status_counts_failed', reason: countError }, 500);
 
-  /* Every per-row field the list shows — ONE builder the list and the export
-     share (lib/do-list-rows.ts). The finance gate runs inside it. */
-  const deliveryOrders = await buildDoListRows(sb, c, (data ?? []) as unknown as Array<{ id: string } & Record<string, unknown>>, DO_LIST_ROW_DEPS);
-  if (paginate) {
-    /* The page's lines and AutoCount header spellings, for the grid's line
-       columns — the same read the export uses (lib/do-list-lines.ts). */
-    const withLines = await attachDoLines(sb, c, deliveryOrders);
+  const deliveryOrders = (await (rowsRead ?? buildRows((data ?? []) as unknown as ListedDo[])))();
+  if (linesRead) {
+    const withLines = (await linesRead)();
     if (withLines.error) return c.json({ error: 'lines_read_failed', reason: withLines.error }, 500);
+    for (const r of deliveryOrders) Object.assign(r, withLines.byDo.get(r.id));
     // ownOnly: the caller sees only their own and their team's orders, so an empty list can say so (walk W1-28).
     return c.json({ deliveryOrders, total, page, pageSize, statusCounts, typeCounts, ownOnly: scopeIds !== null });
   }

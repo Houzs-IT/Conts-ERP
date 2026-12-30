@@ -51,6 +51,8 @@ import { useFabricTrackings, fabricOptionLabel } from '../../vendor/scm/lib/fabr
 import { poMissingOptionLabels } from '../../conts/flowRules';
 import { lineProjectOf, projectFromLines, type LineProject } from '../../conts/poProject';
 import { ProjectPicker } from '../../conts/Pickers';
+import { cleanProjectName } from '../../conts/pickerRows';
+import { useProjectOptions } from '../../conts/projectLimitQueries';
 import { useWarehouses } from '../../vendor/scm/lib/inventory-queries';
 import { sortByText, sortByNumeric, byText } from '../../vendor/scm/lib/sort-options';
 import {
@@ -134,6 +136,7 @@ type DraftLine = {
   /** Conts — the options the source SO line carried, so the confirm gate asks for no more (conts/flowRules.ts). */
   soVariants?: Record<string, unknown>;
   project?: LineProject | null;
+  projectId?: number | null;
 };
 
 const newLine = (): DraftLine => ({
@@ -175,6 +178,9 @@ export const ProductionOrderNew = () => {
   // ── Items state ─────────────────────────────────────────────────────
   const [lines, setLines] = useState<DraftLine[]>([newLine()]);
   const linesProject = projectFromLines(lines);
+  const projectOptions = useProjectOptions('productionOrders');
+  const chosenProject = (projectOptions.data?.projects ?? []).find((project) => project.id === projectId);
+  const orderProjectName = linesProject?.project.label ?? (chosenProject && cleanProjectName(chosenProject.name));
 
   /* Commander 2026-05-29 (BUG 2) — in-app result dialog. Used to surface the
      "一张 Production Order 只能一个 supplier" guard when From-SO picks belong to a different
@@ -765,6 +771,7 @@ export const ProductionOrderNew = () => {
       // line came from "From SO") so the API rolls po_qty_picked forward and
       // the line disappears from the From-SO picker.
       soItemId:       l.soItemId ?? null,
+      projectId:      l.project ? undefined : l.projectId ?? undefined,
     }));
 
     const basePayload = {
@@ -964,7 +971,7 @@ export const ProductionOrderNew = () => {
                 ? <input type="text" readOnly aria-label="Project" value={linesProject.project.label} className={styles.fieldInput} />
                 : <ProjectPicker list="productionOrders" value={projectId} onChange={setProjectId} inputClass={styles.fieldInput} placeholder="Project name, customer or code" />}
               <span style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)' }}>
-                {linesProject ? `From the ${linesProject.from}.` : 'The whole order is for this project.'}
+                {linesProject ? `From the ${linesProject.from}.` : 'Items without their own project use this one.'}
               </span>
             </div>
             <label className={styles.field}>
@@ -1303,15 +1310,28 @@ export const ProductionOrderNew = () => {
                 {/* Remarks — full width. Same box PoLineCard renders on Edit,
                     so a note typed on Create survives into the edit view rather
                     than appearing only after someone re-opens the line. */}
-                <label className={styles.field}>
-                  <span className={styles.fieldLabel}>Remarks</span>
-                  <GrowingTextarea
-                    value={l.notes ?? ''}
-                    onChange={(e) => setLine(l.rid, { notes: e.target.value })}
-                    placeholder="Type remarks…"
-                    className={styles.fieldInput}
-                  />
-                </label>
+                <div className={styles.formGrid2}>
+                  <label className={styles.field}>
+                    <span className={styles.fieldLabel}>Remarks</span>
+                    <GrowingTextarea
+                      value={l.notes ?? ''}
+                      onChange={(e) => setLine(l.rid, { notes: e.target.value })}
+                      placeholder="Type remarks…"
+                      className={styles.fieldInput}
+                    />
+                  </label>
+                  <div className={styles.field}>
+                    <span className={styles.fieldLabel}>Project</span>
+                    {l.project
+                      ? <>
+                          <input type="text" readOnly aria-label={`Project of line ${idx + 1}`} title={l.project.label} value={l.project.label} className={styles.fieldInput} />
+                          <span style={{ fontSize: 'var(--fs-11)', color: 'var(--fg-muted)' }}>From the sales order.</span>
+                        </>
+                      : <ProjectPicker list="productionOrders" ariaLabel={`Project of line ${idx + 1}`} value={l.projectId ?? null}
+                          onChange={(chosen) => setLine(l.rid, { projectId: chosen })} inputClass={styles.fieldInput}
+                          placeholder={orderProjectName ? `Same as the order: ${orderProjectName}` : 'Project name, customer or code'} />}
+                  </div>
+                </div>
 
                 {/* Per-category variant editor (PR #126 logic, PR #129 card layout) */}
                 {specialSurface.block && (

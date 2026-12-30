@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import type { ReportSheet } from "../vendor/scm/lib/report-sheet";
-import type { RenoOrder, RenoPerformanceAnswer } from "./pnlReno";
+import type { RenoOrder, RenoPerformanceAnswer, SignedOrders } from "./pnlReno";
 
 // Profit and loss · Renovation (owner, 29 Dec 2026): a switch between Performance, the orders signed in the period, and
 // Actual, the ledger's own. The page is opened on 21 Dec 2026, so it starts on November.
@@ -29,10 +29,14 @@ const team = (id: string, name: string, fixedKey: string) => ({ id, department: 
 const order = (docNo: string, over: Partial<RenoOrder> = {}): RenoOrder =>
   ({ docNo, name: `Unit of ${docNo}`, brand: "dreamcrafter", orderDate: "2026-11-05", signedOn: null, salesSen: 0, why: null, ...over });
 const SET = { fromMonth: "2026-11", package: 6_000, fixture: 3_000, carpentry: 5_000, furniture: 4_000, setup: 0, fee: 0, setBy: "Finance", setAt: "2026-12-20T02:00:00Z" };
-const ANSWER: RenoPerformanceAnswer = {
-  startMonth: "2026-11",
+const SIGNED: SignedOrders = {
   kinds: [{ kind: "package", salesSen: 100_000, costSen: 60_000, ratesBp: [6_000] }, { kind: "carpentry", salesSen: 80_000, costSen: 40_000, ratesBp: [5_000] }],
   discountSen: 0,
+};
+const ANSWER: RenoPerformanceAnswer = {
+  ...SIGNED,
+  startMonth: "2026-11",
+  months: [{ month: "2026-11", ...SIGNED }],
   orders: [
     order("SO-1", { brand: "theconts", salesSen: 100_000 }), order("SO-2", { salesSen: 80_000 }),
     order("SO-3", { salesSen: 50_000, why: "autocount" }), order("SO-4", { salesSen: 20_000, why: "other_month", signedOn: "2026-07-17" }),
@@ -88,7 +92,13 @@ const statement = () => screen.findByRole("table", { name: "Profit and loss · R
 /** A row's cells after its name, without the % columns. */
 const cells = (table: HTMLElement, label: string) =>
   within(within(table).getByText(label).closest("tr")!).getAllByRole("cell").slice(1).filter((_, i) => i % 2 === 0).map((c) => c.textContent);
+/** The % beside each of them. */
+const pcts = (table: HTMLElement, label: string) =>
+  within(within(table).getByText(label).closest("tr")!).getAllByRole("cell").slice(1).filter((_, i) => i % 2 === 1).map((c) => c.textContent);
+/** The column names; with several periods, after the periods' own. */
 const heads = (table: HTMLElement) => within(table).getAllByRole("columnheader").slice(1).map((h) => h.firstChild!.textContent);
+const BRANDS = ["The Conts", "Dream Crafter", "Total renovation"];
+const byBrandIn = (periods: string[]) => [...periods, ...periods.flatMap(() => BRANDS)];
 const orders = (title = "Orders signed") => within(screen.getByRole("table", { name: title })).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
 const reports = () => asked.filter((u) => u.startsWith("/accounting/reports/"));
 
@@ -98,11 +108,15 @@ describe("Profit and loss · Renovation", () => {
     const table = await statement();
     expect(screen.getByRole("button", { name: "Performance" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByText(/^The orders signed in the period, less what they are expected to cost/)).toBeTruthy();
-    expect(heads(table)).toEqual(["The Conts", "Dream Crafter", "Total renovation"]);
+    expect(heads(table)).toEqual(BRANDS);
     expect(cells(table, "Orders signed")).toEqual(["1,000.00", "800.00", "1,800.00"]);
     expect(cells(table, "Packages, at 60%")).toEqual(["600.00", "–", "600.00"]);
     expect(cells(table, "Carpentry, at 50%")).toEqual(["–", "400.00", "400.00"]);
     expect(cells(table, "606-0010 · OPERATION SALARIES")).toEqual(["40.00", "50.00", "90.00"]);
+    // Each of its own column's income.
+    expect(pcts(table, "606-0010 · OPERATION SALARIES")).toEqual(["4.0%", "6.3%", "5.0%"]);
+    expect(pcts(table, "Packages, at 60%")).toEqual(["60.0%", "", "33.3%"]);
+    expect(screen.getByText(/Each % is of its own column's income\./)).toBeTruthy();
     expect(within(table).queryByText("602-0010 · CARPENTRY COSTS")).toBeNull();
     expect(cells(table, "Gross profit")).toEqual(["360.00", "350.00", "710.00"]);
     expect(cells(table, "Net profit")).toEqual(["310.00", "280.00", "590.00"]);
@@ -125,7 +139,7 @@ describe("Profit and loss · Renovation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Actual" }));
     const table = await statement();
     await waitFor(() => expect(cells(table, "Net profit")).toEqual(["(190.00)", "(420.00)", "(610.00)"]));
-    expect(heads(table)).toEqual(["The Conts", "Dream Crafter", "Total renovation"]);
+    expect(heads(table)).toEqual(BRANDS);
     expect(cells(table, "Total income")).toEqual(["100.00", "200.00", "300.00"]);
     expect(cells(table, "602-0010 · CARPENTRY COSTS")).toEqual(["200.00", "500.00", "700.00"]);
     expect(within(screen.getByRole("group", { name: "Gross profit" })).getByText("(490.00)")).toBeTruthy();
@@ -135,20 +149,40 @@ describe("Profit and loss · Renovation", () => {
     expect(screen.queryByRole("button", { name: "Cost %" })).toBeNull();
   });
 
-  it("has Actual's period by brand and then each month, in Excel too", async () => {
+  it("has Actual's period and each of its months by brand, in Excel too", async () => {
+    const periods = ["Total Sep–Nov 2026", "Nov 2026", "Oct 2026", "Sep 2026"];
     draw();
     await statement();
     fireEvent.click(screen.getByRole("button", { name: "Actual" }));
     fireEvent.click(screen.getByRole("button", { name: "3 months" }));
-    await waitFor(async () => expect(heads(await statement())).toEqual(["The Conts", "Dream Crafter", "Total renovation", "Nov 2026", "Oct 2026", "Sep 2026"]));
-    // The brands are the period's: one more request, not one a month.
-    expect(reports().filter((u) => u.includes("subDepartment=tc") && !u.includes("from=2026-11-01"))).toEqual(["/accounting/reports/pnl?from=2026-09-01&to=2026-11-30&subDepartment=tc"]);
+    await waitFor(async () => expect(heads(await statement())).toEqual(byBrandIn(periods)));
+    await waitFor(async () => expect(cells(await statement(), "Net profit")).toEqual(periods.flatMap(() => ["(190.00)", "(420.00)", "(610.00)"])));
+    // The Conts team's own P&L, once for each of them, and none before the department's are in: fewer at a time.
+    expect(reports().slice(-6).map((u) => u.includes("subDepartment=tc"))).toEqual([false, false, false, true, true, true]);
+    expect(reports().filter((u) => u.includes("subDepartment=tc")).sort()).toEqual(["09-01&to=2026-09-30", "09-01&to=2026-11-30", "10-01&to=2026-10-31", "11-01&to=2026-11-30"].map((days) => `/accounting/reports/pnl?from=2026-${days}&subDepartment=tc`));
     fireEvent.click(screen.getByRole("button", { name: "Export" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Excel" }));
     const { sheet, fileName } = saved.sheets[0] as { sheet: ReportSheet; fileName: string };
     expect(fileName).toBe("pnl-renovation-actual-2026-09-to-2026-11.xlsx");
-    expect(sheet.tables[0]!.columns.filter((c) => c.kind === "amount").map((c) => c.label)).toEqual(["The Conts", "Dream Crafter", "Total renovation", "Nov 2026", "Oct 2026", "Sep 2026"]);
-    expect(sheet.tables[0]!.rows.at(-1)!.cells.filter((_, i) => i % 2 === 0)).toEqual([-19_000, -42_000, -61_000, -61_000, -61_000, -61_000]);
+    expect(sheet.tables[0]!.columns.filter((c) => c.kind === "amount").map((c) => [c.headerGroup, c.label])).toEqual(periods.flatMap((name) => BRANDS.map((brand) => [name, brand])));
+    expect(sheet.tables[0]!.rows.at(-1)!.cells.filter((_, i) => i % 2 === 0)).toEqual(periods.flatMap(() => [-19_000, -42_000, -61_000]));
+  });
+
+  it("has Performance's months by brand too, each with the orders signed in it", async () => {
+    const [packages, carpentry] = SIGNED.kinds;
+    answer = { ...ANSWER, months: [{ month: "2026-11", kinds: [packages!], discountSen: 0 }, { month: "2026-12", kinds: [carpentry!], discountSen: 0 }] };
+    draw();
+    await statement();
+    fireEvent.click(screen.getByRole("button", { name: "Next month" }));
+    fireEvent.click(screen.getByRole("button", { name: "3 months" }));
+    await waitFor(async () => expect(heads(await statement())).toEqual(byBrandIn(["Total Nov–Dec 2026", "Dec 2026", "Nov 2026"])));
+    const table = await statement();
+    expect(cells(table, "Orders signed")).toEqual(["1,000.00", "800.00", "1,800.00", "0.00", "800.00", "800.00", "1,000.00", "0.00", "1,000.00"]);
+    expect(cells(table, "Packages, at 60%")).toEqual(["600.00", "–", "600.00", "–", "–", "–", "600.00", "–", "600.00"]);
+    // The ledger's lines are each month's own; no share of an income there is not.
+    expect(cells(table, "606-0010 · OPERATION SALARIES")).toEqual(["40.00", "50.00", "90.00", "40.00", "50.00", "90.00", "40.00", "50.00", "90.00"]);
+    expect(pcts(table, "606-0010 · OPERATION SALARIES")).toEqual(["4.0%", "6.3%", "5.0%", "", "6.3%", "11.3%", "4.0%", "", "9.0%"]);
+    expect(cells(table, "Net profit")).toEqual(["310.00", "280.00", "590.00", "(90.00)", "280.00", "190.00", "310.00", "(120.00)", "190.00"]);
   });
 
   it("shows Actual without the brands when they do not load, says why, and tries again", async () => {
@@ -184,14 +218,14 @@ describe("Profit and loss · Renovation", () => {
     draw();
     await statement();
     fireEvent.click(screen.getByRole("button", { name: "3 months" }));
-    await waitFor(() => expect(screen.getByRole("note").textContent).toBe("Performance starts in Nov 2026, so earlier months are not shown."));
+    await waitFor(() => expect(screen.getByRole("note").textContent).toBe("Performance starts in Nov 2026, the first month with expected cost percentages, so earlier months are not shown."));
     expect(reports()).toContain("/accounting/reports/reno-performance?from=2026-09-01&to=2026-11-30");
     expect(reports().filter((u) => u.includes("/pnl?")).every((u) => u.includes("from=2026-11-01&to=2026-11-30"))).toBe(true);
     expect(within(await statement()).getByRole("columnheader", { name: /^Total renovation/ }).textContent).toContain("Nov 2026");
     // December with it: the two together.
     fireEvent.click(screen.getByRole("button", { name: "Next month" }));
     await waitFor(() => expect(reports()).toContain("/accounting/reports/pnl?from=2026-11-01&to=2026-12-31&department=supply"));
-    await waitFor(() => expect(within(screen.getByRole("table", { name: "Profit and loss · Renovation" })).getByRole("columnheader", { name: /^Total renovation/ }).textContent).toContain("Nov–Dec 2026"));
+    await waitFor(async () => expect(heads(await statement())).toEqual(byBrandIn(["Total Nov–Dec 2026", "Dec 2026", "Nov 2026"])));
     expect(screen.getByText(/Dec 2026 is still open/)).toBeTruthy();
   });
 
@@ -199,7 +233,7 @@ describe("Profit and loss · Renovation", () => {
     draw();
     await statement();
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));
-    await waitFor(() => expect(screen.getByRole("note").textContent).toBe("Performance starts in Nov 2026, so this is Actual."));
+    await waitFor(() => expect(screen.getByRole("note").textContent).toBe("Performance starts in Nov 2026, the first month with expected cost percentages, so this is Actual."));
     await waitFor(async () => expect(cells(await statement(), "Net profit")).toEqual(["(190.00)", "(420.00)", "(610.00)"]));
     answer = { ...ANSWER, startMonth: null, kinds: [], orders: [], rates: [] };
     fireEvent.click(screen.getByRole("button", { name: "Previous month" }));

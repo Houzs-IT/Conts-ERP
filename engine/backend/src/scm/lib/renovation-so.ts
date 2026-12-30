@@ -185,7 +185,7 @@ export async function convertQuotationToSo(
   const priced = rev.sections.flatMap((s) => s.lines.filter((l) => l.kind === 'ITEM' || l.kind === 'CHILD'));
   const products = await productNames(db, actor.companyId, [...new Set(priced.flatMap((l) => (l.itemCode ? [l.itemCode] : [])))]);
   const orderKind = await contractOrderKind(db, q.projectId ?? null, q.brandId ?? null);
-  const missingCustomer = customerProblem(debtorName, debtorPhone);
+  const missingCustomer = customerProblem(debtorName);
   const address = await contractAddress(db, { projectId: q.projectId ?? null, companyId: actor.companyId, property: rev.header }, body.deliveryAddress);
   const missingAddress = addressProblem(address);
   const project = await readProjectParty(db, q.projectId ?? null, actor.companyId);

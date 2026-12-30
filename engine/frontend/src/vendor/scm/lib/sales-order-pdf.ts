@@ -228,7 +228,7 @@ export type SoPdfBrand = { brandName: string; logoKey?: string | null; letterhea
 
 export type SoPdfContract = SoPdfBrand & {
   bankLine: string; termsLines: string[];
-  instalments: Array<{ label: string; percent: string; description: string }>;
+  instalments: Array<{ label: string; percent: string; amount?: string; description: string }>;
 };
 
 const receiptTerms = (noun: string): readonly string[] => [
@@ -1035,7 +1035,7 @@ export async function renderSalesOrderInto(
   const noTerms = !!opts?.timetable || (!opts?.contract && (header as { so_kind?: string | null }).so_kind === 'RENOVATION');
   const contract = opts?.contract;
   const termTexts = noTerms ? []
-    : contract ? [...contract.instalments.map((i) => `${i.label} - ${i.percent} - ${i.description}`), contract.bankLine, ...contract.termsLines].filter(Boolean)
+    : contract ? [...contract.instalments.map((i) => [i.label, i.percent, i.amount, i.description].filter(Boolean).join(' - ')), contract.bankLine, ...contract.termsLines].filter(Boolean)
       : receiptTerms(opts?.docNoun ?? 'sales order').map((term, i) => `${i + 1}. ${term}`);
 
   const promoLines = (opts?.promoLines ?? []).filter((promo) => promo.text.trim());

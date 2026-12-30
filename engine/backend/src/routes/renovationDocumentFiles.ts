@@ -14,7 +14,7 @@ import type { Env } from "../types";
 import { requirePageAccess } from "../middleware/auth";
 import { activeCompanySql } from "../scm/lib/companyScope";
 import type { Db } from "../services/renovation/load";
-import { expand, readProjectDocuments, GRS, POS, SOS } from "../services/renovation/documents";
+import { expand, readProjectDocuments, GRS, POS, PROS, SOS } from "../services/renovation/documents";
 import { docFlowColumnsReady } from "../scm/routes/renovation-doc-flow";
 import {
   DOC_TYPES, attachmentsReady, carriedFileRow, evidenceFiles, fileRow, isTwinPodFileId, linkedDocFiles, evidenceFilesFor, podFilesFor, isDocType, listFilesFor, listLines, podFileById, isPodFileId, type DocFile, type DocType,
@@ -132,7 +132,7 @@ app.get("/:id/document-files/:type/:docId/:fileId", requirePageAccess("projects.
   if (companyId == null) return c.json({ error: "not_found" }, 404);
   /* A production order's files show on the project's Site tab; it is not one of the project's listed documents. */
   const inProject = expand(`SELECT o.po_number AS no FROM scm.production_orders o
-                             WHERE o.id::text = ? AND o.company_id = ?2 AND (o.project_id = ?1 OR o.source_po_id IN (${POS}))`, id, companyId);
+                             WHERE o.id::text = ? AND o.company_id = ?2 AND (o.id IN (${PROS}) OR o.source_po_id IN (${POS}))`, id, companyId);
   const order = type === "production_order" ? await db(c).prepare(inProject.text).bind(docId, ...inProject.args).first<{ no: string }>() : null;
   const doc = order ? { type, id: docId, no: order.no } : (await projectDocs(db(c), id, companyId)).find((d) => d.type === type && d.id === docId);
   if (!doc) return c.json({ error: "not_found" }, 404);

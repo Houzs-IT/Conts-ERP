@@ -54,6 +54,7 @@ import { categoryGroupOf, type UomDef } from '../shared/renovation-catalog';
 import { loadUomsSql } from './renovation-catalog-settings';
 import { renovationLinePhotos } from './renovation-line-photos';
 import { billPaidOnContract } from './renovation-auto-bill';
+import { parseSignedPayments, setSignedPaymentTerms } from '../lib/renovation-signed-terms';
 
 type C = Context<{ Bindings: Env; Variables: Variables }>;
 
@@ -70,6 +71,7 @@ const PERM = {
   bill: 'scm.renovation.bill',
   billOwn: 'scm.renovation.bill_own',
   terms: 'scm.renovation.terms',
+  termsSigned: 'scm.renovation.terms_signed',
   poSplit: 'scm.renovation.po_split',
 } as const;
 
@@ -606,6 +608,18 @@ renovation.put('/sales-orders/:docNo/instalments', handle(null, async (c, { sql,
   /* Signing bills what is paid; a contract already signed is billed here, on its new split. */
   if (!contract) await billPaidOnContract(c, sql, saved.soDocNo);
   return c.json({ ...saved, ...(contract ? { contract } : {}) });
+}));
+
+renovation.put('/sales-orders/:docNo/payment-terms', handle(null, async (c, { sql, tx }) => {
+  if (!hasHouzsPerm(c, PERM.termsSigned)) return c.json({ error: 'forbidden', message: 'Your access does not include changing payment terms on signed orders.' }, 403);
+  const refused = pageEditRefusal(c, 'scm.sales.orders');
+  if (refused) return refused;
+  const docNo = param(c, 'docNo');
+  await refuseContractOutOfScope(c, docNo);
+  const payments = parseSignedPayments((await json(c)).payments);
+  const saved = await tx((db) => setSignedPaymentTerms(db, actorOf(c), docNo, payments));
+  await billPaidOnContract(c, sql, saved.soDocNo);
+  return c.json(saved);
 }));
 
 /* Self-check (finance, 22 Dec 2026): the ordinary orders on a renovation project that are not contracts yet, with why
