@@ -72,6 +72,7 @@ import {
   SALES_INVOICE_REF,
   useUpdateSalesInvoiceStatus,
   useUpdateSalesInvoiceHeader,
+  useSaveSalesInvoiceRemarks,
   useSalesInvoicePayments,
   useAddSalesInvoicePayment,
   useDeleteSalesInvoicePayment,
@@ -112,6 +113,8 @@ import { transferFromColumnLabel } from "../../lib/convertScope";
 import { customerRefOf } from '../../lib/customer-ref';
 
 import { useSalesInvoiceAddLine } from "./SalesInvoiceAddLine";
+import { SalesInvoiceRemarks, changedRemarks } from "./SalesInvoiceRemarks";
+import { lineRemarkOf } from "../../vendor/scm/lib/si-line-remark";
 import { salesInvoiceLinesOpen } from "../../vendor/scm/lib/line-add-lock";
 import { ActivityRow } from "./ActivityRow";
 import { DocumentHistoryDrawer } from "./DocumentHistoryDrawer";
@@ -203,6 +206,9 @@ type SiItem = {
   cancelled?: boolean;
   item_group?: string;
   variants?: Record<string, unknown> | null;
+  /** The line's remark, and the DO line it was made from (si-line-remark.ts says when the remark is this invoice's own). */
+  notes?: string | null;
+  do_item_id?: string | null;
   /* Per-line delivery date carried from the DO line. */
   line_delivery_date?: string | null;
 };
@@ -636,6 +642,9 @@ export function SalesInvoiceDetail() {
   // Payments are edited in their own inline editor below; nothing here touches a
   // line or a variant.
   const updateHeader = useUpdateSalesInvoiceHeader();
+  const saveRemarks = useSaveSalesInvoiceRemarks();
+  const [lineRemarks, setLineRemarks] = useState<Partial<Record<string, string>>>({});
+  const isSavingEdit = updateHeader.isPending || saveRemarks.isPending;
   const [editingHeader, setEditingHeader] = useState(false);
   const [hdrInvoiceDate, setHdrInvoiceDate] = useState("");
   const [hdrDueDate, setHdrDueDate] = useState("");
@@ -764,6 +773,7 @@ export function SalesInvoiceDetail() {
     setHdrInvoiceDate(salesInvoice.invoice_date.slice(0, 10));
     setHdrDueDate((salesInvoice.due_date ?? "").slice(0, 10));
     setHdrNotes(salesInvoice.note ?? salesInvoice.notes ?? "");
+    setLineRemarks({});
     setEditingHeader(true);
     setTimeout(() => headerSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "center" }), 0);
   };
@@ -777,12 +787,21 @@ export function SalesInvoiceDetail() {
     // Only send invoice date when it may change (DRAFT) — the backend freezes it
     // once issued and rejects the whole PATCH if a frozen field is present.
     if (siIsDraft) body.invoiceDate = hdrInvoiceDate || null;
+    const remarks = changedRemarks(items, lineRemarks);
+    const finish = () => {
+      setEditingHeader(false);
+      void notify({ title: "Invoice updated", tone: "info" });
+    };
     updateHeader.mutate(
       { id, ...body },
       {
         onSuccess: () => {
-          setEditingHeader(false);
-          void notify({ title: "Invoice updated", tone: "info" });
+          if (remarks.length === 0) return finish();
+          saveRemarks.mutate({ id, remarks }, {
+            onSuccess: finish,
+            onError: (err) =>
+              notify({ title: "Some item remarks were not saved", body: userErrorText(err, "What you typed is still here. Press Save again."), tone: "error" }),
+          });
         },
         onError: (err) =>
           notify({ title: "Update failed", body: userErrorText(err, "Refresh to check, then try again."), tone: "error" }),
@@ -1062,6 +1081,7 @@ export function SalesInvoiceDetail() {
                   <span className="truncate text-ink-secondary">{secondary}</span>
                 </div>
               )}
+              {lineRemarkOf(l) && <div className="mt-0.5 whitespace-pre-line break-words text-[11px] text-ink-secondary">{lineRemarkOf(l)}</div>}
             </div>
             <LineFilesButton docType="sales_invoice" docId={salesInvoice?.id} lineId={l.id} canEdit={canWriteSi && (salesInvoice?.status || "").toUpperCase() !== "CANCELLED"} />
           </div>
@@ -1419,11 +1439,14 @@ export function SalesInvoiceDetail() {
                 />
               </label>
             </div>
+            {!isCancelled && (
+              <SalesInvoiceRemarks lines={items} typed={lineRemarks} onChange={(lineId, text) => setLineRemarks((r) => ({ ...r, [lineId]: text }))} />
+            )}
             <div className="mt-3 flex items-center gap-2">
-              <Button variant="primary" icon={<Save size={14} />} onClick={saveEditHeader} disabled={updateHeader.isPending}>
-                {updateHeader.isPending ? "Saving…" : "Save"}
+              <Button variant="primary" icon={<Save size={14} />} onClick={saveEditHeader} disabled={isSavingEdit}>
+                {isSavingEdit ? "Saving…" : "Save"}
               </Button>
-              <Button variant="ghost" onClick={cancelEditHeader} disabled={updateHeader.isPending}>
+              <Button variant="ghost" onClick={cancelEditHeader} disabled={isSavingEdit}>
                 Cancel
               </Button>
             </div>

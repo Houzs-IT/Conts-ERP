@@ -287,6 +287,22 @@ export const useUpdateSalesInvoiceItem = () => {
   });
 };
 
+/** Saves the remarks of several lines, one after another; the invoice is read again once, also after a failure. */
+export const useSaveSalesInvoiceRemarks = () => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, remarks }: { id: string; remarks: ReadonlyArray<{ itemId: string; notes: string }> }) => {
+      for (const r of remarks) {
+        await authedFetch<{ ok: boolean }>(`/sales-invoices/${id}/items/${r.itemId}`, { method: 'PATCH', body: JSON.stringify({ notes: r.notes || null }) });
+      }
+    },
+    onSettled: (_data, _error, vars) => {
+      void qc.invalidateQueries({ queryKey: ['sales-invoice-detail', vars.id] });
+      void qc.invalidateQueries({ queryKey: ['sales-invoices'] });
+    },
+  });
+};
+
 export const useDeleteSalesInvoiceItem = () => {
   const qc = useQueryClient();
   return useMutation({

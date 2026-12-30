@@ -27,6 +27,7 @@ import { docPageLabel, DOC_TABLE_HEAD_STYLES, DOC_TABLE_STYLES, deliverPdf, draw
 import { stampWatermark } from '../../../lib/renovation/doc-watermark';
 import { billToBlock } from './pdf-party-blocks';
 import { stripBookText } from './book-text';
+import { lineRemarkOf } from './si-line-remark';
 import { docVariantLine, loadCustomerFabricMaps } from './supplier-doc-data';
 import { renoDetailRows, renoLineNote, type RenoDocInfo } from './renovation-doc-print';
 import { brandPrintFor, customerPaymentText } from '../../../lib/renovation/brand-print';
@@ -120,6 +121,8 @@ export type SiItem = {
   /* Line id: pairs the line with its renovation room (mig 0116). */
   id?: string | null;
   item_code: string; description: string | null;
+  /** The line's remark, printed in place of the description (si-line-remark.ts). */
+  notes?: string | null; do_item_id?: string | null;
   qty: number; unit_price_sen: number;
   // Older items table rows in 2990s may omit these — keep optional so the
   // detail-page items shape is assignable without forcing a schema-wide
@@ -210,7 +213,7 @@ export async function renderSalesInvoiceInto(
   const rows = items.map((it, idx) => [
     String(idx + 1),
     it.item_code,
-    stripBookText([it.description, docVariantLine(it, fabric.ext, fabric.desc), renoLineNote(reno, it.id)].filter(Boolean).join('\n')) || '—',
+    stripBookText([lineRemarkOf(it) || it.description, docVariantLine(it, fabric.ext, fabric.desc), renoLineNote(reno, it.id)].filter(Boolean).join('\n')) || '—',
     String(it.qty),
     fmtRm(it.unit_price_sen, header.currency),
     (it.discount_sen ?? 0) > 0 ? fmtRm(it.discount_sen ?? 0, header.currency) : '—',

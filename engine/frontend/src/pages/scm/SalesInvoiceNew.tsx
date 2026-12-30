@@ -421,6 +421,7 @@ export const SalesInvoiceNew = () => {
           discountSen: l.discountSen,
           unitCostSen: l.unitCostSen,
           variants: l.variants,
+          notes: l.remark.trim() || undefined,
           lineDeliveryDate: l.lineDeliveryDate ?? null,
         })),
     };
