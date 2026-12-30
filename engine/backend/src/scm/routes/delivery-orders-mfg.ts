@@ -1789,7 +1789,7 @@ export async function resyncInventoryForDo(sb: any, deliveryOrderId: string, per
   const holdings = new Map<string, LineHolding[]>();
   const customerGoods = await customerGoodsCodes(sb, ((items ?? []) as Array<{ item_code: string }>).map((it) => it.item_code),
     (doHeader as { company_id?: number | null }).company_id ?? null);
-  for (const it of (items as Array<{ id: string; so_item_id?: string | null; item_code: string; description: string | null; qty: number; item_group?: string | null; variants?: VariantAttrs | null }> ?? [])) {
+  for (const it of (items as Array<{ id: string; so_item_id?: string | null; item_code: string; description: string | null; qty: number; item_group?: string | null; variants?: VariantAttrs | null; created_at?: string | null }> ?? [])) {
     /* P1 SO-SKU spec §4.6 — SERVICE lines never wrote OUT on first ship, so
        they must stay out of the resync TARGET too, or the delta walk would
        "correct" the net OUT upward and deduct phantom stock. */
@@ -2020,11 +2020,12 @@ export async function reverseInventoryForDo(sb: any, deliveryOrderId: string, pe
   // tagged source_doc_type='ADJUSTMENT' + this DO's id. They may be ADJUSTMENT
   // (non-sofa) OR a batch-restoring IN (sofa, Stage 4), so DON'T filter on
   // movement_type — either kind means we already reversed.
-  const { count: existing } = await sb
+  const { count: existing, error: existingErr } = await sb
     .from('inventory_movements')
     .select('id', { head: true, count: 'exact' })
     .eq('source_doc_type', 'ADJUSTMENT')
     .eq('source_doc_id', deliveryOrderId);
+  if (existingErr) return [`The stock was not put back: could not check whether it already was (${existingErr.message ?? 'unknown'}). Cancel the DO again.`];
   if ((existing ?? 0) > 0) return []; // already reversed — no-op
 
   /* Forward-compat (mig 0057): is_dropship column may not exist yet — retry without it. */
@@ -2118,6 +2119,22 @@ export async function reverseInventoryForDo(sb: any, deliveryOrderId: string, pe
     movsRes = await sb.from('inventory_movements')
       .select('movement_type, warehouse_id, item_code, variant_key, qty, total_cost_sen, product_name')
       .eq('source_doc_type', 'DO').eq('source_doc_id', deliveryOrderId);
+  }
+  /* An unread list is not an empty one: taken as empty, the goods stayed deducted and nobody was told. */
+  if (movsRes.error && !nonDropshipHandled) {
+    const reason = movsRes.error.message ?? 'unknown';
+    try {
+      await recordEntityAudit(sb, {
+        entityType: 'DELIVERY_ORDER',
+        entityId: deliveryOrderId,
+        entityDocNo: doNo,
+        action: 'RECOUNT_FAILED',
+        companyId: (doHeader as { company_id?: number | null } | null)?.company_id ?? null,
+        source: 'reverseInventoryForDo',
+        note: `DO cancelled but its stock movements could not be read, so the stock was NOT put back: ${reason}. Cancel the DO again to retry.`,
+      });
+    } catch { /* the reason is returned to the caller below */ }
+    return [`The stock was not put back: the DO's stock movements could not be read (${reason}). Cancel the DO again.`];
   }
   const movs = movsRes.data;
 
