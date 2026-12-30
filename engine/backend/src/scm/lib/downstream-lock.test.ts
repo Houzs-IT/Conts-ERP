@@ -183,6 +183,26 @@ describe('DO and GRN', () => {
     expect(await doHasDownstream(fakeSb(tables), 'do-b')).toBeNull();
   });
 
+  test('a return built from 2 DOs locks the SECOND DO through its lines', async () => {
+    const tables = {
+      sales_invoices: [],
+      delivery_returns: [{ id: 'dr-1', delivery_order_id: 'do-a', status: 'RECEIVED' }],
+      delivery_order_items: [
+        { id: 'dl-a1', delivery_order_id: 'do-a' },
+        { id: 'dl-b1', delivery_order_id: 'do-b' },
+      ],
+      delivery_return_items: [
+        { id: 'rl-1', delivery_return_id: 'dr-1', do_item_id: 'dl-a1' },
+        { id: 'rl-2', delivery_return_id: 'dr-1', do_item_id: 'dl-b1' },
+      ],
+    };
+    expect((await doHasDownstream(fakeSb(tables), 'do-a'))?.error).toBe('do_has_downstream');
+    expect((await doHasDownstream(fakeSb(tables), 'do-b'))?.error).toBe('do_has_downstream');
+
+    tables.delivery_returns[0]!.status = 'CANCELLED';
+    expect(await doHasDownstream(fakeSb(tables), 'do-b')).toBeNull();
+  });
+
   /* GRN counts off grn_items.invoiced_qty / returned_qty, not a row count over
      purchase_invoices: recomputeGrnInvoiced already excludes DRAFT and
      CANCELLED invoices from that number, which a row count would not. */

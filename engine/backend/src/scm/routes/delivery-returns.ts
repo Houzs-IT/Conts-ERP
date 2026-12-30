@@ -24,6 +24,7 @@ import type { Env, Variables } from '../env';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   crossCompanySourceRefusal,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
+import { soDocNosTouchedByReturn } from '../lib/delivery-return-sos';
 import { DELIVERY_RETURN_DOC, resolveDocId } from '../lib/doc-ref';
 import { stampDoLineSoRefs } from '../lib/so-ref-lookup';
 import { deliveryOrderIdsForSoDocNos, inArm, projectTextBySoDocNo, soDocNosByProject } from '../lib/so-ref-search';
@@ -601,10 +602,8 @@ async function resyncInventoryForReturn(sb: any, deliveryReturnId: string, perfo
    must re-open (DELIVERED → READY_TO_SHIP) to owe + re-ship that qty;
    syncSoDeliveredFromDo now nets returns out of coverage, so calling it here is
    what drives the release (and the reverse — re-advance to DELIVERED — when a
-   return is cancelled/reduced). Resolves the SO doc no(s) two ways: the DR
-   header's delivery_order_id → delivery_orders.so_doc_no (fast path), falling
-   back to tracing the DR lines' do_item_id → DO line → so_item → doc_no when the
-   header link is missing. Best-effort + idempotent; safe to call on every DR
+   return is cancelled/reduced). Every SO of every returned line counts,
+   not only the one on the header (lib/delivery-return-sos.ts). Best-effort + idempotent; safe to call on every DR
    mutation (create / add-line / edit / delete / cancel). */
 async function reopenSoFromReturn(
   sb: any,
@@ -612,38 +611,10 @@ async function reopenSoFromReturn(
   actorId?: string | null,
 ): Promise<void> {
   try {
-    const docs = new Set<string>();
-    const { data: drHdr } = await sb.from('delivery_returns')
-      .select('delivery_order_id').eq('id', deliveryReturnId).maybeSingle();
-    const doId = (drHdr as { delivery_order_id: string | null } | null)?.delivery_order_id ?? null;
-    if (doId) {
-      const { data: doHdr } = await sb.from('delivery_orders')
-        .select('so_doc_no').eq('id', doId).maybeSingle();
-      const so = (doHdr as { so_doc_no: string | null } | null)?.so_doc_no ?? null;
-      if (so) docs.add(so);
-    }
-    if (docs.size === 0) {
-      const { data: drItems } = await sb.from('delivery_return_items')
-        .select('do_item_id').eq('delivery_return_id', deliveryReturnId);
-      const doItemIds = [...new Set(((drItems ?? []) as Array<{ do_item_id: string | null }>)
-        .map((r) => r.do_item_id).filter((x): x is string => !!x))];
-      if (doItemIds.length > 0) {
-        const { data: doItems } = await sb.from('delivery_order_items')
-          .select('so_item_id').in('id', doItemIds);
-        const soItemIds = [...new Set(((doItems ?? []) as Array<{ so_item_id: string | null }>)
-          .map((r) => r.so_item_id).filter((x): x is string => !!x))];
-        if (soItemIds.length > 0) {
-          const { data: soItems } = await sb.from('mfg_sales_order_items')
-            .select('doc_no').in('id', soItemIds);
-          for (const r of (soItems ?? []) as Array<{ doc_no: string | null }>) {
-            if (r.doc_no) docs.add(r.doc_no);
-          }
-        }
-      }
-    }
-    if (docs.size === 0) return;
+    const docs = await soDocNosTouchedByReturn(sb, deliveryReturnId);
+    if (docs.length === 0) return;
     const { syncSoDeliveredFromDo } = await import('../lib/so-delivery-sync');
-    await syncSoDeliveredFromDo(sb, [...docs], actorId ?? null);
+    await syncSoDeliveredFromDo(sb, docs, actorId ?? null);
   } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-delivered-sync] post-dr failed:', e); }
 }
 
