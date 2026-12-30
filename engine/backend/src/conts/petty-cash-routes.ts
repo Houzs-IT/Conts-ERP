@@ -8,7 +8,7 @@
 //   GET   /accounting/petty-cash/floats/:id/receipts?month=YYYY-MM
 //   POST  /accounting/petty-cash/floats/:id/top-up         { bankAccountCode }  -> a draft voucher to the keeper
 //   POST  /accounting/petty-cash/floats/:id/returned       { amountSen, date, note? }
-//   GET   /accounting/petty-cash/receipts?month=           receipts finance pays back (no float), each with the bank it goes to
+//   GET   /accounting/petty-cash/receipts?month=&id=       receipts finance pays back (no float), each with the bank it goes to
 //   GET   /accounting/petty-cash/receipts/:id/files/:fileId
 //   POST  /accounting/petty-cash/receipts/check            { items: [{ id, amountSen?, lines? }] }
 //   POST  /accounting/petty-cash/receipts/:id/accounts     { lines: [{ id, accountCode }] }  change the accounts, checked or not
@@ -194,13 +194,14 @@ async function receiptViews(sb: any, companyId: number, rows: ReceiptRow[]) {
   });
 }
 
-/** A month of receipts (or all), every page. */
-async function receiptsWhere(sb: any, companyId: number, floatId: string | null, month: string | undefined): Promise<ReceiptRow[]> {
+/** A month of receipts (or all, or the one named), every page. */
+async function receiptsWhere(sb: any, companyId: number, floatId: string | null, month: string | undefined, id?: string): Promise<ReceiptRow[]> {
   const m = monthRange(month);
   return allRows<ReceiptRow>((f, t) => {
     let q = sb.from('staff_receipts').select(RECEIPT_COLS).eq('company_id', companyId);
     q = floatId ? q.eq('float_id', floatId) : q.is('float_id', null);
     if (m) q = q.gte('spend_date', m.from).lt('spend_date', m.to);
+    if (id) q = q.eq('id', id);
     return q.order('id').range(f, t);
   });
 }
@@ -393,7 +394,7 @@ export const financeReceiptsHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
-  const [receipts, reviewers, names] = await Promise.all([receiptsWhere(sb, co.companyId, null, c.req.query('month')), renoReviewersOf(sb, co.companyId), staffNames(sb)]);
+  const [receipts, reviewers, names] = await Promise.all([receiptsWhere(sb, co.companyId, null, c.req.query('month'), c.req.query('id')), renoReviewersOf(sb, co.companyId), staffNames(sb)]);
   const rows = receipts.sort((a, b) => String(a.spend_date).localeCompare(String(b.spend_date))).map(r => ({ ...r, ...reviewers.get(r.id) }));
   /* Only a claim still to be paid back carries the float note: one paid, rejected or in a float needs no warning. */
   const toPay = (r: { float_id: string | null; status: string; payback_pv_id: string | null }) =>

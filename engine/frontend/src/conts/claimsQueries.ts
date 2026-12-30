@@ -1,7 +1,7 @@
 // Conts only (not part of Houzs's code): finance's petty cash and payment requests (SOP 3.2, 6; design
 // docs/superpowers/specs/2026-10-28-payment-requests-petty-cash-design.md), from /api/scm/accounting
 // (petty-cash-routes.ts, payment-request-routes.ts). Staff hand in receipts in Property OS.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { authedFetch } from "../vendor/scm/lib/authed-fetch";
 
@@ -127,6 +127,11 @@ const REQUESTS = "/accounting/payment-requests";
 export const financeReceiptFileUrl = (receiptId: string, fileId: string, mime: string) => api.fetchBlobUrl(`/api/scm${PETTY}/receipts/${receiptId}/files/${fileId}`, mime);
 export const requestFileUrl = (requestId: string, fileId: string, mime: string) => api.fetchBlobUrl(`/api/scm${REQUESTS}/${requestId}/files/${fileId}`, mime);
 
+/** What the lists on screen have already read, the newest reading first. */
+const listed = <T,>(qc: QueryClient, key: string): T[] =>
+  qc.getQueryCache().findAll({ queryKey: [key] }).sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)
+    .map((q) => q.state.data as T | undefined).filter((d): d is T => !!d);
+
 /* ── Finance ───────────────────────────────────────────────────────── */
 export const useFloats = () => useQuery({
   queryKey: ["petty-floats"],
@@ -143,9 +148,27 @@ export const useOverrides = () => useQuery({ queryKey: ["petty-overrides"], quer
 export const usePaymentRequests = (status: string) => useQuery({
   queryKey: ["payment-requests", status], queryFn: () => authedFetch<{ requests: PaymentRequest[] }>(`${REQUESTS}${status ? `?status=${status}` : ""}`),
 });
+/** One request on its own page; shown at once from a list already read, while it is read again. */
+export const usePaymentRequest = (id: string, enabled: boolean) => {
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: ["payment-requests", "one", id], enabled,
+    queryFn: () => authedFetch<{ requests: PaymentRequest[] }>(`${REQUESTS}?id=${encodeURIComponent(id)}`),
+    placeholderData: () => { const x = listed<{ requests: PaymentRequest[] }>(qc, "payment-requests").flatMap((d) => d.requests).find((r) => r.id === id); return x && { requests: [x] }; },
+  });
+};
+/** One claim finance pays back, the same way. */
+export const useFinanceReceipt = (id: string, enabled: boolean) => {
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: ["petty-finance", "one", id], enabled,
+    queryFn: () => authedFetch<{ receipts: Receipt[] }>(`${PETTY}/receipts?id=${encodeURIComponent(id)}`),
+    placeholderData: () => { const x = listed<{ receipts: Receipt[] }>(qc, "petty-finance").flatMap((d) => d.receipts).find((r) => r.id === id); return x && { receipts: [x] }; },
+  });
+};
 /** Every request, claim and petty cash receipt whose formal invoice is owed, or sent and waiting for finance. */
-export const useFormalInvoices = () => useQuery({
-  queryKey: ["formal-invoices"], queryFn: () => authedFetch<{ requests: PaymentRequest[]; receipts: Receipt[] }>("/accounting/formal-invoices"),
+export const useFormalInvoices = (enabled = true) => useQuery({
+  queryKey: ["formal-invoices"], enabled, queryFn: () => authedFetch<{ requests: PaymentRequest[]; receipts: Receipt[] }>("/accounting/formal-invoices"),
 });
 
 /** One mutation for every finance action: the path and body, then everything petty cash and requests refreshes. */
