@@ -16,3 +16,13 @@ describe('curtain extra fabrics on printed documents', () => {
     expect(printedLine).toBe('Fabric: CT-204 Blackout Grey (KN390-1) + SH-12 Sheer White (VL-77)');
   });
 });
+
+describe('the supplier code beside the fabric', () => {
+  it('is the one looked up now, not one saved on the line for an earlier fabric', () => {
+    const line = docVariantLine(
+      { item_group: 'soft', variants: { fabricCode: 'EZ-011', fabricSupplierCode: 'M2402-4' } },
+      new Map([['EZ-011', 'M2402-9']]), new Map([['EZ-011', 'Light Grey']]), { labelled: true },
+    );
+    expect(line).toBe('Fabric: EZ-011 Light Grey (M2402-9)');
+  });
+});
