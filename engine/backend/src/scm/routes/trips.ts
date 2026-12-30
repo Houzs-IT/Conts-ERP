@@ -869,7 +869,7 @@ trips.post('/:id/stops', async (c) => {
   let revenue = p.revenueSen ?? null;
   let customerName = p.customerName ?? null;
   let address = p.address ?? null;
-  let soId = p.soId ?? null;
+  const soId = p.soId ?? null;
 
   if (p.doId) {
     const { data: doRow } = await sb.from('delivery_orders')
@@ -881,12 +881,11 @@ trips.post('/:id/stops', async (c) => {
       if (address == null) address = [dual<string>(r, 'address1'), dual<string>(r, 'address2')].filter(Boolean).join(', ') || null;
     }
   } else if (p.soDocNo) {
-    // SO lookup by doc_no → its uuid id + snapshots + grand total.
+    // SO lookup by doc_no → snapshots + grand total. An order has no uuid of its own: doc_no is its key.
     const { data: soRow } = await sb.from('mfg_sales_orders')
-      .select('id, local_total_sen, debtor_name, address1, address2').eq('doc_no', p.soDocNo).maybeSingle();
+      .select('local_total_sen, debtor_name, address1, address2').eq('doc_no', p.soDocNo).maybeSingle();
     if (soRow) {
       const r = soRow as Record<string, unknown>;
-      if (soId == null) soId = dual<string>(r, 'id') ?? null;
       if (revenue == null) revenue = Number(dual(r, 'local_total_sen') ?? 0);
       if (customerName == null) customerName = (dual<string>(r, 'debtor_name') ?? null);
       if (address == null) address = [dual<string>(r, 'address1'), dual<string>(r, 'address2')].filter(Boolean).join(', ') || null;

@@ -103,6 +103,11 @@ jobs:
         run: node scripts/ci-api-db.mjs
         env:
           CI_DB_URL: postgres://postgres@127.0.0.1:5432/ci
+      - name: Columns the engine reads exist (check-read-columns)
+        if: matrix.check == 'role-access'
+        run: node scripts/check-read-columns.mjs
+        env:
+          CI_DB_URL: postgres://postgres@127.0.0.1:5432/ci
       # The engine deploy gate: passes on a migrated database, fails once a file is pending.
       - name: Migration gate (migrate-pg --check)
         if: matrix.check == 'role-access'
