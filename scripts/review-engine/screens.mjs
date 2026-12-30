@@ -81,7 +81,8 @@ export const WALK = {
   },
   '/renovation/defects': has(/Cabinet door needs adjusting/),
   '/renovation/handover-checklists': has(/Demo handover checklist/),
-  '/projects?view=finances': has(/Demo home fair/),
+  // `opens`: the row tapped and what the record must then show. Here, the report buttons under another person's note.
+  '/projects?view=finances': { ...has(/Demo home fair/), opens: { 'Demo home fair': has(/Report message\s+Report this person/, /undefined/) } },
   '/projects?view=maintenance': has(/BRANDS\s+1\b/),
   '/scm/renovation/quotations': has(/QT-DEMO-1/),
   '/scm/sales-orders': has(/SO-DEMO-0001/),

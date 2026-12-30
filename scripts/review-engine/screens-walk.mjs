@@ -163,6 +163,14 @@ export async function walkScreens({ dist, engineUrl, session, chromeBin, outDir 
         judge(`${screen}, tab ${tab}`, after, more);
       }
       for (const line of new Set(view.bad)) failures.push(`${screen}: the screen's own call answered ${line}`);
+      // After the line above: an exhibition project's page asks the renovation API first and is told 404.
+      for (const [row, more] of Object.entries(expect.opens ?? {})) {
+        const tapped = await view.js(`(() => { const d = document.querySelector('iframe').contentDocument; const el = [...d.querySelectorAll('body *')].filter((e) => !e.children.length && e.getBoundingClientRect().width && e.textContent.trim() === ${JSON.stringify(row)}).at(-1); el?.click(); return !!el; })()`);
+        if (!tapped) { failures.push(`${screen}: nothing to tap called "${row}"`); continue; }
+        const after = await view.settle();
+        await keep(`${screen} ${row}`, after);
+        judge(`${screen}, after ${row}`, after, more);
+      }
     }
   } finally {
     await view.close();

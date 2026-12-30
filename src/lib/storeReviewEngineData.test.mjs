@@ -6,7 +6,7 @@ import { build } from 'esbuild';
 import { statementsOf, targetProblem } from '../../scripts/review-engine/lib.mjs';
 import { SCREENS, WALK } from '../../scripts/review-engine/screens.mjs';
 import { seed as seedEngine } from '../../scripts/review-engine/seed.mjs';
-import { seed as seedApp } from '../../scripts/lib/review-seed.mjs';
+import { OFFICE, seed as seedApp } from '../../scripts/lib/review-seed.mjs';
 
 async function load(entry) {
   const out = await build({ entryPoints: [entry], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' });
@@ -89,4 +89,13 @@ test('every unit and repair the app copy shows is in the engine copy too, so a b
     assert.ok(shown.length > 1, `the app copy shows more than one row of ${table}`);
     assert.deepEqual(shown.filter((row) => !has.has(row.id)).map((row) => row.id), [], table);
   }
+});
+
+test('the exhibition project has a chat note by someone else, so the reviewer sees the report buttons', async () => {
+  const engine = await inserted((tx) => seedEngine(tx, '2026-12-30', []));
+  const reviewer = engine.get('public.users').find((row) => row.name === OFFICE.name);
+  const fair = engine.get('public.projects').find((row) => row.code === 'DEMO-004');
+  assert.equal(fair.project_kind, 'exhibition'); // a renovation project's page has no chat
+  const notes = (engine.get('public.project_activity') ?? []).filter((row) => row.project_id === fair.id && row.action === 'note' && row.note);
+  assert.ok(notes.some((row) => row.user_id && row.user_id !== reviewer.id));
 });

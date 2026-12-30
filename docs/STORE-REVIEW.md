@@ -149,6 +149,9 @@ rest. Never put a value from this list into the repository.
    picks up the secret.
 6. (owner) Try it, on an Android phone and an iPhone, with each of the three sign-ins:
    - **Office:** open Supply chain, a sales order, Mail Center and My claims.
+   - **Office, reporting a chat message:** Menu > Dream Crafter > Projects > Finances > List, tap **Demo home fair**,
+     scroll to the bottom to Chat. **Report message** and **Report this person** are under Demo Colleague's message. The
+     list shows this year's projects only, so build the copy again if the year has changed since it was built.
    - **Cleaner:** hand in a receipt (Receipts > Hand in a receipt or bill).
    - **Technician:** Jobs, open the job marked Open to pick up, **Pick up this job**, **Add the invoice**, choose a photo,
      check the amount, fill in the bank details, **Hand in**. The claim's number shows under Receipts.

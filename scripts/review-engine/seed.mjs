@@ -115,9 +115,12 @@ export async function seed(tx, today, lookups) {
   const running = await add('public.projects', project('DEMO-001', 'Sample Heights A-10-01', { start_date: thisYear(-20), end_date: day(40), reno_stage: 'furniture', planned_handover_date: day(35), signed_at: at(-30) }));
   const past = await add('public.projects', project('DEMO-002', 'Placeholder Residences B-11-02', { start_date: thisYear(-90), end_date: day(-20), reno_stage: 'warranty', handed_over_at: at(-20), signed_at: at(-100) }));
   const next = await add('public.projects', project('DEMO-003', 'Sample Heights A-12-03', { start_date: day(20), end_date: day(90), reno_stage: 'design', planned_handover_date: day(85) }));
-  const fair = await add('public.projects', co({ code: 'DEMO-004', name: 'Demo home fair', stage: 'confirmed', project_kind: 'exhibition', brand: 'Demo Living', event_type_id: eventType.id, start_date: thisYear(-7), end_date: thisYear(-3), venue: 'Sample Exhibition Hall', state: 'Selangor', organizer: 'Example Organiser', created_by: reviewer.id, created_at: now, updated_at: now }));
+  const fair = await add('public.projects', co({ code: 'DEMO-004', name: 'Demo home fair', stage: 'completed', project_kind: 'exhibition', brand: 'Demo Living', event_type_id: eventType.id, start_date: thisYear(-7), end_date: thisYear(-3), venue: 'Sample Exhibition Hall', state: 'Selangor', organizer: 'Example Organiser', created_by: reviewer.id, created_at: now, updated_at: now }));
   await add('public.project_finance', { project_id: fair.id, rental: 3000, total_sales: 18000, updated_at: now });
   await add('public.project_finance_lines', { project_id: fair.id, kind: 'income', category: 'sales', description: 'Invented takings', amount: 18000, occurred_at: thisYear(-3), company_id: COMPANY, created_at: now });
+  // A chat note by someone else: "Report message" and "Report this person" show only under one (ProjectChat). The chat is
+  // on the exhibition project's page; a renovation project opens a workspace without it.
+  await add('public.project_activity', co({ project_id: fair.id, action: 'note', user_id: colleague.id, note: 'Invented note: the booth banner is packed and ready to go.', created_at: new Date(at(-1)).toISOString() }));
   for (const p of [running, next]) {
     const section = await add('public.project_checklist_sections', co({ project_id: p.id, name: 'Design', sort_order: 10, stage_key: 'design' }));
     await add('public.project_checklist', co({ project_id: p.id, section_id: section.id, seq: 10, title: 'Site measurement', status: 'pending', due_date: day(3), owner_user_id: reviewer.id }));
