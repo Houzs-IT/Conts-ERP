@@ -37,7 +37,7 @@ import { BankAccountTabs, currentAccount } from './BankAccountTabs';
 import { fmtDateOrDash } from '../../vendor/shared/format';
 import { DataTable } from '../../components/DataTable';
 import { ReconcilePickProvider, byDateThenLine, useReconcilePick } from './bank-reconcile-pick';
-import { EntryDocument, EntryNumber, entryDocText } from './bank-entry-doc';
+import { EntryDocument, EntryNumber, ReceiptNumber, entryDocText } from './bank-entry-doc';
 import { useReturnScroll } from '../../lib/returnScroll';
 import { SetItNow } from '../../conts/SetItNow';
 
@@ -819,10 +819,14 @@ export const OpenLine = ({ line, isPicked = false, onPick, onRecordJournal }: {
                   onChange={() => setReceipt(r.id)}
                   aria-label={`Receipt ${r.orNumber} for line ${line.line_no}`} />
                 <span>
-                  <b>{r.orNumber}</b> · {fmtDateOrDash(r.paidAt ?? '')}
+                  <b><ReceiptNumber receipt={r} /></b> · {fmtDateOrDash(r.paidAt ?? '')}
                   {r.daysApart > 0 && <span className={grid.sub}> ({r.daysApart}d apart)</span>}
                   {r.named && <span className={`${look.pill} ${look.toneInfo}`} style={{ marginLeft: 6 }}>name agrees</span>}
-                  <div className={grid.sub}>{[r.docNo, r.customerName, r.method].filter(Boolean).join(' · ')}</div>
+                  <div className={grid.sub}>
+                    {r.docNo && <EntryDocument text={r.docNo} />}
+                    {r.docNo && (r.customerName || r.method) ? ' · ' : ''}
+                    {[r.customerName, r.method].filter(Boolean).join(' · ')}
+                  </div>
                 </span>
               </label>
             ))}
