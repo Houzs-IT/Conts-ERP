@@ -60,6 +60,18 @@ export const PRODUCT_CODE_CASCADE: readonly CascadeColumn[] = [
   { table: 'warehouse_rack_movements',   col: 'item_code' },
 ];
 
+/* Conts production and quotation columns, renamed together by scm.rename_production_code (migration 0586), never one by one:
+   the triggers on them read a changed code as a material taken out and another put in, so an open production order would
+   lose its materials or need them twice. */
+export const PRODUCTION_RENAME_COLUMNS: readonly string[] = [
+  'production_order_items.item_code',
+  'production_order_materials.item_code',
+  'reno_doc_lines.item_code',
+  'sku_compositions.material_code',
+  'sku_compositions.sku_code',
+  'so_line_materials.material_code',
+];
+
 export interface KeptColumn {
   /** schema.table.column */
   column: string;

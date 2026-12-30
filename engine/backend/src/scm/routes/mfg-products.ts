@@ -1496,6 +1496,15 @@ export const patchMfgProductHandler = async (c: AppContext) => {
         }
         if (count) cascadeCounts[`${t.table}.${t.col}`] = count;
       }
+      // Production orders, their materials, compositions and quotation lines, in one step (0586): see PRODUCTION_RENAME_COLUMNS.
+      const { data: production, error: prodErr } = await supabase.rpc('rename_production_code', { p_company: co.companyId, p_old: oldCode, p_new: newCode });
+      if (prodErr) {
+        return c.json({
+          error: 'rename_cascade_failed',
+          reason: `production orders: ${prodErr.message}. Nothing is lost — the SKU still has its old code; retry the rename.`,
+        }, 500);
+      }
+      for (const [column, count] of Object.entries((production ?? {}) as Record<string, number>)) if (count) cascadeCounts[column] = count;
     }
   }
 
