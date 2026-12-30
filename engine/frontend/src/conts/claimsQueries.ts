@@ -57,6 +57,8 @@ export type Receipt = {
   splitDraft?: SplitDraft | null;
   /** The supplier and the PO a Claim to Me names, as a request does (0424; chew, 2 Dec 2026), and the PO's number. */
   supplierId?: string | null; purchaseOrderId?: string | null; poNumber?: string | null;
+  /** The production orders its lines paid for, by number (0585). */
+  productionNumber?: string | null;
 };
 export type RequestStatus = "RENO_REVIEW" | "SUBMITTED" | "PART_PAID" | "PAID" | "REJECTED" | "CLOSED" | "WITHDRAWN";
 /** An AP invoice a request is paid through. */

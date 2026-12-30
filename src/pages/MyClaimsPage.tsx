@@ -37,7 +37,7 @@ import { paidAlready } from '../lib/utilityReplace';
 import { balanceSen, billLabel, canAskBalance, onBill, quoteTotalOfNote, updatedFromBill } from '../lib/requestApInvoice';
 import { depositSen, percentOf } from '../lib/deposit';
 import { paidBackBy } from '../lib/claimBank';
-import { MAX_CLAIM_FILES, MAX_READ_FILES, MAX_REQUEST_FILES, poGoesTo, poNote, posOfAddress } from '../lib/claimPos';
+import { MAX_CLAIM_FILES, MAX_READ_FILES, MAX_REQUEST_FILES, poGoesTo, poNote, posOfAddress, type OrderKind } from '../lib/claimPos';
 import { addReceipts, removeReceipt } from '../lib/claimReceipts';
 import { smallerPhotos } from '../lib/smallerPhoto';
 import { LinesEditor, blankLine, toLines, type LineDraft } from './claims/ClaimLines';
@@ -83,9 +83,11 @@ export default function MyClaimsPage() {
   /* A withdrawn or rejected request being changed to send again (chew, 13 Nov 2026): the Hand in form, filled in. */
   const [editing, setEditing] = useState<PaymentRequest | null>(null);
   const [reviewing, setReviewing] = useState<PaymentRequest | null>(null);
-  /* ?po=<id>,<id>: the POs ticked on the purchase order list, one Claim to me for all of them (chew, 16 Dec 2026). */
+  /* ?po=<id>,<id>: the POs ticked on the purchase order list, one Claim to me for all of them (chew, 16 Dec 2026).
+     ?pro=: the production orders ticked on theirs (finance, 30 Dec 2026). */
   const [params, setParams] = useSearchParams();
-  const ticked = params.get('po');
+  const tickedPro = params.get('pro');
+  const ticked = tickedPro ?? params.get('po');
   useEffect(() => { if (ticked) { setEditing(null); setReviewing(null); setHandInKind('claim'); setTab('handin'); } }, [ticked]);
   const startHandIn = (kind: Kind) => { setEditing(null); setHandInKind(kind); setTab('handin'); };
   const startEdit = (q: PaymentRequest) => { setEditing(q); setTab('handin'); };
@@ -102,7 +104,7 @@ export default function MyClaimsPage() {
       <PageHeader title="My claims" sub="Claim back what you paid, or ask finance to pay a supplier." />
       {me.error && <StaleBanner message={me.error} onRetry={me.reload} />}
       <Segmented label="My claims" options={tabs} value={tab} onChange={t => { if (t !== 'handin') setEditing(null); setReviewing(null); setTab(t); }} className="self-start" />
-      {tab === 'handin' && me.data && <HandInForm key={editing?.id ?? ticked ?? 'new'} me={me.data} initialKind={editing ? 'direct' : handInKind} editing={editing} ticked={editing ? null : ticked}
+      {tab === 'handin' && me.data && <HandInForm key={editing?.id ?? ticked ?? 'new'} me={me.data} initialKind={editing ? 'direct' : handInKind} editing={editing} ticked={editing ? null : ticked} tickedKind={tickedPro ? 'pro' : 'po'}
         onDone={showMine} onCancelEdit={() => { setEditing(null); setTab('mine'); }} />}
       {tab === 'mine' && <Mine month={mineMonth} onMonthChange={setMineMonth} onHandIn={startHandIn} onEdit={startEdit} />}
       {tab === 'owed' && <InvoiceOwed items={owedList} loading={owed.loading} error={owed.error} reload={owed.reload} />}
@@ -140,9 +142,9 @@ function BookedList({ matches }: { matches: BookedMatch[] }) {
  *  (chew, 13 Nov 2026); its papers stay unless removed, and new ones can be added. */
 interface ReviewingRequest { request: PaymentRequest; onBack: () => void; onDone: () => void }
 
-function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, reviewing, ticked = null }: {
+function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, reviewing, ticked = null, tickedKind = 'po' }: {
   me: Me; initialKind: Kind; onDone: (mineMonth: string) => void; editing?: PaymentRequest | null; onCancelEdit?: () => void; reviewing?: ReviewingRequest;
-  ticked?: string | null;
+  ticked?: string | null; tickedKind?: OrderKind;
 }) {
   const toast = useToast();
   const [bookedDialog, askBooked] = useConfirm();
@@ -204,8 +206,9 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
   const poId = po?.id ?? '';
   const onePo = useOnePo(poId);
   /* A claim for several POs: they take the place of the one supplier and PO, the typed amount and the lines. */
-  const claimPos = useClaimPos(posOfAddress(ticked));
+  const claimPos = useClaimPos(posOfAddress(ticked), tickedKind);
   const several = kind === 'claim' && claimPos.isOpen;
+  const onProduction = several && claimPos.kind === 'pro';
   /* Someone whose department keeps petty cash chooses, as on the phone, whether this claim is paid from it or by
      finance's transfer (chew, 26 Nov 2026: Alex's own claims are not all petty cash). */
   const floatOffered = me.route === 'float';
@@ -392,7 +395,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
 
   const claim = kind === 'claim';
   const shownSen = several ? claimPos.totalSen : amountSen;
-  const missSentence = fixSentence(MISS_ORDER.map(f => misses[f] && missName(f, claim, several)));
+  const missSentence = fixSentence(MISS_ORDER.map(f => misses[f] && missName(f, claim, several, onProduction)));
   const keptHref = (fileId: string) => (reviewing ? renoReviewFileHref(reviewing.request.id, fileId) : requestFileHref(editing?.id ?? '', fileId));
   const papersRow = (label: string, hint: string) => (
     <>
@@ -409,7 +412,7 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
       <KeyFacts cols={2} items={[
         ...(reviewing ? [{ label: 'Reviewing', value: reviewing.request.requestNo }] : []),
         { label: 'Hand in as', value: claim ? 'Claim to me' : 'Request payment' },
-        several ? { label: 'Purchase orders', value: String(claimPos.pos.length) } : { label: 'Lines', value: String(lines.length) },
+        several ? { label: onProduction ? 'Production orders' : 'Purchase orders', value: String(claimPos.pos.length) } : { label: 'Lines', value: String(lines.length) },
         { label: 'Amount', value: shownSen ? rm(shownSen) : 'Not entered' },
         { label: claim ? 'Paid back by' : 'Paid by', value: claim ? (paidFromFloat ? 'Petty cash' : 'Finance, by transfer') : 'Finance, by transfer' },
         ...(transfer ? [{ label: 'Paid back to', value: <WrappedFact text={paidBack.shownName} /> }] : []),
@@ -524,7 +527,10 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
           <Field label="Anything finance should know (optional)" value={note} onChange={e => setNote(e.target.value)} maxLength={500} />
         </ClaimSection>
         {(missSentence ?? problem) && <div role="alert" className={cx('px-3 py-2 rounded-control text-copy', TONE.critical.bg, TONE.critical.text)}>{missSentence ?? problem}</div>}
+        {/* One claim is paid to one person, whoever the trips were for (finance, 30 Dec 2026: Fong hands in Alex's). */}
+        {onProduction && transfer && !paidBack.someoneElse && <RowHelp>Finance will pay you, {me.name}. If another person paid, choose "Someone else's" above.</RowHelp>}
         <div className={FORM_FOOTER}>
+          {onProduction && transfer && <span className="mr-auto self-center text-copy">Finance will pay: <b>{paidBack.someoneElse ? paidBack.shownName : me.name}</b></span>}
           {reviewing && <Button variant="secondary" disabled={busy} onClick={() => setIsSendingBack(true)}>Send back</Button>}
           <Button variant="primary" loading={busy} disabled={reading} disabledReason="Reading the papers first." onClick={() => void send()}>{claim ? 'Hand in' : editing ? (editing.status === 'SUBMITTED' || editing.status === 'RENO_REVIEW' ? 'Save changes' : 'Send to finance again') : 'Send to finance'}</Button>
         </div>
@@ -550,8 +556,8 @@ function HandInForm({ me, initialKind, onDone, editing = null, onCancelEdit, rev
 type MissField = 'pos' | 'amount' | 'papers' | 'payee' | 'lines' | 'paidTo';
 /* In the order the form shows them, so the sentence reads as the page does. */
 const MISS_ORDER: MissField[] = ['pos', 'payee', 'papers', 'amount', 'lines', 'paidTo'];
-const missName = (f: MissField, claim: boolean, several: boolean): string => ({
-  pos: 'the purchase orders', amount: claim ? 'the amount' : 'the bill total', papers: claim ? (several ? 'the receipts' : 'the receipt photo') : 'the papers',
+const missName = (f: MissField, claim: boolean, several: boolean, onProduction: boolean): string => ({
+  pos: onProduction ? 'the production orders' : 'the purchase orders', amount: claim ? 'the amount' : 'the bill total', papers: claim ? (several ? 'the receipts' : 'the receipt photo') : 'the papers',
   payee: 'who is paid', lines: 'the lines', paidTo: 'the bank account',
 } satisfies Record<MissField, string>)[f];
 
@@ -694,6 +700,7 @@ function ReceiptDetail({ receipt, onClose, onDelete }: { receipt: Receipt; onClo
         { label: 'Date on the receipt', value: date(receipt.spendDate) },
         { label: 'Shop', value: <WrappedFact text={receipt.vendorName ?? '—'} /> },
         ...(receipt.poNumber ? [{ label: 'PO', value: receipt.poNumber }] : []),
+        ...(receipt.productionNumber ? [{ label: 'Production order', value: receipt.productionNumber }] : []),
         { label: 'Paid back by', value: paybackRoute(receipt) },
         ...(receipt.bank ? [{ label: 'Paid back to', value: <WrappedFact text={`${receipt.bank.accountName}, ${receipt.bank.bankName} ${receipt.bank.accountNo}`} /> }] : []),
       ]} />
@@ -817,7 +824,7 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
   const [openRequest, setOpenRequest] = useState<PaymentRequest | null>(null);
   const rCols: Column<Receipt>[] = [
     { key: 'date', label: 'Date', type: 'date', value: r => r.spendDate, phone: 'meta' },
-    { key: 'no', label: 'Claim', value: r => r.receiptNo, sub: r => r.poNumber ?? null },
+    { key: 'no', label: 'Claim', value: r => r.receiptNo, sub: r => r.poNumber ?? r.productionNumber ?? null },
     { key: 'shop', label: 'Shop', value: r => r.vendorName ?? '', sub: r => r.lines.map(l => l.description).filter(Boolean).join('; '), phone: 'title' },
     { key: 'amount', label: 'Amount', type: 'money', value: r => r.amountSen, struck: r => !isPaidBack(r) },
     { key: 'status', label: 'Status', type: 'status', status: receiptStatus, width: REASON_COLUMN_WIDTH_PX, alert: receiptRejectionAlert, sub: r => (receiptRejectionAlert(r) ? null : r.rejectReason ?? paybackTo(r)) },

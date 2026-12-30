@@ -35,6 +35,8 @@ export interface Receipt {
   bank?: ClaimBank | null;
   /** The supplier and the PO a Claim to Me names, as a request does (chew, 2 Dec 2026), and the PO's number. */
   supplierId?: string | null; purchaseOrderId?: string | null; poNumber?: string | null;
+  /** The production orders its lines paid for, by number. */
+  productionNumber?: string | null;
 }
 export interface PaymentRequest {
   id: string; requestNo: string; type: 'PAYMENT' | 'DEPOSIT'; payeeName: string; amountSen: number; status: RequestStatus; reason: string | null;
@@ -63,6 +65,8 @@ export interface MyFloat { float: { id: string; floatSen: number; balanceSen: nu
 export interface NewLine { unitId?: string; maintenanceIssueId?: string; projectId?: number | null; amountSen: number; description?: string; subDepartmentId?: string;
   /** On a claim for several POs: the PO this line paid (chew, 16 Dec 2026; lib/claimPos.ts). */
   purchaseOrderId?: string;
+  /** On a claim for several production orders: the one this line paid (finance, 30 Dec 2026). */
+  productionOrderId?: string;
   /** On a line for a unit (a payment request, or a claim): what its owner pays back (chew, 20 and 23 Nov 2026). */
   recoverSen?: number }
 /** A sub-department a line can be put on (SOP 1.1: the department starts as the person's, and may be changed): GET /claims/sub-departments. */

@@ -143,10 +143,10 @@ export async function syncFromVoucherBestEffort(sb: Db, pvId: string): Promise<v
       if (!mine.length || same(mine, current)) continue;
       const gone = await sb.from('staff_receipt_lines').delete().eq('receipt_id', id);
       if (gone.error) throw new Error(gone.error.message);
-      /* Its job and the PO it paid for stay with the money: each part of a line split over projects is for the same PO. */
+      /* Its job and the order it paid for stay with the money: each part of a line split over projects is for the same PO. */
       const from = cameFrom(mine, current);
       const ins = await sb.from('staff_receipt_lines').insert(mine.map((l, i) => ({ ...l, maintenance_issue_id: from[i]?.maintenance_issue_id ?? null,
-        purchase_order_id: from[i]?.purchase_order_id ?? null, sort: i, receipt_id: id })));
+        purchase_order_id: from[i]?.purchase_order_id ?? null, production_order_id: from[i]?.production_order_id ?? null, sort: i, receipt_id: id })));
       if (ins.error) {
         await sb.from('staff_receipt_lines').insert(current.map(({ id: _i, ...l }) => l));
         throw new Error(ins.error.message);

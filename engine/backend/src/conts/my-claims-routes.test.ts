@@ -295,6 +295,78 @@ describe('Claim to Me against a PO (chew, 2 Dec 2026: the same as Direct pay)', 
   });
 });
 
+describe('several production orders on one claim (finance, 30 Dec 2026: a Grab trip is an order of its own)', () => {
+  const ORDER = { company_id: CO, status: 'SUBMITTED', currency: 'MYR' };
+  const tripsWorld = () => {
+    const sb = world();
+    sb.tables.projects!.push({ id: 8, company_id: CO, code: 'RN-2612-001', name: 'CEDAR', funding: 'internal', limit_pct_bp: null, budget_sen: 10_000 });
+    sb.tables.production_orders = [
+      { ...ORDER, id: 'T1', po_number: 'TC-PRO-2612-001', total_sen: 1_800, project_id: 7 },
+      { ...ORDER, id: 'T2', po_number: 'TC-PRO-2612-002', total_sen: 5_000, project_id: null },
+      { ...ORDER, id: 'DEAD', po_number: 'TC-PRO-2612-003', total_sen: 100, project_id: 7, status: 'CANCELLED' },
+      { ...ORDER, id: 'THEIRS', company_id: 2, po_number: 'XX-PRO-1', total_sen: 100, project_id: null },
+    ];
+    const item = (id: string, order: string, line_no: number, name: string, sen: number) => ({ id, company_id: CO, production_order_id: order, line_no, item_code: 'GRAB', material_name: name, line_total_sen: sen });
+    sb.tables.production_order_items = [item('A', 'T1', 1, 'Workshop to site', 1_800), item('B', 'T2', 1, 'Site to workshop', 3_000), item('C', 'T2', 2, 'Toll', 2_000), item('D', 'DEAD', 1, 'Trip', 100)];
+    const at = (id: string, order: string, project: number) => ({ production_item_id: id, production_order_id: order, company_id: CO, project_id: project, project_from: 'line' });
+    sb.tables.v_production_line_projects = [at('A', 'T1', 7), at('B', 'T2', 7), at('C', 'T2', 8), at('D', 'DEAD', 7)];
+    return sb;
+  };
+  const TRIPS = [
+    { productionOrderId: 'T1', projectId: 7, amountSen: 1_750 },
+    { productionOrderId: 'T2', projectId: 7, amountSen: 3_000 }, { productionOrderId: 'T2', projectId: 8, amountSen: 2_000 },
+  ];
+  const opened = async (a: any, ids: string) => ((await (await get(a, `/production-orders?ids=${ids}`)).json()) as any).purchaseOrders;
+  const send = (a: any, lines: unknown[], more: object = {}) => handIn(a, { amountSen: (lines as any[]).reduce((n, l) => n + l.amountSen, 0), lines, ...more });
+
+  test('T1: the form opens each with its work, its projects and its amount; field staff see none', async () => {
+    expect(await opened(appFor(tripsWorld(), OPS), 'T2,T1,THEIRS')).toEqual([
+      { id: 'T1', poNumber: 'TC-PRO-2612-001', status: 'SUBMITTED', totalSen: 1_800, supplierName: 'Workshop to site', coveredBy: [], projects: [{ projectId: 7, label: expect.any(String), leftSen: 1_800 }] },
+      { id: 'T2', poNumber: 'TC-PRO-2612-002', status: 'SUBMITTED', totalSen: 5_000, supplierName: 'Site to workshop and 1 more', coveredBy: [],
+        projects: [{ projectId: 7, label: expect.any(String), leftSen: 3_000 }, { projectId: 8, label: 'RN-2612-001 · CEDAR', leftSen: 2_000 }] },
+    ]);
+    expect(await opened(appFor(tripsWorld(), TECH), 'T1')).toEqual([]);
+    expect((await get(appFor(tripsWorld(), OPS), `/production-orders?ids=${Array.from({ length: 51 }, (_, i) => `P${i}`).join(',')}`)).status).toBe(422);
+  });
+  test('T2: one claim for all of them, each line naming its order, no supplier to pay, and the numbers on the claim', async () => {
+    const sb = tripsWorld();
+    const a = appFor(sb, OPS);
+    expect((await send(a, TRIPS)).status).toBe(201);
+    const claim = sb.tables.staff_receipts![0]!;
+    expect([claim.amount_sen, claim.supplier_id ?? null, claim.purchase_order_id ?? null, claim.vendor_name ?? null]).toEqual([6_750, null, null, null]);
+    expect(sb.tables.staff_receipt_lines!.map(l => [l.production_order_id, l.purchase_order_id, l.project_id, l.amount_sen, l.description])).toEqual([
+      ['T1', null, 7, 1_750, 'TC-PRO-2612-001 · Workshop to site'],
+      ['T2', null, 7, 3_000, 'TC-PRO-2612-002 · Site to workshop and 1 more'], ['T2', null, 8, 2_000, 'TC-PRO-2612-002 · Site to workshop and 1 more'],
+    ]);
+    expect(((await (await get(a, '/receipts')).json()) as any).receipts[0]).toMatchObject({ poNumber: null, productionNumber: 'TC-PRO-2612-001, TC-PRO-2612-002' });
+  });
+  test('T3: an order on a claim is not claimed again until that claim is turned down or withdrawn', async () => {
+    const sb = tripsWorld();
+    const a = appFor(sb, OPS);
+    expect((await send(a, [TRIPS[0]])).status).toBe(201);
+    const claim = sb.tables.staff_receipts![0]!;
+    expect((await opened(a, 'T1'))[0]).toMatchObject({ coveredBy: [claim.receipt_no], projects: [{ leftSen: 0 }] });
+    const again = await send(a, TRIPS);
+    expect([again.status, ((await again.json()) as any).message]).toEqual([422, `TC-PRO-2612-001 is already on ${claim.receipt_no}. Remove it from this claim.`]);
+    expect(sb.tables.staff_receipts).toHaveLength(1);
+    for (const paid of ['CHECKED', 'PAID_BACK']) { claim.status = paid; expect((await send(a, [TRIPS[0]])).status).toBe(422); }
+    claim.status = 'REJECTED';
+    expect((await send(a, [TRIPS[0]])).status).toBe(201);
+  });
+  test('T4: refused: cancelled, another company\'s, a project it is not for, a line without one, mixed with a PO, field staff', async () => {
+    const sb = tripsWorld();
+    const status = async (lines: unknown[], more: object = {}, who = OPS) => (await send(appFor(sb, who), lines, more)).status;
+    expect(await status([{ productionOrderId: 'DEAD', projectId: 7, amountSen: 100 }])).toBe(422);
+    expect(await status([{ productionOrderId: 'THEIRS', projectId: null, amountSen: 100 }])).toBe(422);
+    expect(await status([{ productionOrderId: 'T1', projectId: 8, amountSen: 100 }])).toBe(422);
+    expect(await status([TRIPS[0], { amountSen: 50 }])).toBe(422);
+    expect(await status([TRIPS[0], { purchaseOrderId: 'PO1', projectId: 7, amountSen: 50 }])).toBe(422);
+    expect(await status([TRIPS[0]], { purchaseOrderId: 'PO1' })).toBe(422);
+    expect(await status([TRIPS[0]], {}, TECH)).toBe(422);
+    expect(sb.tables.staff_receipts ?? []).toHaveLength(0);
+  });
+});
+
 describe('POs for several projects, and several POs on one claim (chew, 16 Dec 2026)', () => {
   const PO = { company_id: CO, status: 'SUBMITTED', currency: 'MYR' };
   const item = (id: string, po: string, line_no: number, sen: number, project: number | null = null) => ({ id, company_id: CO, purchase_order_id: po, line_no, line_total_sen: sen, project_id: project });

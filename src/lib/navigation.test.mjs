@@ -52,6 +52,9 @@ test('The frame may open My claims on the ticked purchase orders, fifty at most'
   const claim = (...ids) => `/supply/my-claims?po=${ids.join(',')}`;
   assert.equal(openablePath(claim(po(1))), claim(po(1)));
   assert.equal(openablePath(claim(po(1), po(2))), claim(po(1), po(2)));
+  const production = `/supply/my-claims?pro=${po(1)},${po(2)}`;
+  assert.equal(openablePath(production), production);
+  assert.equal(openablePath(`${claim(po(1))}&pro=${po(2)}`), null);
   for (const bad of ['/supply/my-claims', '/my-claims', claim(), claim('1'), `${claim(po(1))}&tab=mine`, `${claim(po(1))},`, claim(...Array.from({ length: 51 }, (_, i) => po(i)))]) {
     assert.equal(openablePath(bad), null, bad);
   }
