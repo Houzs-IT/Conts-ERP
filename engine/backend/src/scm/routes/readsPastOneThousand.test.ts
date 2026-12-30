@@ -14,8 +14,8 @@ const id = (i: number) => String(i).padStart(5, '0');
 test('a salesperson sees a group whose first SKU is past the 1,000th', async () => {
   const sku = (i: number, group: string): Row => ({ id: id(i), company_id: 1, status: 'ACTIVE', company_side: null, category_group: group, sub_category: `${group}-1` });
   const sb = capped({ mfg_products: [...Array.from({ length: 2300 }, (_, i) => sku(i, 'WORKS')), sku(2300, 'LIGHTING')] });
-  const app = new Hono();
-  app.use('*', async (c, next) => { c.set('supabase' as never, sb as never); c.set('companyId' as never, 1 as never); await next(); });
+  const app = new Hono<{ Variables: Record<string, unknown> }>();
+  app.use('*', async (c, next) => { c.set('supabase', sb); c.set('companyId', 1); await next(); });
   app.route('/', mfgProducts);
   const body = await (await app.request('/visible-categories')).json();
   expect(body).toEqual({ limited: true, groups: ['WORKS', 'LIGHTING'], subs: ['WORKS-1', 'LIGHTING-1'] });
