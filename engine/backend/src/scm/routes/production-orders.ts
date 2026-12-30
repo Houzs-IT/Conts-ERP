@@ -58,7 +58,8 @@ import { voChangeWaiting } from '../lib/renovation-po-change-guard';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
 import { resolveCreatorStaffId } from '../lib/salesScope';
 import { heldSoBehindLines, soOnHoldResponse } from '../lib/source-document-gates';
-import { projectChange, projectOfSoLines, readNamedProject } from '../lib/po-project';
+import { projectChange, projectOfSoLines, projectsById, readNamedLineProjects, readNamedProject } from '../lib/po-project';
+import { productionOrderIdsByLineProject, projectLabelOf, projectsOfOrders, readProductionLineProjects } from '../lib/production-project';
 import { listProjectsHandler } from '../../conts/project-limit-routes';
 import { actualMinutesByOrder, entryAddHandler, entryDeleteHandler, entryEditHandler, hoursGetHandler, stopRunningTimers, timerStartHandler, timerStopHandler } from './production-hours';
 
@@ -110,7 +111,7 @@ const PO_AUDIT_SELECT =
 const ITEM_COLS = 'line_no, id, production_order_id, binding_id, material_kind, item_code, material_name, supplier_sku, qty, unit_price_sen, line_total_sen, received_qty, notes, created_at, ' +
   'item_group, description, description2, uom, discount_sen, unit_cost_sen, gap_inches, divan_height_inches, divan_price_sen, leg_height_inches, leg_price_sen, ' +
   'custom_specials, line_suffix, special_order_price_sen, variants, delivery_date, warehouse_id, supplier_delivery_date_2, supplier_delivery_date_3, supplier_delivery_date_4, ' +
-  'so_item_id, photo_urls, room, category_group, sub_category';
+  'so_item_id, source_po_item_id, project_id, photo_urls, room, category_group, sub_category';
 
 /** His estimate in days: blank is no estimate. */
 const productionTime = (v: unknown): number | null => {
@@ -153,7 +154,7 @@ async function recomputePoTotals(sb: any, poId: string) {
 }
 
 /* Keep header expected_at in sync with the lines: earliest non-null line
-   delivery_date, else null. Mirrors the PO-create rule so a per-line Delivery
+   delivery_date, else the date the order already has. Mirrors the PO-create rule so a per-line Delivery
    Date edit shows on the PO list + PDF (both read the header expected_at).
    Best-effort: never fail the line write on this. (Commander 2026-06-18 #2/#3) */
 export async function recomputePoExpectedAt(sb: any, poId: string) {
@@ -166,7 +167,7 @@ export async function recomputePoExpectedAt(sb: any, poId: string) {
       .filter((d): d is string => Boolean(d))
       .sort();
     await sb.from('production_orders')
-      .update({ expected_at: dates[0] ?? null, updated_at: new Date().toISOString() })
+      .update({ ...(dates[0] ? { expected_at: dates[0] } : {}), updated_at: new Date().toISOString() })
       .eq('id', poId);
   } catch (e) {
     console.error('[recomputePoExpectedAt] best-effort failed', { poId, error: e });
@@ -281,7 +282,6 @@ productionOrders.get('/', async (c) => {
   const stampRows = (listed: unknown) => ((listed ?? []) as Array<{ id: string } & Record<string, unknown>>).map((r) => ({ ...r, has_children: false, transfer_to_grns: [] }));
   /* What the page's rows need, asked for together as soon as the page answers; none of it waits for the counts. */
   const readPageParts = (rows: ReturnType<typeof stampRows>) => {
-    const projectIds = [...new Set(rows.map((r) => Number((r as { project_id?: number | null }).project_id)).filter(Boolean))];
     /* Each order's customer, from its lines' sales orders, for the list's "project - customer" heading (owner,
        24 Nov 2026). A label: a failed read leaves it blank rather than failing the list. */
     type SoHead = { debtor_name: string | null };
@@ -289,9 +289,13 @@ productionOrders.get('/', async (c) => {
     type OrderSo = { production_order_id: string; so: SoLine | SoLine[] | null };
     return {
       rows,
-      projectsRead: projectIds.length > 0
-        ? eager((async () => supabase.schema('public').from('projects').select('id, code, name, state').in('id', projectIds))())
-        : null,
+      projectsRead: eager((async () => {
+        const projectsOf = await projectsOfOrders(supabase, activeCompanyId(c), rows);
+        const projectIds = [...new Set([...rows.map((r) => Number((r as { project_id?: number | null }).project_id)).filter(Boolean), ...[...projectsOf.values()].flat()])];
+        if (projectIds.length === 0) return { projectsOf, projects: [] };
+        const { data: projects } = await supabase.schema('public').from('projects').select('id, code, name, state').in('id', projectIds);
+        return { projectsOf, projects: projects ?? [] };
+      })()),
       customersRead: eager(chunkIn<OrderSo>(rows.map((r) => r.id), (batch, from, to) =>
         supabase.from('production_order_items').select('production_order_id, so:mfg_sales_order_items!inner (so:mfg_sales_orders!inner (debtor_name))')
           .in('production_order_id', batch).order('id').range(from, to))),
@@ -375,12 +379,12 @@ productionOrders.get('/', async (c) => {
   if (pageParts) {
     const stamped = { rows: pageParts.rows };
     const projectStates = new Map<number, string | null>();
-    if (pageParts.projectsRead) {
-      const { data: projects } = (await pageParts.projectsRead)();
-      const list = (projects ?? []) as Array<{ id: number; code: string | null; name: string | null; state: string | null }>;
+    const { projectsOf, projects } = (await pageParts.projectsRead)();
+    if (projects.length > 0) {
+      const list = projects as Array<{ id: number; code: string | null; name: string | null; state: string | null }>;
       const labels = new Map(list.map((x) => [Number(x.id), [x.code, x.name].filter(Boolean).join(' · ')]));
       for (const x of list) projectStates.set(Number(x.id), x.state);
-      for (const r of stamped.rows) (r as Record<string, unknown>).project_label = labels.get(Number((r as { project_id?: number | null }).project_id)) ?? null;
+      for (const r of stamped.rows) (r as Record<string, unknown>).project_label = projectLabelOf(projectsOf.get(r.id) ?? [], labels);
     }
     const one = <T,>(v: T | T[] | null): T | null => (Array.isArray(v) ? v[0] ?? null : v);
     const customers = (await pageParts.customersRead)();
@@ -402,11 +406,12 @@ productionOrders.get('/', async (c) => {
   const purchaseOrders = stampRows(data) as Array<{ id: string } & Record<string, unknown>>;
   /* The phone's list: no project state on this path, so a state-only holiday is not counted here. */
   await attachProgress(supabase, purchaseOrders, () => null);
-  const projectRows = [...new Set(purchaseOrders.map((r) => Number(r.project_id)).filter(Boolean))];
+  const projectsOf = await projectsOfOrders(supabase, activeCompanyId(c), purchaseOrders);
+  const projectRows = [...new Set([...projectsOf.values()].flat())];
   if (projectRows.length > 0) {
     const { data: projects } = await supabase.schema('public').from('projects').select('id, code, building, unit_no').in('id', projectRows);
     const label = new Map(((projects ?? []) as Array<{ id: number; code: string | null; building: string | null; unit_no: string | null }>).map((x) => [Number(x.id), [x.building, x.unit_no].filter(Boolean).join(' ') || x.code]));
-    for (const r of purchaseOrders) (r as Record<string, unknown>).project_label = label.get(Number(r.project_id)) ?? null;
+    for (const r of purchaseOrders) (r as Record<string, unknown>).project_label = projectLabelOf(projectsOf.get(r.id) ?? [], label);
   }
   if (!mayReadProductionPrices(c)) hidePrices(purchaseOrders);
   return c.json({ purchaseOrders });
@@ -459,7 +464,12 @@ productionOrders.get('/links', async (c) => {
   const soDocNo = c.req.query('soDocNo');
   const projectId = c.req.query('projectId');
   if (projectId) {
-    const { data, error } = await scopeToCompanyId(sb.from('production_orders').select('id, po_number, status, received_at').eq('project_id', Number(projectId)).neq('status', 'CANCELLED'), co.companyId).order('po_date');
+    const wantedProject = Number(projectId);
+    if (!Number.isInteger(wantedProject) || wantedProject <= 0) return c.json({ error: 'bad_project', reason: 'The project is not valid.' }, 400);
+    const byItem = await productionOrderIdsByLineProject(sb, co.companyId, [wantedProject]);
+    if (byItem.error) return c.json({ error: 'load_failed', reason: byItem.error }, 500);
+    const { data, error } = await scopeToCompanyId(sb.from('production_orders').select('id, po_number, status, received_at')
+      .or([`project_id.eq.${wantedProject}`, ...(byItem.ids.length > 0 ? [`id.in.${pgrestInList(byItem.ids)}`] : [])].join(',')).neq('status', 'CANCELLED'), co.companyId).order('po_date');
     if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
     return c.json({ productionOrders: data ?? [] });
   }
@@ -880,14 +890,23 @@ productionOrders.get('/:id', async (c) => {
   const projectId = header.project_id == null ? null : Number(header.project_id);
   const { data: projectRow } = projectId == null ? { data: null } : await supabase.schema('public').from('projects').select('id, code, name, state, building, unit_no').eq('id', projectId).maybeSingle();
   const project = (projectRow ?? null) as { id: number; code: string | null; name: string | null; state: string | null; building: string | null; unit_no: string | null } | null;
-  const [holidayRows, { data: workers }, changes] = await Promise.all([
+  const [lineProjects, holidayRows, { data: workers }, changes] = await Promise.all([
+    readProductionLineProjects(supabase, activeCompanyId(c), [id]),
     loadHolidays(supabase),
     supabase.from('production_order_workers').select('id, person_key, name, trade, how').eq('production_order_id', id).order('created_at'),
     changesAfterStart(supabase, { ...header, source_po: sourcePo }, itemRows.map((it) => it.so_item_id as string | null).filter(Boolean) as string[]),
   ]);
+  if (lineProjects.error) return c.json({ error: 'load_failed', reason: lineProjects.error }, 500);
+  const named = await projectsById(supabase, lineProjects.lines.map((line) => line.project_id));
+  if (named.error) return c.json({ error: 'load_failed', reason: named.error }, 500);
+  const projectOfItem = new Map(lineProjects.lines.map((line) => [line.production_item_id, line]));
+  const itemsWithProject = items.map((item) => {
+    const line = projectOfItem.get(item.id);
+    return { ...item, line_project: line?.project_id == null ? null : named.projects.get(Number(line.project_id)) ?? null, project_from: line?.project_from ?? null };
+  });
   const progress = progressOf(header as never, todayMyt(), holidaySet(holidayRows, project?.state));
-  const out = { purchaseOrder, items, linkedSo, project, progress, workers: workers ?? [], changes, holidays: [...holidaySet(holidayRows, project?.state)], completion: { grn: grn.data ?? null, deliveryOrder: dord.data ?? null } };
-  if (!mayReadProductionPrices(c)) hidePrices([out.purchaseOrder as unknown as Record<string, unknown>, ...(items as Array<Record<string, unknown>>)]);
+  const out = { purchaseOrder, items: itemsWithProject, linkedSo, project, progress, workers: workers ?? [], changes, holidays: [...holidaySet(holidayRows, project?.state)], completion: { grn: grn.data ?? null, deliveryOrder: dord.data ?? null } };
+  if (!mayReadProductionPrices(c)) hidePrices([out.purchaseOrder as unknown as Record<string, unknown>, ...(itemsWithProject as Array<Record<string, unknown>>)]);
   return c.json(out);
 });
 
@@ -1051,7 +1070,9 @@ const createProductionOrder = async (c: any) => {
   const soItemIds = items.map((orderLine) => orderLine.soItemId).filter((soItemId): soItemId is string => typeof soItemId === 'string' && soItemId !== '');
   const soProject = await projectOfSoLines(supabase, activeCompanyId(c), soItemIds);
   if (soProject.error) return refuseWithoutWriting(c, { error: 'load_failed', reason: soProject.error }, 500);
-  const orderProject = soProject.projectId == null ? formProject : await readNamedProject(supabase, activeCompanyId(c), soProject.projectId);
+  const itemProjects = await readNamedLineProjects(supabase, activeCompanyId(c), items);
+  if (!itemProjects.ok) return refuseWithoutWriting(c, itemProjects.body, itemProjects.status);
+  const orderProject = await readNamedProject(supabase, activeCompanyId(c), soProject.projectId ?? formProject.project?.id ?? itemProjects.shared);
   if (!orderProject.ok) return refuseWithoutWriting(c, orderProject.body, orderProject.status);
   let subtotal = 0;
   const itemRows = items.map((it) => {
@@ -1068,7 +1089,7 @@ const createProductionOrder = async (c: any) => {
       supplier_delivery_date_4: dateOrNull(it.supplierDeliveryDate4) ?? headerD4, warehouse_id: (it.warehouseId as string | undefined) ?? null,
       variants: (it.variants as unknown) ?? null, description: (it.description as string | undefined) ?? null,
       ...lineIdentityFields(groupOf, it, buildVariantSummary),
-      so_item_id: (it.soItemId as string | undefined) ?? null,
+      so_item_id: (it.soItemId as string | undefined) ?? null, project_id: itemProjects.of(it),
     };
   });
   const yymm = todayMyt().slice(2, 7).replace('-', '');
@@ -1303,6 +1324,8 @@ productionOrders.post('/:id/items', async (c) => {
   const parsedLine = parseLineNumbers({ qty: { value: it.qty, fallback: 1 }, unitPriceSen: { value: it.unitPriceSen }, discountSen: { value: it.discountSen } });
   if (!parsedLine.ok) return c.json(invalidLineNumberBody(parsedLine.invalid), 400);
   const { qty, unitPriceSen, discountSen } = parsedLine.nums as { qty: number; unitPriceSen: number; discountSen: number };
+  const named = await readNamedProject(sb, co.companyId, it.projectId);
+  if (!named.ok) return c.json(named.body, named.status);
   const row: Record<string, unknown> = {
     production_order_id: poId, so_item_id: ((it.soItemId ?? it.so_item_id) as string | null | undefined) || null, binding_id: (it.bindingId as string) ?? null,
     material_kind: (it.materialKind as string) ?? 'mfg_product', item_code: it.itemCode, material_name: it.materialName, supplier_sku: (it.supplierSku as string) ?? null,
@@ -1313,6 +1336,7 @@ productionOrders.post('/:id/items', async (c) => {
     description: (it.description as string) ?? null, ...lineIdentityFields(addGroupOf, it, buildVariantSummary), uom: (it.uom as string) ?? 'UNIT', discount_sen: discountSen,
     unit_cost_sen: Number(it.unitCostSen ?? 0), delivery_date: dateOrNull(it.deliveryDate), supplier_delivery_date_2: dateOrNull(it.supplierDeliveryDate2),
     supplier_delivery_date_3: dateOrNull(it.supplierDeliveryDate3), supplier_delivery_date_4: dateOrNull(it.supplierDeliveryDate4), warehouse_id: (it.warehouseId as string) ?? null,
+    project_id: named.project?.id ?? null,
   };
   let data: unknown;
   if (sourcePoId) {
@@ -1333,7 +1357,10 @@ productionOrders.post('/:id/items', async (c) => {
   await recordEntityAudit(sb, {
     entityType: 'PRODUCTION_ORDER', entityId: poId, entityDocNo: meta.docNo, action: 'UPDATE', actor: c.get('houzsUser'), companyId: meta.companyId ?? activeCompanyId(c),
     statusSnapshot: meta.status, note: `Line added: ${String(it.itemCode ?? '')}`,
-    fieldChanges: compactChanges(PO_LINE_AUDIT_FIELDS.map(([camel, snake]) => fieldChange(camel, null, added[snake] ?? null))),
+    fieldChanges: [
+      ...compactChanges(PO_LINE_AUDIT_FIELDS.map(([camel, snake]) => fieldChange(camel, null, added[snake] ?? null))),
+      ...await projectChange(sb, null, named.project),
+    ],
   });
   return c.json({ item: data }, 201);
 });
@@ -1345,7 +1372,7 @@ productionOrders.patch('/:id/items/:itemId', async (c) => {
   const sb = c.get('supabase');
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
-  const { data: prevRow } = await scopeToCompanyId(sb.from('production_order_items').select(PO_LINE_AUDIT_SELECT + ', variants, so_item_id, material_kind, source_po_item_id, order:production_orders!inner (status)').eq('id', itemId).eq('production_order_id', poId), co.companyId).maybeSingle();
+  const { data: prevRow } = await scopeToCompanyId(sb.from('production_order_items').select(PO_LINE_AUDIT_SELECT + ', variants, so_item_id, material_kind, source_po_item_id, project_id, order:production_orders!inner (status)').eq('id', itemId).eq('production_order_id', poId), co.companyId).maybeSingle();
   if (!prevRow) return c.json(NOT_THIS_COMPANY, 404);
   const prev = prevRow as unknown as Record<string, unknown>;
   if (linesClosed((prev.order as { status: string }).status)) return c.json(LINES_CLOSED, 409);
@@ -1354,6 +1381,13 @@ productionOrders.patch('/:id/items/:itemId', async (c) => {
   }
   if (prev.source_po_item_id && it.qty !== undefined && Number(it.qty) !== Number(prev.qty)) {
     return c.json({ error: 'follows_po', message: 'Change it on the PO: this line follows its PO, and Complete receives what the PO says.' }, 409);
+  }
+  const named = await readNamedProject(sb, co.companyId, it.projectId);
+  if (!named.ok) return c.json(named.body, named.status);
+  const ownProjectId = prev.project_id == null ? null : Number(prev.project_id);
+  const projectMoved = it.projectId === undefined ? [] : await projectChange(sb, ownProjectId, named.project);
+  if (prev.source_po_item_id && projectMoved.length > 0) {
+    return c.json({ error: 'follows_po', message: `${String(prev.item_code ?? 'This item')} follows its PO: change its project there.` }, 409);
   }
   const parsedEdit = parseLineNumbers({
     qty: { value: it.qty !== undefined ? it.qty : prev.qty },
@@ -1377,6 +1411,7 @@ productionOrders.patch('/:id/items/:itemId', async (c) => {
   ] as const) {
     if (it[from] !== undefined) updates[to] = it[from];
   }
+  if (projectMoved.length > 0) updates['project_id'] = named.project?.id ?? null;
   if (description2InputsChanged(prev, it)) {
     const effGroup = (it.itemGroup ?? prev.item_group) as string | null | undefined;
     const effVariants = (it.variants ?? prev.variants) as Record<string, unknown> | null | undefined;
@@ -1389,7 +1424,7 @@ productionOrders.patch('/:id/items/:itemId', async (c) => {
   for (const [camel, snake] of PO_LINE_AUDIT_FIELDS) {
     if (updates[snake] !== undefined) auditPatch[camel] = updates[snake];
   }
-  const lineChanges = diffFields(prev, auditPatch, PO_LINE_AUDIT_FIELDS);
+  const lineChanges = [...diffFields(prev, auditPatch, PO_LINE_AUDIT_FIELDS), ...projectMoved];
   if (lineChanges.length > 0) {
     const meta = await loadAuditMeta(sb, poId);
     await recordEntityAudit(sb, {

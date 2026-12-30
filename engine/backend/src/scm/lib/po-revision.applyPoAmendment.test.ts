@@ -392,3 +392,27 @@ describe('applyPoAmendment — a header supplier change decides whose code a mov
     expect(store.purchase_order_items.find((i) => i.id === 'POI-1')!.supplier_sku).toBe('OTHER-CNR');
   });
 });
+
+describe('applyPoAmendment - an ASAP PO', () => {
+  const asapStore = (): Record<string, Row[]> => {
+    const store = baseStore();
+    Object.assign(store.purchase_orders[0], { expected_asap: true });
+    return store;
+  };
+
+  it('stays ASAP with no date when an added line has a delivery date', async () => {
+    const store = asapStore();
+    store.po_amendment_lines = [
+      { id: 'AL-1', amendment_id: AMD, purchase_order_item_id: null, change_type: 'ADD', new_qty: 1, new_unit_price_sen: 1500, new_item_code: 'BF-3', new_material_name: 'Bed Three', new_variants: null, new_delivery_date: '2027-01-10', old_snapshot: null },
+    ];
+    await applyPoAmendment(fakeSb(store), AMD, 'user-1');
+    expect(store.purchase_orders[0]).toMatchObject({ revision: 2, expected_at: null, expected_asap: true });
+  });
+
+  it('stops being ASAP when the amendment sets a date on the PO itself', async () => {
+    const store = asapStore();
+    store.po_amendments[0].header_changes = { expected_at: '2027-01-15' };
+    await applyPoAmendment(fakeSb(store), AMD, 'user-1');
+    expect(store.purchase_orders[0]).toMatchObject({ expected_at: '2027-01-15', expected_asap: false });
+  });
+});

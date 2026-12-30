@@ -670,3 +670,26 @@ describe('reviseBoundPo — a negotiated PO price survives an amendment that lea
     expect(store.purchase_order_items.find((i) => i.id === 'POI-3')!.unit_price_sen).toBe(1200);
   });
 });
+
+describe('reviseBoundPo - the expected date of the PO', () => {
+  const headerAfter = async (header: Partial<Row>, lineDeliveryDate: string | null): Promise<Row> => {
+    const store = baseStore();
+    Object.assign(store.purchase_orders[0], header);
+    store.mfg_sales_order_items = [soLine({ id: 'L1', item_code: 'BF-1', line_delivery_date: lineDeliveryDate })];
+    store.purchase_order_items = [poLine({ id: 'POI-1', so_item_id: 'L1', item_code: 'BF-1', delivery_date: lineDeliveryDate })];
+    await reviseBoundPo(fakeSb(store), AMD, 'user-1');
+    return store.purchase_orders[0];
+  };
+
+  it('stays as it is when no line has a delivery date', async () => {
+    expect(await headerAfter({ expected_at: '2026-12-30', expected_asap: false }, null)).toMatchObject({ revision: 2, expected_at: '2026-12-30' });
+  });
+
+  it('follows the line that has a delivery date', async () => {
+    expect((await headerAfter({ expected_at: '2026-12-30', expected_asap: false }, '2027-01-10')).expected_at).toBe('2027-01-10');
+  });
+
+  it('stays empty on an ASAP PO even when a line has a delivery date', async () => {
+    expect(await headerAfter({ expected_at: null, expected_asap: true }, '2027-01-10')).toMatchObject({ revision: 2, expected_at: null, expected_asap: true });
+  });
+});
