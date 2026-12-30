@@ -4987,8 +4987,8 @@ mfgSalesOrders.post('/', async (c) => {
    salesperson ids and the payment rows, so this computes the verdict from the
    posted state alone. The authoritative gates still run on the real submit. */
 /** Whether this order is for a renovation project: such an order may have no phone. A failed read says no. */
-async function isProjectOrder(c: any, docNo: string): Promise<boolean> {
-  return Boolean(await (c.env?.DB as unknown as RenoInfoDb | undefined)
+async function isProjectOrder(c: Context<{ Bindings: Env; Variables: Variables }>, docNo: string): Promise<boolean> {
+  return Boolean(await (c.env.DB as unknown as RenoInfoDb | undefined)
     ?.prepare(`SELECT 1 AS one FROM scm.mfg_sales_orders o JOIN projects p ON p.id = o.project_id AND p.project_kind = 'renovation' WHERE o.doc_no = ?${activeCompanySql(c, 'o.company_id')}`)
     .bind(docNo).first<{ one: number }>().catch(() => null));
 }

@@ -81,4 +81,3 @@ describe('address lines on a renovation SO', () => {
     expect(p.map((x) => x.field)).toEqual(['Address line 2', 'State', 'City', 'Postcode']);
   });
 });
-
