@@ -188,6 +188,12 @@ function sortAssignments(assignments: OriginAssignment[]): OriginAssignment[] {
   });
 }
 
+/** The sales orders a PO may name as its source. The lines' stored link is the truth; the header note is free text left by a
+ *  transfer, so it counts only when no line links an order (Houzs #6746: a PO showed on an order it was never for). */
+export function candidateDocsForPo(lineDocs: ReadonlySet<string>, noteDocs: readonly string[]): Set<string> {
+  return new Set(lineDocs.size > 0 ? lineDocs : noteDocs);
+}
+
 /* PURE core (linkage B): match the PO's SKUs to the STORED-ORIGIN SOs' lines by
    item_code and attach each origin SO's effective delivery date. No DB.
    - poSkus: the PO's item_codes (may repeat / be blank).
@@ -528,7 +534,7 @@ poSoCoverage.get('/:type/:id', async (c) => {
     // note extractor. Tokens are validated below by the company-scoped SO lookup.
     const { data: poHdr } = (await poHdrRead)();
     const noteTokens = parseProvenanceNote((poHdr as { notes?: string | null } | null)?.notes);
-    const candidateDocs = [...new Set([...exactDocs, ...noteTokens])];
+    const candidateDocs = [...candidateDocsForPo(new Set(exactDocs), noteTokens)];
 
     routeTimer.lap('stored-candidates');
     // ── (b) STORED ORIGIN resolution — validate candidates, build by SKU ─────
@@ -807,19 +813,20 @@ export async function resolvePoSoCoveragePerSkuForPos(
       if (r.doc_no) soItemDoc.set(r.id, r.doc_no);
     }
   }
-  const candidateDocsByPo = new Map<string, Set<string>>();
-  const allCandidateDocs = new Set<string>();
-  for (const id of validIds) candidateDocsByPo.set(id, new Set<string>());
+  const lineDocsByPo = new Map<string, Set<string>>();
+  for (const id of validIds) lineDocsByPo.set(id, new Set<string>());
   for (const [soItemId, pos] of soItemToPos.entries()) {
     const doc = soItemDoc.get(soItemId);
     if (!doc) continue;
-    for (const poId of pos) { candidateDocsByPo.get(poId)!.add(doc); allCandidateDocs.add(doc); }
+    for (const poId of pos) lineDocsByPo.get(poId)!.add(doc);
   }
   // b2: the PO's "From SOs: …" note (bulk / shared buys), via the shared parser.
+  const candidateDocsByPo = new Map<string, Set<string>>();
+  const allCandidateDocs = new Set<string>();
   for (const id of validIds) {
-    for (const tok of parseProvenanceNote(notesById.get(id) ?? null)) {
-      candidateDocsByPo.get(id)!.add(tok); allCandidateDocs.add(tok);
-    }
+    const docs = candidateDocsForPo(lineDocsByPo.get(id)!, parseProvenanceNote(notesById.get(id) ?? null));
+    candidateDocsByPo.set(id, docs);
+    for (const doc of docs) allCandidateDocs.add(doc);
   }
   // Validate every candidate against company-owned SOs + carry each one's date + lines.
   const ddByDoc = new Map<string, string | null>();

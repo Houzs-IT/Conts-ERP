@@ -77,11 +77,12 @@ export async function enrichLinesWithFabricSupplierCode(
   const map = new Map<string, string>();
   try {
     // ONE batched read, company-scoped (no-op pre-activation / single-company).
-    const { data } = await scopeToCompany(
+    const { data, error } = await scopeToCompany(
       sb.from('fabric_trackings').select('fabric_code, supplier_code').in('fabric_code', [...codes]),
       c,
     );
-    for (const r of (data ?? []) as Array<{ fabric_code?: string | null; supplier_code?: string | null }>) {
+    if (error) return;
+    for (const r of data as Array<{ fabric_code?: string | null; supplier_code?: string | null }>) {
       const code = trimStr(r.fabric_code);
       const sup = trimStr(r.supplier_code);
       // On HOUZS fabrics supplier_code is often blank -> skip, so the line falls
@@ -91,7 +92,6 @@ export async function enrichLinesWithFabricSupplierCode(
   } catch {
     return; // a lookup hiccup must never fail the detail response
   }
-  if (map.size === 0) return;
 
   for (const it of items) {
     const v = it.variants;
@@ -99,10 +99,17 @@ export async function enrichLinesWithFabricSupplierCode(
     const fc = fabricCodeOf(v as Record<string, unknown>);
     if (!fc) continue;
     const sup = map.get(fc);
+    /* The editors save this stamp with the line, so a line whose fabric was changed still carried the old fabric's supplier
+       code, and it printed whenever the new fabric had none (Houzs #5840). */
+    if ('fabricSupplierCode' in v) {
+      const rest = { ...(v as Record<string, unknown>) };
+      delete rest.fabricSupplierCode;
+      it.variants = rest;
+    }
     // Distinct-only: a supplier code equal to the internal code adds no parens
     // (buildVariantSummary guards this too — belt and braces).
     if (sup && sup !== fc) {
-      it.variants = { ...(v as Record<string, unknown>), fabricSupplierCode: sup };
+      it.variants = { ...(it.variants as Record<string, unknown>), fabricSupplierCode: sup };
     }
   }
 }
