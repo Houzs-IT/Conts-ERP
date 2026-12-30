@@ -1092,8 +1092,8 @@ export const SalesOrderDetail = () => {
     const proc = header?.processing_date ? String(header.processing_date).slice(0, 10) : '';
     const deliv = header?.customer_delivery_date ? String(header.customer_delivery_date).slice(0, 10) : '';
     return {
-      docNo: header?.doc_no, isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...customerCardRef.current?.fairDayKeys(),
-      phone: header?.phone, origPhone: header?.phone ?? '', debtorName: header?.debtor_name,
+      isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...customerCardRef.current?.fairDayKeys(),
+      debtorName: header?.debtor_name,
       address1: header?.address1, postcode: header?.postcode, customerState: header?.customer_state, ...contactDraft,
       items: editedDraftGroups.map((d) => ({ itemCode: d.itemCode, itemGroup: d.itemGroup, variants: d.variants, qty: d.qty })),
       origItemGroups: items.map((it) => it.item_group),
@@ -1628,8 +1628,8 @@ export const SalesOrderDetail = () => {
       const r = await authedFetch<{ problems: SaveProblem[] }>('/mfg-sales-orders/validate', {
         method: 'POST',
         body: JSON.stringify({
-          docNo: header.doc_no, isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...handle.fairDayKeys(),
-          processingDate: '', customerDeliveryDate: '', phone: contactDraft?.phone ?? header.phone, origPhone: header.phone ?? '', debtorName: contactDraft?.debtorName ?? header.debtor_name,
+          isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...handle.fairDayKeys(),
+          processingDate: '', customerDeliveryDate: '', debtorName: contactDraft?.debtorName ?? header.debtor_name,
           items: items.map((it) => ({ itemCode: it.item_code, itemGroup: it.item_group, variants: {}, qty: it.qty })),
           origItemGroups: items.map((it) => it.item_group),
         }),
@@ -3992,7 +3992,7 @@ const CustomerCardInner = forwardRef<CustomerCardHandle, CustomerCardProps>(({
             </label>
             )}
             <label className={`${styles.field} ${reno ? styles.renoSpan2 : ''}`}>
-              <span className={styles.fieldLabel}>Phone *</span>
+              <span className={styles.fieldLabel}>Phone</span>
               {/* Task #91 — PhoneInput normalizes to E.164 on blur and shows
                   the pretty Malaysian format when unfocused. */}
               <PhoneInput

@@ -1,21 +1,17 @@
 import { useState } from 'react';
-import { PhoneInput } from '../../vendor/scm/components/PhoneInput';
 import { usePrompt } from '../../vendor/scm/components/PromptDialog';
-import { customerGap } from './customerGap';
-import { customerPhoneForSo } from './customerPhoneForSo';
 import { DeliveryAddressFields } from './DeliveryAddressFields';
 import { deliveryAddressGap, type DeliveryAddress } from './deliveryAddressGap';
 import { Field, inputCls } from './shared';
 
 export interface CustomerForSo { customerName: string; customerPhone: string; unitNo?: string; deliveryAddress?: DeliveryAddress }
 
-interface AskedFields { asksName: boolean; asksPhone: boolean; asksUnit: boolean; asksAddress: boolean }
+interface AskedFields { asksName: boolean; asksUnit: boolean; asksAddress: boolean }
 
-function titleFor({ asksName, asksPhone, asksUnit, asksAddress }: AskedFields, customerName: string): string {
-  if (asksAddress) return asksName || asksPhone ? 'Customer and delivery address' : 'Delivery address';
-  if (asksUnit) return asksName || asksPhone ? 'Customer and Unit No.' : 'Unit No.';
-  if (asksName) return asksPhone ? 'Customer name and phone' : 'Customer name';
-  return `Phone for ${customerName.trim()}`;
+function titleFor({ asksName, asksUnit, asksAddress }: AskedFields): string {
+  if (asksAddress) return asksName ? 'Customer and delivery address' : 'Delivery address';
+  if (asksUnit) return asksName ? 'Customer and Unit No.' : 'Unit No.';
+  return 'Customer name';
 }
 
 function reasonFor({ asksUnit, asksAddress }: AskedFields): string {
@@ -23,38 +19,38 @@ function reasonFor({ asksUnit, asksAddress }: AskedFields): string {
   return needed ? `The sales order needs ${needed}.` : 'The sales order needs this to reach the customer.';
 }
 
-export function useAskCustomer(): (saved: CustomerForSo, confirmLabel: string, options?: { canEditName: boolean; isPhoneOptional?: boolean }) => Promise<CustomerForSo | null> {
+/** Asks for what the order still needs. Never the phone: an order may be saved without one (finance, 30 Dec 2026). */
+export function useAskCustomer(): (saved: CustomerForSo, confirmLabel: string, options?: { canEditName: boolean }) => Promise<CustomerForSo | null> {
   const prompt = usePrompt();
-  return async (saved, confirmLabel, { canEditName, isPhoneOptional = false } = { canEditName: false }) => {
+  return async (saved, confirmLabel, { canEditName } = { canEditName: false }) => {
     const asksName = canEditName || !saved.customerName.trim();
-    const asksPhone = !isPhoneOptional && !saved.customerPhone.trim();
-    const asked = { asksName, asksPhone, asksUnit: saved.unitNo !== undefined, asksAddress: saved.deliveryAddress !== undefined };
+    const asked = { asksName, asksUnit: saved.unitNo !== undefined, asksAddress: saved.deliveryAddress !== undefined };
     let typed = saved;
     const answer = await prompt({
-      title: titleFor(asked, saved.customerName),
+      title: titleFor(asked),
       body: reasonFor(asked),
       confirmLabel,
       validate: () => [
-        customerGap(asksName ? typed.customerName : saved.customerName, asksPhone ? typed.customerPhone : null),
+        (asksName ? typed : saved).customerName.trim() ? null : 'Enter the customer name.',
         typed.unitNo !== undefined && !typed.unitNo.trim() ? 'Enter the unit.' : null,
         typed.deliveryAddress ? deliveryAddressGap(typed.deliveryAddress) : null,
       ].filter(Boolean).join(' ') || null,
       renderField: ({ onChange }) => (
-        <CustomerFields saved={saved} asksName={asksName} asksPhone={asksPhone} onChange={(customer) => { typed = customer; onChange(customer.customerName); }} />
+        <CustomerFields saved={saved} asksName={asksName} onChange={(customer) => { typed = customer; onChange(customer.customerName); }} />
       ),
     });
     if (answer === null) return null;
     return {
       customerName: typed.customerName.trim(),
-      customerPhone: asksPhone ? customerPhoneForSo(typed.customerPhone) ?? typed.customerPhone : saved.customerPhone.trim(),
+      customerPhone: saved.customerPhone.trim(),
       ...(typed.unitNo !== undefined ? { unitNo: typed.unitNo.trim() } : {}),
       ...(typed.deliveryAddress ? { deliveryAddress: typed.deliveryAddress } : {}),
     };
   };
 }
 
-function CustomerFields({ saved, asksName, asksPhone, onChange }: {
-  saved: CustomerForSo; asksName: boolean; asksPhone: boolean; onChange: (customer: CustomerForSo) => void;
+function CustomerFields({ saved, asksName, onChange }: {
+  saved: CustomerForSo; asksName: boolean; onChange: (customer: CustomerForSo) => void;
 }) {
   const [customer, setCustomer] = useState(saved);
   const change = (patch: Partial<CustomerForSo>) => {
@@ -68,12 +64,6 @@ function CustomerFields({ saved, asksName, asksPhone, onChange }: {
         <Field label="Customer name">
           <input className={`${inputCls} w-full`} value={customer.customerName} onChange={(event) => change({ customerName: event.target.value })} />
         </Field>
-      )}
-      {asksPhone && (
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="text-[11.5px] font-semibold uppercase tracking-wide text-ink-muted">Phone</span>
-          <PhoneInput className={inputCls} value={customer.customerPhone} onChange={(customerPhone) => change({ customerPhone })} aria-label="Phone" />
-        </div>
       )}
       {customer.unitNo !== undefined && (
         <Field label="Unit No.">

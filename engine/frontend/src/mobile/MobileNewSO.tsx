@@ -877,7 +877,6 @@ export function MobileNewSO({
      CHANGED (an unchanged past date must not block the save), and the amendment
      needs a before-value for the frozen-field diff. */
   const [origDelivDate, setOrigDelivDate] = useState<string>("");
-  const [origPhone, setOrigPhone] = useState<string>("");
   /* PERSISTED State / Postcode / City — the other columns the processing lock
      freezes. Needed to diff what an amendment is actually requesting.
      City joined 2026-07-17: this screen already DISABLED City under the lock
@@ -1007,9 +1006,7 @@ export function MobileNewSO({
         setContractOrder(h.so_kind === "RENOVATION");
         setName(h.debtor_name ?? "");
         setCustRef(h.customer_so_no ?? h.ref ?? "");
-        setPhone(toE164(h.phone));
-        setOrigPhone(h.phone ?? "");
-        setEmail(h.email ?? "");
+        setPhone(toE164(h.phone));        setEmail(h.email ?? "");
         setCustType(h.customer_type ?? "");
         setBuildingType(h.building_type ?? "");
         setPrefillVenueId(h.venueId ?? h.venue_id ?? null);
@@ -1426,12 +1423,11 @@ export function MobileNewSO({
   const title = mode === "edit-draft" ? "Edit Draft" : mode === "edit" ? "Edit Sales Order" : "New Sales Order";
 
   // ---- Validation -----------------------------------------------------------
-  /* Email is NOT required (owner 2026-07-03). Required = customer name + phone.
+  /* Email is NOT required (owner 2026-07-03). Required = customer name.
      If an email IS typed it must still be well-formed. */
   const emailProvided = Boolean(email.trim());
   const emailFormatOk = !emailProvided || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
   const nameErr = !name.trim();
-  const phoneErr = !phone.trim();
   const emailErr = emailProvided && !emailFormatOk; // only an error when a BAD email is typed
   const dateXorErr = Boolean(procDate) !== Boolean(delivDate); // set together or both empty
 
@@ -1459,9 +1455,6 @@ export function MobileNewSO({
      holds NO validation rules; every problem + its wording is the server's. */
   const buildSoValidateDraft = useCallback((asDraftFlag: boolean) => ({
     debtorName: name,
-    phone,
-    origPhone,
-    docNo,
     items: namedLines.map((l) => ({ itemCode: l.itemCode, itemGroup: l.itemGroup, variants: l.variants, qty: l.qty })),
     asDraft: asDraftFlag,
     isEdit,
@@ -1488,7 +1481,7 @@ export function MobileNewSO({
       convertedFromDocNo: p.convertedFromDocNo ?? "",
       amountSen: toSen(p.amount),
     })),
-  }), [name, phone, origPhone, docNo, namedLines, isEdit, isDraftOnly, outgoingVenueName, outgoingVenueId, fairPick, noFair, resolvedVenueName, linkedFair, linkedDay, canChangeSalesperson, outgoingSalespersonId, selfStaffMatch, branding.companyCode, salesLocation, state, procDate, delivDate, addr1, postcode, origProcDate, origDelivDate, origItems, pays]);
+  }), [name, namedLines, isEdit, isDraftOnly, outgoingVenueName, outgoingVenueId, fairPick, noFair, resolvedVenueName, linkedFair, linkedDay, canChangeSalesperson, outgoingSalespersonId, selfStaffMatch, branding.companyCode, salesLocation, state, procDate, delivDate, addr1, postcode, origProcDate, origDelivDate, origItems, pays]);
 
   /* The payment rows whose slip date falls outside the window (owner 2026-09-23).
      A blocker rather than a post-create failure: the payments are posted AFTER
@@ -2425,7 +2418,7 @@ export function MobileNewSO({
                 <Field label="Customer Name *" error={touched && nameErr} scanned={scanned("name", name)}>
                   <input className="fld-i" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Lim Mei Hua" />
                 </Field>
-                <Field label="Phone *" error={touched && phoneErr} scanned={scanned("phone", phone)}>
+                <Field label="Phone" scanned={scanned("phone", phone)}>
                   <PhoneInput className="fld-i" value={phone} onChange={setPhone} placeholder="1X-XXX XXXX" />
                 </Field>
                 <Field label="Email" error={touched && emailErr}>

@@ -216,11 +216,10 @@ export function SalesOrderNewGuided() {
      validate returns them, this just displays. */
   const buildValidateDraft = useCallback(() => ({
     debtorName: customer.name,
-    phone: customer.phone,
     items: moduleEntries.map(([code, qty]) => ({ itemCode: code, itemGroup: "sofa", qty })),
     asDraft: true,
     companyCode: branding.companyCode,
-  }), [customer.name, customer.phone, moduleEntries, branding.companyCode]);
+  }), [customer.name, moduleEntries, branding.companyCode]);
   const liveValidateDraft = useMemo(() => buildValidateDraft(), [buildValidateDraft]);
   const { problems: blockingProblems } = useSoValidate(liveValidateDraft, moduleEntries.length > 0);
   const openBlockingList = () => {
@@ -229,7 +228,7 @@ export function SalesOrderNewGuided() {
 
   // Validation per step
   const stepValid = (s: number): boolean => {
-    if (s === 0) return customer.name.trim().length > 0 && customer.phone.trim().length > 0;
+    if (s === 0) return customer.name.trim().length > 0;
     if (s === 1) return Boolean(modelId);
     if (s === 2) return moduleEntries.length > 0;
     return true; // tier / add-ons / review always valid
@@ -567,7 +566,6 @@ function StepCustomer({
   };
 
   const nameMissing = showValidation && !customer.name.trim();
-  const phoneMissing = showValidation && !customer.phone.trim();
 
   return (
     <div className="rounded-xl border border-border bg-surface p-5 shadow-stone sm:p-6">
@@ -579,7 +577,7 @@ function StepCustomer({
       </h2>
       <p className="mt-0.5 text-[12px] text-ink-muted">
         Type the name to search existing debtors, or type a new name to start a
-        walk-in. Phone is required; email is optional.
+        walk-in. Phone and email are optional.
       </p>
 
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -635,14 +633,11 @@ function StepCustomer({
           )}
         </FieldLabel>
 
-        <FieldLabel label="Phone" required invalid={phoneMissing}>
+        <FieldLabel label="Phone" hint="Optional">
           <PhoneInput
             value={customer.phone}
             onChange={(v) => setCustomer({ ...customer, phone: v })}
-            className={cn(
-              "block w-full rounded-md border bg-surface px-3 py-2 font-money text-[13px] text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20",
-              phoneMissing ? "border-err" : "border-border",
-            )}
+            className="block w-full rounded-md border border-border bg-surface px-3 py-2 font-money text-[13px] text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
           />
         </FieldLabel>
 
@@ -1361,7 +1356,6 @@ function ValidationBlock({
   const missing: string[] = [];
   if (step === 0) {
     if (!customer.name.trim()) missing.push("Customer name");
-    if (!customer.phone.trim()) missing.push("Phone");
   } else if (step === 1) {
     if (!modelId) missing.push("Sofa model");
   } else if (step === 2) {

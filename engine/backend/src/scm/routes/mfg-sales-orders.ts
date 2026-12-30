@@ -2457,18 +2457,15 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      Commander 2026-05-26: "Debtor Name 其实可以换成 Customer Name". */
   const customerName = (body.debtorName ?? body.customerName) as string | undefined;
   if (!customerName) return c.json({ error: 'customer_name_required' }, 400);
-  /* Owner 2026-06-03 (migration 0144) — phone is COMPULSORY on every SO,
+  /* Owner 2026-06-03 (migration 0144) — phone was COMPULSORY on every SO (optional since 30 Dec 2026, finance),
      enforced server-side: the POS already client-gates it (validateCustomer)
      and the Backend New SO form gates it too, but the server is the layer a
      tampered or direct API caller can't bypass. Normalise ONCE here and reuse
      for both the SO snapshot (phone column) and the customer identity key. A
      non-MY / unparseable number keeps its raw form (normalizePhone → null)
-     rather than being rejected — only an empty phone is blocked, and not on a project order (finance, 30 Dec 2026). */
+     rather than being rejected. */
   const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
   const isForProject = !!body.renovation && typeof body.renovation === 'object';
-  if (!rawPhone && !isForProject) {
-    return c.json({ error: 'phone_required', reason: 'A phone number is required on a sales order without a project.' }, 400);
-  }
   const normPhone = normalizePhone(rawPhone) ?? rawPhone;
   /* PR #46 — Items optional. POS handover may create the SO header first,
      then add items via POST /:docNo/items. Matches PR #41 PO blank-draft
@@ -2867,7 +2864,7 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      change. NOTE: applied on the create path; backend per-line PATCH/override
      re-prices at full sell price (no order context) — re-create to re-apply. */
   /* Owner 2026-06-03 (migration 0144) — resolve the REAL customer identity
-     (find-or-create by name + phone) and stamp it on the SO. A draft saved
+     (find-or-create by name + phone) and stamp it on the SO. An order saved
      without a phone has no key, so it gets no customer yet. Best-effort: an unexpected RPC error
      must not block a paying customer at the counter, so we log it and fall back
      to null (a Phase 2 backfill can repair it). The resolved id flows into the
@@ -2897,11 +2894,11 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
     }
   }
   /* Conts (finance phase 1.5; SOP 2.1): the order's customer as a debtor — the code the screen picked, else the
-     debtor already opened for this customer, else a new one under the control a standard order maps to (none mapped:
+     debtor already opened for this customer (found by phone, so an order without one opens its own), else a new one under the control a standard order maps to (none mapped:
      no debtor). Best-effort like the customer above: a sale is never refused for it, but an order with no customer
      account posts nothing until finance sets one (chew, 29 Oct 2026). */
   let orderDebtorCode: string | null = String(body.debtorCode ?? body.customerCode ?? '').trim() || null;
-  if (!orderDebtorCode && body._scanShell !== true && customerName && normPhone) {
+  if (!orderDebtorCode && body._scanShell !== true && customerName && (normPhone || !isForProject)) {
     const d = await ensureDebtor(sb, casCo.companyId, {
       name: customerName, phone: normPhone, email: typeof body.email === 'string' && body.email.trim() ? body.email.trim() : null,
       customerId: orderCustomerId, orderKind: 'STANDARD',
@@ -4990,18 +4987,10 @@ mfgSalesOrders.post('/', async (c) => {
    DRAFT the operator is still filling in, and returns problems[] WITHOUT writing
    anything — no doc number, no idempotency, no DB. The frontend calls it debounced
    as the operator types and simply renders the list + the "Can't save — N to fix"
-   count; it holds no validation rules of its own. Pure (its one read: whether an edited order left without a phone
-   is a project's, isProjectOrder): the form
+   count; it holds no validation rules of its own. Pure (no reads): the form
    already carries the item groups, the resolved sales location, the venue /
    salesperson ids and the payment rows, so this computes the verdict from the
    posted state alone. The authoritative gates still run on the real submit. */
-/** Whether this order is for a renovation project: such an order may have no phone. A failed read says no. */
-async function isProjectOrder(c: Context<{ Bindings: Env; Variables: Variables }>, docNo: string): Promise<boolean> {
-  return Boolean(await (c.env.DB as unknown as RenoInfoDb | undefined)
-    ?.prepare(`SELECT 1 AS one FROM scm.mfg_sales_orders o JOIN projects p ON p.id = o.project_id AND p.project_kind = 'renovation' WHERE o.doc_no = ?${activeCompanySql(c, 'o.company_id')}`)
-    .bind(docNo).first<{ one: number }>().catch(() => null));
-}
-
 mfgSalesOrders.post('/validate', async (c) => {
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; }
@@ -5048,16 +5037,10 @@ mfgSalesOrders.post('/validate', async (c) => {
     ? (await import('./renovation-new-order')).renovationFormProblems(body, renoBlock, { live: !asDraft, isNew: !isEdit })
       .filter((p) => p.field !== 'Customer name')
     : [];
-  /* An edit sends the stored phone as origPhone. The PATCH only refuses blanking a stored phone, and not on a project
-     order, so neither an order saved without one nor a project's is blocked here for it. */
-  const phoneOptional = isEdit && ((typeof body.origPhone === 'string' && body.origPhone.trim() === '')
-    || (str(body.phone).trim() === '' && str(body.docNo) !== '' && await isProjectOrder(c, str(body.docNo))));
   const problems = collectSoSubmitProblems({
-    phoneOptional,
     renovation: !!renoBlock,
     extra: renoExtra,
     customerName: str(body.debtorName) || str(body.customerName),
-    phone: str(body.phone),
     hasNamedLine,
     asDraft,
     hasVenue: str(body.venueId).trim() !== '' || body.hasVenue === true,
@@ -6320,14 +6303,6 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
 
   updates.updated_at = new Date().toISOString();
 
-  /* Phone is compulsory except on a project order, but unchanged values were removed above: only a
-     genuine attempt to blank the stored phone is rejected. */
-  if (body.phone !== undefined && !renoProjectLinked) {
-    const patchPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
-    if (!patchPhone) {
-      return c.json({ error: 'phone_required', reason: 'A phone number is required on a sales order without a project.' }, 400);
-    }
-  }
 
   /* Maintained-dropdown gate on genuine edits only. */
   const dropdownErr = await validateSoDropdownFields(sb, body, activeCompanyId(c));
@@ -6865,7 +6840,7 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
      Object.keys(updates) is exactly the set it wrote — the loop above only adds
      a key when the request body carried it. */
   await queueAcSoEdit(c, docNo, [], [], Object.keys(updates));
-  await shareHeaderWithProject(c, docNo, Object.keys(updates));
+  await shareHeaderWithProject(c, docNo, updates);
 
   return c.json({
     ok: true,
@@ -6888,8 +6863,8 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
    the order. The order is already saved: a failed copy is logged and never undoes it. */
 const PROJECT_SHARED_SO_COLUMNS = new Set(['debtor_name', 'phone', 'email', 'salesperson_id', 'address1', 'address2', 'customer_state', 'city', 'postcode', 'customer_country', 'sales_location']);
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the router's own Context, as queueAcSoEdit takes it
-async function shareHeaderWithProject(c: any, docNo: string, written: string[]): Promise<void> {
-  if (!written.some((k) => PROJECT_SHARED_SO_COLUMNS.has(k))) return;
+async function shareHeaderWithProject(c: any, docNo: string, written: Readonly<Record<string, unknown>>): Promise<void> {
+  if (!Object.keys(written).some((k) => PROJECT_SHARED_SO_COLUMNS.has(k))) return;
   try {
     const db = c.env.DB as unknown as RenoInfoDb;
     /* Only a renovation project shares these fields; a fair link (Houzs's project_id use) is left alone. */
@@ -6899,7 +6874,8 @@ async function shareHeaderWithProject(c: any, docNo: string, written: string[]):
     ).bind(docNo).first<{ project_id: number; company_id: number | null }>();
     if (!now) return;
     const projectId = Number(now.project_id);
-    const { copySoIntoProject } = await import('../../services/renovation/customerProperty');
+    const { clearSharedPhone, copySoIntoProject } = await import('../../services/renovation/customerProperty');
+    if ('phone' in written && !String(written.phone ?? '').trim()) await clearSharedPhone(db, projectId);
     await copySoIntoProject(db, docNo, projectId, Number(c.get('houzsUser')?.id ?? 0), activeCompanyId(c) ?? Number(now.company_id ?? 0));
   } catch (e) {
     // eslint-disable-next-line no-console
