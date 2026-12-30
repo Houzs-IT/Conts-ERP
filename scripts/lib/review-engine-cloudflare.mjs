@@ -90,7 +90,7 @@ async function one(path) {
   return res.result;
 }
 
-export const findHyperdrive = async () => (await list('/hyperdrive/configs')).find((c) => c.name === HYPERDRIVE) ?? null;
+export const findHyperdrive = async () => (await list('/hyperdrive/configs', true)).find((c) => c.name === HYPERDRIVE) ?? null;
 export const findKv = async () => (await list('/storage/kv/namespaces', true)).find((n) => n.title === KV) ?? null;
 export const findBucket = () => one(`/r2/buckets/${BUCKET}`);
 export const findProject = (name) => one(`/pages/projects/${name}`);

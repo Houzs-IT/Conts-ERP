@@ -65,7 +65,10 @@ function answer(req, res, text) {
   if (empty) return send(res, 400);
   let m;
   if (at === '/workers/subdomain') return send(res, 200, { subdomain: 'conts-erp' });
-  if (at === '/hyperdrive/configs' && !write) return send(res, 200, world.hyperdrive);
+  // Twenty at a time unless asked otherwise, as Cloudflare does.
+  const size = Number(url.searchParams.get('per_page') ?? 20);
+  const from = (Number(url.searchParams.get('page') ?? 1) - 1) * size;
+  if (at === '/hyperdrive/configs' && !write) return send(res, 200, world.hyperdrive.slice(from, from + size));
   if ((m = at.match(/^\/hyperdrive\/configs(?:\/(\w+))?$/))) {
     if (!write) return send(res, 200, world.hyperdrive.find((c) => c.id === m[1]));
     const { password, ...origin } = body.origin;
@@ -233,6 +236,7 @@ test('a run that stops half way says so, leaves the app alone or unpaired, and r
   world.fail = 'secret bulk';
   run = await apply();
   assert.equal(run.code, 1);
+  assert.match(run.out, /run Deploy Property OS/);
   assert.deepEqual(leaked(run), []);
   const orphan = world.app.REVIEW_SCM_ENGINE_SSO_SECRET;
   assert.ok(orphan && !world.worker.REVIEW_SSO_SECRET);
@@ -275,4 +279,16 @@ test('the login and the key are the copy\'s own', () => {
   assert.match(keyProblem('sb_publishable_zz', REF), /not a service_role/);
   assert.match(keyProblem(jwt({ ref: REF, role: 'anon' }), REF), /not the service_role/);
   assert.equal(readFileSync('.github/workflows/review-engine-publish.yml', 'utf8').includes('PUBLISH THE ENGINE REVIEW COPY'), true);
+});
+
+test('its own Hyperdrive config is found behind more than a page of others', async () => {
+  reset();
+  assert.equal((await apply()).code, 0);
+  const own = world.hyperdrive[0];
+  world.hyperdrive = [...Array.from({ length: 130 }, (_, i) => ({ id: String(i).padStart(32, '0'), name: `other-${i}`, origin: { user: 'x' } })), own];
+  world.writes = [];
+  const run = await apply();
+  assert.equal(run.code, 0, run.out);
+  const made = world.writes.filter((w) => w.at.startsWith('/hyperdrive/configs') && Object.keys(w.body ?? {}).length);
+  assert.deepEqual(made.map((w) => [w.method, w.at]), [['PATCH', `/hyperdrive/configs/${own.id}`]]);
 });

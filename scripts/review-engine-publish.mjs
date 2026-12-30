@@ -169,6 +169,9 @@ async function plan() {
   say('plan finished. Nothing was changed.');
 }
 
+/** Set once the app holds a new sign-on secret: it takes effect only at the app's next publish. */
+let afterStop = '';
+
 async function apply(dir) {
   say('mode: apply');
   if (env('CONFIRM') !== CONFIRM_PHRASE) stop(`Apply needs confirm = ${CONFIRM_PHRASE}`);
@@ -219,6 +222,7 @@ async function apply(dir) {
     if (held.includes(cf.SSO_NAME)) await cf.dropSso();
     run(`Set ${cf.APP_SECRET} on Pages project ${cf.APP}`, '.', ['pages', 'secret', 'put', cf.APP_SECRET, '--project-name', cf.APP], { input: `${secret}\n` });
     values[cf.SSO_NAME] = secret;
+    afterStop = '\nThe sign-on secret was replaced: once this succeeds, run Deploy Property OS so the app uses the new one.';
   } else say('Sign-on secret: both sides hold one, left as it is.');
   run(`Set the secrets of ${cf.WORKER}`, 'engine/backend', ['secret', 'bulk', '-c', config], { input: JSON.stringify(values) });
 
@@ -250,7 +254,7 @@ async function main() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   main().catch((e) => {
-    console.error(scrub(`STOPPED: ${e?.message ?? e}\nNothing further was done. Running it again is safe.`));
+    console.error(scrub(`STOPPED: ${e?.message ?? e}\nNothing further was done. Running it again is safe.${afterStop}`));
     process.exit(1);
   });
 }
