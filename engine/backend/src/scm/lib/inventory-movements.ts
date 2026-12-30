@@ -520,6 +520,26 @@ export async function reverseMovements(
   sourceDocId: string,
   performedBy: string | null,
 ): Promise<{ ok: boolean; reversed: number; skipped: number; failed: number; reason?: string }> {
+  const { opened, ...result } = await reverseMovementsCore(sb, sourceDocType, sourceDocId, performedBy);
+  /* Oversell retro-cost (0154): reversing an OUT writes an IN, which re-opens a lot. A prior "ship anyway" DO whose
+     short units went out at RM0 in that warehouse can now be costed from it. Runs ONCE, after every row is committed.
+     Best-effort: never throws, never rolls a reversal back. */
+  if (opened.length > 0) {
+    const { reconcileUncostedAfterIn } = await import('./oversell-retrocost');
+    await reconcileUncostedAfterIn(sb, opened, performedBy);
+  }
+  return result;
+}
+
+/** The reversing rows alone, so a cancel can write them in the same transaction as its status. The caller costs the
+ *  `opened` rows once they are committed. */
+export async function reverseMovementsCore(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the request client or the transaction client
+  sb: any,
+  sourceDocType: string,
+  sourceDocId: string,
+  performedBy: string | null,
+): Promise<{ ok: boolean; reversed: number; skipped: number; failed: number; reason?: string; opened: MovementInput[] }> {
   try {
     /* Select batch_no so a reversing row restores the EXACT dye-lot batch the
        original movement consumed/created (FIFO trigger reverses per-batch, not
@@ -538,7 +558,7 @@ export async function reverseMovements(
         .eq('source_doc_id', sourceDocId);
     }
     const { data, error } = movsRes;
-    if (error) return { ok: false, reversed: 0, skipped: 0, failed: 0, reason: error.message };
+    if (error) return { ok: false, reversed: 0, skipped: 0, failed: 0, reason: error.message, opened: [] };
 
     type Row = {
       id?: string;
@@ -553,8 +573,9 @@ export async function reverseMovements(
       source_doc_no: string | null;
       company_id: number | null;
     };
-    const rows = (data ?? []) as Row[];
-    if (rows.length === 0) return { ok: true, reversed: 0, skipped: 0, failed: 0 };
+    // The transaction client hands numbers back as text.
+    const rows = ((data ?? []) as Row[]).map((r) => ({ ...r, qty: Number(r.qty) }));
+    if (rows.length === 0) return { ok: true, reversed: 0, skipped: 0, failed: 0, opened: [] };
 
     // ── Idempotency: signed net per (product, variant, warehouse) bucket.
     // Buckets already at net 0 are fully reversed → we won't touch them.
@@ -621,21 +642,10 @@ export async function reverseMovements(
         failed += 1;
       }
     }
-    /* Oversell retro-cost (0154) — reversing an OUT writes an IN, which re-opens
-       a lot. A prior "ship anyway" DO whose short units went out at RM0 in that
-       warehouse can now be costed from it. Wired 2026-07-29: until then only the
-       GRN post reconciled, so a cancelled PR / stock transfer put stock back
-       without ever repairing the earlier shipment (COE §2). Runs ONCE for the
-       whole reversal, after every row is committed. Best-effort — never throws,
-       never rolls a reversal back. */
-    if (openedLotRows.length > 0) {
-      const { reconcileUncostedAfterIn } = await import('./oversell-retrocost');
-      await reconcileUncostedAfterIn(sb, openedLotRows, performedBy);
-    }
-    return { ok: failed === 0, reversed, skipped, failed };
+    return { ok: failed === 0, reversed, skipped, failed, opened: openedLotRows };
   } catch (e) {
     // eslint-disable-next-line no-console
     console.error('[inventory] reverseMovements exception:', e);
-    return { ok: false, reversed: 0, skipped: 0, failed: 0, reason: e instanceof Error ? e.message : String(e) };
+    return { ok: false, reversed: 0, skipped: 0, failed: 0, reason: e instanceof Error ? e.message : String(e), opened: [] };
   }
 }

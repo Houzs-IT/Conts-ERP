@@ -29,7 +29,7 @@ import { DELIVERY_RETURN_DOC, resolveDocId } from '../lib/doc-ref';
 import { stampDoLineSoRefs } from '../lib/so-ref-lookup';
 import { deliveryOrderIdsForSoDocNos, inArm, projectTextBySoDocNo, soDocNosByProject } from '../lib/so-ref-search';
 import { isMigratedNoStock, type MigratedFlagRow } from '../lib/migrated-no-stock';
-import { writeMovements, defaultWarehouseId } from '../lib/inventory-movements';
+import { writeMovements, defaultWarehouseId, type MovementInput } from '../lib/inventory-movements';
 import { assertLinkedLineItemsMatch } from '../lib/line-link-item-identity';
 import { dateOrNull, coerceEmptyDates } from '../lib/date-coerce';
 import { reconcileUncostedAfterIn } from '../lib/oversell-retrocost';
@@ -51,7 +51,10 @@ import { resolveSalesScopeIds, salesDocOutOfScope, resolveCallerStaffId } from '
 import { enrichLinesWithFabricSupplierCode } from '../lib/fabric-supplier-code';
 import { drCancelCapRefusal } from '../lib/dr-cancel-cap';
 import { reverseWouldGoNegative } from '../lib/stock-reverse-guard';
-import { ReadFailedError } from '../lib/read-failure';
+import { ReadFailedError, readFailure } from '../lib/read-failure';
+import { refuseWithoutWriting } from '../lib/no-write-refusal';
+import { cancelReturnAtomically, cancelReturnRefusal, undoUnstockedReturn } from '../lib/return-stock';
+import { stockTxFor } from '../lib/stock-post-tx';
 import {
   DR_FINANCE_KEYS,
   DR_HEADER_COLS,
@@ -206,14 +209,16 @@ export async function resolveDrLineWarehouses(
   const doLineMeta = new Map<string, { soItemId: string | null; doWarehouseId: string | null }>();
   const soItemIds = new Set<string>();
   if (doItemIds.length > 0) {
-    const { data: doLines } = await sb.from('delivery_order_items')
+    const { data: doLines, error: doErr } = await sb.from('delivery_order_items')
       .select('id, so_item_id, delivery_order_id').in('id', doItemIds);
+    if (doErr) throw new ReadFailedError('the delivery lines being returned', doErr);
     const doRows = (doLines ?? []) as Array<{ id: string; so_item_id: string | null; delivery_order_id: string }>;
     const doIds = [...new Set(doRows.map((r) => r.delivery_order_id).filter(Boolean))];
     const doHeaderWh = new Map<string, string | null>();
     if (doIds.length > 0) {
-      const { data: doHeaders } = await sb.from('delivery_orders')
+      const { data: doHeaders, error: headErr } = await sb.from('delivery_orders')
         .select('id, warehouse_id').in('id', doIds);
+      if (headErr) throw new ReadFailedError('the warehouse the goods left from', headErr);
       for (const d of (doHeaders ?? []) as Array<{ id: string; warehouse_id: string | null }>) {
         doHeaderWh.set(d.id, d.warehouse_id ?? null);
       }
@@ -227,8 +232,9 @@ export async function resolveDrLineWarehouses(
   // so_item_id → warehouse_id (the authoritative ship-from, 0118).
   const soWh = new Map<string, string | null>();
   if (soItemIds.size > 0) {
-    const { data: soRows } = await sb.from('mfg_sales_order_items')
+    const { data: soRows, error: soErr } = await sb.from('mfg_sales_order_items')
       .select('id, warehouse_id').in('id', [...soItemIds]);
+    if (soErr) throw new ReadFailedError('the warehouse the goods left from', soErr);
     for (const r of (soRows ?? []) as Array<{ id: string; warehouse_id: string | null }>) {
       soWh.set(r.id, r.warehouse_id ?? null);
     }
@@ -300,11 +306,13 @@ async function resolveDrLineBatches(
    nothing. Read per line, because one return may cover several DOs. */
 async function noStockDrLines(sb: any, items: ReadonlyArray<{ id: string; do_item_id?: string | null }>, headerDoId: string | null): Promise<Set<string>> {
   const doItemIds = [...new Set(items.map((it) => it.do_item_id ?? null).filter((x): x is string => !!x))];
-  const { data: doLines } = doItemIds.length ? await sb.from('delivery_order_items').select('id, delivery_order_id').in('id', doItemIds) : { data: [] };
+  const { data: doLines, error: lineErr } = doItemIds.length ? await sb.from('delivery_order_items').select('id, delivery_order_id').in('id', doItemIds) : { data: [], error: null };
+  if (lineErr) throw new ReadFailedError('the delivery lines being returned', lineErr);
   const doOfLine = new Map(((doLines ?? []) as Array<{ id: string; delivery_order_id: string }>).map((l) => [l.id, l.delivery_order_id]));
   const doIds = [...new Set([...doOfLine.values(), ...(headerDoId ? [headerDoId] : [])])];
   if (doIds.length === 0) return new Set();
-  const { data: dos } = await sb.from('delivery_orders').select('id, migrated_no_stock').in('id', doIds);
+  const { data: dos, error: doErr } = await sb.from('delivery_orders').select('id, migrated_no_stock').in('id', doIds);
+  if (doErr) throw new ReadFailedError('whether the delivery took stock', doErr);
   const noStock = new Set(((dos ?? []) as Array<{ id: string } & MigratedFlagRow>).filter((d) => isMigratedNoStock(d)).map((d) => d.id));
   return new Set(items.filter((it) => {
     const doId = (it.do_item_id ? doOfLine.get(it.do_item_id) : null) ?? headerDoId;
@@ -314,41 +322,41 @@ async function noStockDrLines(sb: any, items: ReadonlyArray<{ id: string; do_ite
 
 export async function increaseInventoryForReturn(sb: any, deliveryReturnId: string, performedBy: string): Promise<string[]> {
   // Idempotency guard #1 — has this DR already written IN movements?
-  const { count: existing } = await sb
+  const { count: existing, error: existingErr } = await sb
     .from('inventory_movements')
     .select('id', { head: true, count: 'exact' })
     .eq('source_doc_type', 'DR')
     .eq('source_doc_id', deliveryReturnId)
     .eq('movement_type', 'IN');
+  if (existingErr) return ['no stock was put back, because the stock already booked for this return could not be read'];
   if ((existing ?? 0) > 0) return []; // already increased — no-op
 
-  const { data: drHeader } = await sb.from('delivery_returns')
+  const { data: drHeader, error: headerErr } = await sb.from('delivery_returns')
     .select('return_number, warehouse_id, company_id, delivery_order_id')
     .eq('id', deliveryReturnId).maybeSingle();
-  const { data: items } = await sb.from('delivery_return_items')
+  const { data: items, error: itemsErr } = await sb.from('delivery_return_items')
     .select('id, do_item_id, item_code, description, qty_returned, item_group, variants, unit_cost_sen')
     .eq('delivery_return_id', deliveryReturnId);
+  if (headerErr || itemsErr) return ['no stock was put back, because the return could not be read'];
   const drHeaderWarehouseId = (drHeader as { warehouse_id: string | null } | null)?.warehouse_id ?? null;
   const drNo = (drHeader as { return_number: string } | null)?.return_number ?? deliveryReturnId;
   if (!items) return [];
 
   // Per-line warehouse — each returned line re-enters the warehouse the DO line
   // shipped from (its SO line's warehouse, 0118), not a single DR-header default.
-  const lineWh = await resolveDrLineWarehouses(
-    sb,
-    items as Array<{ id: string; do_item_id?: string | null }>,
-    drHeaderWarehouseId,
-    (drHeader as { company_id?: number | null } | null)?.company_id ?? undefined,
-  );
+  let lineWh: Map<string, string | null>;
   // Sofa batch per DR line — returned modules re-enter the batch they shipped from.
   let lineBatch: Map<string, string>;
+  let noStockLines: Set<string>;
   try {
-    lineBatch = await resolveDrLineBatches(sb, items as Array<{ id: string; do_item_id?: string | null }>);
+    const lines = items as Array<{ id: string; do_item_id?: string | null }>;
+    lineWh = await resolveDrLineWarehouses(sb, lines, drHeaderWarehouseId, (drHeader as { company_id?: number | null } | null)?.company_id ?? undefined);
+    lineBatch = await resolveDrLineBatches(sb, lines);
+    noStockLines = await noStockDrLines(sb, lines, (drHeader as { delivery_order_id?: string | null } | null)?.delivery_order_id ?? null);
   } catch (e) {
     if (e instanceof ReadFailedError) return [`IN ${drNo}: no stock was put back, because ${e.message}`];
     throw e;
   }
-  const noStockLines = await noStockDrLines(sb, items as Array<{ id: string; do_item_id?: string | null }>, (drHeader as { delivery_order_id?: string | null } | null)?.delivery_order_id ?? null);
 
   /* Collapse identical (warehouse_id, item_code, variant_key, batch_no) lines
      into one IN row. A DR can list the same product across two lines AND across
@@ -403,9 +411,7 @@ export async function increaseInventoryForReturn(sb: any, deliveryReturnId: stri
   }));
   const movementErrors: string[] = [];
   if (movements.length > 0) {
-    /* Capture the best-effort write result so the caller can surface a failed
-       stock IN (was silently swallowed — DR created with goods NOT booked back
-       and the caller never told). No rollback; just make it loud. */
+    // One insert: every row goes in or none does. The caller takes the return back out when none did.
     const res = await writeMovements(sb, movements, (drHeader as { company_id?: number | null } | null)?.company_id ?? null);
     if (!res.ok) movementErrors.push(`IN ${drNo}: ${res.reason ?? 'unknown'}`);
     /* Oversell retro-cost (0154) — a customer return puts goods back on the
@@ -452,10 +458,25 @@ export async function increaseInventoryForReturn(sb: any, deliveryReturnId: stri
    was never told. That fix landed on the CREATE path only. writeMovements never
    throws, so the four best-effort try/catch callers below caught nothing. */
 async function resyncInventoryForReturn(sb: any, deliveryReturnId: string, performedBy: string): Promise<string[]> {
-  const { data: drHeader } = await sb.from('delivery_returns')
+  const { writes, companyId } = await planReturnResync(sb, deliveryReturnId, performedBy);
+  const wrote = await writeMovements(sb, writes, companyId);
+  await afterReturnResync(sb, deliveryReturnId, performedBy, wrote.ok ? writes : []);
+  return wrote.ok ? [] : ['return resync: ' + (wrote.reason ?? 'unknown')];
+}
+
+/** What it takes to bring the stock in line with the return as it now stands. Throws ReadFailedError: read as "nothing",
+ *  lines that could not be read took all the returned goods out again. */
+async function planReturnResync(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the request client or the transaction client
+  sb: any,
+  deliveryReturnId: string,
+  performedBy: string,
+): Promise<{ writes: MovementInput[]; companyId: number | null }> {
+  const { data: drHeader, error: headerErr } = await sb.from('delivery_returns')
     .select('return_number, status, warehouse_id, company_id, delivery_order_id')
     .eq('id', deliveryReturnId).maybeSingle();
-  if (!drHeader) return [];
+  if (headerErr) throw new ReadFailedError('the return', headerErr);
+  if (!drHeader) return { writes: [], companyId: null };
   const drStatus = ((drHeader as { status: string | null }).status ?? '').toUpperCase();
   const drHeaderWarehouseId = (drHeader as { warehouse_id: string | null }).warehouse_id ?? null;
   const drNo = (drHeader as { return_number: string }).return_number ?? deliveryReturnId;
@@ -467,9 +488,10 @@ async function resyncInventoryForReturn(sb: any, deliveryReturnId: string, perfo
   type Bucket = { warehouse_id: string; item_code: string; variant_key: string; batch_no: string | null; product_name: string | null; qty: number; unit_cost_sen: number };
   const targetByBucket = new Map<string, Bucket>();
   if (drStatus !== 'CANCELLED') {
-    const { data: items } = await sb.from('delivery_return_items')
+    const { data: items, error: itemsErr } = await sb.from('delivery_return_items')
       .select('id, do_item_id, item_code, description, qty_returned, item_group, variants, unit_cost_sen')
       .eq('delivery_return_id', deliveryReturnId);
+    if (itemsErr) throw new ReadFailedError('the return lines', itemsErr);
     const lineRows = (items ?? []) as Array<{ id: string; do_item_id?: string | null; item_code: string; description: string | null; qty_returned: number; item_group?: string | null; variants?: VariantAttrs | null; unit_cost_sen?: number | null }>;
     const lineWh = await resolveDrLineWarehouses(
       sb,
@@ -523,6 +545,7 @@ async function resyncInventoryForReturn(sb: any, deliveryReturnId: string, perfo
         .select('movement_type, warehouse_id, item_code, variant_key, qty, product_name')
         .eq('source_doc_type', sourceType).eq('source_doc_id', deliveryReturnId);
     }
+    if (res.error) throw new ReadFailedError('the stock already booked for this return', res.error);
     return (res.data ?? []) as any[];
   };
   for (const m of await readDrMovs('DR')) addMov(m);
@@ -536,8 +559,7 @@ async function resyncInventoryForReturn(sb: any, deliveryReturnId: string, perfo
   //    row is source_doc_type='ADJUSTMENT' (uq_inv_mov_dr_source is scoped to
   //    source_doc_type='DR', so no collision).
   const allKeys = new Set<string>([...targetByBucket.keys(), ...aggByBucket.keys()]);
-  type MovOut = Parameters<typeof writeMovements>[1][number];
-  const writes: MovOut[] = [];
+  const writes: MovementInput[] = [];
   for (const k of allKeys) {
     const t = targetByBucket.get(k);
     const a = aggByBucket.get(k) ?? { net_in: 0, product_name: null };
@@ -573,10 +595,12 @@ async function resyncInventoryForReturn(sb: any, deliveryReturnId: string, perfo
       });
     }
   }
-  const resyncErrors: string[] = [];
+  return { writes, companyId: (drHeader as { company_id?: number | null }).company_id ?? null };
+}
+
+/** What follows once the resync rows are saved; `writes` is empty when they were not. */
+async function afterReturnResync(sb: Parameters<typeof writeMovements>[0], deliveryReturnId: string, performedBy: string, writes: MovementInput[]): Promise<void> {
   if (writes.length > 0) {
-    const wrote = await writeMovements(sb, writes, (drHeader as { company_id?: number | null } | null)?.company_id ?? null);
-    if (!wrote.ok) resyncErrors.push('return resync: ' + (wrote.reason ?? 'unknown'));
     /* Oversell retro-cost (0154) — a resync that RAISES the returned qty writes a
        lot-opening IN / positive ADJUSTMENT, so it is a stock IN and gets the same
        retro-cost as the create path. Negative deltas are filtered out. */
@@ -594,7 +618,6 @@ async function resyncInventoryForReturn(sb: any, deliveryReturnId: string, perfo
      cancelled/reduced return re-covers it back to DELIVERED. Run unconditionally
      (not gated on inventory writes) so the status always tracks the lines. */
   await reopenSoFromReturn(sb, deliveryReturnId, performedBy);
-  return resyncErrors;
 }
 
 /* DR 3B (Wei Siang 2026-06-01) — reconcile the Sales Order(s) behind a Delivery
@@ -926,6 +949,7 @@ deliveryReturns.get('/:id', async (c) => {
     sb.from('delivery_return_items').select(ITEM).eq('delivery_return_id', id).order('created_at'),
   ]);
   if (h.error) return c.json({ error: 'load_failed', reason: h.error.message }, 500);
+  if (i.error) return readFailure('delivery return lines', i.error);
   if (!h.data) return c.json({ error: 'not_found' }, 404);
   /* Own/downline sales scope (lib/salesScope.ts) — mirror the list scope above,
      exactly as the DO and SI details do. A scoped seller must not read another
@@ -945,7 +969,13 @@ deliveryReturns.get('/:id', async (c) => {
      Display-only. */
   const rawItems = (i.data ?? []) as unknown as Array<{ id: string; do_item_id?: string | null } & Record<string, unknown>>;
   const headerWh = (h.data as { warehouse_id?: string | null }).warehouse_id ?? null;
-  const lineWh = await resolveDrLineWarehouses(sb, rawItems, headerWh, activeCompanyId(c));
+  let lineWh: Map<string, string | null>;
+  try {
+    lineWh = await resolveDrLineWarehouses(sb, rawItems, headerWh, activeCompanyId(c));
+  } catch (e) {
+    if (e instanceof ReadFailedError) return readFailure('delivery return warehouses', e);
+    throw e;
+  }
   const codeMap = await warehouseCodeMap(sb, [...lineWh.values()]);
   const items = rawItems.map((it) => {
     const wid = lineWh.get(it.id) ?? null;
@@ -1270,6 +1300,10 @@ deliveryReturns.post('/', async (c) => {
      the existence check + UNIQUE index mean this never double-increases even
      if the create is retried). */
   const movementErrors = await increaseInventoryForReturn(sb, h.id, user.id);
+  if (movementErrors.length > 0) {
+    const undo = await undoUnstockedReturn(sb, 'delivery', h.id, h.return_number, movementErrors);
+    return undo.undone ? refuseWithoutWriting(c, undo.body, 503) : c.json(undo.body, 503);
+  }
 
   /* B2C SO auto-allocation — returned goods re-enter stock; another customer's
      pending SO might now be fulfillable. Best-effort. */
@@ -1283,7 +1317,7 @@ deliveryReturns.post('/', async (c) => {
      re-ship the returned qty. Best-effort. */
   await reopenSoFromReturn(sb, h.id, user.id);
 
-  return c.json({ id: h.id, returnNumber: h.return_number, movementErrors: movementErrors.length ? movementErrors : undefined }, 201);
+  return c.json({ id: h.id, returnNumber: h.return_number }, 201);
 });
 
 // ── Convert picked DO LINES (partial qty) → ONE Delivery Return ────────────
@@ -1529,13 +1563,17 @@ export const convertDoLinesToReturn = async (c: any) => {
 
   // Goods received back → increase stock (idempotent).
   const movementErrors = await increaseInventoryForReturn(sb, h.id, user.id);
+  if (movementErrors.length > 0) {
+    const undo = await undoUnstockedReturn(sb, 'delivery', h.id, h.return_number, movementErrors);
+    return undo.undone ? refuseWithoutWriting(c, undo.body, 503) : c.json(undo.body, 503);
+  }
 
   /* DR 3B (Wei Siang 2026-06-01) — re-open the SO this return came from
      (DELIVERED → READY_TO_SHIP) so the returned qty can be re-shipped on a
      fresh DO. Best-effort. */
   await reopenSoFromReturn(sb, h.id, user.id);
 
-  return c.json({ id: h.id, returnNumber: h.return_number, lineCount: rows.length, movementErrors: movementErrors.length ? movementErrors : undefined }, 201);
+  return c.json({ id: h.id, returnNumber: h.return_number, lineCount: rows.length }, 201);
 };
 deliveryReturns.post('/from-do', convertDoLinesToReturn);
 deliveryReturns.post('/from-dos', convertDoLinesToReturn);
@@ -1911,16 +1949,22 @@ export const patchDeliveryReturnStatusHandler = async (c: any) => {
      the row and fires the single reversal. */
   let data: { id: string; status: string } | null;
   if (toStatus === 'CANCELLED') {
-    const { data: updated, error } = await scopeToCompanyId(sb.from('delivery_returns')
-      .update(ts).eq('id', id), co.companyId).neq('status', 'CANCELLED')
-      .select('id, status').maybeSingle();
-    if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
-    if (!updated) {
-      // Lost the race — another concurrent cancel already flipped it. Do NOT
-      // reverse again; echo the cancelled state.
-      return c.json({ deliveryReturn: { id, status: 'CANCELLED' } });
+    const cancelled = await cancelReturnAtomically(
+      stockTxFor(c.env),
+      (db) => scopeToCompanyId(db.from('delivery_returns').update(ts).eq('id', id), co.companyId).neq('status', 'CANCELLED').select('id, status').maybeSingle(),
+      async (db) => {
+        const { writes, companyId } = await planReturnResync(db, id, user.id);
+        const wrote = await writeMovements(db, writes, companyId);
+        return wrote.ok ? { ok: true, moved: writes } : { ok: false, reason: wrote.reason };
+      },
+    );
+    if (!cancelled.ok) {
+      // Another cancel flipped it first and moved its stock: echo, never reverse again.
+      if (cancelled.reason === 'status_not_written') return c.json({ deliveryReturn: { id, status: 'CANCELLED' } });
+      return refuseWithoutWriting(c, cancelReturnRefusal('detail' in cancelled ? cancelled.detail : undefined), 503);
     }
-    data = updated as { id: string; status: string };
+    data = cancelled.data;
+    await afterReturnResync(sb, id, user.id, cancelled.moved);
   } else {
     /* Compare-and-set on the status read above, so a late RECEIVED / INSPECTED cannot bring back a return that a
        cancel (and its stock reversal) already took out. */
@@ -1938,20 +1982,7 @@ export const patchDeliveryReturnStatusHandler = async (c: any) => {
   // source_doc_id, item_code, variant_key) key, which the partial UNIQUE index
   // uq_inv_mov_dr_source (migration 0102, keyed WITHOUT movement_type) rejects →
   // the insert silently fails and the returned stock stays added.
-  // Hoisted: the response below is OUTSIDE this block, so a block-scoped
-  // declaration would leave the cancel path unable to report its failures.
-  let resyncErrs: string[] = [];
   if (toStatus === 'CANCELLED') {
-    // Unified rollback: target net = 0 for a cancelled DR, so the resync drains
-    // back out exactly the stock still booked by this return (the create IN minus
-    // any line-edit adjustments). Same code path as line edit/delete — they can't
-    // drift. Idempotent + best-effort.
-    /* REPORTED: writeMovements never throws, so this catch caught nothing and a
-       failed stock resync returned a clean 200. Same contract the CREATE path
-       already uses. */
-    resyncErrs = [];
-    try { resyncErrs = await resyncInventoryForReturn(sb, id, user.id); }
-    catch (e) { resyncErrs = [`return resync threw: ${(e as Error)?.message ?? 'unknown'}`]; }
     /* DR cancel pulled stock back out → other READY SOs that relied on it may
        now regress to PENDING. Re-walk allocation. Best-effort. */
     try {
@@ -1960,6 +1991,6 @@ export const patchDeliveryReturnStatusHandler = async (c: any) => {
     } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-dr-cancel failed:', e); }
   }
 
-    return c.json({ deliveryReturn: data, movementErrors: resyncErrs.length ? resyncErrs : undefined });
+  return c.json({ deliveryReturn: data });
 };
 deliveryReturns.patch('/:id/status', patchDeliveryReturnStatusHandler);
