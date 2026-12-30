@@ -34,6 +34,22 @@ const CUTOFF = '2026-07-15T12:00:00.000Z'; // the receipt moment
  *  balance = signed movement sum; lotSum = Σ open-lot qty_remaining. */
 const lotSum = (lots: RetroLot[]) => lots.reduce((s, l) => s + l.qtyRemaining, 0);
 
+describe('units a delivery order gave back are not a shortage (0579)', () => {
+  test('shipped 2, gave 1 back: nothing is taken for the returned unit', () => {
+    const plan = planUncostedRetrocost(
+      [out({ movementId: 'm1', qty: 2, alreadyConsumedQty: 1, alreadyCostedSen: 1000, returnedQty: 1 })],
+      [lot('L1', 5, 1200)], '2026-07-20T00:00:00.000Z');
+    expect(plan.lines).toEqual([]);
+    expect(plan.lotsAfter[0]!.qtyRemaining).toBe(5);
+  });
+  test('shipped 3 with 1 in stock, gave 1 back: only the unit still out is costed', () => {
+    const plan = planUncostedRetrocost(
+      [out({ movementId: 'm1', qty: 3, alreadyConsumedQty: 1, alreadyCostedSen: 1000, returnedQty: 1 })],
+      [lot('L1', 5, 1200)], '2026-07-20T00:00:00.000Z');
+    expect(plan.lines).toMatchObject([{ retroQty: 1, newTotalCostSen: 2200, stillShortQty: 0 }]);
+  });
+});
+
 describe('planUncostedRetrocost — the oversell retro-cost mechanism', () => {
   test('oversold normal DO: short units start uncosted + balance below the lot view', () => {
     // DO shipped 10, warehouse held 6 @ 500 -> 6 costed, 4 uncosted short. Then a
