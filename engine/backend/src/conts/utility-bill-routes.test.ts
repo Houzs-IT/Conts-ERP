@@ -20,7 +20,7 @@ const world = () => publicTablesOnly(fakeSb({
   conts_units: [{ id: 'U1', building: 'Skyline', unit_number: 'C15-13' }, { id: 'U2', building: 'Agile', unit_number: 'C37-13A' }],
 }), ['conts_units']);
 
-const bucket = () => { const m = new Map<string, ArrayBuffer>(); return { m, put: async (k: string, v: ArrayBuffer) => { m.set(k, v); }, get: async (k: string) => (m.has(k) ? { body: m.get(k) } : null) }; };
+const bucket = () => { const m = new Map<string, ArrayBuffer>(); return { m, put: async (k: string, v: ArrayBuffer) => { m.set(k, v); }, get: async (k: string) => (m.has(k) ? { body: m.get(k) } : null), delete: async (k: string) => { m.delete(k); } }; };
 const appFor = (sb: ReturnType<typeof world>, staff: Staff) => {
   const a = new Hono<{ Variables: Record<string, unknown> }>();
   a.use('*', async (c, next) => { c.set('supabase', sb); c.set('companyId', CO); c.set('staff', staff); await next(); });
@@ -168,6 +168,65 @@ describe('a withdrawn or rejected utility request is sent again with its bills a
     expect((await again(appFor(sb, FIN), 'R-OTHER', BILLS)).status).toBe(404);
     expect(sb.tables.payment_requests[0]).toMatchObject({ status: 'WITHDRAWN', amount_sen: 17_628 });
     expect(sb.tables.payment_request_lines).toHaveLength(2);
+  });
+
+  describe("a changed bill's new page goes with it (owner, 30 Dec 2026)", () => {
+    const NEW = { ...PNG, name: 'new.png', dataBase64: btoa('new-bytes') };
+    /* A bill sent with its page on 1 Nov 2026, which finance rejected. */
+    const rejected = async () => {
+      const sb = world(), box = bucket();
+      const first = await (await post(appFor(sb, FIN), '/utility-bills/payment-request', { provider: 'TNB', scanBatchId: 'B1', bills: [BILLS[0]], files: [PNG] }, { SLIPS: box })).json() as { id: string; requestNo: string };
+      Object.assign(sb.tables.payment_requests[0], { status: 'REJECTED', reason: 'New update', decided_by: 'Mei' });
+      sb.tables.payment_request_files[0].created_at = '2026-11-01T02:00:00.000Z';
+      const send = (over: Record<string, unknown>, db: unknown = sb) => post(appFor(db as typeof sb, FIN), `/utility-bills/payment-request/${first.id}/resubmit`, { bills: [{ ...BILLS[0], amountSen: 15_200, dueDate: '2026-12-28' }], ...over }, { SLIPS: box });
+      return { sb, box, first, send, names: () => sb.tables.payment_request_files.map((f: any) => f.file_name), keys: () => sb.tables.payment_request_files.map((f: any) => f.r2_key) };
+    };
+
+    test('the new page takes the place of the old one, on the request and in the store; the amount and the due date are the new ones', async () => {
+      const w = await rejected();
+      const r = await w.send({ files: [NEW] });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toEqual({ id: w.first.id, requestNo: w.first.requestNo, amountSen: 15_200 });
+      expect(w.names()).toEqual(['new.png']);
+      expect([...w.box.m.keys()]).toEqual(w.keys());
+      expect(w.sb.tables.payment_requests[0]).toMatchObject({ status: 'SUBMITTED', amount_sen: 15_200, wanted_on: '2026-12-28' });
+    });
+    test('sent with no page, it keeps the one it has', async () => {
+      const w = await rejected();
+      expect((await w.send({})).status).toBe(200);
+      expect(w.names()).toEqual(['p.png']);
+      expect(w.box.m.size).toBe(1);
+    });
+    test('a page sent along just in case: taken when it was uploaded after the one it has, left out when it was not', async () => {
+      const newer = await rejected();
+      expect((await newer.send({ files: [NEW], filesAt: '2026-12-30T03:00:00.000Z' })).status).toBe(200);
+      expect(newer.names()).toEqual(['new.png']);
+      const older = await rejected();
+      expect((await older.send({ files: [NEW], filesAt: '2026-10-31T03:00:00.000Z' })).status).toBe(200);
+      expect(older.names()).toEqual(['p.png']);
+      expect(older.box.m.size).toBe(1);
+    });
+    test('a send that stops halfway leaves the request as it came back, with the page it had', async () => {
+      const w = await rejected();
+      const down = { ...w.sb, from: (t: string) => (t === 'payment_request_lines' ? { ...w.sb.from(t), insert: async () => ({ error: { message: 'down' } }) } : w.sb.from(t)) };
+      expect((await w.send({ files: [NEW] }, down)).status).toBe(500);
+      expect(w.sb.tables.payment_requests[0]).toMatchObject({ status: 'REJECTED' });
+      expect(w.names()).toEqual(['p.png']);
+      expect([...w.box.m.keys()]).toEqual(w.keys());
+    });
+    test('the old page is thrown away only once it is off the request', async () => {
+      const w = await rejected();
+      const stuck = { ...w.sb, from: (t: string) => (t === 'payment_request_files' ? { ...w.sb.from(t), delete: () => ({ in: async () => ({ error: { message: 'down' } }) }) } : w.sb.from(t)) };
+      expect((await w.send({ files: [NEW] }, stuck)).status).toBe(200);
+      expect(w.names()).toEqual(['p.png', 'new.png']);
+      expect([...w.box.m.keys()]).toEqual(w.keys());
+    });
+    test('a file that is no photo or PDF is refused before anything changes', async () => {
+      const w = await rejected();
+      expect((await w.send({ files: [{ name: 'a.txt', mime: 'text/plain', dataBase64: btoa('x') }] })).status).toBe(400);
+      expect(w.sb.tables.payment_requests[0]).toMatchObject({ status: 'REJECTED' });
+      expect(w.names()).toEqual(['p.png']);
+    });
   });
 });
 

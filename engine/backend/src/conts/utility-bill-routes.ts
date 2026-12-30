@@ -5,7 +5,8 @@
 //   POST /utility-bills/read              { file: { name, mime, dataBase64 } } -> { read, model }
 //   POST /utility-bills/payment-request   { provider, scanBatchId, note?, bills: [{ unitId, kind, billMonth, billDate?, dueDate?, accountNo, amountSen }], files? }
 //                                          -> { id, requestNo, amountSen }; 201 new, 200 when this scan's request exists
-//   POST /utility-bills/payment-request/:id/resubmit   { bills }  a withdrawn or rejected one, sent again: same number
+//   POST /utility-bills/payment-request/:id/resubmit   { bills, files?, filesAt? }  a withdrawn or rejected one, sent again:
+//                                          same number; files take the place of the ones it has (a changed bill's new page)
 //   POST /utility-bills/payment-request/:id/bills      { bills, files? }  one still waiting, its bills changed before any
 //                                          payment; files are kept only when the request has none yet (an old grouped
 //                                          request split into one per bill takes its remaining bill's page)
@@ -155,11 +156,14 @@ export const utilityRequestHandler = async (c: Ctx): Promise<Response> => {
   return c.json({ id, requestNo: row.request_no, amountSen }, 201);
 };
 
-/** POST /utility-bills/payment-request/:id/resubmit { bills } — a utility request that was withdrawn or rejected goes back
+/** POST /utility-bills/payment-request/:id/resubmit { bills, files?, filesAt? } — a utility request that was withdrawn or rejected goes back
  *  to finance with its bills as they are now (chew, 13 Nov 2026: change it and send it again): the same request and
  *  number, a Rental line per bill, the new total. A bill taken off it (now owner paid, or deleted) is simply not sent.
  *  Any office staff may send it, as any may record the bills; a rejection's reason and who decided stay for finance to
- *  see, and the scan's files stay. The lines are saved while it is still returned; the status goes back last. */
+ *  see. The scan's files stay, unless the bill's new page comes with it (owner, 30 Dec 2026: a bill the provider changed
+ *  after finance rejected it): `files` then take their place, so finance never pays against the old page. `filesAt` is when
+ *  they were uploaded, for a page sent along just in case: a request given files after that keeps the ones it has. The
+ *  lines and files are saved while it is still returned; the status goes back last, and the old files go after it. */
 export const resubmitUtilityRequestHandler = async (c: Ctx): Promise<Response> => {
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
@@ -177,15 +181,42 @@ export const resubmitUtilityRequestHandler = async (c: Ctx): Promise<Response> =
   if (lines instanceof Response) return lines;
   const badUnit = await unknownUnit(c, sb, lines);
   if (badUnit) return badUnit;
+  const files = Array.isArray(b.files) && b.files.length ? decodeFiles(b.files, 'the bills') : { ok: true as const, files: [] };
+  if (!files.ok) return c.json({ error: files.error, message: files.message }, files.status);
+  const bucket = c.env?.SLIPS;
+  if (files.files.length && !bucket) return c.json({ error: 'not_configured', message: 'File storage is not set up yet.' }, 501);
+  const had = (files.files.length ? (await sb.from('payment_request_files').select('id, r2_key, created_at').eq('request_id', r.id)).data ?? [] : []) as Array<{ id: string; r2_key: string; created_at: string }>;
+  const uploaded = Date.parse(String(b.filesAt ?? ''));
+  const add = had.some(f => Date.parse(f.created_at) > uploaded) ? [] : files.files;
   const amountSen = lines.reduce((n, l) => n + l.amountSen, 0);
   const changedElsewhere = () => c.json({ error: 'not_returned', message: 'This request was changed somewhere else. Open it again.' }, 409);
   const claim = await takeReturned(sb, r);
   if (!claim) return changedElsewhere();
+  let stored: Awaited<ReturnType<typeof storeFiles>> = [];
+  if (add.length) {
+    try { stored = await storeFiles(bucket, `payment-requests/${co.companyId}/${r.id}`, add); } catch {
+      return c.json({ error: 'upload_failed', message: 'The files could not be saved. Try again.' }, 502);
+    }
+  }
+  /* Any stop from here leaves the request as it came back, with the files it had. */
+  const stop = async (answer: Response) => {
+    const keys = stored.map(s => s.r2_key);
+    if (keys.length) { await sb.from('payment_request_files').delete().eq('request_id', r.id).in('r2_key', keys); await removeFiles(bucket, keys); }
+    return answer;
+  };
   const gone = await sb.from('payment_request_lines').delete().eq('request_id', r.id);
-  if (gone.error) return c.json({ error: 'save_failed', reason: gone.error.message }, 500);
+  if (gone.error) return stop(c.json({ error: 'save_failed', reason: gone.error.message }, 500));
   const ins = await sb.from('payment_request_lines').insert(lineRows(r.id, lines, await accrualAccounts(sb, co.companyId)));
-  if (ins.error) return c.json({ error: 'save_failed', reason: ins.error.message }, 500);
-  if (!(await claimRequest(sb, r.id, String(r.status), { amount_sen: amountSen, wanted_on: earliestDue(lines), status: 'SUBMITTED' }, claim))) return changedElsewhere();
+  if (ins.error) return stop(c.json({ error: 'save_failed', reason: ins.error.message }, 500));
+  if (stored.length) {
+    const fr = await sb.from('payment_request_files').insert(stored.map(s => ({ ...s, request_id: r.id })));
+    if (fr.error) return stop(c.json({ error: 'save_failed', reason: fr.error.message }, 500));
+  }
+  if (!(await claimRequest(sb, r.id, String(r.status), { amount_sen: amountSen, wanted_on: earliestDue(lines), status: 'SUBMITTED' }, claim))) return stop(changedElsewhere());
+  if (stored.length && had.length) {
+    const out = await sb.from('payment_request_files').delete().in('id', had.map(f => f.id));
+    if (!out.error) await removeFiles(bucket, had.map(f => f.r2_key));
+  }
   await syncUtilityCostBestEffort(sb, r.id);
   return c.json({ id: r.id, requestNo: r.request_no, amountSen }, 200);
 };

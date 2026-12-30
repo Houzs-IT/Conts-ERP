@@ -31,6 +31,7 @@ export const DELETE_SCAN: Readonly<Record<string, DeleteScan>> = {
   "POST /api/demo/owners": {file: "api/demo/owners/index.ts",tables: ["demo"],inserts: ["demo"],soft: false,via: ["_lib/demoOwners.ts#removeSampleOwner"]},
   "POST /api/employees/renovators/:id/access": {file: "api/employees/renovators/[id]/access.ts",tables: ["pin_requests","user_sessions"],inserts: [],soft: false,via: ["_lib/auth.ts#revokeSessions","_lib/pinRequests.ts#clearPinRequest"]},
   "POST /api/expenses/utilities": {file: "api/expenses/utilities.ts",tables: ["expenses","owner_adjustments"],inserts: ["expenses","owner_adjustments"],soft: false,via: []},
+  "POST /api/expenses/utilities/scan/record": {file: "api/expenses/utilities/scan/record.ts",tables: ["owner_adjustments"],inserts: ["owner_adjustments"],soft: false,via: ["_lib/utilityReplace.ts#putInPlace"]},
   "POST /api/field/tasks/:id/pick": {file: "api/field/tasks/[id]/pick.ts",tables: ["task_cleaners"],inserts: ["task_cleaners"],soft: false,via: ["_lib/taskCleaners.ts#writeTaskCleaners"]},
   "POST /api/housekeeping/assign-building": {file: "api/housekeeping/assign-building.ts",tables: ["task_cleaners"],inserts: ["task_cleaners"],soft: false,via: ["_lib/taskCleaners.ts#writeTaskCleaners"]},
   "POST /api/housekeeping/cancel": {file: "api/housekeeping/cancel.ts",tables: ["expenses","tasks"],inserts: [],soft: false,via: ["_lib/cleanCancel.ts#cancelCleaningJobs","_lib/cleanCancel.ts#deleteFinished"]},
