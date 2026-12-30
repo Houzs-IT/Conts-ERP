@@ -30,6 +30,14 @@ async function store(env: Env, folder: string, files: unknown, extra: Partial<Ke
   return out;
 }
 
+/** A sample reading's own figures, from the files' content: the same file always reads the same, another one otherwise,
+ *  so a second receipt is not taken for the first. Nothing is read from the page. */
+async function sampleReading(files: unknown): Promise<{ no: string; party: number; amountSen: number }> {
+  const data = (Array.isArray(files) ? files : []).map(f => String((f as Upload | null)?.dataBase64 ?? '')).join('|');
+  const hash = new DataView(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data)));
+  return { no: String(hash.getUint32(0)).padStart(10, '0'), party: 1 + (hash.getUint32(4) % 900), amountSen: 2000 + (hash.getUint32(8) % 20000) };
+}
+
 /** The lines as the engine answers them: the department, and the words for what each is on. */
 async function linesOf(env: Env, lines: unknown, department: string): Promise<Body[]> {
   const names = new Map((await all<{ id: string; x: string }>(env, `SELECT u.id, p.name || ' ' || u.unit_number AS x FROM units u JOIN properties p ON p.id = u.property_id
@@ -64,7 +72,8 @@ async function getClaims(env: Env, s: Session, path: string[], query: URLSearchP
     const kind = head === 'receipts' ? RECEIPT : REQUEST;
     if (!id) {
       const month = query.get('month');
-      const rows = (await records<Paper>(env, kind, s.userId)).map(r => r.data).filter(r => !month || String(r.spendDate ?? r.createdAt).startsWith(month));
+      // A utility bill's request is its sender's too, as in the engine: it is withdrawn from My claims.
+      const rows = [...await records<Paper>(env, kind, s.userId), ...(kind === REQUEST ? await records<Paper>(env, UTILITY, s.userId) : [])].map(r => r.data).filter(r => !month || String(r.spendDate ?? r.createdAt).startsWith(month));
       return answer({ [head]: rows });
     }
     if (sub === 'paid-files') return answer({ files: [] });
@@ -138,7 +147,8 @@ async function postRequest(env: Env, s: Session, b: Body, again?: string): Promi
 async function postClaims(env: Env, s: Session, path: string[], b: Body): Promise<Response | null> {
   const [head, id, sub] = path;
   if (head === 'extract') {
-    const made = { amountSen: 4500, date: today(), vendorName: 'Sample Hardware (demo reading)', invoiceNumber: 'SAMPLE-001', items: 'Sample items' };
+    const { no, party, amountSen } = await sampleReading(b.files);
+    const made = { amountSen, date: today(), vendorName: `Sample Hardware ${party} (demo reading)`, invoiceNumber: `SAMPLE-${no}`, items: 'Sample items' };
     return answer(b.kind === 'request' ? { ...made, supplier: null, dueDate: null, summary: 'Sample items' } : made);
   }
   if (head === 'already-booked') return answer({ matches: [] });
@@ -151,8 +161,9 @@ async function postClaims(env: Env, s: Session, path: string[], b: Body): Promis
     return answer({ requestNo }, 201);
   }
   if ((head === 'receipts' || head === 'requests') && id) {
-    const kind = head === 'receipts' ? RECEIPT : REQUEST;
-    const r = await own(env, s, kind, id);
+    const bills = head === 'requests' && sub === 'withdraw' ? await own(env, s, UTILITY, id) : null;
+    const kind = head === 'receipts' ? RECEIPT : bills ? UTILITY : REQUEST;
+    const r = bills ?? await own(env, s, kind, id);
     if (!r) return missing();
     if (sub === 'withdraw') {
       await keep(env, kind, id, r.owner, { ...r.data, status: head === 'receipts' ? 'REPLACED' : 'WITHDRAWN' });
@@ -222,14 +233,15 @@ async function cleaning(env: Env, s: Session, method: string, path: string[], qu
 /* ---------- utility bills ---------- */
 
 interface UtilityBill { amountSen: number }
-interface UtilityRequest { id: string; requestNo: string; status: string; amountSen: number; createdAt: string; reason: string | null; decidedBy: string | null; bills: UtilityBill[] }
+interface UtilityRequest { id: string; requestNo: string; status: string; amountSen: number; createdAt: string; reason: string | null; decidedBy: string | null; bills: UtilityBill[]; lines: Body[] }
 const billsSen = (bills: UtilityBill[]) => bills.reduce((n, x) => n + Number(x.amountSen ?? 0), 0);
 
 async function utility(env: Env, s: Session, path: string[], b: Body): Promise<Response | null> {
   const [, what, id, step] = path;
   if (what === 'read') {
+    const { amountSen } = await sampleReading([b.file]);
     return answer({ model: 'demo reading', read: { kind: 'electricity', billMonth: today().slice(0, 7), billDate: today(), dueDate: null, periodFrom: null, periodTo: null,
-      currentChargesSen: 8800, amountDueSen: 8800, accountNoVisible: null, accountNoFull: null, depositSen: null, buildingName: 'Sample Heights', ownerName: null,
+      currentChargesSen: amountSen, amountDueSen: amountSen, accountNoVisible: null, accountNoFull: null, depositSen: null, buildingName: 'Sample Heights', ownerName: null,
       meterPrevious: null, pageNo: 1, confidenceNotes: 'A sample reading: the demo does not read the page.' } });
   }
   if (what === 'payment-request' && !id) {
@@ -237,16 +249,18 @@ async function utility(env: Env, s: Session, path: string[], b: Body): Promise<R
     const there = await record<UtilityRequest>(env, UTILITY, key);
     if (there) return answer({ id: there.data.id, requestNo: there.data.requestNo, amountSen: there.data.amountSen });
     const bills = (b.bills ?? []) as UtilityBill[];
-    const made: UtilityRequest = { id: key, requestNo: `SAMPLE-UB-${String(await nextNumber(env, UTILITY)).padStart(4, '0')}`, status: 'SUBMITTED', amountSen: billsSen(bills),
-      createdAt: nowIso(), reason: null, decidedBy: null, bills };
+    const made: UtilityRequest & Body = { id: key, requestNo: `SAMPLE-UB-${String(await nextNumber(env, UTILITY)).padStart(4, '0')}`, status: 'SUBMITTED', amountSen: billsSen(bills),
+      createdAt: nowIso(), reason: null, decidedBy: null, bills, lines: await linesOf(env, bills, 'rental'),
+      type: 'PAYMENT', payeeName: text(b.provider), fromBills: true, wantedOn: null, note: text(b.note), files: [], vouchers: [], requesterName: s.fullName };
     await add(env, UTILITY, key, s.userId, made);
     return answer({ id: made.id, requestNo: made.requestNo, amountSen: made.amountSen }, 201);
   }
   const r = id ? await record<UtilityRequest>(env, UTILITY, id) : null;
   if (!r) return missing();
+  const bills = (b.bills ?? []) as UtilityBill[];
   const next: UtilityRequest = step === 'withdraw'
     ? { ...r.data, status: 'WITHDRAWN' }
-    : { ...r.data, bills: (b.bills ?? []) as UtilityBill[], amountSen: billsSen((b.bills ?? []) as UtilityBill[]), ...(step === 'resubmit' ? { status: 'SUBMITTED', reason: null } : {}) };
+    : { ...r.data, bills, amountSen: billsSen(bills), lines: await linesOf(env, bills, 'rental'), ...(step === 'resubmit' ? { status: 'SUBMITTED', reason: null } : {}) };
   await keep(env, UTILITY, r.id, r.owner, next);
   return answer({ id: next.id, requestNo: next.requestNo, amountSen: next.amountSen });
 }

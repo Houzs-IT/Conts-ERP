@@ -24,11 +24,12 @@ const jwt = (secret, claims) => {
 const withPassword = (url) => { const u = new URL(url); u.password ||= 'local'; return u.href; };
 
 /** The engine, with nothing sent off this machine: the outside stock list is answered here (one invented line for each
- *  item asked about), and any other outside address is refused. The app's units and repairs are taken as the copy's
- *  Worker takes them (src/review/handler.ts). */
-const entry = (engine, rows) => `export * from ${JSON.stringify(engine)};
+ *  item asked about), an AI reading as the copy's Worker answers it, and any other outside address is refused. The app's
+ *  units and repairs are taken as the copy's Worker takes them (src/review/handler.ts). */
+const entry = (engine, rows, ai) => `export * from ${JSON.stringify(engine)};
 import app from ${JSON.stringify(engine)};
 import { ROWS_PATH, takeRows } from ${JSON.stringify(rows)};
+import { aiAnswer } from ${JSON.stringify(ai)};
 export default { ...app, fetch: (request, env, ctx) => (new URL(request.url).pathname === ROWS_PATH ? takeRows(request, env, env.CONTS_SSO_SECRET) : app.fetch(request, env, ctx)) };
 const send = globalThis.fetch;
 const json = (body) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
@@ -36,6 +37,7 @@ globalThis.fetch = async (input, init) => {
   const request = new Request(input, init);
   const url = new URL(request.url);
   if (url.hostname === '127.0.0.1') return send(request);
+  if (url.hostname === 'api.anthropic.com') return aiAnswer(request);
   if (url.hostname !== 'pim.hinlim.com') throw new Error('the local review check calls no outside service');
   if (url.pathname.endsWith('/login')) return json({ result: true, token: 'local' });
   const { id = [] } = await request.json();
@@ -98,7 +100,7 @@ export async function startStack({ databaseUrl, restUrl = databaseUrl, port = 55
     const vars = {
       SUPABASE_URL: `http://127.0.0.1:${gatePort}`, SUPABASE_SERVICE_ROLE_KEY: serviceKey, SUPABASE_ANON_KEY: serviceKey,
       CONTS_SSO_SECRET: ssoSecret, SESSION_SIGNING_KEY: randomBytes(32).toString('hex'), DASHBOARD_API_KEY: randomBytes(16).toString('hex'),
-      HINLIM_API_USER: 'local-stand-in', HINLIM_API_PASSWORD: 'local-stand-in', AUTOCOUNT_API_URL: 'https://autocount.invalid/', AUTOCOUNT_SYNC_DISABLED: 'true', AUTOCOUNT_API_KEY: 'none', COSTING_DISPLAY_ENABLED: 'true',
+      HINLIM_API_USER: 'local-stand-in', HINLIM_API_PASSWORD: 'local-stand-in', ANTHROPIC_API_KEY: 'local-stand-in', AUTOCOUNT_API_URL: 'https://autocount.invalid/', AUTOCOUNT_SYNC_DISABLED: 'true', AUTOCOUNT_API_KEY: 'none', COSTING_DISPLAY_ENABLED: 'true',
       SESSION_FALLBACK_ENABLED: 'false', HOUZS_OWNS_2990: 'true', PUBLIC_APP_URL: 'http://127.0.0.1', MAIL_EXTRA_DOMAINS: 'example.com',
     };
     const toml = [
@@ -111,7 +113,7 @@ export async function startStack({ databaseUrl, restUrl = databaseUrl, port = 55
       '[alias]', `zod = ${JSON.stringify(path.join(BACKEND, 'node_modules/zod'))}`,
     ].join('\n');
     writeFileSync(path.join(tmp, 'wrangler.toml'), `${toml}\n`);
-    writeFileSync(path.join(tmp, 'entry.mjs'), entry(path.join(BACKEND, 'src/index.ts'), path.join(BACKEND, 'src/review/rows.ts')));
+    writeFileSync(path.join(tmp, 'entry.mjs'), entry(path.join(BACKEND, 'src/index.ts'), path.join(BACKEND, 'src/review/rows.ts'), path.join(BACKEND, 'src/review/stand-ins/ai.ts')));
     const bin = wranglerBin ?? path.join(BACKEND, 'node_modules/wrangler/bin/wrangler.js');
     if (!existsSync(bin)) throw new Error('wrangler is not installed: run npm ci in engine/backend');
     const env = { ...process.env, WRANGLER_SEND_METRICS: 'false', CI: 'true' };

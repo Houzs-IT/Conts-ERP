@@ -1,6 +1,6 @@
 // Conts only: the reviewer's units and repairs as the app's review copy holds them, kept in this copy's own tables. The
 // live engine reads the app's tables themselves; this copy is another database, so the app sends them before it asks
-// about one (functions/_lib/reviewRows.ts). Served by the copy's Worker only: the live engine has no such address.
+// about one (functions/_lib/reviewRows.ts), and is answered with the utility bills' payment requests as they stand here. Served by the copy's Worker only: the live engine has no such address.
 import { verifyStaffAssertion } from "../conts/staff-identity";
 import { getSql } from "../db/pg";
 
@@ -12,8 +12,9 @@ type Settings = { HYPERDRIVE?: { connectionString: string } };
 const refuse = (status: number, message: string) => Response.json({ error: message, message }, { status });
 const isRows = (v: unknown): v is Rows => typeof v === "object" && v !== null && LISTS.every((k) => Array.isArray((v as Rows)[k]));
 
-/** Only what a claim, a bill or the books ask about a unit or a repair. A row that is the same is not written again. */
-async function keep(url: string, rows: Rows): Promise<void> {
+/** Only what a claim, a bill or the books ask about a unit or a repair. A row that is the same is not written again.
+ *  Answers the utility bill requests, with what the live app reads of them (migrations-pg/0327). */
+async function keep(url: string, rows: Rows): Promise<unknown[]> {
   const sql = getSql(url);
   const now = new Date().toISOString();
   const json = (k: keyof Rows) => JSON.stringify(rows[k]);
@@ -60,17 +61,20 @@ async function keep(url: string, rows: Rows): Promise<void> {
             excluded.assignee_user_id, excluded.reported_at, excluded.ended_at, excluded.resolved_at, excluded.billing_date,
             excluded.quoted_amount, excluded.final_amount)`;
     });
+    return [...(await sql`SELECT id::text AS id, request_no AS "requestNo", status, amount_sen::float8 AS "amountSen", created_at AS "createdAt",
+        reason, decided_by AS "decidedBy"
+      FROM scm.payment_requests WHERE source_key LIKE 'utility:%' ORDER BY created_at DESC LIMIT 500`)];
   } finally {
     await sql.end({ timeout: 1 }).catch(() => undefined);
   }
 }
 
 /** POST /api/review-rows { properties, owners, units, jobs }, signed as every claim call is (x-conts-staff). */
-export async function takeRows(request: Request, env: Settings, secret: string, save: typeof keep = keep): Promise<Response> {
+export async function takeRows(request: Request, env: Settings, secret: string, save: (url: string, rows: Rows) => Promise<unknown[]> = keep): Promise<Response> {
   if (request.method !== "POST") return refuse(404, "This is not available in the demo copy.");
   if (!(await verifyStaffAssertion(secret, request.headers.get("x-conts-staff") ?? ""))) return refuse(401, "This call was not signed by the app.");
   const rows: unknown = await request.json().catch(() => null);
   if (!isRows(rows)) return refuse(422, "The units and repairs could not be read.");
-  await save(env.HYPERDRIVE?.connectionString ?? "", rows);
-  return Response.json({ ok: true });
+  const requests = await save(env.HYPERDRIVE?.connectionString ?? "", rows);
+  return Response.json({ ok: true, requests });
 }

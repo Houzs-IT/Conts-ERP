@@ -1,11 +1,15 @@
 // Conts only: the store review copy asks no AI service.
-/** One fixed answer per kind of reading, in the shape the app's parser reads. No file is read, and each says it is a demo. */
+/** One answer per kind of reading, in the shape the app's parser reads. No file is read, and each says it is a demo. The
+ *  supplier, amount and number come from the file's fingerprint: the same file always gives the same ones, and another
+ *  file others, so a second paper is not taken for the first. */
 export const DEMO = "Demo answer";
-const SUPPLIER = `${DEMO} Supplier`;
 
 const today = () => new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10);
 
-type Ask = { text: string };
+/** `no`, `party` and `amount` are the file's own (see fingerprint). */
+type Ask = { text: string; no: string; party: number; amount: number };
+
+const supplier = ({ party }: Ask) => `${DEMO} Supplier ${party}`;
 
 function translations({ text }: Ask): unknown {
   const at = text.indexOf("target languages:\n\n");
@@ -34,8 +38,8 @@ function paymentReceipt(ask: Ask): unknown {
     bankMatch: method === "Merchant" ? match(allowed(ask, "MERCHANT BANKS")[0]) : null,
     onlineTypeMatch: null,
     installmentPlanMatch: null,
-    approvalCode: DEMO.toUpperCase(),
-    amountRm: 100,
+    approvalCode: `DEMO ${ask.no}`,
+    amountRm: ask.amount,
     paidAt: today(),
   };
 }
@@ -63,18 +67,18 @@ export const AI_ANSWERS: ReadonlyArray<{ kind: string; marker: string; answer: (
   {
     kind: "goods received",
     marker: "supplier DELIVERY ORDER documents",
-    answer: () => ({
-      supplierName: SUPPLIER, poNo: null, doNo: "DEMO-DO-1", deliveryDate: today(),
+    answer: (ask) => ({
+      supplierName: supplier(ask), poNo: null, doNo: `DEMO-DO-${ask.no}`, deliveryDate: today(),
       lines: [{ itemCode: "DEMO-ITEM", barcode: null, description: `${DEMO}: sample item`, qty: 1, poNo: null, rack: null }],
     }),
   },
   {
     kind: "supplier invoice",
     marker: "SUPPLIER INVOICE (a printed bill",
-    answer: () => ({
-      supplierName: SUPPLIER, supplierCode: null, invoiceNumber: "DEMO-INV-1", invoiceDate: today(), poNo: null,
-      doNo: null, salesTax: 0, totalAmount: 100,
-      lines: [{ itemCode: "DEMO-ITEM", articleNo: null, description: `${DEMO}: sample item`, qty: 1, unitPrice: 100, salesTax: null, lineTotal: 100 }],
+    answer: (ask) => ({
+      supplierName: supplier(ask), supplierCode: null, invoiceNumber: `DEMO-INV-${ask.no}`, invoiceDate: today(), poNo: null,
+      doNo: null, salesTax: 0, totalAmount: ask.amount,
+      lines: [{ itemCode: "DEMO-ITEM", articleNo: null, description: `${DEMO}: sample item`, qty: 1, unitPrice: ask.amount, salesTax: null, lineTotal: ask.amount }],
     }),
   },
   {
@@ -90,27 +94,27 @@ export const AI_ANSWERS: ReadonlyArray<{ kind: string; marker: string; answer: (
   {
     kind: "workshop bill",
     marker: "workshop documents for a lorry fleet",
-    answer: () => ({
-      docKind: "INVOICE", docNo: "DEMO-WS-1", docDate: today(), workshopName: `${DEMO} Workshop`, totalRm: 80,
-      lines: [{ section: "LABOUR", lineNo: 1, description: `${DEMO}: sample service`, qty: 1, unitPriceRm: 80, amountRm: 80 }],
+    answer: ({ no, party, amount }) => ({
+      docKind: "INVOICE", docNo: `DEMO-WS-${no}`, docDate: today(), workshopName: `${DEMO} Workshop ${party}`, totalRm: amount,
+      lines: [{ section: "LABOUR", lineNo: 1, description: `${DEMO}: sample service`, qty: 1, unitPriceRm: amount, amountRm: amount }],
       warnings: [`${DEMO}: nothing was read from the file.`], confidence: 0.5,
     }),
   },
   {
     kind: "incoming bill",
     marker: "ONE incoming bill/invoice",
-    answer: () => ({
-      vendorName: SUPPLIER, documentKind: "invoice", invoiceNumber: "DEMO-BILL-1", invoiceDate: today(), currency: "MYR",
-      totalRm: 100, lines: [{ description: `${DEMO}: sample charge`, amountRm: 100 }], summary: `${DEMO}: nothing was read from the file.`,
+    answer: (ask) => ({
+      vendorName: supplier(ask), documentKind: "invoice", invoiceNumber: `DEMO-BILL-${ask.no}`, invoiceDate: today(), currency: "MYR",
+      totalRm: ask.amount, lines: [{ description: `${DEMO}: sample charge`, amountRm: ask.amount }], summary: `${DEMO}: nothing was read from the file.`,
     }),
   },
   {
     kind: "utility bill",
     marker: "ONE page of a Malaysian utility bill",
-    answer: () => ({
+    answer: ({ no, amount }) => ({
       kind: "other", provider: `${DEMO} Utility`, billMonth: today().slice(0, 7), periodFrom: "", periodTo: "",
-      dueDate: today(), amountDue: "100.00", currentCharges: "100.00", rounding: "", pageNo: "1", pageCount: "1",
-      accountNoVisible: "DEMO-ACCOUNT", accountNoFull: "", deposit: "", invoiceNo: "DEMO-UT-1", premiseAddress: "",
+      dueDate: today(), amountDue: amount.toFixed(2), currentCharges: amount.toFixed(2), rounding: "", pageNo: "1", pageCount: "1",
+      accountNoVisible: `DEMO-ACCOUNT-${no}`, accountNoFull: "", deposit: "", invoiceNo: `DEMO-UT-${no}`, premiseAddress: "",
       buildingName: "", unitText: "", ownerName: "", meterPrevious: "", meterCurrent: "",
       confidenceNotes: `${DEMO}: nothing was read from the file.`,
     }),
@@ -147,10 +151,26 @@ function promptText(body: { system?: unknown; messages?: unknown }): string {
   return parts.join("\n");
 }
 
+/** Every picture and PDF of the question, as sent. */
+function filesOf(messages: unknown): string {
+  const blocks = (Array.isArray(messages) ? messages : []).flatMap((m) => (m as { content?: unknown } | null)?.content ?? []);
+  return blocks.map((b) => (b as { source?: { data?: unknown } } | null)?.source?.data).filter((d) => typeof d === "string").join("|");
+}
+
+async function fingerprint(files: string): Promise<Omit<Ask, "text">> {
+  const hash = new DataView(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(files)));
+  return {
+    no: String(hash.getUint32(0)).padStart(10, "0"),
+    party: 1 + (hash.getUint32(4) % 900),
+    amount: (2000 + (hash.getUint32(8) % 20000)) / 100,
+  };
+}
+
 export async function aiAnswer(request: Request): Promise<Response> {
-  const text = promptText((await request.json()) as { system?: unknown; messages?: unknown });
+  const body = (await request.json()) as { system?: unknown; messages?: unknown };
+  const text = promptText(body);
   const found = AI_ANSWERS.find((a) => text.includes(a.marker));
-  const answer = found ? found.answer({ text }) : OTHERWISE;
+  const answer = found ? found.answer({ text, ...(await fingerprint(filesOf(body.messages))) }) : OTHERWISE;
   return Response.json({
     content: [{ type: "text", text: typeof answer === "string" ? answer : JSON.stringify(answer) }],
     stop_reason: "end_turn",

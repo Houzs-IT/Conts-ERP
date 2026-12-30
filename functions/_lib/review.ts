@@ -21,6 +21,7 @@ import { employeeIdOf } from './fieldPin';
 import { routeAreas, reviewClosed } from './access';
 import { isReviewEmail, isReviewEmployeeId, runInReview, reviewEngine, engineSet, type EngineSettings } from './reviewSide';
 import { isReviewGuestPath } from './reviewGuest';
+import { readsBillRequests, sendReviewRows } from './reviewRows';
 
 export type Side = 'real' | 'review' | 'refused';
 
@@ -165,7 +166,12 @@ export function asReviewer(request: Request, env: Env,
         console.error('Review database refused', (e as { code?: string }).code ?? (e instanceof Error ? e.message : ''));
         return reviewUnavailable();
       }
-      return reviewRefusal(request, own);
+      const refusal = reviewRefusal(request, own);
+      if (!refusal && engineSet(own) && readsBillRequests(pathOf(request))) {
+        const session = await readSession(own.SESSION_SECRET, readCookie(request) ?? '');
+        if (session) await sendReviewRows(own, session);
+      }
+      return refusal;
     });
   }, reviewEngine(env)?.SCM_ENGINE_API ?? null);
 }

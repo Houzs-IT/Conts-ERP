@@ -121,6 +121,37 @@ try {
   const [expense] = await open(appDb)`select id from review.expenses where unit_id = ${unit} and category = 'electricity'`;
   const sent = await call('POST', '/api/expenses/utilities/payment-requests', office, { expenseIds: [expense?.id], provider: 'Electricity' });
   did('...and is sent for payment', sent, (j) => j.requestNo);
+  // The bill's request as Utility bills > By payment request shows it, after each step.
+  const shown = async () => (await call('GET', `/api/expenses/utility-listing?by=request&from=${month}&to=${month}`, office)).json?.bills?.find((b) => b.id === expense?.id)?.request;
+  const shows = async (name, status, more = () => true) => { const r = await shown(); check(name, r?.no === sent.json?.requestNo && r?.status === status && more(r), JSON.stringify(r ?? null)); };
+  const remove = () => call('DELETE', `/api/expenses/${expense?.id}`, office);
+  const withdraw = () => call('POST', `/api/claims/requests/${sent.json?.id}/withdraw`, office, {});
+  const resend = () => call('POST', `/api/expenses/utilities/payment-requests/${sent.json?.id}/resend`, office, {});
+  const kept = async (name) => { const r = await remove(); check(name, r.status === 409 && r.json?.error?.code === 'ON_REQUEST', `${r.status} ${r.text}`); };
+  await kept('...the bill cannot be deleted straight after, before any screen is opened');
+  await shows('...and shows by payment request', 'SUBMITTED');
+  did('the request is withdrawn on My claims', await withdraw());
+  await shows('...and the bill shows it withdrawn', 'WITHDRAWN');
+  did('it is sent again', await resend());
+  await shows('...and shows with finance again', 'SUBMITTED');
+  await kept('...so the bill cannot be deleted');
+  await admin`update scm.payment_requests set status = 'REJECTED', reason = 'Sample reason' where id = ${sent.json?.id}`;
+  await shows('a request finance rejects shows so, with the reason', 'REJECTED', (r) => r.reason === 'Sample reason');
+  did('...and the bill can be deleted then', await remove());
+
+  // The sample reading of a photo: its own for each file, the same for the same file.
+  const photo = (n) => new Blob([png, new Uint8Array([n])], { type: 'image/png' });
+  const paper = (file, data) => { const form = new FormData(); form.append('data', JSON.stringify(data)); form.append('file', file, 'receipt.png'); return form; };
+  const read = async (n) => did(`photo ${n} is read`, await call('POST', '/api/claims/extract', technician, paper(photo(n), {})), (j) => j.amountSen > 0 && j.vendorName && j.invoiceNumber);
+  const [first, same, second] = [await read(1), await read(1), await read(2)];
+  check('the same photo reads the same', JSON.stringify(first) === JSON.stringify(same), JSON.stringify([first, same]));
+  check('another photo reads another supplier, amount and number', ['vendorName', 'amountSen', 'invoiceNumber'].every((k) => first?.[k] !== second?.[k]), JSON.stringify([first, second]));
+  const asked = async (r) => (await call('POST', '/api/claims/already-booked', technician, { amountSen: r.amountSen, name: r.vendorName, date: r.date, invoiceNumber: r.invoiceNumber, items: r.items })).json?.matches?.length;
+  did('the first photo is handed in', await call('POST', '/api/claims/receipts', technician, paper(photo(1), { spendDate: first.date, amountSen: first.amountSen, vendorName: first.vendorName,
+    billNo: first.invoiceNumber, billDate: first.date, billItems: first.items, lines: [{ amountSen: first.amountSen, maintenanceIssueId: 'rv-repair-1' }] })), (j) => j.receiptNo);
+  const [again1, again2] = [await asked(first), await asked(second)];
+  check('...the same photo again is said to be in already', again1 > 0, `${again1}`);
+  check('...a second photo is not', again2 === 0, `${again2}`);
   // The number of a unit since deleted is taken by another.
   const add = () => call('POST', '/api/units', office, { buildingId: 'rv-prop-1', ownerId: 'rv-owner-1', unitCode: 'C-20-02' });
   const listed = async () => ((await call('GET', '/api/claims/units', office)).json?.units ?? []).map((u) => u.id);

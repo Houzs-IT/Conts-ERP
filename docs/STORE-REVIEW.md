@@ -82,7 +82,7 @@ cleaning invoices; utility bills sent for payment. For real staff these go to an
 they are answered from the copy (`functions/_lib/review*.ts`, table `review.stand_in`), so what the reviewer sends is
 kept there and reaches nobody. When the copy of the engine is switched on (below), claims, cleaning invoices and
 utility bills sent for payment are answered by that copy instead. Numbers made in the app copy start with `SAMPLE-` or `RVW-`. A bill or receipt photo is not
-read: the demo fills in a sample reading. Meeting rooms can be added and edited, meetings can repeat, and a guest
+read: the demo fills in a sample reading, always the same one for the same file and another for another file. Meeting rooms can be added and edited, meetings can repeat, and a guest
 booking link made by the reviewer opens and books without a sign-in: its address is signed, so only such an address is
 answered from the copy and every other guest address is handled as before. A booking there is held to the room's rules (closed
 days, longest booking, how far ahead, no past times, one booking per room and time, nobody in two meetings at once);
