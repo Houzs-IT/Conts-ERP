@@ -13,9 +13,6 @@ import postgres from 'postgres';
 const url = process.env.CI_DB_URL ?? '';
 if (!/@(127\.0\.0\.1|localhost)[:/]/.test(url)) { console.error('Refusing: CI_DB_URL must point at localhost.'); process.exit(1); }
 const ROOT = 'engine/backend/src';
-/* Merchant Recon's database part, not in the database yet; take each out when its migration is in. */
-const WAITING = new Set(['acc_company_settings.books_start_date', 'acc_company_settings.opening_stock', 'acc_company_settings.opening_locked_at',
-  'acc_company_settings.opening_locked_by', 'table acc_previous_payment_records', 'acc_acquirers.so_names', 'acc_acquirer_config.so_names']);
 
 const sql = postgres(url, { max: 1, onnotice: () => {} });
 /* pg_attribute, not information_schema: that one leaves out materialized views. */
@@ -76,7 +73,7 @@ for (const file of files) {
     if (!table || select === undefined || select.includes('${')) continue;
     checked++;
     const line = text.slice(0, m.index).split('\n').length;
-    for (const what of missing(table, select)) if (!WAITING.has(what)) problems.push(`${file.replace(/\\/g, '/')}:${line}  ${what}`);
+    for (const what of missing(table, select)) problems.push(`${file.replace(/\\/g, '/')}:${line}  ${what}`);
   }
 }
 if (checked < 2000) { console.error(`Only ${checked} reads found: this check no longer recognises them.`); process.exit(1); }
