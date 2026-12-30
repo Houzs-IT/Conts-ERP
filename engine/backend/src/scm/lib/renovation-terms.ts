@@ -183,7 +183,7 @@ export async function setContractInstalments(db: RenoDb, actor: RenoActor, soDoc
     const same = saved.length === rows.length && saved.every((r, i) => Number(r.seq) === rows[i].seq);
     if (!same) throw refuse(409, 'payment_recorded_rows', `${soDocNo} has a payment recorded: keep its ${saved.length} instalments and change only their split.`);
     for (const r of rows) {
-      await db.q(`update scm.reno_doc_instalments set label = $3, pct_bp = $4::int, description = $5, stage_code = $6, trigger = $7
+      await db.q(`update scm.reno_doc_instalments set label = $3, pct_bp = $4::int, description = $5, stage_code = $6, trigger = $7, amount_sen = null
                    where so_doc_no = $1 and seq = $2::int`, [soDocNo, r.seq, r.label, r.pctBp, r.description, r.stageCode, r.trigger]);
     }
     await auditSo(db, { companyId: actor.companyId, docNo: soDocNo, action: 'UPDATE', actorName: actor.name,

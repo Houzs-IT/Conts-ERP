@@ -231,16 +231,16 @@ describe('renovation mode (Conts, mig 0112)', () => {
 
   it('its own required fields arrive through extra, after the shared ones', () => {
     const extra = [{ code: 'required_field', message: 'Property type is required.', field: 'Property type' }];
-    expect(messages({ ...OK, renovation: true, phone: '', extra })).toEqual(['Phone number is required.', 'Property type is required.']);
+    expect(messages({ ...OK, renovation: true, phone: '', extra })).toEqual(['Property type is required.']);
   });
 
   it('a renovation draft is as free as any draft', () => {
     expect(collectSoSubmitProblems({ ...OK, renovation: true, asDraft: true, hasSalesperson: false, hasVenue: false })).toEqual([]);
   });
 
-  it('only a renovation draft may be saved without a phone', () => {
+  it('a project order may be saved without a phone, any other may not', () => {
     expect(codes({ ...OK, renovation: true, asDraft: true, phone: '' })).toEqual([]);
-    expect(messages({ ...OK, renovation: true, asDraft: false, phone: '' })).toEqual(['Phone number is required.']);
+    expect(messages({ ...OK, renovation: true, asDraft: false, phone: '' })).toEqual([]);
     expect(messages({ ...OK, asDraft: true, phone: '' })).toEqual(['Phone number is required.']);
   });
 });

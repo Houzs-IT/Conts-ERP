@@ -485,6 +485,10 @@ export function saveSoInstalments(docNo: string, rows: Instalment[]): Promise<{ 
   return renoSend(`/sales-orders/${encodeURIComponent(docNo)}/instalments`, 'PUT', { instalments: instalmentsForSave(rows) });
 }
 
+export function saveSignedPaymentTerms(docNo: string, payments: Array<{ seq: number; amountSen: number; description: string }>): Promise<unknown> {
+  return renoSend(`/sales-orders/${encodeURIComponent(docNo)}/payment-terms`, 'PUT', { payments });
+}
+
 /** The status moves the contract page offers. Cancel contract from Confirmed or In progress (chew, 30 Oct 2026); the
     server holds it until the contract and its documents are posted (acc/reno-ledger cancelGate). */
 export const CONTRACT_NEXT_STATUS: Record<string, Array<{ to: string; label: string; danger?: boolean }>> = {

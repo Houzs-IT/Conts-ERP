@@ -1,0 +1,67 @@
+# Publishes the engine's store review copy (scripts/review-engine-publish.mjs, docs/STORE-REVIEW.md): Hyperdrive, KV,
+# bucket, the Worker and its secrets, its screens site, and the one secret REVIEW_SCM_ENGINE_SSO_SECRET on the app's
+# Pages project. It touches no live resource. Build the copy's database first (review-engine-copy.yml).
+# Run by hand from the Actions tab. "plan" (the default) changes nothing and says which token permissions and secrets
+# are missing. "apply" runs from main only and needs the phrase typed in full.
+# Secrets: CLOUDFLARE_API_TOKEN, REVIEW_ENGINE_DATABASE_URL, REVIEW_ENGINE_PROJECT_REF, REVIEW_ENGINE_APP_PASSWORD,
+# REVIEW_ENGINE_SERVICE_KEY (the service key of the copy's own project, never the live one).
+# These logs are public: no secret, database address or project ref is printed.
+name: Publish the engine store review copy
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: plan changes nothing; apply publishes the copy
+        required: true
+        default: plan
+        type: choice
+        options: [plan, apply]
+      confirm:
+        description: type PUBLISH THE ENGINE REVIEW COPY, required for apply
+        required: false
+        default: ''
+      sso:
+        description: keep leaves the shared sign-on secret when both sides have one; new replaces both
+        required: true
+        default: keep
+        type: choice
+        options: [keep, new]
+permissions:
+  contents: read
+# The same group as the database build, so the copy is not emptied while it is being published.
+concurrency: review-engine-copy
+jobs:
+  review-engine-publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Apply runs from main only
+        if: inputs.mode == 'apply' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Apply runs from main only. Merge first."
+          exit 1
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      # Install and build have their own steps, so package install scripts never see a secret.
+      - run: npm ci --no-audit --no-fund
+      - name: Install the engine server
+        if: inputs.mode == 'apply'
+        run: npm ci --no-audit --no-fund
+        working-directory: engine/backend
+      - name: Install and build the engine screens
+        if: inputs.mode == 'apply'
+        run: npm ci --no-audit --no-fund && npm run build
+        working-directory: engine/frontend
+      - name: Engine review copy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          REVIEW_ENGINE_DATABASE_URL: ${{ secrets.REVIEW_ENGINE_DATABASE_URL }}
+          REVIEW_ENGINE_PROJECT_REF: ${{ secrets.REVIEW_ENGINE_PROJECT_REF }}
+          REVIEW_ENGINE_APP_PASSWORD: ${{ secrets.REVIEW_ENGINE_APP_PASSWORD }}
+          REVIEW_ENGINE_SERVICE_KEY: ${{ secrets.REVIEW_ENGINE_SERVICE_KEY }}
+          MODE: ${{ inputs.mode }}
+          CONFIRM: ${{ inputs.confirm }}
+          SSO: ${{ inputs.sso }}
+        run: node scripts/review-engine-publish.mjs

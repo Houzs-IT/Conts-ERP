@@ -116,42 +116,38 @@ client list) opens a page saying this is a demo copy. Never set it on the live o
 
 ### Switch the engine copy on
 
-Do the steps in order. (owner) needs the owner's account or approval; (developer) is someone signed in to GitHub and
-to the Cloudflare account with `gh` and `wrangler`. No workflow publishes the copy's Worker or screens site, so steps
-4 to 6 are by hand. Never put a value from this list into the repository, apart from the two ids and two addresses
-named below.
+Do the steps in order. (owner) needs the owner's account or approval; (IT) is whoever manages the Cloudflare and
+database accounts; (developer) is someone signed in to GitHub. Only step 2 is done in a dashboard: GitHub does the
+rest. Never put a value from this list into the repository.
 
-1. (developer) Merge, let the app publish, then rebuild the app copy (**Switch it on**, step 3). Until step 7 nothing
+1. (developer) Merge, let the app publish, then rebuild the app copy (**Switch it on**, step 3). Until step 5 nothing
    else changes for anyone.
-2. (owner) Create a database project that holds nothing else. In its API settings expose the schemas `public` and
-   `scm`. Set the repository secrets `REVIEW_ENGINE_DATABASE_URL`, `REVIEW_ENGINE_PROJECT_REF` and
-   `REVIEW_ENGINE_APP_PASSWORD` ([what each is](STORE-REVIEW-ENGINE-DATA.md#running-it)).
-3. (developer) Actions > Build the engine store review copy: `mode` = `plan`, then `mode` = `apply` from `main` with
+2. (IT) Two things:
+   - Edit the Cloudflare token already stored in the secret `CLOUDFLARE_API_TOKEN` (Conts ERP account) so that it has,
+     all at account level: **Hyperdrive: Edit**, **Workers KV Storage: Edit**, **Workers R2 Storage: Edit**,
+     **Workers Scripts: Edit** and **Cloudflare Pages: Edit**. Editing a token keeps its value.
+   - Create a free database project that holds nothing else. Set the repository secrets
+     `REVIEW_ENGINE_DATABASE_URL`, `REVIEW_ENGINE_PROJECT_REF`, `REVIEW_ENGINE_APP_PASSWORD` and
+     `REVIEW_ENGINE_SERVICE_KEY` ([what each is](STORE-REVIEW-ENGINE-DATA.md#running-it)).
+3. (developer) Actions > **Build the engine store review copy**: `mode` = `plan`, then `mode` = `apply` from `main` with
    `confirm` = `REBUILD THE ENGINE REVIEW COPY`. It makes the schema, the invented data, the `review_app` login and the
-   marker the Worker asks for.
-4. (developer) In `engine/backend`:
-   - `npx wrangler hyperdrive create conts-scm-engine-review --caching-disabled` with the connection string of the
-     copy's project, login `review_app` and the password of step 2;
-   - `npx wrangler kv namespace create conts-scm-engine-review`;
-   - `npx wrangler r2 bucket create conts-store-review`;
-   - write the Hyperdrive and KV ids into `wrangler.review.toml` in place of the two placeholders.
-5. (developer, with the owner's approval to publish) In `engine/backend`: `npm ci`, then
-   `npx wrangler deploy -c wrangler.review.toml`. Then `npx wrangler secret put <NAME> -c wrangler.review.toml` for:
-   `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` (the copy's project), `SESSION_SIGNING_KEY` and `REVIEW_SSO_SECRET`
-   (two new random values of 32 characters or more), `REVIEW_PROJECT_REF`, and `PUBLIC_APP_URL` (the address of the
-   screens site of step 6).
-6. (developer) The screens site, as a Pages project of its own, for example `theconts-scm-review`.
-   `engine/frontend/wrangler.toml` points `API_ORIGIN` at another engine, so publish from a throwaway checkout in which
-   that file has `name` = the new project, `API_ORIGIN` = the address of the Worker of step 5, and `DEMO_COPY` = `"1"`
-   under `[vars]`. Do not commit that change. Then in `engine/frontend`: `npm ci`, `npm run build`,
-   `npx wrangler pages project create theconts-scm-review --production-branch=main` (once),
-   `npx wrangler pages deploy --branch=main`. The screens may be framed only by the addresses in
-   `functions/_middleware.ts`.
-7. (developer) In the root `wrangler.toml`, under Production vars, add `REVIEW_SCM_ENGINE_API` (step 5) and
-   `REVIEW_SCM_ENGINE_SITE` (step 6). Run
-   `npx wrangler pages secret put REVIEW_SCM_ENGINE_SSO_SECRET --project-name theconts-os` with the value of
-   `REVIEW_SSO_SECRET`. Merge, so the app publishes with all three.
-8. (owner) Try it, on an Android phone and an iPhone, with each of the three sign-ins:
+   marker the Worker asks for, and sets which schemas the project's REST API serves.
+4. (developer, with the owner's approval to publish) Actions > **Publish the engine store review copy**: `mode` = `plan`
+   first. It changes nothing and says, one line each, which token permissions and secrets are missing. Then
+   `mode` = `apply` from `main` with `confirm` = `PUBLISH THE ENGINE REVIEW COPY`. It:
+   - makes or finds, by name, the Hyperdrive config `conts-scm-engine-review` (caching off, 5 connections, login
+     `review_app`), the KV namespace `conts-scm-engine-review` and the bucket `conts-store-review`;
+   - publishes the Worker `conts-scm-engine-review` and sets its secrets (it makes `SESSION_SIGNING_KEY` and
+     `REVIEW_SSO_SECRET` itself);
+   - makes the Pages project `theconts-scm-review` and publishes the screens, with the Worker as `API_ORIGIN` and
+     `DEMO_COPY` = `1`;
+   - sets `REVIEW_SCM_ENGINE_SSO_SECRET` on `theconts-os`, the same value as the Worker's `REVIEW_SSO_SECRET`. It is
+     the only thing it writes there;
+   - checks that the Worker answers, and prints the two lines of step 5.
+5. (developer) Add the two printed lines, `REVIEW_SCM_ENGINE_API` and `REVIEW_SCM_ENGINE_SITE`, to the root
+   `wrangler.toml` under Production `[vars]`, in a reviewed change, and merge. The merge publishes the app, which also
+   picks up the secret.
+6. (owner) Try it, on an Android phone and an iPhone, with each of the three sign-ins:
    - **Office:** open Supply chain, a sales order, Mail Center and My claims.
    - **Cleaner:** hand in a receipt (Receipts > Hand in a receipt or bill).
    - **Technician:** Jobs, open the job marked Open to pick up, **Pick up this job**, **Add the invoice**, choose a photo,
@@ -165,15 +161,22 @@ named below.
      4. Menu > Unit report, choose last month. A line reads "not paid yet". **More > Paid**, tick units, keep SAMPLE BANK,
         press **Paid** and **Paid** again to confirm. The units then show Paid with a voucher number.
 
-Before each store submission, run steps 1 and 3 again (fresh dates) and step 8. A free database project that has been
+If a run of step 4 stops half way, run it again: what exists is found by name and kept. Staff are not affected by a
+half-done run; only reviewer requests read the sign-on secret. The secret is kept from run to run; `sso` = `new`
+replaces it on both sides, after which **Deploy Property OS** must be run so the app picks it up.
+
+Before each store submission, run steps 1 and 3 again (fresh dates) and step 6. After the engine's code changes, run
+step 4 again: nothing else publishes the copy. A free database project that has been
 idle may be paused: restore it first. Nothing keeps it awake.
 
-To switch it off: remove any one of the three settings of step 7 and publish the app. The reviewer is then as without
+To switch it off: remove `REVIEW_SCM_ENGINE_API` or `REVIEW_SCM_ENGINE_SITE` from `wrangler.toml` and publish the
+app. The reviewer is then as without
 the copy of the engine.
 
 Checked on one machine only, with a local Postgres, a local REST server, `wrangler dev` for the Worker and both sites,
-and a 390 by 844 browser. Not tried: a hosted database project, the hosted Worker, Hyperdrive, KV, bucket and screens
-site, the commands of steps 4 to 7, the installed apps and real phones.
+and a 390 by 844 browser. The publish workflow has run only against a stand-in for Cloudflare on this machine
+(`src/lib/storeReviewEnginePublish.test.mjs`). Not tried: the workflow on GitHub, a hosted database project, the hosted
+Worker, Hyperdrive, KV, bucket and screens site, the installed apps and real phones.
 
 ## What the reviewer does not have
 

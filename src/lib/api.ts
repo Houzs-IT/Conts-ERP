@@ -1,4 +1,5 @@
 import type { ApiError } from './types';
+import { fetchPastRelease } from './pastRelease';
 import { clearSnapshots, saveSnapshot } from './snapshots';
 import { requestStarted } from './pageSpeedStart';
 
@@ -204,14 +205,14 @@ async function sendAndRead<T>(path: string, init: RequestInit | undefined, isRea
     ...init,
   });
   // A cold Hyperdrive pool after a quiet spell answers the first read with a gateway error; one retry clears it.
-  // Writes are never retried, not even after a 503: the first attempt may have been applied. (One carrying an
+  // Writes are never retried here, not even after a 503: the first attempt may have been applied. (One carrying an
   // Idempotency-Key could be, since the server would hand back the first answer; nothing replays them yet.)
   let res: Response | undefined;
   const sentAt = Date.now();
   for (let attempt = 0; attempt < (isRead ? 2 : 1); attempt++) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 300));
     try {
-      res = await (takeEarly(path) ?? send());
+      res = await fetchPastRelease(() => takeEarly(path) ?? send());
     } catch (e) {
       // A cancelled request is passed on as it is (useApi ignores it); it is not "could not reach the server".
       if (isAbort(e) || init?.signal?.aborted) throw e;

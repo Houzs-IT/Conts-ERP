@@ -64,7 +64,7 @@ export interface SoSubmitFacts {
   /** Always-required identity fields. */
   customerName: string;
   phone: string;
-  /** An edit of an order saved without a phone: a blank phone is not a problem (the PATCH refuses only blanking one). */
+  /** An edit of an order that may go without a phone: one saved without it, or one for a renovation project. */
   phoneOptional?: boolean;
   /** True when at least one line has a product picked AND qty > 0. */
   hasNamedLine: boolean;
@@ -139,8 +139,9 @@ export function collectSoSubmitProblems(facts: SoSubmitFacts): SaveProblem[] {
   if (facts.customerName.trim() === '' && !gateWillRestateCustomer) {
     out.push(requiredFieldProblem('Customer name'));
   }
-  const canPhoneWait = facts.phoneOptional || (facts.asDraft && facts.renovation);
-  if (facts.phone.trim() === '' && !canPhoneWait) out.push(requiredFieldProblem('Phone number'));
+  /* A project order may have no phone (finance, 30 Dec 2026): its customer account comes from the project. Any other
+     order finds its customer by name and phone. */
+  if (facts.phone.trim() === '' && !facts.phoneOptional && !facts.renovation) out.push(requiredFieldProblem('Phone number'));
   if (!facts.hasNamedLine) out.push(requiredFieldProblem('At least one line item with a product'));
   if (!facts.asDraft && facts.renovation) {
     if (!facts.hasSalesperson) out.push(requiredFieldProblem('Salesperson'));
