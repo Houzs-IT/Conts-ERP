@@ -211,6 +211,7 @@ const SoLineCardInner = ({
   isEditing = true,
   remarkOpen = false,
   specLockedNote,
+  priceOpenWhenLocked = false,
   editNote,
   variantsRequired,
   seedSofaLegDefault,
@@ -240,6 +241,8 @@ const SoLineCardInner = ({
   /** Set when goods are received on this line: its SKU, options and price read only, with this as the reason. Qty, remark
       and dates stay open, as the server has it (renovation-spec-lock.ts). */
   specLockedNote?: string;
+  /* A shipped delivery order locks the spec but not the price; a sales order with goods in locks both. */
+  priceOpenWhenLocked?: boolean;
   editNote?: string;
   /** The remark stays editable on a line otherwise read only: every SO line takes a remark (owner, 4 Nov 2026). */
   remarkOpen?: boolean;
@@ -341,6 +344,7 @@ const SoLineCardInner = ({
   const { staff } = useAuth();
   const canEditPrice = isAdminLevel(staff?.role) || isHatchSales(staff?.role);
   const specOpen = isEditing && !specLockedNote;
+  const priceOpen = specOpen || (isEditing && priceOpenWhenLocked);
   /* DELIVERY FEE — the amount cell edits the LINE AMOUNT, not the unit price.
      The fee is derived (owner 2026-08-07, "every ringgit is a LINE"), so a
      typed unit price never survived: the next rebuild re-derived 250 over it
@@ -617,6 +621,8 @@ const SoLineCardInner = ({
      computed one is empty. That is deliberately not a guard a caller can get
      wrong here again, and it is pinned by total-height.canonical.test.ts. */
   useEffect(() => {
+    /* On a locked line this wrote a Total Height nobody typed, and the save sent it as a new spec. */
+    if (specLockedNote) return;
     const patch = totalHeightPatch(category, draft.variants);
     if (!patch) return;
     onChange({ variants: { ...draft.variants, ...patch } });
@@ -1261,9 +1267,9 @@ const SoLineCardInner = ({
              keeps its 0.00: there it means the fee is waived. */
           value={!isFeeLine && amountCellSen === 0 && !priceTyping ? '' : priceText}
           placeholder="0.00"
-          disabled={!specOpen || !canEditPrice}
+          disabled={!priceOpen || !canEditPrice}
           title={
-            specLockedNote ? specLockedNote
+            specLockedNote && !priceOpen ? specLockedNote
               : !canEditPrice ? 'Price follows the SKU Master sell price — admin can override'
               : isFeeLine ? `Delivery fee is derived (${fmtMoneySen(feeGrossSen, 'RM')}). Type the amount to charge — the difference is recorded as a line discount. To charge MORE, add an Additional delivery fee line.`
               : undefined

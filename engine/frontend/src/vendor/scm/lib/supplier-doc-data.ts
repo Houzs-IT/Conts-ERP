@@ -311,6 +311,7 @@ export function docVariantLine(
   const v = item.variants;
   if (!v || typeof v !== 'object') return '';
   let mapped: Record<string, unknown> = v;
+  let stamped = false;
   for (const key of FABRIC_VARIANT_KEYS) {
     const raw = v[key];
     if (typeof raw === 'string' && raw.trim()) {
@@ -332,8 +333,10 @@ export function docVariantLine(
           ? desc.slice(code.length).trim()
           : desc;
         mapped[key] = `${code}${cleanDesc ? ` ${cleanDesc}` : ''}`;
-        if (ext && !(mapped as Record<string, unknown>).fabricSupplierCode) {
-          (mapped as Record<string, unknown>).fabricSupplierCode = ext;
+        // Looked up now, so it wins over a code saved on the line for an earlier fabric.
+        if (ext && !stamped) {
+          mapped.fabricSupplierCode = ext;
+          stamped = true;
         }
       }
     }
