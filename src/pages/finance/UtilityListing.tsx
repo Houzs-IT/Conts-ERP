@@ -27,6 +27,7 @@ import {
 import { api, errorMessage } from '../../lib/api';
 import { useToast } from '../../components/Toast';
 import { billEdit, partNow } from '../../lib/utilityBillEdit';
+import { paidAlready } from '../../lib/utilityReplace';
 import { OwnerPaidTick } from '../owners/ExpenseEntry';
 import { UnitPicker } from '../../components/UnitPicker';
 import { useUnitRoster } from '../../lib/useUnitRoster';
@@ -594,8 +595,10 @@ function BillPanel({ unit, month, kind, cell, mode = 'bill', onClose, onSaved }:
             {left.has(b.id) && <span className="text-meta text-muted-ink">Not added to {monthLabel(b.billMonth)}: kept for the record only, as this month already has another {KIND_LABEL[b.kind]} bill.</span>}
             {b.request && <Row label="Payment request">{b.request.no ?? 'Sent'} · {monthLabel(b.request.month)}{returnedLabel(b.request) ? ` · ${returnedLabel(b.request)}` : ''}</Row>}
             {b.request?.reason && returnedLabel(b.request) && <Row label="Why">{b.request.reason}</Row>}
-            {b.request && returnedLabel(b.request) && editable(b) && !b.splitOf && !(b.parts ?? 0)
-              && <span className="text-meta text-muted-ink">If the bill itself changed, scan the new one with Scan bills: it takes this one's place and the same request goes out again.</span>}
+            {b.request && paidAlready(b.request)
+              ? <span className="text-meta text-muted-ink">Finance says it is paid already, so there is nothing to send again.</span>
+              : b.request && returnedLabel(b.request) && editable(b) && !b.splitOf && !(b.parts ?? 0)
+                && <span className="text-meta text-muted-ink">If the bill itself changed, scan the new one with Scan bills: it takes this one's place and the same request goes out again.</span>}
             {mode === 'request' && b.request?.amount != null && b.request.amount !== b.amount && <Row label="On the owner statement">{rm(b.amount)} (days inside the contract)</Row>}
             <Row label="Bill month">{monthLabel(b.billMonth)}</Row>
             <Row label="Deducted on">{monthLabel(b.deductMonth)} statement{b.waits ? ", the month the unit's contract starts" : b.rolled ? ' (late bill)' : ''}</Row>
@@ -632,11 +635,14 @@ function returnedLabel(r: { status: string; decidedBy?: string | null }): string
 /** Payment requests finance sent back, or that were withdrawn (chew, 13 Nov 2026; SOP 3.10): why, their bills, and Send
  *  again, which sends the same request and number with its bills as they are now. A bill is fixed first on "Enter this
  *  month's bills", where a bill on a request that came back can be changed and keeps the request. A bill the provider
- *  changed is scanned again instead: the new page takes its place and sends the request itself (owner, 30 Dec 2026). */
+ *  changed is scanned again instead: the new page takes its place and sends the request itself (owner, 30 Dec 2026).
+ *  Those finance rejected as paid already are only counted: sent again they would be paid twice (owner, 30 Dec 2026). */
 function SentBack({ requests, units, onSent }: { requests: SentBackRequest[]; units: Unit[]; onSent: () => void }) {
   const toast = useToast();
   const [busy, setBusy] = useState<string | null>(null);
-  if (!requests.length) return null;
+  const toFix = requests.filter(r => !paidAlready(r));
+  const paid = requests.length - toFix.length;
+  if (!toFix.length) return null;
   const unitOf = new Map(units.map(u => [u.id, u]));
   const send = async (r: SentBackRequest) => {
     setBusy(r.id);
@@ -654,7 +660,7 @@ function SentBack({ requests, units, onSent }: { requests: SentBackRequest[]; un
         <h2 className="text-copy font-semibold">Sent back to fix</h2>
         <p className="text-meta text-muted-ink">If the bill itself changed, scan the new one with Scan bills: it takes the old one's place and the same request goes out again. If only the amount was entered wrong, fix it on "Enter this month's bills", then press Send again.</p>
       </div>
-      {requests.map(r => (
+      {toFix.map(r => (
         <div key={r.id} className="flex flex-wrap items-center justify-between gap-3 py-2 [border-top:1px_solid_var(--color-line)]">
           <div className="flex flex-col gap-0.5 min-w-0">
             <span className="text-copy font-semibold">{r.no ?? 'Payment request'} · <span className="text-warning">{returnedLabel(r)}</span> · <span className="tabular-nums">{rm(r.amount)}</span></span>
@@ -666,6 +672,11 @@ function SentBack({ requests, units, onSent }: { requests: SentBackRequest[]; un
           <Button size="sm" variant="primary" loading={busy === r.id} disabled={!!busy && busy !== r.id} onClick={() => void send(r)}>Send again</Button>
         </div>
       ))}
+      {paid > 0 && (
+        <p className="m-0 pt-2 text-meta text-muted-ink [border-top:1px_solid_var(--color-line)]">
+          Not listed: {paid} {paid === 1 ? 'request' : 'requests'} finance rejected as already paid. {paid === 1 ? 'Its bill is' : 'Their bills are'} still under By bill month.
+        </p>
+      )}
     </section>
   );
 }

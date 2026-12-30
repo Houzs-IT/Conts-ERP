@@ -14,6 +14,7 @@ import { PAYERS } from '../../lib/revenueModel';
 import { Field } from '../../components/Field';
 import { receiptRequired } from '../../lib/receipts';
 import { requestsNote, sendUtilityRequests, type ToPay } from '../../lib/utilityRequests';
+import { paidAlready } from '../../lib/utilityReplace';
 
 /** A month's utility bills by account number across an owner's units, entered from one screen (the owner page). One
  *  bill at a time is "Add a bill" (Costs.tsx BillModal), which records the same expense row. Money flows one way: an
@@ -85,6 +86,8 @@ export function UtilitiesModal({ ownerId, unitId, month: initial, onClose, onSav
   // A bill already sent for payment stays as it is (SOP 3.10): shown, not entered again. One whose request came back is
   // fixed here and keeps the request, which goes to finance again with Send again on Utility bills (chew, 13 Nov 2026).
   const cameBack = (r: UtilityRow) => r.paymentRequestStatus === 'WITHDRAWN' || r.paymentRequestStatus === 'REJECTED';
+  // Finance rejected it as paid already: Utility bills does not list it to be sent again (owner, 30 Dec 2026).
+  const paid = (r: UtilityRow) => paidAlready({ status: r.paymentRequestStatus ?? '', reason: r.paymentRequestReason });
   // A scanned bill split at the contract stays as it is even then: a new entry would drop its owner line (review).
   const fixed = (r: UtilityRow) => r.recordedElsewhere || (!!r.paymentRequestNo && (!cameBack(r) || !!r.splitScan));
   const value = (r: UtilityRow): number | null => r.accountId in amounts ? amounts[r.accountId] : (r.amount != null && !r.recordedElsewhere ? r.amount : null);
@@ -180,7 +183,7 @@ export function UtilitiesModal({ ownerId, unitId, month: initial, onClose, onSav
                       {cameBack(r) && (
                         <span className="text-meta text-warning">
                           {r.paymentRequestReason ? `Finance: ${r.paymentRequestReason}. ` : ''}
-                          {r.splitScan
+                          {paid(r) ? 'It is paid already, so there is nothing to send again.' : r.splitScan
                             ? 'Scanned and split at the contract, so it is not changed here: scan the bill again on Scan bills, and it takes this one\'s place.'
                             : 'Fix the bill and save, then use Send again on Utility bills (By payment request).'}
                         </span>
