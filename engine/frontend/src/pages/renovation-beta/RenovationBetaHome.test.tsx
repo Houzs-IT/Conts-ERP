@@ -28,10 +28,13 @@ vi.mock("../../api/client", async (importOriginal) => {
     },
   };
 });
+const authedFetch = vi.hoisted(() => vi.fn(async (_path: string, _init?: unknown) => ({ salesOrders: [], next: null })));
+vi.mock("../../vendor/scm/lib/authed-fetch", async (original) => ({ ...(await original<object>()), authedFetch }));
 vi.mock("../../auth/AuthContext", () => ({ useAuth: () => ({ can: () => h.can }) }));
 
 import { RenovationBetaCalendar } from "./RenovationBetaCalendar";
 import { RenovationBetaHome } from "./RenovationBetaHome";
+import { rememberOrderColumns } from "./projectListQueries";
 
 const person = (id: number, name: string) => ({ id, name, roles: [] as string[] });
 const base = {
@@ -265,6 +268,27 @@ describe("Beta Home", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Design:/ }));
     fireEvent.click(screen.getByRole("button", { name: /^Measure:/ }));
     expect(heads().some((t) => t.includes("Created"))).toBe(true);
+  });
+
+  it("asks for the orders beside the board when the list last showed an order column, not after it is drawn", async () => {
+    window.localStorage.clear();
+    authedFetch.mockClear();
+    const board = h.board;
+    try {
+      h.board = new Promise(() => undefined);
+      h.stages = () => new Promise(() => undefined);
+      renderAt("/renovation/projects");
+      await act(async () => { await Promise.resolve(); });
+      expect(authedFetch).not.toHaveBeenCalled();
+
+      rememberOrderColumns(true);
+      renderAt("/renovation/projects");
+      await waitFor(() => expect(authedFetch).toHaveBeenCalledTimes(1));
+      expect(screen.queryByRole("table")).toBeNull();
+    } finally {
+      h.board = board;
+      window.localStorage.clear();
+    }
   });
 
   it("shows cards instead of the table on a phone", async () => {

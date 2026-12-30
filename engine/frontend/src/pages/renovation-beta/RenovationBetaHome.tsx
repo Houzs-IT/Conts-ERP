@@ -27,7 +27,7 @@ import { Pagination } from "../../components/Pagination";
 import type { Column } from "../../components/dataTableTypes";
 import { soColumns, type ProjectSo } from "./renovationBetaSoColumns";
 import { readBoardCache } from "./boardCache";
-import { listBoardQuery, listOrdersQuery, listStepsQuery, rememberOrderColumns } from "./projectListQueries";
+import { listBoardQuery, listOrdersQuery, listStepsQuery, orderColumnsWereShown, rememberOrderColumns } from "./projectListQueries";
 import { VariantsSkuList } from "./renovationBetaVariantsList";
 
 /** Each filter keeps its own columns (owner 2026-11-19). "All projects" stays on the original key so nobody's
@@ -194,8 +194,9 @@ function HomeScreen(): ReactElement {
     cachedSteps ? { initialData: () => cachedSteps.data, initialDataUpdatedAt: () => 0 } : {});
   const slaById = useMemo(() => new Map((steps.data?.data ?? []).map((r) => [r.id, r])), [steps.data]);
   const phone = useIsPhone();
-  /* Every order in the company, for columns that start hidden: read only once one of them is showing. */
-  const [soColumnsShown, setSoColumnsShown] = useState(false);
+  /* Every order in the company, for columns that start hidden: read only once one of them is showing.
+     A list that last showed one asks at once, beside the board, not after the table is drawn. */
+  const [soColumnsShown, setSoColumnsShown] = useState(orderColumnsWereShown);
   // The phone page, tied to the view it was picked in: a new filter, sort or search starts again at page 1.
   const [phonePage, setPhonePage] = useState({ view: "", n: 1 });
   const sos = useQuery(listOrdersQuery.key, listOrdersQuery.read, [], { enabled: !phone && soColumnsShown });
