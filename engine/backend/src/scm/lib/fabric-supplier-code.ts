@@ -82,7 +82,7 @@ export async function enrichLinesWithFabricSupplierCode(
       c,
     );
     if (error) return;
-    for (const r of (data ?? []) as Array<{ fabric_code?: string | null; supplier_code?: string | null }>) {
+    for (const r of data as Array<{ fabric_code?: string | null; supplier_code?: string | null }>) {
       const code = trimStr(r.fabric_code);
       const sup = trimStr(r.supplier_code);
       // On HOUZS fabrics supplier_code is often blank -> skip, so the line falls
