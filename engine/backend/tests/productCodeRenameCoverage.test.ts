@@ -14,10 +14,11 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { describe, expect, test } from 'vitest';
-import { PRODUCT_CODE_CASCADE, PRODUCT_CODE_KEEPS_VALUE } from '../src/scm/lib/product-code-rename';
+import { PRODUCTION_RENAME_COLUMNS, PRODUCT_CODE_CASCADE, PRODUCT_CODE_KEEPS_VALUE } from '../src/scm/lib/product-code-rename';
 
 /* Keep in step with CODE_COLUMN in backend/scripts/probe-product-code-columns.mjs. */
 const CODE_COLUMN = /(^|_)(item_code|product_code|material_code|sku|model_code)$/;
+const CONTS_CODE_COLUMN = /(^|_)(item_code|product_code|material_code|sku|sku_code|model_code)$/;
 
 interface SnapshotColumn { schema: string; table: string; column: string; companyId: boolean; materialKind: boolean }
 const snapshot = JSON.parse(
@@ -27,7 +28,7 @@ const snapshot = JSON.parse(
 const MIGRATIONS = path.join(__dirname, '../src/db/migrations-pg');
 
 /** schema.table.column for every code-bearing column a migration creates, adds or renames to. */
-function codeColumnsInSql(sqlText: string): string[] {
+function codeColumnsInSql(sqlText: string, pattern = CODE_COLUMN): string[] {
   const sql = sqlText.replace(/--[^\n]*/g, '');
   const found = new Set<string>();
   const qualify = (name: string) => {
@@ -39,14 +40,14 @@ function codeColumnsInSql(sqlText: string): string[] {
     const table = qualify(m[1]);
     for (const part of m[2].split(/,(?![^(]*\))/)) {
       const col = /^\s*"?(\w+)"?\s+\w/.exec(part)?.[1]?.toLowerCase();
-      if (col && CODE_COLUMN.test(col)) found.add(`${table}.${col}`);
+      if (col && pattern.test(col)) found.add(`${table}.${col}`);
     }
   }
   for (const m of sql.matchAll(new RegExp(String.raw`ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${ident}([^;]*);`, 'gi'))) {
     const table = qualify(m[1]);
     for (const a of m[2].matchAll(/(?:ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?|RENAME\s+COLUMN\s+"?\w+"?\s+TO\s+)"?(\w+)"?/gi)) {
       const col = a[1].toLowerCase();
-      if (CODE_COLUMN.test(col)) found.add(`${table}.${col}`);
+      if (pattern.test(col)) found.add(`${table}.${col}`);
     }
   }
   return [...found];
@@ -99,6 +100,26 @@ describe('every code-bearing column is decided', () => {
 
   test('no recorded column has disappeared from production', () => {
     expect([...kept].filter((k) => !live.has(k))).toEqual([]);
+  });
+});
+
+/* Conts's own tables (production orders, compositions, quotation lines) come from its migrations at the repository root. */
+describe('every code-bearing column Conts added is decided', () => {
+  const CONTS_MIGRATIONS = path.join(__dirname, '../../../migrations-pg');
+  const read = (f: string) => readFileSync(path.join(CONTS_MIGRATIONS, f), 'utf8');
+  const bare = (column: string) => column.split('.').slice(-2).join('.');
+
+  test('each one is renamed in production, cascaded, or recorded as keeping its value', () => {
+    const files = readdirSync(CONTS_MIGRATIONS).filter((f) => f.endsWith('.sql') && f > '0060');
+    expect(files.length).toBeGreaterThan(400);
+    const decided = new Set([...PRODUCTION_RENAME_COLUMNS, ...[...cascaded, ...kept].map(bare)]);
+    const undecided = files.flatMap((f) => codeColumnsInSql(read(f), CONTS_CODE_COLUMN).map(bare).filter((k) => !decided.has(k)).map((k) => `${f}: ${k}`));
+    expect(undecided).toEqual([]);
+  });
+
+  test('the database step renames exactly the listed columns', () => {
+    const renamed = [...read('0586_rename_product_code_in_production.sql').matchAll(/update scm\.(\w+) set (\w+) = p_new/g)].map((m) => `${m[1]}.${m[2]}`);
+    expect(renamed.sort()).toEqual([...PRODUCTION_RENAME_COLUMNS].sort());
   });
 });
 
