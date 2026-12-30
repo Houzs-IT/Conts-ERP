@@ -1603,6 +1603,11 @@ export async function computeMrp(
     const ownPo = poByKey.get(k) ?? [];
     const poQueue: PoSupply[] = ownPo.map((p) => ({ ...p })).sort((a, b) => byDateAsc(a.eta, b.eta));
 
+    /* A PO raised for one of these lines waits in that line's own queue, not in the pool, so it is added to the row's PO
+       Outstanding here, before the walk below draws the queues down. */
+    const ownPoOpen = rows.reduce((sum, r) =>
+      sum + (dedicatedOpenByLine.get(r.id) ?? []).reduce((open, po) => open + po.qtyLeft, 0), 0);
+
     const lines: MrpLine[] = [];
     let qtyNeeded = 0;
     for (const r of rows) {
@@ -1742,7 +1747,7 @@ export async function computeMrp(
     // Mirrors the queue above: the '' bucket's outstanding qty used to be added
     // on when the fallback fired, which is what put units on the PO Outstanding
     // column that this row's variant was never going to receive.
-    const poOutstanding = poOutstandingByKey.get(k) ?? 0;
+    const poOutstanding = (poOutstandingByKey.get(k) ?? 0) + ownPoOpen;
     const shortage = lines.reduce((acc, l) => acc + l.shortageQty, 0);
     const main = mainByCode.get(code);
     const shownWh = whFilter ?? whId;
@@ -2278,10 +2283,12 @@ mrp.get('/', async (c) => {
     }
     const leadBuffers = await loadLeadBuffers(c.env.DB);
     routeTimer.lap('lead-buffers');
+    // Taken before the reads: a PO raised while the plan is being worked out must count as newer than the plan.
+    const computedAt = new Date().toISOString();
     const result = await computeMrp(sb, { catFilter, whFilter, includeUndated, companyId, leadBuffers, withCategories: true, stepTimer: mrpTimer });
     routeTimer.lap('compute');
     c.header('Server-Timing', serverTimingHeader(routeTimer, mrpTimer));
-    return c.json({ ...result, computedAt: new Date().toISOString(), stored: false });
+    return c.json({ ...result, computedAt, stored: false });
   } catch (e) {
     return c.json({ error: 'load_failed', reason: e instanceof Error ? e.message : String(e) }, 500);
   }

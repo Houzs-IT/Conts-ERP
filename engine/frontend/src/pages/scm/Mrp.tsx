@@ -528,7 +528,7 @@ export const Mrp = () => {
     const soDocOf = new Map([...(data?.skus ?? []), ...viewSkus].flatMap((s) => s.lines.map((l) => [l.soItemId, l.soDocNo] as const)));
     const batches = poRequestBatches(picks, (id) => soDocOf.get(id), poMode);
     /* A draft PO is saved for review and sent later (owner, 27 Nov 2026); it is not supply, so MRP keeps the line short. */
-    const body = { mode: poMode, fromMrp: true, ...(expectedAt ? { expectedAt } : {}), ...(asDraft ? { asDraft: true } : {}) };
+    const body = { mode: poMode, fromMrp: true, ...(data?.computedAt ? { planAsOf: data.computedAt } : {}), ...(expectedAt ? { expectedAt } : {}), ...(asDraft ? { asDraft: true } : {}) };
     const created: Array<{ poNumber: string }> = [];
     const dropped: Array<{ lineCount: number }> = [];
     void (async () => {
@@ -557,6 +557,7 @@ export const Mrp = () => {
         setDialog(asDraft ? { ...notice, body: notice.body + DRAFT_NOTE } : notice);
       } catch (err) {
         const raw = err instanceof Error ? err.message : 'Something went wrong.';
+        const refusal = (err as { body?: unknown } | null)?.body;
         const partly = created.length > 0
           ? `\n\nAlready created before this stopped: ${created.map((p) => p.poNumber).join(', ')}. Proceed again for the rest.`
           : '';
@@ -564,7 +565,7 @@ export const Mrp = () => {
         let codes: string[] = [];
         let errCode = '';
         try {
-          const m = raw.match(/\{.*\}/);
+          const m = (typeof refusal === 'string' ? refusal : raw).match(/\{.*\}/s);
           if (m) {
             const j = JSON.parse(m[0]);
             errCode = typeof j.error === 'string' ? j.error : '';
@@ -575,8 +576,7 @@ export const Mrp = () => {
         // another session/tab (server: qty_exceeds_remaining). Refresh so the
         // ordered line drops off, and tell the operator plainly instead of
         // showing the raw error (Commander 2026-05-29).
-        // The shared error map turns this code into a goods-receipt sentence before it reaches here.
-        if (errCode === 'qty_exceeds_remaining' || raw.includes('already fully received')) {
+        if (errCode === 'qty_exceeds_remaining' || errCode === 'mrp_plan_stale') {
           regenerate.mutate(undefined, { onSettled: () => { void q.refetch(); } });
           setDialog({
             kind: 'info',

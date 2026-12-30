@@ -1453,6 +1453,8 @@ export function useCreatePosFromSoItems() {
          reference-only: bypass the qty_exceeds_remaining cap + tag PO lines
          from_mrp so they don't lock the source SO line (infinite-convert). */
       fromMrp?: boolean;
+      /* The plan's own time: the server refuses to order from a plan older than a PO on the same lines. */
+      planAsOf?: string;
     }) =>
       authedFetch<{
         // Create-new-POs shape:
