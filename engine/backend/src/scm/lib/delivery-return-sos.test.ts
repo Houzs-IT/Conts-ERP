@@ -20,7 +20,7 @@ function fakeSb(tables: Record<string, Row[]>, failTable: string | null) {
     };
     return builder;
   };
-  return { from } as never;
+  return { from } as unknown as Parameters<typeof soDocNosTouchedByReturn>[0];
 }
 
 const tables = {
