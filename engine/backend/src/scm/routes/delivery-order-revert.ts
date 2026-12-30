@@ -31,7 +31,7 @@
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
 import { reverseInventoryForDo, returnDoRacksOnCancel } from './delivery-orders-mfg';
-import { syncSoDeliveredFromDo } from '../lib/so-delivery-sync';
+import { syncSosOnDelivery } from '../lib/delivery-order-sos';
 import { doHasDownstream } from '../lib/downstream-lock';
 import { recordEntityAudit, compactChanges, fieldChange } from '../lib/entity-audit';
 import { hasPositionCapability } from '../../services/positionCapabilities';
@@ -174,12 +174,7 @@ export const revertDeliveryOrderHandler = async (
       console.error('[do-revert] rack return failed:', e);
     }
     // The SO this DO drew on is no longer delivered by it — recompute live.
-    try {
-      await syncSoDeliveredFromDo(sb, [row.so_doc_no], performedBy);
-    } catch (e) {
-      /* eslint-disable-next-line no-console */
-      console.error('[do-revert] so-sync failed:', e);
-    }
+    await syncSosOnDelivery(sb, id, performedBy);
     // Freed stock — re-walk SO lines so PENDING orders flip back to READY.
     try {
       const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
