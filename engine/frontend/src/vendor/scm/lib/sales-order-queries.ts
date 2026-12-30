@@ -109,7 +109,7 @@ export function soListQuery(params: SoListPage) {
     // pages read every bucket with `?? 0`.
     queryFn: async ({ signal, client }) => {
       const answer = await authedFetch<{ salesOrders: any[]; total: number; page: number; pageSize: number; statusCounts: { all: number; draft: number; confirmed: number; cancelled: number } & Partial<Record<'in_production' | 'ready_to_ship' | 'shipped' | 'delivered' | 'invoiced' | 'closed' | 'on_hold' | 'other', number>>; statusMoneySen?: Record<string, number>; aggregates?: { revenueSen: number; outstandingSen: number; paidSen: number } }>(`/mfg-sales-orders?${usp.toString()}`, { signal });
-      if (thenStatus) startSoListEnrichment(client, answer.salesOrders ?? []);
+      if (thenStatus) startSoListEnrichment(client, answer.salesOrders);
       return answer;
     },
     staleTime: 30_000,

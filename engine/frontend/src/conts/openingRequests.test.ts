@@ -22,7 +22,7 @@ beforeEach(() => {
   queryClient.clear();
   localStorage.clear();
   authedFetch.mockReset();
-  authedFetch.mockResolvedValue({});
+  authedFetch.mockResolvedValue({ salesOrders: [] });
   company.active = null;
   company.everPicked = false;
 });
