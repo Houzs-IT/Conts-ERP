@@ -10,7 +10,7 @@ type Movement = { item_code: string; variant_key: string | null; movement_type: 
 export type MovedLine = { itemCode: string; variantKey: string; movedQty: number; docs: string[] };
 
 const bucket = (r: { item_code: string; variant_key: string | null }) => `${r.item_code} ${r.variant_key ?? ''}`;
-const signed = (m: Movement) => (m.movement_type === 'OUT' ? -1 : m.movement_type === 'IN' || m.movement_type === 'ADJUSTMENT' ? 1 : 0) * Number(m.qty ?? 0);
+const signed = (m: Movement) => (m.movement_type === 'OUT' ? -1 : m.movement_type === 'IN' || m.movement_type === 'ADJUSTMENT' ? 1 : 0) * Number(m.qty);
 
 /** The counted buckets whose stock is no longer what it was at the count. In and out again by the same amount is not a change. */
 export function movedSinceCount(lines: readonly CountedLine[], movements: readonly Movement[]): MovedLine[] {
