@@ -33,7 +33,7 @@ import {
 } from '../lib/return-unlinked-lines';
 import { assertSourceLinesInCompany } from '../lib/ref-in-company';
 import { isGrnLineOverInvoiced, piGrnSourceRefusal } from '../lib/pi-grn-source-guard';
-import { postFromGrnDraft } from '../lib/pi-from-grn-post';
+import { postFromGrnDraft } from '../lib/pi-from-grn-post'; import { unreceivedGrnRefusal } from '../lib/pi-grn-received-guard';
 import { readStatusCounts } from '../lib/status-counts';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY,
@@ -771,6 +771,11 @@ purchaseInvoices.post('/', async (c) => {
       const bad = await piGrnSourceRefusal(sb, c, wantByGrnItem, items);
       if (bad) return refuseWithoutWriting(c, bad.body, bad.status);
     }
+    const coId = activeCompanyId(c);
+    if (!asDraft && coId != null) {
+      const gone = await unreceivedGrnRefusal(sb, coId, gids);
+      if (gone) return refuseWithoutWriting(c, gone.body, gone.status);
+    }
   }
 
   /* A line keyed by account (chew, 18 Nov 2026: stock codes are not complete yet): no item, the purchase account it
@@ -1059,6 +1064,8 @@ export const postPurchaseInvoiceHandler = async (c: any) => {
   }
   const draftGrnItemIds = ((draftLines ?? []) as Array<{ grn_item_id: string | null }>)
     .map((l) => l.grn_item_id);
+  const gone = await unreceivedGrnRefusal(sb, co.companyId, draftGrnItemIds);
+  if (gone) return c.json(gone.body, gone.status);
   {
     const verify = await verifyGrnLinesNotOverInvoiced(sb, draftGrnItemIds, id);
     if (verify.error) {

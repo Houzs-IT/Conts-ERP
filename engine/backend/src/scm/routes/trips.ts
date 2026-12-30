@@ -47,6 +47,7 @@ import {
 } from '../lib/packing-list-view';
 import { mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
 import { scopeToAllowedCompanies, companyCodeMap, withCompanyCode, activeCompanyId } from '../lib/companyScope';
+import { readFailure } from '../lib/read-failure';
 import { optimizeRoute, travelTimeMatrix, type LatLngPoint } from '../lib/maps';
 import { geocodeAddressCached, composeAddress } from '../lib/geocode';
 import { proposeRoute, timeToMinutes, minutesToTime, type ProposeStopInput } from '../lib/propose-route';
@@ -290,7 +291,7 @@ trips.get('/day', async (c) => {
   // no trip_stops.so_id for an SO — it has no uuid). do_id -> so_doc_no -> SO.
   const doIds = [...new Set(rawStops.map((s) => s.do_id).filter((v): v is string => !!v))];
   const soDocByDoId = new Map<string, string>();
-  const podByDoId = new Map<string, { delivered: boolean; hasPod: boolean }>();
+  const podByDoId = new Map<string, { delivered: boolean; hasPod: boolean; cancelled: boolean }>();
   if (doIds.length > 0) {
     /* COMPANY PREDICATE. The trips above are scoped and the stops hang off
        them, but rule (b) of the company-scope note in scm/lib/companyScope.ts
@@ -311,6 +312,7 @@ trips.get('/day', async (c) => {
         podByDoId.set(String(id), {
           delivered: status === 'DELIVERED',
           hasPod: podKey != null || podLat != null,
+          cancelled: status === 'CANCELLED',
         });
       }
     }
@@ -366,7 +368,7 @@ trips.get('/day', async (c) => {
   // matching what propose-schedule cached, for cache-key parity; else the snapshot).
   const enrichByStopId = new Map<string, StopEnrichment>();
   const geoAddrByStopId = new Map<string, string>();
-  const podByStopId = new Map<string, { delivered: boolean; hasPod: boolean }>();
+  const podByStopId = new Map<string, { delivered: boolean; hasPod: boolean; cancelled: boolean }>();
   for (const s of rawStops) {
     const soDoc = s.do_id ? soDocByDoId.get(s.do_id) ?? null : null;
     if (s.do_id) { const m = podByDoId.get(s.do_id); if (m) podByStopId.set(s.id, m); }
@@ -864,7 +866,8 @@ trips.post('/:id/stops', async (c) => {
   const sb = c.get('supabase');
 
   // Trip must exist (the FK would 500 anyway; this returns a clean 404).
-  const { data: trip } = await sb.from('trips').select('id').eq('id', tripId).maybeSingle();
+  const { data: trip, error: tripErr } = await scopeToAllowedCompanies(sb.from('trips').select('id').eq('id', tripId), c).maybeSingle();
+  if (tripErr) return c.json(readFailure('trip', tripErr), 500);
   if (!trip) return c.json({ error: 'trip_not_found' }, 404);
 
   // Resolve revenue + customer/address snapshots from the linked DO / SO when
@@ -875,9 +878,14 @@ trips.post('/:id/stops', async (c) => {
   const soId = p.soId ?? null;
 
   if (p.doId) {
-    const { data: doRow } = await sb.from('delivery_orders')
-      .select('local_total_sen, debtor_name, address1, address2').eq('id', p.doId).maybeSingle();
-    if (doRow) {
+    const { data: doRow, error: doErr } = await scopeToAllowedCompanies(sb.from('delivery_orders')
+      .select('status, local_total_sen, debtor_name, address1, address2').eq('id', p.doId), c).maybeSingle();
+    if (doErr) return c.json(readFailure('trip_delivery_order', doErr), 500);
+    if (!doRow) return c.json({ error: 'do_not_found', message: 'That delivery order was not found. Refresh and choose it again.' }, 404);
+    if (String((doRow as { status?: string | null }).status ?? '').toUpperCase() === 'CANCELLED') {
+      return c.json({ error: 'do_cancelled', message: 'That delivery order is cancelled, so it cannot be put on a trip.' }, 409);
+    }
+    {
       const r = doRow as Record<string, unknown>;
       if (revenue == null) revenue = Number(dual(r, 'local_total_sen') ?? 0);
       if (customerName == null) customerName = (dual<string>(r, 'debtor_name') ?? null);
@@ -885,8 +893,8 @@ trips.post('/:id/stops', async (c) => {
     }
   } else if (p.soDocNo) {
     // SO lookup by doc_no → snapshots + grand total. An order has no uuid of its own: doc_no is its key.
-    const { data: soRow } = await sb.from('mfg_sales_orders')
-      .select('local_total_sen, debtor_name, address1, address2').eq('doc_no', p.soDocNo).maybeSingle();
+    const { data: soRow } = await scopeToAllowedCompanies(sb.from('mfg_sales_orders')
+      .select('local_total_sen, debtor_name, address1, address2').eq('doc_no', p.soDocNo), c).maybeSingle();
     if (soRow) {
       const r = soRow as Record<string, unknown>;
       if (revenue == null) revenue = Number(dual(r, 'local_total_sen') ?? 0);

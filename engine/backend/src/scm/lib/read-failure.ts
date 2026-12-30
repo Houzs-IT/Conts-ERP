@@ -109,6 +109,8 @@ const STAGE_LABEL: Record<string, string | undefined> = {
   document_flow: 'the document flow',
   lorry_repairs: 'the lorry repair days',
   lorry_trips: 'the lorry trips',
+  trip: 'the trip',
+  trip_delivery_order: 'the delivery order',
 };
 
 /**

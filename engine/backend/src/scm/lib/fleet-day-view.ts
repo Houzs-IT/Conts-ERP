@@ -94,6 +94,8 @@ export interface DayStop {
   lat: number | null;
   lng: number | null;
   geocoded: boolean;
+  /** Its delivery order was cancelled: still listed, counted in no total. */
+  cancelled: boolean;
 }
 
 export interface DayTrip {
@@ -132,7 +134,7 @@ export interface AssembleInput {
   depotByWarehouseId: Map<string, LatLng>;
   /** stopId -> the stop's DO delivery/POD state. Missing = no DO / not delivered /
    *  no POD — all count as not-done in the per-trip rollup. */
-  podByStopId: Map<string, { delivered: boolean; hasPod: boolean }>;
+  podByStopId: Map<string, { delivered: boolean; hasPod: boolean; cancelled: boolean }>;
 }
 
 const EMPTY_ENRICH: StopEnrichment = {
@@ -183,11 +185,12 @@ export function assembleDayView(input: AssembleInput): { trips: DayTrip[] } {
       const enrich = enrichByStopId.get(s.id) ?? EMPTY_ENRICH;
       const geo = geoByStopId.get(s.id) ?? null;
       const rev = Math.max(0, Math.round(num(s.revenue_sen)));
-      totalRevenue += rev;
+      const pod = podByStopId.get(s.id);
+      const cancelled = pod?.cancelled === true;
+      if (!cancelled) totalRevenue += rev;
       const stopType = (s.stop_type ?? 'DELIVERY').toUpperCase();
-      if (stopType === 'DELIVERY') {
+      if (stopType === 'DELIVERY' && !cancelled) {
         drops += 1;
-        const pod = podByStopId.get(s.id);
         if (pod?.delivered) delivered += 1;
         if (pod?.hasPod) withPod += 1;
       }
@@ -208,6 +211,7 @@ export function assembleDayView(input: AssembleInput): { trips: DayTrip[] } {
         lat: geo?.lat ?? null,
         lng: geo?.lng ?? null,
         geocoded: geo != null,
+        cancelled,
       };
     });
 
