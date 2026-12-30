@@ -133,6 +133,7 @@ jobs:
           exit 1
         env:
           CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://pos_app:ci@127.0.0.1:5432/ci
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_REVIEW_HYPERDRIVE: postgres://pos_review:none@127.0.0.1:1/none
       # role-access reads API_BASE; rbac-matrix reads BASE and the BIGDATA pair.
       - name: Who may call what (${{ matrix.check }})
         run: node scripts/api-checks/${{ matrix.check }}.mjs
@@ -191,6 +192,7 @@ jobs:
           exit 1
         env:
           CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: postgres://pos_app:ci@127.0.0.1:5432/ci
+          CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_REVIEW_HYPERDRIVE: postgres://pos_review:none@127.0.0.1:1/none
       - name: Unit costs (unit-costs)
         run: node scripts/api-checks/unit-costs.mjs
         env:
