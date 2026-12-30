@@ -196,6 +196,23 @@ export async function buildCopy({ url, structure, today, password = null }) {
   if (wrong.length) throw new Error(`built, but the read-back is wrong: ${wrong.join(' | ')}`);
 }
 
+/** Has the hosted REST API serve the schemas the engine reads, without the dashboard: Supabase's in-database setting,
+ *  which overrides the dashboard's "Exposed schemas" (undo: alter role authenticator reset pgrst.db_schemas). Returns
+ *  false where there is no such role or the admin login may not set it. */
+export async function exposeSchemas(url) {
+  const db = open(url);
+  try {
+    await db.unsafe("alter role authenticator set pgrst.db_schemas = 'public, scm'");
+    await db.unsafe("notify pgrst, 'reload config'");
+    await db.unsafe("notify pgrst, 'reload schema'");
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await db.end({ timeout: 5 });
+  }
+}
+
 /** What the database says now, as a list of what is wrong with it. */
 async function verify(url, structure, written) {
   const db = open(url);

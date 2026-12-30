@@ -428,6 +428,14 @@ mfgPurchaseOrders.get('/', async (c) => {
   let statusCounts: { all: number; draft: number; outstanding: number; open: number; partial: number; received: number; cancelled: number } | undefined;
   let statusMoneySen: Record<string, number> | undefined;
   let countError: string | null = null; // held, not returned here, so the LIST read's own error still wins the report
+  type ListedPo = { id: string } & Record<string, unknown>;
+  // includeLineLinked=true: the list shows every GRN that received a PO's lines,
+  // not just the one whose header names it (a supplier multi-receive spans POs).
+  // Bounded read set (page <= 100, legacy path .limit(500)), so the extra per-line
+  // reads stay within budget; the export omits them (see stampPoListGrns).
+  const readReceipts = (rows: ListedPo[]) => eager(stampPoListGrns(supabase, rows, true));
+  let receiptsRead: ReturnType<typeof readReceipts> | null = null;
+  let linesRead: ReturnType<typeof eager<Awaited<ReturnType<typeof attachPoLines<ListedPo>>>>> | null = null;
 
   if (!paginate) {
     /* --- LEGACY PATH (unchanged) --- */
@@ -459,6 +467,10 @@ mfgPurchaseOrders.get('/', async (c) => {
       VALID_STATUSES,
     ).range(page * pageSize, page * pageSize + pageSize - 1);
 
+    /* A query is sent when it is awaited, and a Worker holds six connections: asked after the counts below, the page
+       waited for them. */
+    const pageRead = eager((async () => q)());
+
     /* Status counts mirror the FE filter-pill buckets (draft / outstanding /
        open / partial / received / cancelled) over the SAME company + supplier
        filters but WITHOUT status / search / pagination. `outstanding` overlaps
@@ -487,10 +499,16 @@ mfgPurchaseOrders.get('/', async (c) => {
       countBase().in('status', PO_STATUS_BUCKETS.cancelled),
       countBase().or(HELD_OR_TERM),
     ]));
-    const res = await q;
+    const res = (await pageRead)();
     data = res.data;
     error = res.error;
     total = res.count ?? (res.data?.length ?? 0);
+    if (!error) {
+      // The page's receipts and lines need only its orders, so neither waits for the counts.
+      const rows = (data ?? []) as ListedPo[];
+      receiptsRead = readReceipts(rows);
+      linesRead = eager(attachPoLines(supabase, c, rows));
+    }
     const [allC, draftC, outstandingC, openC, partialC, receivedC, cancelledC, onHoldC] = (await countsProm)();
     // A count that could not be READ is reported, never served as 0; an empty bucket still answers 0 (lib/status-counts.ts).
     const counted = readStatusCounts({ all: allC, draft: draftC, outstanding: outstandingC, open: openC, partial: partialC, received: receivedC, cancelled: cancelledC, on_hold: onHoldC });
@@ -506,14 +524,7 @@ mfgPurchaseOrders.get('/', async (c) => {
      OMITTED here — not blanked (C16). The client heals them a beat after render
      via GET /mfg-purchase-orders/list-mrp-enrichment
      (routes/mfg-purchase-orders-list-enrichment.ts + lib/listMrpEnrichment.ts). */
-  // includeLineLinked=true: the list shows every GRN that received a PO's lines,
-  // not just the one whose header names it (a supplier multi-receive spans POs).
-  // Bounded read set (page <= 100, legacy path .limit(500)), so the extra per-line
-  // reads stay within budget; the export omits them (see stampPoListGrns).
-  const listed = (data ?? []) as Array<{ id: string } & Record<string, unknown>>;
-  /* The page's lines need only the orders, so they are read beside the receipts, not after them. */
-  const linesRead = paginate ? eager(attachPoLines(supabase, c, listed)) : null;
-  const stamped = await stampPoListGrns(supabase, listed, true);
+  const stamped = (await (receiptsRead ?? readReceipts((data ?? []) as ListedPo[])))();
   if (stamped.error) return c.json({ error: 'grn_read_failed', reason: stamped.error }, 500);
   if (linesRead) {
     /* The page's lines, for the grid's line columns (Item Code, Qty, Delivery
@@ -579,10 +590,14 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
     };
   };
 
+  // A line of a held, cancelled or draft order is never offered, so nothing more is read for it.
+  const openLines = ((items ?? []) as unknown as Row[]).filter((r) => !isDocumentHeld(r.so)
+    && r.so.status !== 'CANCELLED' && r.so.status !== 'DRAFT' && r.so.status !== 'ON_HOLD');
+
   /* Client, 19 Nov 2026: the picker names each line's project (scm.mfg_sales_orders.project_id -> public.projects),
      not only its customer, so the buyer knows which project a PO is for. The name is a label: a failed read leaves
      the column blank rather than failing the whole picker. Read alongside the main-supplier bindings, not after. */
-  const projectIds = [...new Set(((items ?? []) as unknown as Row[]).map((r) => r.so.project_id).filter((id): id is number => id != null))];
+  const projectIds = [...new Set(openLines.map((r) => r.so.project_id).filter((id): id is number => id != null))];
   const projectById = new Map<number, { code: string | null; name: string | null }>();
   const companyId = activeCompanyId(c);
   const projectsRead = projectIds.length === 0 ? Promise.resolve(null) : chunkIn<{ id: number; code: string | null; name: string | null }, number>(
@@ -597,7 +612,7 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
      grid can show it (and the user sees which lines are even convertible — an
      unbound SKU can't be PO'd). One batched query over the distinct codes;
      prefer is_main_supplier, else first binding. */
-  const skuCodes = [...new Set(((items ?? []) as unknown as Row[]).map((r) => r.item_code).filter(Boolean))] as string[];
+  const skuCodes = [...new Set(openLines.map((r) => r.item_code).filter(Boolean))] as string[];
   const mainSupplierByCode = new Map<string, { code: string; name: string }>();
   /* CHUNKED + PAGED — lib/supplier-bindings.ts. Un-chunked over every code in the
      picker, a binding past the 1,000-row cap showed "— none —" for a bound SKU. */
@@ -649,7 +664,10 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
   /* A line the plan does not list is judged by what is really on a PO. po_qty_picked is not kept by every way a PO is
      raised (MRP Proceed PO on a renovation order leaves it at 0), so on its own it kept ordered, received and delivered
      lines on the picker (owner, 7 Nov 2026). */
-  const unplanned = ((items ?? []) as unknown as Row[]).filter((r) => !(pooledOk && shortageBySoItem.has(r.id))).map((r) => r.id);
+  const offered = openLines
+    .filter((r) => poPickerOffers({ itemCode: r.item_code, itemGroup: r.item_group, mainSupplierCode: mainSupplierByCode.get(r.item_code)?.code ?? null }));
+  // po_qty_picked alone already covers the rest: what is on a PO can only lower what is left.
+  const unplanned = offered.filter((r) => !(pooledOk && shortageBySoItem.has(r.id)) && r.qty - r.po_qty_picked > 0).map((r) => r.id);
   const onPo = new Map<string, number>();
   const onPro = new Map<string, number>();
   if (unplanned.length > 0) {
@@ -674,11 +692,8 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
   stepTimer?.lap('unplanned-cover');
   const unplannedLeft = (r: Row): number => r.qty - Math.max(r.po_qty_picked, onPo.get(r.id) ?? 0, onPro.get(r.id) ?? 0);
 
-  const outstanding = ((items ?? []) as unknown as Row[])
-    .filter((r) => !isDocumentHeld(r.so)
-      && r.so.status !== 'CANCELLED' && r.so.status !== 'DRAFT' && r.so.status !== 'ON_HOLD')
+  const outstanding = offered
     .filter((r) => (pooledOk && shortageBySoItem.has(r.id) ? (shortageBySoItem.get(r.id) ?? 0) > 0 : unplannedLeft(r) > 0))
-    .filter((r) => poPickerOffers({ itemCode: r.item_code, itemGroup: r.item_group, mainSupplierCode: mainSupplierByCode.get(r.item_code)?.code ?? null }))
     .map((r) => {
       /* A line the plan does not list, such as one with no delivery date, is still open work. */
       const remaining = pooledOk && shortageBySoItem.has(r.id) ? (shortageBySoItem.get(r.id) ?? 0) : unplannedLeft(r);
@@ -942,16 +957,16 @@ mfgPurchaseOrders.get('/:id', async (c) => {
   const id = resolved.id;
 
   /* Perf (go-live) — the downstream-lock GRN count is independent of the
-     header + items load, so fold it into the same parallel batch instead of a
-     third sequential round-trip. */
-  const [headerRes, itemsRes, childLock] = await Promise.all([
+     header + items load, so it starts beside them. It is three reads in a row,
+     so nothing below waits for it. By header OR line; a failed read locks. */
+  const childLockRead = eager(poHasDownstream(supabase, id));
+  const [headerRes, itemsRes] = await Promise.all([
     scopeToCompany(supabase
       .from('purchase_orders')
       .select(`${HEADER_COLS}, supplier:suppliers(id, code, name, contact_person, phone, email, address)`)
       .eq('id', id), c)
       .maybeSingle(),
     inPoLineOrder(supabase.from('purchase_order_items').select(ITEM_COLS).eq('purchase_order_id', id)),
-    poHasDownstream(supabase, id),   // by header OR line; a failed read locks
   ]);
 
   if (headerRes.error) return c.json({ error: 'load_failed', reason: headerRes.error.message }, 500);
@@ -961,7 +976,7 @@ mfgPurchaseOrders.get('/:id', async (c) => {
      PO Detail page can lock once any non-cancelled GRN exists. */
   const purchaseOrder = {
     ...(headerRes.data as Record<string, unknown>),
-    has_children: childLock !== null,
+    has_children: true, // set from childLockRead below
     // Stamped below once the source SO is resolved (SO-amendment workflow).
     has_open_amendment: false,
     open_amendment: null as { id: string; status: string; amendment_no: string } | null,
@@ -1007,6 +1022,41 @@ mfgPurchaseOrders.get('/:id', async (c) => {
   const soHeaderByDoc = new Map<string, SoWarehouseSource>();
   const soProjectByDoc = new Map<string, string>();
   let whMasters: SoWarehouseMasters = { warehouses: [], stateMappings: [] };
+  /* SO-amendment workflow (2026-07-03) — stamp the open amendment for THIS PO so
+     the PO Detail page can show the green "Revision ready" banner + gate actions.
+     Resolve this PO → its source SO doc_no (via the lines' so_item_id →
+     mfg_sales_order_items.doc_no, already gathered into soDocByItem above), then
+     find the so_amendments row for that SO with status NOT IN ('SENT','REJECTED').
+     Mirrors the SO detail's open_amendment stamp (mfg-sales-orders.ts). A PO can
+     only be raised from ONE SO in this flow, so the distinct doc_no set is size 1;
+     if a stray multi-SO PO ever appears we key off the first resolved doc_no.
+     scopeToCompany: the so_amendments table carries company_id (mig 0080); no-op
+     pre-activation. Best-effort: any failure leaves open_amendment null, never
+     blocks the detail. */
+  const stampOpenAmendment = async (soDocNos: string[]): Promise<void> => {
+    try {
+      const { data: amRows } = await scopeToCompany(supabase
+        .from('so_amendments')
+        .select('id, status, amendment_no')
+        .in('so_doc_no', soDocNos), c)
+        .not('status', 'in', '("SENT","REJECTED")')
+        /* A VO recorded before this order was raised is already in it: nothing is waiting. */
+        .gte('created_at', (purchaseOrder as { created_at?: string }).created_at ?? '1970-01-01')
+        .order('created_at', { ascending: false })
+        .limit(1);
+      const am = ((amRows ?? []) as Array<Record<string, unknown>>)[0];
+      if (am) {
+        purchaseOrder.open_amendment = {
+          // Postgres.js/PostgREST may surface columns camelCased; dual-read to be safe.
+          id: String((am.id ?? (am as Record<string, unknown>).id) ?? ''),
+          status: String(am.status ?? ''),
+          amendment_no: String((am.amendment_no ?? (am as Record<string, unknown>).amendmentNo) ?? ''),
+        };
+        purchaseOrder.has_open_amendment = true;
+      }
+    } catch { /* leave open_amendment null */ }
+  };
+
   /* Perf (go-live) — the per-line receipts fetch and the SO-drift snapshot
      fetch both depend only on `itemRows` and are independent of each other, so
      run them concurrently instead of back-to-back. The SO-drift leg keeps its
@@ -1015,6 +1065,11 @@ mfgPurchaseOrders.get('/:id', async (c) => {
   const soItemIds = [...new Set(
     itemRows.map((it) => it.so_item_id as string | null | undefined).filter(Boolean),
   )] as string[];
+  /* The amendment needs only the order numbers, so it is read beside the rest of what they lead to. */
+  let amendmentRead: Promise<void> = Promise.resolve();
+  /* Each line's supplier fabric code, so the on-screen line reads "BF-01 (PC151-01)" (owner 2026-07-24). Stamped on
+     copies: the drift check below compares the variants as stored. */
+  const linesWithFabricCode = itemRows.map((it) => ({ ...it }));
   const [receiptsMap, allocationsMap] = await Promise.all([
     poLineReceipts(supabase, itemRows.map((it) => it.id)),
     /* mig 0235 — per-line allocations (consolidated-PO splits), each slice
@@ -1034,6 +1089,7 @@ mfgPurchaseOrders.get('/:id', async (c) => {
           }
           const driftDocNos = [...new Set([...soDocByItem.values()].filter(Boolean))];
           if (driftDocNos.length > 0) {
+            amendmentRead = stampOpenAmendment(driftDocNos);
             const [hdrRes, masters] = await Promise.all([
               supabase.from('mfg_sales_orders').select('doc_no, sales_location, customer_state, project_id').in('doc_no', driftDocNos),
               loadSoWarehouseMasters(supabase, (q) => scopeToCompany(q, c)),
@@ -1060,45 +1116,12 @@ mfgPurchaseOrders.get('/:id', async (c) => {
         }
       } catch { /* leave so_doc_no / drift null */ }
     })(),
+    enrichLinesWithFabricSupplierCode(supabase, c, linesWithFabricCode),
   ]);
+  await amendmentRead;
+  purchaseOrder.has_children = (await childLockRead)() !== null;
 
-  /* SO-amendment workflow (2026-07-03) — stamp the open amendment for THIS PO so
-     the PO Detail page can show the green "Revision ready" banner + gate actions.
-     Resolve this PO → its source SO doc_no (via the lines' so_item_id →
-     mfg_sales_order_items.doc_no, already gathered into soDocByItem above), then
-     find the so_amendments row for that SO with status NOT IN ('SENT','REJECTED').
-     Mirrors the SO detail's open_amendment stamp (mfg-sales-orders.ts). A PO can
-     only be raised from ONE SO in this flow, so the distinct doc_no set is size 1;
-     if a stray multi-SO PO ever appears we key off the first resolved doc_no.
-     scopeToCompany: the so_amendments table carries company_id (mig 0080); no-op
-     pre-activation. Best-effort: any failure leaves open_amendment null, never
-     blocks the detail. */
-  try {
-    const soDocNos = [...new Set([...soDocByItem.values()].filter(Boolean))];
-    if (soDocNos.length > 0) {
-      const { data: amRows } = await scopeToCompany(supabase
-        .from('so_amendments')
-        .select('id, status, amendment_no')
-        .in('so_doc_no', soDocNos), c)
-        .not('status', 'in', '("SENT","REJECTED")')
-        /* A VO recorded before this order was raised is already in it: nothing is waiting. */
-        .gte('created_at', (purchaseOrder as { created_at?: string }).created_at ?? '1970-01-01')
-        .order('created_at', { ascending: false })
-        .limit(1);
-      const am = ((amRows ?? []) as Array<Record<string, unknown>>)[0];
-      if (am) {
-        purchaseOrder.open_amendment = {
-          // Postgres.js/PostgREST may surface columns camelCased; dual-read to be safe.
-          id: String((am.id ?? (am as Record<string, unknown>).id) ?? ''),
-          status: String(am.status ?? ''),
-          amendment_no: String((am.amendment_no ?? (am as Record<string, unknown>).amendmentNo) ?? ''),
-        };
-        purchaseOrder.has_open_amendment = true;
-      }
-    }
-  } catch { /* leave open_amendment null */ }
-
-  const items = itemRows.map((it) => {
+  const items = itemRows.map((it, i) => {
     const soId = it.so_item_id as string | null;
     const so = soId ? soLineById.get(soId) ?? null : null;
     /* SO→PO drift (spec / item swap / warehouse), extracted to lib/so-po-drift.
@@ -1108,7 +1131,7 @@ mfgPurchaseOrders.get('/:id', async (c) => {
     const soHdr = soId ? soHeaderByDoc.get(soDocByItem.get(soId) ?? '') ?? null : null;
     const so_drift = so ? computeSoDrift(it as DriftLine, so as DriftLine, soHdr, whMasters) : null;
     return {
-      ...it,
+      ...linesWithFabricCode[i],
       receipts: receiptsMap.get(it.id) ?? [],
       allocations: allocationsMap.get(it.id) ?? [],
       so_doc_no: soId ? soDocByItem.get(soId) ?? null : null,
@@ -1117,11 +1140,6 @@ mfgPurchaseOrders.get('/:id', async (c) => {
     };
   });
 
-  // Stamp each line's supplier fabric code so the on-screen line reads
-  // "BF-01 (PC151-01)" (owner 2026-07-24). Runs AFTER so_drift is computed from
-  // the raw variants above, so the drift compare stays apples-to-apples. ONE
-  // batched query; fail-soft.
-  await enrichLinesWithFabricSupplierCode(supabase, c, items);
   return c.json({ purchaseOrder, items });
 });
 

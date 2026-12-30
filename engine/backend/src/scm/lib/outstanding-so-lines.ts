@@ -37,7 +37,7 @@
 // `lib/outstanding-po-lines.ts`.
 // ----------------------------------------------------------------------------
 
-import { paginateAll } from './paginate-all';
+import { paginateAhead } from './paginate-all';
 
 /** The column list the picker renders from. Exported so a test asserts against
  *  the shipped one rather than a copy that can drift away from it. */
@@ -67,7 +67,7 @@ export async function loadOutstandingSoLines<T = Record<string, unknown>>(
   sb: any, // eslint-disable-line @typescript-eslint/no-explicit-any
   scopeQuery: (q: any) => any, // eslint-disable-line @typescript-eslint/no-explicit-any
 ): Promise<{ data: T[] | null; error: QueryError }> {
-  return paginateAll<T>((from, to) =>
+  return paginateAhead<T>((from, to) =>
     scopeQuery(sb.from('mfg_sales_order_items').select(OUTSTANDING_SO_SELECT))
       .eq('cancelled', false)
       .order('doc_no', { ascending: false })
