@@ -94,6 +94,18 @@ describe('Works and Built-in are bound to their own SO', () => {
     expect(lineOf(sb).stock_status).toBe('READY');
   });
 
+  test.each([
+    ['1 of 2 received and delivered: the other has not come', 1, 'PENDING', 0],
+    ['2 of 2 received, 1 delivered: the other is here', 2, 'READY', 1],
+  ] as const)('%s', async (_name, received, status, ready) => {
+    const sb = world('RN-FEATURE_WALL', 'BUILTIN', [{ qty: 2, received_qty: received }], 0);
+    lineOf(sb).qty = 2;
+    sb.tables.delivery_orders.push({ id: 'do-1', status: 'DELIVERED' });
+    lineOf(sb).do_items = [{ id: 'dl-1', delivery_order_id: 'do-1', qty: 1 }];
+    expect((await recomputeSoStockAllocation(sb)).ok).toBe(true);
+    expect(lineOf(sb)).toMatchObject({ stock_status: status, stock_qty_ready: ready });
+  });
+
   test('other goods still pool', async () => {
     const sb = world('TV-HIS-50', 'APPLIANCE', [], 5);
     expect((await recomputeSoStockAllocation(sb)).ok).toBe(true);
