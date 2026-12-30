@@ -107,6 +107,7 @@ export const PERMISSIONS: PermissionDef[] = [
   // it opens nothing else scm.renovation.bill covers (contract credits, PO payment schedules).
   { key: "scm.renovation.bill_own", resource: "Supply Chain", verb: "write",  label: "Bill own renovation instalments", description: "Issue the progress invoice (or credit note) for an instalment of a renovation contract the caller may see as theirs (own or downline sales orders)" },
   { key: "scm.renovation.terms",    resource: "Supply Chain", verb: "write",  label: "Edit payment terms and letterheads", description: "Edit customer and PO payment-term templates and the brand letterheads printed on renovation documents" },
+  { key: "scm.renovation.terms_signed", resource: "Supply Chain", verb: "manage", label: "Change payment terms on signed orders", description: "Change the payment terms of a signed order after a payment is recorded or invoiced" },
   { key: "scm.renovation.po_split", resource: "Supply Chain", verb: "manage", label: "Raise renovation POs",         description: "Raise the purchase orders of a renovation contract (one per supplier) and edit a PO's payment schedule" },
   // Owner 2026-09-23 — a keyed-in payment's transaction-slip date must fall in
   // the last 14 days (scm/shared/payment-slip-date.ts owns the window). This key
