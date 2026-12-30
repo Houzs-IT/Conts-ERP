@@ -13,7 +13,7 @@
 
 import { pgrestIn } from './pgrest-in-list';
 
-type MovementInput = {
+export type MovementInput = {
   movement_type: 'IN' | 'OUT' | 'ADJUSTMENT';
   warehouse_id: string;
   item_code: string;
