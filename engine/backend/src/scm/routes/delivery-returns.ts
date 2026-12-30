@@ -949,7 +949,7 @@ deliveryReturns.get('/:id', async (c) => {
     sb.from('delivery_return_items').select(ITEM).eq('delivery_return_id', id).order('created_at'),
   ]);
   if (h.error) return c.json({ error: 'load_failed', reason: h.error.message }, 500);
-  if (i.error) return readFailure('delivery return lines', i.error);
+  if (i.error) return c.json(readFailure('delivery return lines', i.error), 500);
   if (!h.data) return c.json({ error: 'not_found' }, 404);
   /* Own/downline sales scope (lib/salesScope.ts) — mirror the list scope above,
      exactly as the DO and SI details do. A scoped seller must not read another
@@ -973,7 +973,7 @@ deliveryReturns.get('/:id', async (c) => {
   try {
     lineWh = await resolveDrLineWarehouses(sb, rawItems, headerWh, activeCompanyId(c));
   } catch (e) {
-    if (e instanceof ReadFailedError) return readFailure('delivery return warehouses', e);
+    if (e instanceof ReadFailedError) return c.json(readFailure('delivery return warehouses', e), 500);
     throw e;
   }
   const codeMap = await warehouseCodeMap(sb, [...lineWh.values()]);

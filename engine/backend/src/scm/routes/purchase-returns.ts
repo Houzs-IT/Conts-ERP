@@ -1133,7 +1133,7 @@ purchaseReturns.post('/', async (c) => {
      returned qty. Manual lines (no grn_item_id) are skipped. */
   for (const r of itemRows) {
     const wrong = r.grn_item_id ? await adjustGrnReturnedQty(sb, r.grn_item_id, Number(r.qty_returned)) : null;
-    if (wrong) movementErrors.push(receiptNotUpdated(r.item_code, wrong));
+    if (wrong) movementErrors.push(receiptNotUpdated(String(r.item_code), wrong));
   }
 
   return c.json({ id: h.id, returnNumber: h.return_number, movementErrors: movementErrors.length ? movementErrors : undefined }, 201);

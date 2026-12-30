@@ -31,12 +31,16 @@
  * purchaseReturnLineMovementErrors.test.ts.
  */
 import { Hono } from 'hono';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { patchConsignmentNoteStatusHandler } from '../src/scm/routes/consignment-notes';
 import { patchConsignmentReturnStatusHandler } from '../src/scm/routes/consignment-returns';
 import { patchDeliveryReturnStatusHandler } from '../src/scm/routes/delivery-returns';
 import { patchConsignmentOrderStatusHandler } from '../src/scm/routes/consignment-orders';
 import { completePurchaseReturnHandler } from '../src/scm/routes/purchase-returns';
+
+/* A cancel writes its status and its stock in one transaction; here that work runs on the same tables. */
+let store: unknown;
+vi.mock('../src/scm/lib/stock-post-tx', async (orig) => ({ ...(await orig<object>()), stockTxFor: () => (work: (db: unknown) => unknown) => work(store) }));
 
 const CO = 1;
 type Row = Record<string, any>;
@@ -111,10 +115,12 @@ function harness(tables: Record<string, Row[]>) {
   const seq = { n: 0 };
   const app = new Hono();
   app.use('*', async (c, next) => {
-    c.set('supabase' as never, {
+    const db = {
       from: (t: string) => new FakeQuery((tables[t] ||= []), seq),
       rpc: async () => ({ data: null, error: null }),
-    } as never);
+    };
+    store = db;
+    c.set('supabase' as never, db as never);
     c.set('companyId' as never, CO as never);
     c.set('user' as never, { id: 'u1', user_metadata: { name: 'Tester' } } as never);
     /* `*` puts the caller in the view-all sales tier, so the Consignment Order
