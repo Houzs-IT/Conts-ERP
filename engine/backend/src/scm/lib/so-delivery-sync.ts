@@ -225,7 +225,7 @@ export async function syncSoDeliveredFromDo(
         .from('mfg_sales_order_items').select('id, qty, item_code, item_group')
         .eq('doc_no', docNo).eq('cancelled', false);
       if (soItemsErr) throw new Error(`order lines: ${soItemsErr.message}`);
-      const soLines = ((soItemsRaw ?? []) as Array<{ id: string; qty: number; item_code: string | null; item_group: string | null }>)
+      const soLines = (soItemsRaw as Array<{ id: string; qty: number; item_code: string | null; item_group: string | null }>)
         .map((l) => ({ id: l.id, qty: Number(l.qty), item_code: l.item_code, item_group: l.item_group }));
       if (soLines.length === 0) continue;
 
@@ -252,7 +252,7 @@ export async function syncSoDeliveredFromDo(
         .not('delivery_orders.status', 'in', DO_NOT_DELIVERED_IN_LIST);
       /* Read as "nothing delivered", a failure put a DELIVERED order back to ready to ship, so its goods went out twice. */
       if (doItemsErr) throw new Error(`delivery order lines: ${doItemsErr.message}`);
-      const doItemRows = (doItemsRaw ?? []) as Array<{ id: string; so_item_id: string | null; qty: number }>;
+      const doItemRows = doItemsRaw as Array<{ id: string; so_item_id: string | null; qty: number }>;
       const doLines = doItemRows.map((d) => ({ soItemId: d.so_item_id, qty: Number(d.qty) }));
 
       /* THE SAME SHIPMENT, READ THE OTHER WAY. `so_item_id` is nullable behind
@@ -301,7 +301,7 @@ export async function syncSoDeliveredFromDo(
           .in('do_item_id', doLineIds)
           .neq('delivery_returns.status', 'CANCELLED');
         if (drItemsErr) throw new Error(`delivery return lines: ${drItemsErr.message}`);
-        for (const r of (drItemsRaw ?? []) as Array<{ do_item_id: string | null; qty_returned: number }>) {
+        for (const r of drItemsRaw as Array<{ do_item_id: string | null; qty_returned: number }>) {
           if (!r.do_item_id) continue;
           const soItemId = doLineToSoItem.get(r.do_item_id) ?? null;
           returnLines.push({ soItemId, qty: Number(r.qty_returned ?? 0) });

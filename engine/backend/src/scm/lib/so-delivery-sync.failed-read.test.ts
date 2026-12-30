@@ -4,7 +4,7 @@ import { syncSoDeliveredFromDo } from './so-delivery-sync';
 
 /* One delivered order of one line, wholly shipped on one delivery order. `fail` names the table whose read breaks. */
 async function sync(fail: string | null, returned = 0): Promise<string[]> {
-  const rows: Record<string, unknown[]> = {
+  const rows: Record<string, unknown[] | undefined> = {
     mfg_sales_orders: [{ status: 'DELIVERED', company_id: 1 }],
     mfg_sales_order_items: [{ id: 'l1', qty: 2, item_code: 'BED', item_group: 'BEDFRAME' }],
     delivery_order_items: [{ id: 'd1', so_item_id: 'l1', qty: 2, delivery_order_id: 'do1' }],
