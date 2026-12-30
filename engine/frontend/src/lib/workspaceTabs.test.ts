@@ -45,8 +45,8 @@ const openVia = (pathname: string, search = "") => {
 describe("tabNameFor", () => {
   it("names a Transfer from page apart from its list", () => {
     expect(tabNameFor("/scm/purchase-orders")).toBe("Purchase orders");
-    expect(tabNameFor("/scm/purchase-orders/from-so?poId=1")).toBe("PO from SO");
-    expect(tabNameFor("/scm/delivery-orders/from-so?soDocNo=X")).toBe("DO from SO");
+    expect(tabNameFor("/scm/purchase-orders/from-so?back=1")).toBe("PO from SO");
+    expect(tabNameFor("/scm/delivery-orders/from-so")).toBe("DO from SO");
   });
   it("keeps the list name on a document and on New", () => {
     expect(tabNameFor("/scm/purchase-orders/abc")).toBe("Purchase orders");
