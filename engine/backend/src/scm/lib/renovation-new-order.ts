@@ -101,7 +101,7 @@ export async function draftContractProblems(db: RenoDb, companyId: number, docNo
       where o.company_id = $1 and o.doc_no = $2`, [companyId, docNo]);
   if (!o) return [];
   const information = renoSoRequiredProblems({
-    customerName: o.debtor_name ?? '', phone: o.phone ?? '', address1: '', unitNo: o.unit_no ?? '', isNew: false,
+    customerName: o.debtor_name ?? '', address1: '', unitNo: o.unit_no ?? '', isNew: false,
     property: {
       propertyType: o.property_type ?? '', layoutLabel: o.layout_label ?? '', bedrooms: o.bedrooms, bathrooms: o.bathrooms, builtUpSqft: o.built_up_sqft,
       landAreaSqft: o.land_area_sqft, landSize: o.land_size ?? '',

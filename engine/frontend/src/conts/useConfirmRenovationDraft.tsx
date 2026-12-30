@@ -13,7 +13,6 @@ import { userErrorText } from "../lib/error-sentences";
 export interface DraftToConfirm { doc_no: string; debtor_name: string | null; phone: string | null }
 
 const NAME_FIELD = "Customer name";
-const PHONE_FIELD = "Phone number";
 const errorText = (error: unknown): string => (userErrorText(error, "The order is still a draft. Try again."));
 
 export function useConfirmRenovationDraft(): (draft: DraftToConfirm) => Promise<boolean> {
@@ -44,15 +43,14 @@ export function useConfirmRenovationDraft(): (draft: DraftToConfirm) => Promise<
       void notify({ title: "Could not check the order", body: errorText(error), tone: "error" });
       return false;
     }
-    if (problems.some(({ field }) => field !== NAME_FIELD && field !== PHONE_FIELD)) {
+    if (problems.some(({ field }) => field !== NAME_FIELD)) {
       void notify({ title: `${draft.doc_no} is not ready to confirm`, body: <SaveProblemsList problems={problems} />, tone: "error" });
       return false;
     }
     if (!(await askConfirm(confirmDraftQuestion(draft.doc_no)))) return false;
     if (problems.length === 0) return true;
-    const isPhoneMissing = problems.some(({ field }) => field === PHONE_FIELD);
-    const saved = { customerName: draft.debtor_name ?? "", customerPhone: isPhoneMissing ? "" : draft.phone ?? "" };
-    const customer = await askCustomer(saved, "Save and confirm", { canEditName: true });
+    const saved = { customerName: draft.debtor_name ?? "", customerPhone: draft.phone ?? "" };
+    const customer = await askCustomer(saved, "Save and confirm", { canEditName: true, isPhoneOptional: true });
     return customer !== null && saveCustomer(draft.doc_no, customer);
   };
 

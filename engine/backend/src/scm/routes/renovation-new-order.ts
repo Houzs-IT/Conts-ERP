@@ -41,7 +41,7 @@ export function renovationFormProblems(body: Body, block: RenovationSoInput, o: 
   const contract = o.isNew ? newOrderProblems({ projectId: block.projectId, instalments: (body.renovation as Body).instalments, items: body.items }, o.live) : [];
   if (!o.live) return contract;
   const information = renovationSoProblems(block, {
-    customerName: text(body.debtorName) || text(body.customerName), phone: text(body.phone), address1: text(body.address1), address2: text(body.address2),
+    customerName: text(body.debtorName) || text(body.customerName), address1: text(body.address1), address2: text(body.address2),
     state: text(body.customerState), city: text(body.city), postcode: text(body.postcode), isNew: o.isNew,
   }).filter((p) => !(body.fillAddressLater === true && ADDRESS_FIELDS.has(p.field)));
   return [...information, ...contract];

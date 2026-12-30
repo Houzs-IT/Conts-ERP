@@ -20,7 +20,7 @@ describe('the renovation block of a sales order', () => {
 
   test('the server refuses what the owner made required, and invalid numbers first', () => {
     const block = readRenovationBlock({ propertyType: 'Condo', layoutLabel: 'Odd', bedrooms: '2.5', bathrooms: '1' });
-    const problems = renovationSoProblems(block, { customerName: 'Tan', phone: '012', address1: '' });
+    const problems = renovationSoProblems(block, { customerName: 'Tan', address1: '' });
     expect(problems.map((x) => x.field)).toEqual(['Bedrooms', 'Address line 1', 'Unit']);
   });
 });
@@ -79,14 +79,5 @@ describe('address lines on a renovation SO', () => {
   test('a new order names every blank address line', () => {
     const p = renovationSoProblems(block, { ...head, isNew: true });
     expect(p.map((x) => x.field)).toEqual(['Address line 2', 'State', 'City', 'Postcode']);
-  });
-});
-
-describe('an imported renovation SO saved without a phone', () => {
-  test('PUT /:docNo does not demand a phone the order never had', () => {
-    const start = renoSoInfoSrc.indexOf("renovationSoInfo.put('/:docNo',");
-    const handler = renoSoInfoSrc.slice(start, renoSoInfoSrc.indexOf('\nrenovationSoInfo.', start + 10));
-    expect(start).toBeGreaterThan(-1);
-    expect(handler).toMatch(/isPhoneNeverSaved && problem\.field === 'Phone number'/);
   });
 });

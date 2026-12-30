@@ -1092,7 +1092,7 @@ export const SalesOrderDetail = () => {
     const proc = header?.processing_date ? String(header.processing_date).slice(0, 10) : '';
     const deliv = header?.customer_delivery_date ? String(header.customer_delivery_date).slice(0, 10) : '';
     return {
-      isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...customerCardRef.current?.fairDayKeys(),
+      docNo: header?.doc_no, isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...customerCardRef.current?.fairDayKeys(),
       phone: header?.phone, origPhone: header?.phone ?? '', debtorName: header?.debtor_name,
       address1: header?.address1, postcode: header?.postcode, customerState: header?.customer_state, ...contactDraft,
       items: editedDraftGroups.map((d) => ({ itemCode: d.itemCode, itemGroup: d.itemGroup, variants: d.variants, qty: d.qty })),
@@ -1628,7 +1628,7 @@ export const SalesOrderDetail = () => {
       const r = await authedFetch<{ problems: SaveProblem[] }>('/mfg-sales-orders/validate', {
         method: 'POST',
         body: JSON.stringify({
-          isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...handle.fairDayKeys(),
+          docNo: header.doc_no, isEdit: true, hasVenue: true, hasSalesperson: true, fillAddressLater: false, companyCode: null, salesLocation: '', payments: [], ...handle.fairDayKeys(),
           processingDate: '', customerDeliveryDate: '', phone: contactDraft?.phone ?? header.phone, origPhone: header.phone ?? '', debtorName: contactDraft?.debtorName ?? header.debtor_name,
           items: items.map((it) => ({ itemCode: it.item_code, itemGroup: it.item_group, variants: {}, qty: it.qty })),
           origItemGroups: items.map((it) => it.item_group),
