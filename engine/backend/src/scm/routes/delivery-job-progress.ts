@@ -26,6 +26,7 @@ import { claimPodPhotos } from '../lib/pod-photo-claim';
 import { ASSR_LEG_BY_STOP } from './delivery-pod-context';
 import { resolveDeliveryScope, scopeMatchesAssignment, type CrewAssignment } from '../lib/deliveryScope';
 import { ASSR_BOARD_LEGS } from '../lib/assr-board-scope';
+import { paginateAll } from '../lib/paginate-all';
 import { saveAttachment, logActivity, patchAssrCase, transitionStage } from '../../services/assr';
 import { setChecklistStatus } from '../../services/projects';
 import { sendCompletionSurvey } from '../../services/assrCompletionSurvey';
@@ -219,13 +220,15 @@ deliveryJobProgress.get('/progress', async (c) => {
   const since = c.req.query('since') ?? '';
   if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) return c.json({ error: 'invalid_since', reason: 'since must be YYYY-MM-DD.' }, 400);
   const floor = new Date(Date.now() - 62 * 86400_000).toISOString().slice(0, 10);
-  let q = c.get('supabase').from('job_progress')
+  const ids = allowedCompanyIds(c);
+  const { data, error } = await paginateAll((from, to) => {
+    let q = c.get('supabase').from('job_progress')
       .select('source_type, source_id, leg, departed_at, arrived_at, completed_at, pod_photo_keys')
       .gte('updated_at', since < floor ? floor : since);
-  // The allowed companies, plus legs whose project / case carries no company (still the caller's run-sheet).
-  const ids = allowedCompanyIds(c);
-  if (ids !== undefined) q = ids.length ? q.or(`company_id.in.(${ids.join(',')}),company_id.is.null`) : q.is('company_id', null);
-  const { data, error } = await q.limit(5000);
+    // The allowed companies, plus legs whose project / case carries no company (still the caller's run-sheet).
+    if (ids !== undefined) q = ids.length ? q.or(`company_id.in.(${ids.join(',')}),company_id.is.null`) : q.is('company_id', null);
+    return q.order('source_type').order('source_id').order('leg').range(from, to);
+  });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   return c.json({ progress: data ?? [] });
 });
