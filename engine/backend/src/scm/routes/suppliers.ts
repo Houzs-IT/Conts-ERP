@@ -346,7 +346,7 @@ suppliers.get('/', async (c) => {
   /* Opt-in server-side pagination + search + sort + Supply-Category filter
      (mirrors usePurchaseOrdersPaged in mfg-purchase-orders.ts). The PRESENCE
      of `page` switches paging on; when it is absent/empty the query below is
-     BYTE-IDENTICAL to the historical behavior (order name asc, limit 2000,
+     the same list as before (order name asc, every row,
      status + search params, company scope, `{ suppliers }` shape) — so the
      supplier PICKERS (MultiSupplierPicker, ProductModels supplier select) and
      every other caller of the full list are UNAFFECTED. */
@@ -357,18 +357,17 @@ suppliers.get('/', async (c) => {
     /* --- LEGACY PATH (unchanged) --- */
     /* Query the derived-category view so the list page can show an
        auto-derived Category column (see migration 0088). */
-    let q = supabase
-      .from('suppliers_with_derived_category')
-      .select(SUPPLIER_LIST_COLS)
-      .order('name', { ascending: true })
-      // Bound the result so PostgREST's default 1000-row cap can't silently
-      // truncate the supplier master — match the SO/DO/SI list convention.
-      .limit(2000);
-    if (status && SUPPLIER_STATUSES.has(status)) q = q.eq('status', status);
-    if (search) { const s = escapeForOr(search); if (s) q = q.or(`code.ilike.%${s}%,name.ilike.%${s}%,contact_person.ilike.%${s}%`); }
-    q = scopeToCompany(q, c); // multi-company: suppliers are per-company (view exposes company_id via mig 0062)
-
-    const { data, error } = await q;
+    // Paged: `.limit(2000)` never lifted the 1,000-row cap, so the last names were missing from every supplier picker.
+    const { data, error } = await paginateAll((from, to) => {
+      let q = supabase
+        .from('suppliers_with_derived_category')
+        .select(SUPPLIER_LIST_COLS)
+        .order('name', { ascending: true })
+        .order('id');
+      if (status && SUPPLIER_STATUSES.has(status)) q = q.eq('status', status);
+      if (search) { const s = escapeForOr(search); if (s) q = q.or(`code.ilike.%${s}%,name.ilike.%${s}%,contact_person.ilike.%${s}%`); }
+      return scopeToCompany(q, c).range(from, to); // multi-company: suppliers are per-company (view exposes company_id via mig 0062)
+    });
     if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
     return c.json({ suppliers: data ?? [] });
   }
