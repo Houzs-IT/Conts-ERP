@@ -65,11 +65,14 @@ describe('returning a goods receipt', () => {
     expect([sb.tables.purchase_returns, moved()]).toEqual([[], []]);
   });
 
-  test('the return lines cannot be read back: the answer says no stock was taken out', async () => {
+  test('the return lines cannot be read back: the return is not saved', async () => {
     failRead('purchase_return_items', 'id, grn_item_id, item_code, material_name, qty_returned, item_group, variants');
     const res = await returnAll();
-    const body = await res.json() as { movementErrors?: string[] };
-    expect(body.movementErrors?.[0]).toMatch(/no stock was taken out, because the return lines could not be read/);
+    const body = await res.json() as { message: string; reason: string };
+    expect(res.status).toBe(503);
+    expect(body.message).toMatch(/was not saved/);
+    expect(body.reason).toMatch(/no stock was taken out, because the return lines could not be read/);
+    expect(sb.tables.purchase_returns).toEqual([]);
     expect(moved()).toEqual([]);
   });
 });

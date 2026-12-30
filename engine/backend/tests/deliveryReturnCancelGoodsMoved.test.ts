@@ -1,8 +1,12 @@
 // Cancelling a return after its goods were sold again took them out a second time: stock below zero.
 import { Hono } from 'hono';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { patchDeliveryReturnStatusHandler } from '../src/scm/routes/delivery-returns';
 import { fakeSb } from '../src/scm/lib/fake-postgrest';
+
+/* A cancel writes its status and its stock in one transaction; here that work runs on the same tables. */
+let store: unknown;
+vi.mock('../src/scm/lib/stock-post-tx', async (orig) => ({ ...(await orig<object>()), stockTxFor: () => (work: (db: unknown) => unknown) => work(store) }));
 
 const CHAIR = { company_id: 1, warehouse_id: 'w1', item_code: 'CHAIR-1', variant_key: '', batch_no: null };
 const world = (left: number) => fakeSb({
@@ -23,6 +27,7 @@ const world = (left: number) => fakeSb({
 function cancel(sb: ReturnType<typeof fakeSb>) {
   const app = new Hono();
   app.use('*', async (c, next) => {
+    store = sb;
     c.set('supabase' as never, sb as never);
     c.set('companyId' as never, 1 as never);
     c.set('user' as never, { id: 'u1' } as never);
