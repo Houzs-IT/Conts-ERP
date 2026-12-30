@@ -23,11 +23,11 @@ function reasonFor({ asksUnit, asksAddress }: AskedFields): string {
   return needed ? `The sales order needs ${needed}.` : 'The sales order needs this to reach the customer.';
 }
 
-export function useAskCustomer(): (saved: CustomerForSo, confirmLabel: string, options?: { canEditName: boolean }) => Promise<CustomerForSo | null> {
+export function useAskCustomer(): (saved: CustomerForSo, confirmLabel: string, options?: { canEditName: boolean; isPhoneOptional?: boolean }) => Promise<CustomerForSo | null> {
   const prompt = usePrompt();
-  return async (saved, confirmLabel, { canEditName } = { canEditName: false }) => {
+  return async (saved, confirmLabel, { canEditName, isPhoneOptional = false } = { canEditName: false }) => {
     const asksName = canEditName || !saved.customerName.trim();
-    const asksPhone = !saved.customerPhone.trim();
+    const asksPhone = !isPhoneOptional && !saved.customerPhone.trim();
     const asked = { asksName, asksPhone, asksUnit: saved.unitNo !== undefined, asksAddress: saved.deliveryAddress !== undefined };
     let typed = saved;
     const answer = await prompt({

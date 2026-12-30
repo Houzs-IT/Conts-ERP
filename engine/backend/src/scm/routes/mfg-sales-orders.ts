@@ -2454,12 +2454,11 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
      tampered or direct API caller can't bypass. Normalise ONCE here and reuse
      for both the SO snapshot (phone column) and the customer identity key. A
      non-MY / unparseable number keeps its raw form (normalizePhone → null)
-     rather than being rejected — only an empty phone is blocked. A project order's draft may wait for it:
-     confirming asks (lib/renovation-new-order.ts, draftContractProblems). */
+     rather than being rejected — only an empty phone is blocked, and not on a project order (finance, 30 Dec 2026). */
   const rawPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
-  const canPhoneWait = body.asDraft === true && !!body.renovation && typeof body.renovation === 'object';
-  if (!rawPhone && !canPhoneWait) {
-    return c.json({ error: 'phone_required', reason: 'A phone number is required on every sales order.' }, 400);
+  const isForProject = !!body.renovation && typeof body.renovation === 'object';
+  if (!rawPhone && !isForProject) {
+    return c.json({ error: 'phone_required', reason: 'A phone number is required on a sales order without a project.' }, 400);
   }
   const normPhone = normalizePhone(rawPhone) ?? rawPhone;
   /* PR #46 — Items optional. POS handover may create the SO header first,
@@ -4982,10 +4981,18 @@ mfgSalesOrders.post('/', async (c) => {
    DRAFT the operator is still filling in, and returns problems[] WITHOUT writing
    anything — no doc number, no idempotency, no DB. The frontend calls it debounced
    as the operator types and simply renders the list + the "Can't save — N to fix"
-   count; it holds no validation rules of its own. Pure (no reads): the form
+   count; it holds no validation rules of its own. Pure (its one read: whether an edited order left without a phone
+   is a project's, isProjectOrder): the form
    already carries the item groups, the resolved sales location, the venue /
    salesperson ids and the payment rows, so this computes the verdict from the
    posted state alone. The authoritative gates still run on the real submit. */
+/** Whether this order is for a renovation project: such an order may have no phone. A failed read says no. */
+async function isProjectOrder(c: any, docNo: string): Promise<boolean> {
+  return Boolean(await (c.env?.DB as unknown as RenoInfoDb | undefined)
+    ?.prepare(`SELECT 1 AS one FROM scm.mfg_sales_orders o JOIN projects p ON p.id = o.project_id AND p.project_kind = 'renovation' WHERE o.doc_no = ?${activeCompanySql(c, 'o.company_id')}`)
+    .bind(docNo).first<{ one: number }>().catch(() => null));
+}
+
 mfgSalesOrders.post('/validate', async (c) => {
   let body: Record<string, unknown>;
   try { body = (await c.req.json()) as Record<string, unknown>; }
@@ -5026,17 +5033,18 @@ mfgSalesOrders.post('/validate', async (c) => {
     .filter((g): g is { row: number; method: string; missing: string } => g !== null);
 
   /* Renovation mode (mig 0112): the form's renovation block brings its own
-     required fields; the customer name and phone are already asked for above. */
+     required fields; the customer name is already asked for above. */
   const renoBlock = body.renovation && typeof body.renovation === 'object' ? readRenovationBlock(body.renovation) : null;
   const renoExtra = renoBlock
     ? (await import('./renovation-new-order')).renovationFormProblems(body, renoBlock, { live: !asDraft, isNew: !isEdit })
-      .filter((p) => p.field !== 'Customer name' && p.field !== 'Phone number')
+      .filter((p) => p.field !== 'Customer name')
     : [];
-  /* An edit sends the stored phone as origPhone. The PATCH only refuses blanking a stored phone, so an order
-     saved without one (the imported renovation SOs have none) is not blocked here for a value it never had. */
-  const phoneSavedBlank = isEdit && typeof body.origPhone === 'string' && body.origPhone.trim() === '';
+  /* An edit sends the stored phone as origPhone. The PATCH only refuses blanking a stored phone, and not on a project
+     order, so neither an order saved without one nor a project's is blocked here for it. */
+  const phoneOptional = isEdit && ((typeof body.origPhone === 'string' && body.origPhone.trim() === '')
+    || (str(body.phone).trim() === '' && str(body.docNo) !== '' && await isProjectOrder(c, str(body.docNo))));
   const problems = collectSoSubmitProblems({
-    phoneOptional: phoneSavedBlank,
+    phoneOptional,
     renovation: !!renoBlock,
     extra: renoExtra,
     customerName: str(body.debtorName) || str(body.customerName),
@@ -6303,12 +6311,12 @@ export const patchMfgSalesOrderHeaderHandler = async (c: any) => {
 
   updates.updated_at = new Date().toISOString();
 
-  /* Phone is compulsory, but unchanged values were removed above: only a
+  /* Phone is compulsory except on a project order, but unchanged values were removed above: only a
      genuine attempt to blank the stored phone is rejected. */
-  if (body.phone !== undefined) {
+  if (body.phone !== undefined && !renoProjectLinked) {
     const patchPhone = typeof body.phone === 'string' ? body.phone.trim() : '';
     if (!patchPhone) {
-      return c.json({ error: 'phone_required', reason: 'A phone number is required on every sales order.' }, 400);
+      return c.json({ error: 'phone_required', reason: 'A phone number is required on a sales order without a project.' }, 400);
     }
   }
 

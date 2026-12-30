@@ -184,7 +184,7 @@ export function toProjectBody(v: CustomerPropertyValue) {
 /** Field labels to ring red: the same required list the server applies to the SO and to the project. */
 export function missingFields(v: CustomerPropertyValue, isNew: boolean): Set<string> {
   const head = {
-    customerName: v.customerName, phone: v.customerPhone, address1: v.address1,
+    customerName: v.customerName, address1: v.address1,
     address2: v.address2, state: v.state, city: v.city, postcode: v.postcode, unitNo: v.unitNo, isNew,
   };
   const bedrooms = parseBedrooms(v.bedrooms).count;

@@ -50,7 +50,7 @@ describe('reading the property fields', () => {
 
 describe('what a renovation SO must have', () => {
   const full = {
-    customerName: 'Tan Ah Kow', phone: '+60123456789', address1: 'A-12-3 Skyline Residence', unitNo: 'A-12-3',
+    customerName: 'Tan Ah Kow', address1: 'A-12-3 Skyline Residence', unitNo: 'A-12-3',
     property: { propertyType: 'Condo', layoutLabel: '3 bed 2 bath', bedrooms: 3, bathrooms: 2, builtUpSqft: 1100 },
   };
 
@@ -61,10 +61,10 @@ describe('what a renovation SO must have', () => {
 
   test('every missing field is named, in form order', () => {
     const p = renoSoRequiredProblems({
-      customerName: ' ', phone: '', address1: '', unitNo: ' ', isNew: true,
+      customerName: ' ', address1: '', unitNo: ' ', isNew: true,
       property: { propertyType: '', layoutLabel: '', bedrooms: null, bathrooms: null, builtUpSqft: null },
     });
-    expect(p.map((x) => x.field)).toEqual(['Customer name', 'Phone number', 'Address line 1', 'Address line 2', 'State', 'City', 'Postcode', 'Unit', 'Property type', 'Layout']);
+    expect(p.map((x) => x.field)).toEqual(['Customer name', 'Address line 1', 'Address line 2', 'State', 'City', 'Postcode', 'Unit', 'Property type', 'Layout']);
   });
 
   test('a blank unit is refused; a blank built-up size is accepted', () => {
@@ -74,10 +74,6 @@ describe('what a renovation SO must have', () => {
 
   test('a typed layout name counts without bedroom and bathroom counts', () => {
     expect(renoSoRequiredProblems({ ...full, property: { ...full.property, layoutLabel: 'Duplex', bedrooms: null, bathrooms: null } })).toEqual([]);
-  });
-
-  test('a missing phone is named', () => {
-    expect(renoSoRequiredProblems({ ...full, phone: '' }).map((x) => x.field)).toEqual(['Phone number']);
   });
 
   test('the extra address lines are asked only of a new record', () => {
@@ -170,7 +166,7 @@ describe('the SO and the project ask for the same fields (owner, 14 Oct 2026)', 
   });
 
   test('the required list is what renoSoRequiredProblems asks for', () => {
-    const missingProblems = renoSoRequiredProblems({ customerName: '', phone: '', address1: '', unitNo: '', isNew: true, property: { propertyType: '', layoutLabel: '', bedrooms: null, bathrooms: null, builtUpSqft: null } });
+    const missingProblems = renoSoRequiredProblems({ customerName: '', address1: '', unitNo: '', isNew: true, property: { propertyType: '', layoutLabel: '', bedrooms: null, bathrooms: null, builtUpSqft: null } });
     expect(missingProblems.map((x) => x.field)).toEqual([...REQUIRED_FIELDS]);
   });
 

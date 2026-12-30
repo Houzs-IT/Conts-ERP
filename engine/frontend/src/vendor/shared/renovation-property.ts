@@ -83,7 +83,7 @@ export const SHARED_FIELDS: ReadonlyArray<{ key: SharedFieldKey; project: string
 export const STRUCTURED_PROJECT_COLUMNS: readonly string[] = ['salesperson_staff_id', 'address1', 'address2', 'state', 'city', 'postcode', 'country', 'sales_location'];
 
 /** The same required fields on the SO and the project, by their form label. */
-export const REQUIRED_FIELDS: readonly string[] = ['Customer name', 'Phone number', 'Address line 1', 'Address line 2', 'State', 'City', 'Postcode', 'Unit', 'Property type', 'Layout'];
+export const REQUIRED_FIELDS: readonly string[] = ['Customer name', 'Address line 1', 'Address line 2', 'State', 'City', 'Postcode', 'Unit', 'Property type', 'Layout'];
 
 /** The project's single address text from the structured address: the lines, "postcode city", then the state. */
 export function siteAddressFromParts(a: { address1?: string; address2?: string; postcode?: string; city?: string; state?: string }): string {
@@ -161,12 +161,11 @@ export function readPropertyInput(raw: Record<string, unknown> | null | undefine
   };
 }
 
-// What a renovation sales order must carry before it is saved (not a draft): customer name, phone, address line 1,
-// unit, property type, layout. A new record also needs address line 2, state, city and postcode, so an old
+// What a renovation sales order must carry before it is saved (not a draft): customer name, address line 1,
+// unit, property type, layout. The phone may be blank (finance, 30 Dec 2026). A new record also needs address line 2, state, city and postcode, so an old
 // record with blanks still saves. The project asks the same.
 export function renoSoRequiredProblems(f: {
   customerName: string;
-  phone: string;
   address1: string;
   address2?: string;
   state?: string;
@@ -179,7 +178,6 @@ export function renoSoRequiredProblems(f: {
   const out: PropertyProblem[] = [];
   const need = (ok: boolean, field: string) => { if (!ok) out.push({ code: 'required_field', message: `${field} is required.`, field }); };
   need(f.customerName.trim() !== '', 'Customer name');
-  need(f.phone.trim() !== '', 'Phone number');
   need(f.address1.trim() !== '', 'Address line 1');
   if (f.isNew) {
     need((f.address2 ?? '').trim() !== '', 'Address line 2');
