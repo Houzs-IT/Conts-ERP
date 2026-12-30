@@ -28,6 +28,7 @@
 // Plain module + pub/sub (useSyncExternalStore-ready), mirroring
 // lib/activeCompany.ts.
 
+import { labelForPath, transferLabelForPath } from "./routeLabels";
 import { getBrowserStorageIdentity } from "./storageIdentity";
 import { resolveAlias } from "./routeAliases";
 
@@ -133,9 +134,10 @@ export function sectionKeyFor(pathname: string): string {
   return `/${segs[0]}`;
 }
 
-/** Tab label for a section key — the same strings the breadcrumb fallback
- *  uses, so the strip and the navbar can never disagree about a page's name. */
-export { labelForPath as workspaceTabLabel } from "./routeLabels";
+/** An open tab's name: its section's list name, except a Transfer from page, which has its own. */
+export function tabNameFor(href: string): string {
+  return transferLabelForPath(canonicalPath(href)) ?? labelForPath(sectionKeyFor(href));
+}
 
 // ── Persistence ─────────────────────────────────────────────────────────────
 

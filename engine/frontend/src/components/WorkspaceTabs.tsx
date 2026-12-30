@@ -8,9 +8,8 @@ import {
   getWorkspaceTabsSnapshot,
   moveWorkspaceTab,
   recordWorkspaceVisit,
-  sectionKeyFor,
   subscribeWorkspaceTabs,
-  workspaceTabLabel,
+  tabNameFor,
 } from "../lib/workspaceTabs";
 
 /**
@@ -80,7 +79,7 @@ export function WorkspaceTabs() {
     >
       {tabs.map((tab, index) => {
         const isActive = tab.id === activeId;
-        const label = workspaceTabLabel(sectionKeyFor(tab.href));
+        const label = tabNameFor(tab.href);
         return (
           <div
             key={tab.id}
