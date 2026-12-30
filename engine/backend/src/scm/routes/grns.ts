@@ -605,12 +605,17 @@ export async function postGrnAndRollup(sb: any, grnId: string, userId: string, c
        GRN, so they cannot make this guard fire early. */
     let alreadyBooked = false;
     if (movements.length > 0) {
-      const { count: existingIn } = await sb.from('inventory_movements')
+      const { count: existingIn, error: existingErr } = await sb.from('inventory_movements')
         .select('id', { head: true, count: 'exact' })
         .eq('source_doc_type', 'GRN')
         .eq('source_doc_id', grnId)
         .eq('movement_type', 'IN');
       alreadyBooked = (existingIn ?? 0) > 0;
+      /* Not known is not "no": booking on a failed check could receive the goods twice. */
+      if (existingErr) {
+        alreadyBooked = true;
+        movementErrors.push(`IN ${grnNo}: stock was not booked, because the earlier bookings could not be read (${existingErr.message ?? 'unknown'})`);
+      }
     }
     if (movements.length > 0 && !alreadyBooked) {
       /* Capture the best-effort write result so the caller can surface a failed
@@ -928,7 +933,7 @@ export async function recomputePoReceived(
     const itemWrites = await Promise.all([...recvByPoi.entries()].map(([poiId, recv]) =>
       sb.from('purchase_order_items').update({ received_qty: recv }).eq('id', poiId),
     ));
-    const itemErr = itemWrites.find((r: { error?: { message?: string } | null }) => r?.error);
+    const itemErr = itemWrites.find((r: { error?: { message?: string } | null }) => r.error);
     if (itemErr) {
       return { ok: false, reason: `received_qty write failed: ${itemErr.error?.message ?? 'unknown'}` };
     }
@@ -2641,6 +2646,56 @@ grns.patch('/:id', async (c) => {
   });
   if (!pf.ok) return refuseWithoutWriting(c, auditUnavailableBody(), 409);
 
+  const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  for (const [from, to] of [
+    ['supplierId', 'supplier_id'], ['receivedAt', 'received_at'], ['notes', 'notes'],
+    ['deliveryNoteRef', 'delivery_note_ref'], ['warehouseId', 'warehouse_id'], ['currency', 'currency'],
+  ] as const) {
+    if (body[from] !== undefined) updates[to] = body[from];
+  }
+  // currency is stored upper-cased like the create paths.
+  if (updates.currency !== undefined) updates.currency = normalizeCurrency(updates.currency);
+  /* R2 EDIT-PATH GUARD (2026-07-30) — flipping this GRN to a foreign currency with no
+     rate anywhere would leave exchange_rate at the 1 it holds because the GRN used to
+     be ringgit, and capitalise the raw foreign figure into the lot. The create
+     boundary has been guarded since the R2 fix; this is the same hole reached by
+     editing. Fires ONLY on a real flip to a non-MYR code — an all-MYR GRN and any
+     edit that does not touch the currency are untouched. */
+  {
+    const rateGuard = await assertForeignRatePatchable(sb, {
+      fromCurrency: before.currency,
+      toCurrency: updates.currency,
+      operatorRate: body.exchangeRate,
+      docLabel: 'GRN',
+    });
+    if (!rateGuard.ok) return refuseWithoutWriting(c, rateGuard.body, 422);
+  }
+  /* Migration 0082 — landed-cost basis. Normalise the enum on write. */
+  let methodChanged = false;
+  if (body.allocationMethod !== undefined) {
+    updates.allocation_method = normalizeAllocationMethod(body.allocationMethod);
+    methodChanged = true;
+  }
+  /* Migration 0082 — keep exchange_rate consistent with the effective currency
+     (mirrors PI's PATCH). Rate explicitly sent → normalise against the effective
+     currency (finite > 0, else 1); currency flipped to MYR without a rate → reset
+     to 1; neither → leave untouched. */
+  let rateChanged = false;
+  if (body.exchangeRate !== undefined || updates.currency !== undefined) {
+    let effectiveCurrency = updates.currency as string | undefined;
+    if (effectiveCurrency === undefined) {
+      /* Taken from the row already read above — the round-trip this used to make
+         read the same column of the same row. */
+      effectiveCurrency = (before.currency as string | undefined) ?? 'MYR';
+    }
+    if (body.exchangeRate !== undefined) {
+      updates.exchange_rate = normalizeExchangeRate(body.exchangeRate, effectiveCurrency);
+      rateChanged = true;
+    } else if (String(effectiveCurrency).toUpperCase() === 'MYR') {
+      updates.exchange_rate = 1;
+      rateChanged = true;
+    }
+  }
   /* Warehouse relocation — a posted GRN pushed its IN stock into the OLD
      warehouse, so a warehouse change must physically move it: OUT of old + IN to
      new, same cost + source-PO batch. Same downstream-consumption guard as cancel
@@ -2653,14 +2708,18 @@ grns.patch('/:id', async (c) => {
   const siteFlag = await readGrnSiteFlag(sb, id);
   if (siteFlag === 'unknown') return refuseWithoutWriting(c, SITE_FLAG_UNREADABLE, 503);
   const migratedNoStock = !grnBooksStock(siteFlag, isMigratedNoStock(before as { migrated_no_stock?: boolean | null }));
+  /* The move is ONE insert (OUT old + IN new), written before the header and checked: writeMovements never throws, so a
+     refused insert used to be ignored and the receipt named the new warehouse with its goods still in the old one. */
+  let relocated: Parameters<typeof writeMovements>[1] = [];
   if (body.warehouseId !== undefined && !migratedNoStock) {
     const c0 = (beforeRow ?? null) as unknown as { grn_number: string; status: string | null; warehouse_id: string | null; exchange_rate?: string | number | null } | null;
     const oldWh = c0?.warehouse_id ?? null;
     const newWh = (body.warehouseId as string | null) ?? null;
     if (c0 && (c0.status ?? '').toUpperCase() === 'POSTED' && newWh && oldWh && newWh !== oldWh) {
-      const { data: lines } = await sb.from('grn_items')
+      const { data: lines, error: linesErr } = await sb.from('grn_items')
         .select('purchase_order_item_id, qty_accepted, item_code, material_name, unit_price_sen, item_group, variants')
         .eq('grn_id', id);
+      if (linesErr) return refuseWithoutWriting(c, { error: 'lines_unreadable', message: 'Could not read the receipt lines, so the warehouse was not changed. Please try again.', reason: linesErr.message }, 503);
       const rawLines = (lines ?? []) as Array<{
         purchase_order_item_id: string | null; qty_accepted: number;
         item_code: string; material_name: string | null; unit_price_sen: number | null;
@@ -2718,82 +2777,42 @@ grns.patch('/:id', async (c) => {
           ];
         });
       if (movements.length > 0) {
-        try {
-          await writeMovements(sb, movements, activeCompanyId(c));
-          /* Oversell retro-cost (0154) — the relocate opens lots in the NEW
-             warehouse, so a prior "ship anyway" DO that went out at RM0 there can
-             now be costed from them. Wired 2026-07-29; until then only the GRN
-             POST reconciled, so the edit paths that also open lots were blind to
-             prior shorts (COE §2). Best-effort. */
-          await reconcileUncostedAfterIn(sb, movements, user?.id ?? null);
-          try {
-            const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
-            await queueAllocationRecompute(sb, 'post-grn-relocate');
-          } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-grn-relocate failed:', e); }
-        } catch (e) {
-          return c.json({ error: 'relocate_failed', reason: e instanceof Error ? e.message : String(e) }, 500);
-        }
+        const wrote = await writeMovements(sb, movements, activeCompanyId(c));
+        if (!wrote.ok) return refuseWithoutWriting(c, { error: 'relocate_failed', message: 'The stock could not be moved to the new warehouse, so the warehouse was not changed. Please try again.', reason: wrote.reason ?? 'unknown' }, 500);
+        relocated = movements;
       }
     }
   }
 
-  const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
-  for (const [from, to] of [
-    ['supplierId', 'supplier_id'], ['receivedAt', 'received_at'], ['notes', 'notes'],
-    ['deliveryNoteRef', 'delivery_note_ref'], ['warehouseId', 'warehouse_id'], ['currency', 'currency'],
-  ] as const) {
-    if (body[from] !== undefined) updates[to] = body[from];
-  }
-  // currency is stored upper-cased like the create paths.
-  if (updates.currency !== undefined) updates.currency = normalizeCurrency(updates.currency);
-  /* R2 EDIT-PATH GUARD (2026-07-30) — flipping this GRN to a foreign currency with no
-     rate anywhere would leave exchange_rate at the 1 it holds because the GRN used to
-     be ringgit, and capitalise the raw foreign figure into the lot. The create
-     boundary has been guarded since the R2 fix; this is the same hole reached by
-     editing. Fires ONLY on a real flip to a non-MYR code — an all-MYR GRN and any
-     edit that does not touch the currency are untouched. */
-  {
-    const rateGuard = await assertForeignRatePatchable(sb, {
-      fromCurrency: before.currency,
-      toCurrency: updates.currency,
-      operatorRate: body.exchangeRate,
-      docLabel: 'GRN',
-    });
-    if (!rateGuard.ok) return c.json(rateGuard.body, 422);
-  }
-  /* Migration 0082 — landed-cost basis. Normalise the enum on write. */
-  let methodChanged = false;
-  if (body.allocationMethod !== undefined) {
-    updates.allocation_method = normalizeAllocationMethod(body.allocationMethod);
-    methodChanged = true;
-  }
-  /* Migration 0082 — keep exchange_rate consistent with the effective currency
-     (mirrors PI's PATCH). Rate explicitly sent → normalise against the effective
-     currency (finite > 0, else 1); currency flipped to MYR without a rate → reset
-     to 1; neither → leave untouched. */
-  let rateChanged = false;
-  if (body.exchangeRate !== undefined || updates.currency !== undefined) {
-    let effectiveCurrency = updates.currency as string | undefined;
-    if (effectiveCurrency === undefined) {
-      /* Taken from the row already read above — the round-trip this used to make
-         read the same column of the same row. */
-      effectiveCurrency = (before.currency as string | undefined) ?? 'MYR';
-    }
-    if (body.exchangeRate !== undefined) {
-      updates.exchange_rate = normalizeExchangeRate(body.exchangeRate, effectiveCurrency);
-      rateChanged = true;
-    } else if (String(effectiveCurrency).toUpperCase() === 'MYR') {
-      updates.exchange_rate = 1;
-      rateChanged = true;
-    }
-  }
+  /* The header did not save after the stock moved: put the stock back, and say so if even that fails. */
+  const undoRelocation = async (why: string): Promise<Response> => {
+    const undo = await writeMovements(sb, relocated.map((m) => ({
+      ...m,
+      ...(m.movement_type === 'OUT'
+        ? { movement_type: 'IN' as const, unit_cost_sen: relocated.find((x) => x.movement_type === 'IN' && x.item_code === m.item_code && x.variant_key === m.variant_key)?.unit_cost_sen }
+        : { movement_type: 'OUT' as const, unit_cost_sen: undefined }),
+      notes: 'GRN warehouse change undone: the receipt did not save',
+    })), activeCompanyId(c));
+    return c.json(undo.ok
+      ? { error: 'update_failed', reason: why, message: 'The warehouse change could not be saved. The stock was moved back; nothing changed.' }
+      : { error: 'relocate_stranded', reason: why, message: 'The warehouse change could not be saved and the stock could not be moved back. The stock is in the new warehouse; tell IT before changing this receipt again.' }, 500);
+  };
   const { data, error } = await scopeToCompanyId(sb.from('grns')
     .update(coerceEmptyDates(updates)).eq('id', id), co.companyId).select(HEADER).maybeSingle();
-  if (error) return c.json({ error: 'update_failed', reason: error.message }, 500);
+  if (error) return relocated.length > 0 ? undoRelocation(error.message) : c.json({ error: 'update_failed', reason: error.message }, 500);
   /* maybeSingle, not single: the company predicate can legitimately match zero
      rows, and `single()` would turn that into a 500 rather than the 404 that
      tells the truth. */
-  if (!data) return c.json(NOT_THIS_COMPANY, 404);
+  if (!data) return relocated.length > 0 ? undoRelocation('not_found') : c.json(NOT_THIS_COMPANY, 404);
+  if (relocated.length > 0) {
+    /* Oversell retro-cost (0154): the move opens lots in the NEW warehouse, so a prior "ship anyway" DO that went out at
+       RM0 there can now be costed from them. Best-effort, after the header is saved. */
+    await reconcileUncostedAfterIn(sb, relocated, user?.id ?? null);
+    try {
+      const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+      await queueAllocationRecompute(sb, 'post-grn-relocate');
+    } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-grn-relocate failed:', e); }
+  }
 
   /* Diff the NORMALISED values actually written (`updates`), not the raw body —
      currency is upper-cased, exchange_rate is derived from it and the allocation
@@ -3559,58 +3578,41 @@ grns.delete('/:id/items/:itemId', async (c) => runScmPgCommand(c, async (
       item_code: string; material_name: string | null; unit_price_sen: number | null;
       item_group?: string | null; variants?: VariantAttrs | null;
     };
-    // (a) Recount the PO receipt for the removed line's source (best-effort).
-    //     Skip manual lines with no purchase_order_item_id.
-    try { await recomputePoReceived(sb, [l.purchase_order_item_id]); } catch { /* best-effort */ }
+    /* Every step is checked: a refusal here makes runScmPgCommand roll the line delete back with it. writeMovements never
+       throws, so its result was ignored and the line went while its goods stayed in stock. */
+    // (a) Recount the PO receipt for the removed line's source. Manual lines name none.
+    const recount = await recomputePoReceived(sb, [l.purchase_order_item_id]);
+    if (!recount.ok) return refuseWithoutWriting(c, { error: 'po_recount_failed', message: 'The PO received quantity could not be recounted, so the line was not removed. Please try again.', reason: recount.reason ?? 'unknown' }, 500);
 
-    // (b) Reverse the inventory IN the GRN post wrote for THIS line: a direct
-    //     OUT of qty_accepted (the helper reverses the whole doc; for one line a
-    //     per-line OUT is precise). GRN is NOT under a same-key UNIQUE index, so
-    //     this lands; the FIFO trigger consumes the line's lot + computes COGS.
-    //     Best-effort — a movement failure never blocks the delete.
-    // …and a MIGRATED receipt wrote no IN for this line, so there is nothing to
-    // reverse. Same condition the guard above used.
+    // (b) Take back what the post booked for THIS line, from the batch it was booked under (its source PO number).
+    //     A MIGRATED receipt booked nothing, so there is nothing to take back.
     if ((l.qty_accepted ?? 0) > 0 && !noCommittedStock) {
-      /* Same reason as the cancel route's flag: the enqueue below must not sit
-         inside this best-effort catch. It did until 2026-08-20, and the comment
-         beside it claimed the opposite. BUG-HISTORY 2026-08-20. */
-      let stockReversed = false;
-      try {
-        const { data: grnHeader } = await sb.from('grns')
-          .select('grn_number, warehouse_id').eq('id', grnId).maybeSingle();
-        const warehouseId = (grnHeader as { warehouse_id: string | null } | null)?.warehouse_id
-          ?? (await defaultWarehouseId(sb, activeCompanyId(c)));
-        if (warehouseId) {
-          const variantKey = computeVariantKey(l.item_group, l.variants ?? null);
-          // Carry THIS line's own dye-lot batch (= its source PO number) so the
-          // reversing OUT depletes the EXACT lot the receipt created. Resolved
-          // deterministically from the line's purchase_order_item_id — not a
-          // .limit(1) bucket lookup, which could grab a sibling line's batch when
-          // two lines of the same product/variant came from different POs.
-          const batchMap = await resolvePoBatchByItem(sb, [l.purchase_order_item_id]);
-          const batchNo: string | null = l.purchase_order_item_id
-            ? (batchMap.get(l.purchase_order_item_id) ?? null)
-            : null;
-          await writeMovements(sb, [{
-            movement_type: 'OUT' as const,
-            warehouse_id: warehouseId,
-            item_code: l.item_code,
-            variant_key: variantKey,
-            product_name: l.material_name,
-            qty: l.qty_accepted,
-            ...(batchNo ? { batch_no: batchNo } : {}),
-            source_doc_type: 'GRN' as const,
-            source_doc_id: grnId,
-            source_doc_no: (grnHeader as { grn_number: string } | null)?.grn_number ?? grnId,
-            performed_by: user.id,
-            notes: 'GRN line deleted — reversing receipt',
-          }], activeCompanyId(c));
-          stockReversed = true;
-        }
-      } catch { /* best-effort */ }
+      const { data: grnHeader, error: grnHeaderErr } = await sb.from('grns')
+        .select('grn_number, warehouse_id').eq('id', grnId).maybeSingle();
+      if (grnHeaderErr) return refuseWithoutWriting(c, { error: 'lookup_failed', message: 'The receipt could not be re-read, so the line was not removed. Please try again.', reason: grnHeaderErr.message }, 500);
+      const warehouseId = (grnHeader as { warehouse_id: string | null } | null)?.warehouse_id
+        ?? (await defaultWarehouseId(sb, activeCompanyId(c)));
+      if (!warehouseId) return refuseWithoutWriting(c, { error: 'warehouse_required', message: 'This receipt has no warehouse to take the goods back out of, so the line was not removed. Set the warehouse first.' }, 409);
+      const batchMap = await resolvePoBatchByItem(sb, [l.purchase_order_item_id]);
+      const batchNo = l.purchase_order_item_id ? (batchMap.get(l.purchase_order_item_id) ?? null) : null;
+      const wrote = await writeMovements(sb, [{
+        movement_type: 'OUT' as const,
+        warehouse_id: warehouseId,
+        item_code: l.item_code,
+        variant_key: computeVariantKey(l.item_group, l.variants ?? null),
+        product_name: l.material_name,
+        qty: l.qty_accepted,
+        ...(batchNo ? { batch_no: batchNo } : {}),
+        source_doc_type: 'GRN' as const,
+        source_doc_id: grnId,
+        source_doc_no: (grnHeader as { grn_number: string } | null)?.grn_number ?? grnId,
+        performed_by: user.id,
+        notes: 'GRN line deleted — reversing receipt',
+      }], activeCompanyId(c));
+      if (!wrote.ok) return refuseWithoutWriting(c, { error: 'stock_reversal_failed', message: 'The received stock could not be taken back out, so the line was not removed. Please try again.', reason: wrote.reason ?? 'unknown' }, 500);
       /* DURABLE: queues with the OUT above, and is NOT caught - a failed
          enqueue must fail the delete. docs/modules/grn.md 7c. */
-      if (stockReversed) await scheduleStockAllocationAfterCommand(c, sb, `grn-line-delete:${grnId}`);
+      await scheduleStockAllocationAfterCommand(c, sb, `grn-line-delete:${grnId}`);
     }
   }
 
