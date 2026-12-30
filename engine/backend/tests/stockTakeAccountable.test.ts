@@ -24,6 +24,7 @@ import {
   patchStockTakeHeaderHandler,
   patchStockTakeLinesHandler,
   postStockTakeHandler,
+  reverseStockTakeHandler,
 } from '../src/scm/routes/stock-takes';
 import { readStockTakeSheetHandler } from '../src/scm/routes/stock-take-sheet-read';
 
@@ -39,6 +40,8 @@ type Row = Record<string, any>;
    answers at most this many rows of its .range() window, with no error. */
 let ROW_CAP: number | null = null;
 let UPSERT_CALLS = 0;
+/* A table whose reads fail, when a test sets it. */
+let UNREADABLE: string | null = null;
 
 class FakeQuery {
   private win: [number, number] | null = null;
@@ -76,6 +79,7 @@ class FakeQuery {
     this.preds.push((r) => s.has(String(r[col])));
     return this;
   }
+  gt(col: string, val: number) { this.preds.push((r) => Number(r[col]) > val); return this; }
   gte() { return this; }
   lte() { return this; }
   not() { return this; }
@@ -94,6 +98,7 @@ class FakeQuery {
     return Promise.resolve({ data: h[0] ?? null, error: h.length ? null : { message: 'no rows' } });
   }
   then(res: (v: any) => any, rej?: (e: any) => any) {
+    if (this.op === 'select' && this.table === UNREADABLE) return Promise.resolve({ data: null, error: { message: 'connection lost' } }).then(res, rej);
     let data = this.run();
     if (this.op === 'select') {
       if (this.win) data = data.slice(this.win[0], this.win[1] + 1);
@@ -136,6 +141,7 @@ function harness(tables: Record<string, Row[]>, opts?: { perms?: string[] }) {
   app.post('/stock-takes', createStockTakeHandler as never);
   app.get('/stock-takes/:id', getStockTakeDetailHandler as never);
   app.patch('/stock-takes/:id/post', postStockTakeHandler as never);
+  app.patch('/stock-takes/:id/reverse', reverseStockTakeHandler as never);
   app.patch('/stock-takes/:id/lines', patchStockTakeLinesHandler as never);
   app.patch('/stock-takes/:id', patchStockTakeHeaderHandler as never);
   app.post('/stock-takes/:id/lines', addStockTakeLineHandler as never);
@@ -264,6 +270,82 @@ describe('post gate — variance threshold', () => {
     expect(res.status).toBe(200);
     expect(t.inventory_movements).toHaveLength(1);
     expect(t.inventory_movements[0].qty).toBe(10);
+  });
+});
+
+describe('stock that moved, or could not be read, while counting', () => {
+  afterEach(() => { UNREADABLE = null; });
+  const COUNTED = '2026-12-30T02:00:00.000Z';
+  const move = (o: Row): Row => ({ id: 'mv-1', company_id: CO, warehouse_id: 'w1', item_code: 'CODY', variant_key: '', movement_type: 'OUT', qty: 1, source_doc_type: 'DO', source_doc_id: 'do-1', source_doc_no: 'DO-1', created_at: '2026-12-30T03:00:00.000Z', ...o });
+  /* 10 counted, then one delivered: the system now says 9 and the count is not wrong. */
+  const soldAfter = (o?: Row) => {
+    const t = takeFixture();
+    Object.assign(t.stock_take_lines[0], { counted_qty: 10, counted_at: COUNTED });
+    t.inventory_balances[0].qty = 9;
+    t.inventory_movements.push(move(o ?? {}));
+    return t;
+  };
+
+  test('goods delivered after the count are named, and nothing goes back into stock', async () => {
+    const t = soldAfter();
+    const res = await jsonReq(harness(t).app, '/stock-takes/st-1/post', 'PATCH');
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as Row;
+    expect(body.error).toBe('stock_moved_since_count');
+    expect(body.message).toContain('CODY (1 out, DO-1)');
+    expect(String(body.message).length).toBeLessThan(200);
+    expect(t.stock_takes[0].status).toBe('OPEN');
+    expect(t.inventory_movements).toHaveLength(1);
+  });
+
+  test('the person may say the counted figure is still right', async () => {
+    const t = soldAfter();
+    const res = await jsonReq(harness(t).app, '/stock-takes/st-1/post', 'PATCH', { acceptMoved: true });
+    expect(res.status).toBe(200);
+    expect(t.inventory_movements[1]).toMatchObject({ movement_type: 'ADJUSTMENT', qty: 1 });
+  });
+
+  test('a movement before the count, of another variant, or in and out again does not stop it', async () => {
+    const before = soldAfter({ created_at: '2026-12-30T01:00:00.000Z' });
+    expect((await jsonReq(harness(before).app, '/stock-takes/st-1/post', 'PATCH')).status).toBe(200);
+    const otherVariant = soldAfter({ variant_key: 'fabric=B' });
+    expect((await jsonReq(harness(otherVariant).app, '/stock-takes/st-1/post', 'PATCH')).status).toBe(200);
+    const undone = soldAfter();
+    undone.inventory_movements.push(move({ id: 'mv-2', movement_type: 'IN' }));
+    expect((await jsonReq(harness(undone).app, '/stock-takes/st-1/post', 'PATCH')).status).toBe(200);
+  });
+
+  test.each(['inventory_balances', 'inventory_lots', 'inventory_movements'])('%s unreadable: refused, open again, nothing written', async (table) => {
+    const t = soldAfter({ created_at: '2026-12-30T01:00:00.000Z' });
+    UNREADABLE = table;
+    const res = await jsonReq(harness(t).app, '/stock-takes/st-1/post', 'PATCH');
+    expect(res.status).toBe(503);
+    expect(t.stock_takes[0].status).toBe('OPEN');
+    expect(t.inventory_movements).toHaveLength(1);
+  });
+
+  const confirmed = (left: number) => {
+    const t = takeFixture({ status: 'POSTED' });
+    t.inventory_movements.push(move({ movement_type: 'ADJUSTMENT', qty: 2, source_doc_type: 'STOCK_TAKE', source_doc_id: 'st-1', source_doc_no: 'STK-2608-001' }));
+    t.inventory_lots[0].qty_remaining = left;
+    return t;
+  };
+
+  test('undoing a count whose found goods were sold is refused', async () => {
+    const t = confirmed(0);
+    const res = await jsonReq(harness(t).app, '/stock-takes/st-1/reverse', 'PATCH');
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as Row).error).toBe('goods_already_moved');
+    expect(t.stock_takes[0].status).toBe('POSTED');
+    expect(t.inventory_movements).toHaveLength(1);
+  });
+
+  test('undoing it while the goods are still there takes them out again', async () => {
+    const t = confirmed(2);
+    const res = await jsonReq(harness(t).app, '/stock-takes/st-1/reverse', 'PATCH');
+    expect(res.status).toBe(200);
+    expect(t.stock_takes[0].status).toBe('CANCELLED');
+    expect(t.inventory_movements[1].qty).toBe(-2);
   });
 });
 

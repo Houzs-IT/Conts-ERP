@@ -30,8 +30,11 @@
 // moves no stock, while anything→DRAFT (un-load / full reset) restores it.
 import type { Context } from 'hono';
 import type { Env, Variables } from '../env';
-import { reverseInventoryForDo, returnDoRacksOnCancel } from './delivery-orders-mfg';
-import { syncSoDeliveredFromDo } from '../lib/so-delivery-sync';
+import { costAfterDoReversal, reverseDoStockCore, returnDoRacksOnCancel } from './delivery-orders-mfg';
+import { doUnshipRefusal, unshipDoAtomically } from '../lib/do-ship-atomic';
+import { refuseWithoutWriting } from '../lib/no-write-refusal';
+import { stockTxFor } from '../lib/stock-post-tx';
+import { syncSosOnDelivery } from '../lib/delivery-order-sos';
 import { doHasDownstream } from '../lib/downstream-lock';
 import { recordEntityAudit, compactChanges, fieldChange } from '../lib/entity-audit';
 import { hasPositionCapability } from '../../services/positionCapabilities';
@@ -128,13 +131,29 @@ export const revertDeliveryOrderHandler = async (
   const now = new Date().toISOString();
   const patch: Record<string, string | null> = { status: toStatus, updated_at: now };
   if (from === 'DISPATCHED') patch.dispatched_at = null;
-  const { data: updated, error: updErr } = await scopeToCompanyId(
-    sb.from('delivery_orders').update(patch).eq('id', id),
+  const write = (db: typeof sb) => scopeToCompanyId(
+    db.from('delivery_orders').update(patch).eq('id', id),
     co.companyId,
   )
     .eq('status', from)
     .select('id, status')
     .maybeSingle();
+  const reversesStock = toStatus === 'DRAFT';
+  let written: { data: { id: string; status: string } | null; error: { message: string } | null };
+  if (reversesStock) {
+    /* D6: the ship-and-return cycle is retired in the same transaction (migration 0360), so this DO reads as never
+       shipped: shipping it again takes the stock out again. The SQL refuses if stock is still out. */
+    const out = await unshipDoAtomically(stockTxFor(c.env), write, async (db) => {
+      const back = await reverseDoStockCore(db, id, performedBy);
+      if (back.errors.length > 0) return back;
+      const { error } = await db.rpc('fn_retire_do_stock_cycle', { p_do_id: id });
+      return error ? { errors: [error.message], moved: [] } : back;
+    });
+    if (!out.ok && !('write' in out)) return refuseWithoutWriting(c, doUnshipRefusal(out.detail), 503);
+    written = out.ok ? { data: out.data, error: null } : out.write;
+    if (out.ok) await costAfterDoReversal(sb, out.moved, performedBy);
+  } else written = await write(sb);
+  const { data: updated, error: updErr } = written;
   if (updErr) return c.json({ error: 'update_failed', reason: updErr.message }, 500);
   if (!updated) {
     // Lost the race — the DO moved status under us. Do NOT reverse anything.
@@ -144,28 +163,8 @@ export const revertDeliveryOrderHandler = async (
     );
   }
 
-  // 7) STOCK — reverse ONLY when crossing the stock-out boundary back to DRAFT.
-  //    Both revertable FROM states are stock-out, DRAFT is the only pre-ship TO,
-  //    so this is exactly `toStatus === 'DRAFT'`. reverseInventoryForDo is
-  //    idempotent (existence check + uq_inv_mov_do_source_v2) and reported.
-  const warnings: string[] = [];
-  const reversesStock = toStatus === 'DRAFT';
+  // 7) What follows once the goods are back in stock.
   if (reversesStock) {
-    let reversed = false;
-    try {
-      const w = await reverseInventoryForDo(sb, id, performedBy);
-      warnings.push(...w);
-      reversed = w.length === 0;
-    } catch (e) {
-      warnings.push(`DO reversal threw: ${e instanceof Error ? e.message : 'unknown'}`);
-    }
-    /* D6: retire the ship-and-return cycle (migration 0360) so this DO reads as never shipped: shipping it again
-       takes the stock out again and a later revert returns only that ship. Only after a clean reversal; the SQL
-       refuses if stock is still out. */
-    if (reversed) {
-      const { error: retireErr } = await sb.rpc('fn_retire_do_stock_cycle', { p_do_id: id });
-      if (retireErr) warnings.push(`Stock was returned, but shipping this delivery order again will not take it out again: ${retireErr.message}`);
-    }
     // Physical rack stock back (best-effort — never blocks the revert).
     try {
       await returnDoRacksOnCancel(sb, id, doNo, performedBy, companyId);
@@ -174,12 +173,7 @@ export const revertDeliveryOrderHandler = async (
       console.error('[do-revert] rack return failed:', e);
     }
     // The SO this DO drew on is no longer delivered by it — recompute live.
-    try {
-      await syncSoDeliveredFromDo(sb, [row.so_doc_no], performedBy);
-    } catch (e) {
-      /* eslint-disable-next-line no-console */
-      console.error('[do-revert] so-sync failed:', e);
-    }
+    await syncSosOnDelivery(sb, id, performedBy);
     // Freed stock — re-walk SO lines so PENDING orders flip back to READY.
     try {
       const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
@@ -209,7 +203,6 @@ export const revertDeliveryOrderHandler = async (
     from,
     to: toStatus,
     inventoryReversed: reversesStock,
-    warnings: warnings.length ? warnings : undefined,
   });
 };
 

@@ -25,6 +25,7 @@ import {
   canLaneTransition, LANE_APPROVE_KEY, LANE_LABEL, type AmendmentLane,
 } from '../shared';
 import { applySoAmendment, reviseBoundPo, ReceivedFloorError } from '../lib/so-revision';
+import { soIsCancelled, SO_CANCELLED_AMENDMENT_REFUSAL } from '../lib/so-amendment-cancelled';
 import { chunkIn } from '../lib/paginate-all';
 import { projectTextBySoDocNo } from '../lib/so-ref-search';
 import { renovationAmendmentChanges } from '../../services/renovation/renovationVoChangeRead';
@@ -345,7 +346,7 @@ soAmendments.get('/', async (c) => {
   const allDocNos = [...new Set(rows.map((r) => r.so_doc_no).filter((x): x is string => !!x))];
   if (allDocNos.length > 0) {
     const { data: soItemRows, error: soItemErr } = await chunkIn(allDocNos, (batch, from, to) =>
-      sb.from('mfg_sales_order_items').select('id, doc_no').in('doc_no', batch).range(from, to));
+      sb.from('mfg_sales_order_items').select('id, doc_no').in('doc_no', batch).order('id').range(from, to));
     if (soItemErr) return c.json({ error: 'load_failed', reason: soItemErr.message }, 500);
     const soItemToDoc = new Map<string, string>();
     for (const r of soItemRows as Array<{ id: string; doc_no: string }>) soItemToDoc.set(r.id, r.doc_no);
@@ -951,7 +952,7 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
   };
 
   const { data: soGeneration, error: soGenerationError } = await sb.from('mfg_sales_orders')
-    .select('version, edit_lease_token, edit_lease_expires_at')
+    .select('version, status, edit_lease_token, edit_lease_expires_at')
     .eq('doc_no', amendment.so_doc_no)
     .maybeSingle();
   if (soGenerationError || !soGeneration) {
@@ -960,6 +961,10 @@ export async function approveSoCommandHandler(c: any, sb: any): Promise<Response
       error: soGenerationError ? 'load_failed' : 'not_found',
       reason: soGenerationError?.message,
     }, soGenerationError ? 500 : 404);
+  }
+  if (soIsCancelled(soGeneration)) {
+    await releaseAmendmentClaim();
+    return c.json(SO_CANCELLED_AMENDMENT_REFUSAL, 409);
   }
   const soVersion = Number((soGeneration as { version?: number | string }).version ?? 1);
   const { data: soClaimed, error: soClaimError } = await sb.from('mfg_sales_orders').update({
@@ -1196,6 +1201,10 @@ export async function approvePoCommandHandler(c: any, sb: any) {
   }
   const to = nextStatus(amendment.status, action);
   if (!to) return c.json({ error: 'bad_transition' }, 409);
+
+  const { data: soRow, error: soErr } = await scopeToCompany(sb.from('mfg_sales_orders').select('status').eq('doc_no', amendment.so_doc_no), c).maybeSingle();
+  if (soErr) return c.json({ error: 'load_failed', reason: soErr.message }, 500);
+  if (soIsCancelled(soRow)) return c.json(SO_CANCELLED_AMENDMENT_REFUSAL, 409);
 
   const applyToken = crypto.randomUUID();
   const applyVersion = Number(amendment.version ?? 1);

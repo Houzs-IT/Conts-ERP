@@ -731,6 +731,9 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
   };
 
   const persistedPayments: SoPayment[] = isSaved ? (paymentsQ.data ?? []) : [];
+  /* Not read is not "no payments": the totals show a dash and Add Payment does not offer the whole total again. */
+  const savedUnknown = isSaved && paymentsQ.data === undefined;
+  const savedFailed = savedUnknown && paymentsQ.isError;
   const drafts: PaymentDraft[] = isSaved ? savedDrafts : (props as DraftModeProps).payments;
 
   /* Latest drafts mirror — the receipt-scan handler resolves asynchronously
@@ -773,7 +776,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
        negative — an already-over-collected order defaults the next row to 0,
        not to minus the credit. `amountSen` is `.nonnegative()` server-side. */
     const onInvoices = isSaved ? Math.max(0, (props as SavedModeProps).paidOnInvoicesSen ?? 0) + Math.max(0, (props as SavedModeProps).paidBeforeGoLiveSen ?? 0) : 0;
-    const outstanding = Math.max(0, grandTotal - paidNow - onInvoices);
+    const outstanding = savedUnknown ? 0 : Math.max(0, grandTotal - paidNow - onInvoices);
     const next = isSaved ? (props as SavedModeProps).nextAmountSen : undefined;
     const d = { ...newPaymentDraft(defaultStaffId), amountSen: next ? Math.min(outstanding, Math.max(0, next(paidNow))) : outstanding };
     if (isSaved) {
@@ -1354,7 +1357,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
           {/* Top bar with + Add Payment trigger ─────────────────────── */}
           <div className={paymentsStyles.head}>
             <span className={paymentsStyles.headLabel}>
-              {totalRowCount} transaction{totalRowCount === 1 ? '' : 's'}
+              {savedUnknown ? '—' : totalRowCount} transaction{!savedUnknown && totalRowCount === 1 ? '' : 's'}
               {/* The count above cheerfully includes rows that are not payments
                   yet, which is how an unsaved row can read as booked from the
                   summary alone. Name them here too, so the fact survives being
@@ -1384,7 +1387,7 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
               clipped at the right edge. overflow lives on the wrapper, the
               min-width on the inner .grid (must be different elements). */}
           <div className={paymentsStyles.gridScroll}
-            style={(!isSaved || !paymentsQ.isLoading) && persistedPayments.length === 0 && drafts.length === 0 && carriedRows.length === 0 ? { display: 'none' } : undefined}>
+            style={!savedUnknown && persistedPayments.length === 0 && drafts.length === 0 && carriedRows.length === 0 ? { display: 'none' } : undefined}>
           <div className={paymentsStyles.grid} style={gridStyle}>
             {/* Header row */}
             <span className={paymentsStyles.headerCell}>
@@ -1418,12 +1421,12 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
             <span className={paymentsStyles.headerCell} />
 
             {/* Empty + loading states */}
-            {isSaved && paymentsQ.isLoading && (
+            {savedUnknown && (
               <span className={paymentsStyles.emptyRow} style={{ gridColumn: '1 / -1' }}>
-                Loading…
+                {savedFailed ? "Couldn't load the payments. Some may already be recorded. Refresh the page and try again." : 'Loading…'}
               </span>
             )}
-            {(!isSaved || !paymentsQ.isLoading) &&
+            {!savedUnknown &&
               persistedPayments.length === 0 &&
               drafts.length === 0 && carriedRows.length === 0 && (
               <span className={paymentsStyles.emptyRow} style={{ gridColumn: '1 / -1' }}>
@@ -2025,13 +2028,13 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
               Paid to date <DollarSign size={12} strokeWidth={1.75} />
             </span>
             <span className={paymentsStyles.summaryValueAccent}>
-              {fmtRm(paidSen, currency)}
-              {onInvoicesSen > 0 && (
+              {savedUnknown ? '—' : fmtRm(paidSen, currency)}
+              {!savedUnknown && onInvoicesSen > 0 && (
                 <span style={{ marginLeft: 8, fontSize: 'var(--fs-11)', fontWeight: 400 }}>
                   · {fmtRm(onInvoicesSen, currency)} on sales invoices
                 </span>
               )}
-              {beforeGoLiveSen > 0 && (
+              {!savedUnknown && beforeGoLiveSen > 0 && (
                 <span style={{ marginLeft: 8, fontSize: 'var(--fs-11)', fontWeight: 400 }}>
                   · {fmtRm(beforeGoLiveSen, currency)} paid before go-live
                 </span>
@@ -2046,16 +2049,17 @@ const PaymentsTableInner = (props: PaymentsTableProps) => {
                 thing the owner asked to see. */}
             <span
               className={
-                balanceSen > 0 ? paymentsStyles.balanceOutstanding
+                savedUnknown ? paymentsStyles.balanceClear
+                  : balanceSen > 0 ? paymentsStyles.balanceOutstanding
                   : overCollected ? paymentsStyles.balanceCredit
                     : paymentsStyles.balanceClear
               }
             >
-              {fmtRm(balanceSen, currency)}
-              {overCollected && (
+              {savedUnknown ? '—' : fmtRm(balanceSen, currency)}
+              {!savedUnknown && overCollected && (
                 <span style={{ marginLeft: 8, fontSize: 'var(--fs-11)' }}>· OVER-COLLECTED</span>
               )}
-              {!overCollected && grandTotal > 0 && paidSen >= grandTotal && (
+              {!savedUnknown && !overCollected && grandTotal > 0 && paidSen >= grandTotal && (
                 <span style={{ marginLeft: 8, fontSize: 'var(--fs-11)' }}>· PAID</span>
               )}
             </span>

@@ -23,6 +23,7 @@ import type { Env, Variables } from "../env";
 import { supabaseAuth } from "../middleware/auth";
 import { createDraftGrnsFromPoItemsCore, type GrnFromPoItemsContext } from "../lib/grn-from-po-core";
 import { postGrnAndRollup, recordGrnCreate } from "./grns";
+import { stockTxFor } from "../lib/stock-post-tx";
 import { deliverSiteReceipt } from './onsite-twin';
 import { refuseWithoutWriting } from "../lib/no-write-refusal";
 import { requireActiveCompanyId } from "../lib/companyScope";
@@ -273,7 +274,7 @@ siteReceipts.post("/", async (c) => {
       await sb.from("grns").delete().eq("id", draft.id);
       return c.json({ error: "pod_stamp_failed", message: "The proof of delivery could not be saved, so the receipt was not made.", created }, 500);
     }
-    const postRes = await postGrnAndRollup(sb, draft.id, user.id, draft.companyId);
+    const postRes = await postGrnAndRollup(sb, draft.id, user.id, draft.companyId, "DRAFT", stockTxFor(c.env));
     await recordGrnCreate(sb, c.get("houzsUser"), co.companyId, draft.id, draft.lineCount, `Site receipt at the unit (project ${projectId}) from ${draft.poNumbers.join(", ")}`);
     /* Drop ship (owner, 7 Nov 2026): the receipt becomes its DO at once, POD shared, and neither touches stock. */
     const deliveryError = postRes.ok ? await deliverSiteReceipt(c, sb, draft.id, draft.companyId) : null;

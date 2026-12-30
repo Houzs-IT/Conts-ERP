@@ -65,7 +65,7 @@ const JSON_COLUMNS = new Set([
   'custom_specials', 'default_free_gifts', 'default_variants', 'eligible',
   'eligible_reward_model_ids', 'field_changes', 'gifts', 'heights_sub_assemblies',
   'included_addons', 'lines', 'meta', 'modules', 'new_variants', 'old_snapshot',
-  'option_groups', 'payload', 'pieces', 'price_matrix', 'prices_by_height',
+  'option_groups', 'payload', 'pieces', 'pod_photo_keys', 'price_matrix', 'prices_by_height',
   'pwp_prices_by_height', 'reward_combo_ids', 'seat_height_prices', 'selling_prices_by_height',
   'snapshot', 'sub_assemblies', 'trigger_combo_ids', 'variants',
 ]);
@@ -345,6 +345,14 @@ class PgPostgrestQuery implements PromiseLike<QueryResult<any>> {
   }
 }
 
+/* The functions that put a delivery's stock back, reachable from inside the transaction that cancels it. An error is
+   answered like the request client answers it; the transaction is lost either way, so nothing half-done can commit. */
+const DO_STOCK_FUNCTIONS: Record<string, ReadonlyArray<readonly [arg: string, type: string]>> = {
+  fn_reverse_do_out: [['p_do_id', 'uuid'], ['p_performed_by', 'uuid'], ['p_batched_only', 'boolean']],
+  fn_reverse_dropship_do_out: [['p_do_id', 'uuid'], ['p_performed_by', 'uuid']],
+  fn_retire_do_stock_cycle: [['p_do_id', 'uuid']],
+};
+
 export const pgTransactionSupabase = (sql: Sql) => ({
   __atomicCommand: true,
   from: (table: string) => new PgPostgrestQuery(sql, table),
@@ -415,6 +423,17 @@ export const pgTransactionSupabase = (sql: Sql) => ({
          max, which a later deletion of the top number could re-issue. */
       try {
         const rows = await sql.unsafe<Array<{ n: number }>>('SELECT scm.next_doc_no_n($1::text, $2::integer) AS n', [args.p_series, args.p_floor ?? 0] as never[]);
+        const first = rows[0] as { n: number } | undefined;
+        return { data: first ? first.n : null, error: null };
+      } catch (e) {
+        return { data: null, error: { message: e instanceof Error ? e.message : String(e) } };
+      }
+    }
+    if (Object.hasOwn(DO_STOCK_FUNCTIONS, name)) {
+      const params = DO_STOCK_FUNCTIONS[name]!;
+      const list = params.map(([arg, type], i) => `${arg} => $${i + 1}::${type}`).join(', ');
+      try {
+        const rows = await sql.unsafe<Array<{ n: number }>>(`SELECT scm.${name}(${list}) AS n`, params.map(([arg]) => args[arg] ?? null) as Array<string | boolean | null>);
         const first = rows[0] as { n: number } | undefined;
         return { data: first ? first.n : null, error: null };
       } catch (e) {

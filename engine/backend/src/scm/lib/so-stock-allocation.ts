@@ -58,6 +58,7 @@ import { SO_PROCESSING_DATE_COLUMN } from '../shared/so-processing-date';
 import { exceptOnSite, loadNonSellingWarehouses, warehouseCanPromise } from './non-selling-warehouse';
 import { pgrestIn } from './pgrest-in-list';
 import { isUnitBoundCategory } from './unit-bound-sku';
+import { ownReceivedLeft } from './own-po-received';
 import { isCustomizedLine } from './so-line-customized';
 import { customerGoodsCodes } from './renovation-flow-rules';
 
@@ -357,7 +358,7 @@ async function runSoStockAllocation(
       .select(cols)
       .in('doc_no', batch)
       .eq('cancelled', false)
-      .range(from, to));
+      .order('id').range(from, to));
     const LINE_COLS = 'id, doc_no, item_code, item_group, variants, remark, qty, warehouse_id, stock_status, stock_qty_ready, cancelled';
     const missingBatchCol = (m: string | undefined) => /allocated_batch_no|column .* does not exist/i.test(m ?? '');
     await lock.keep();
@@ -768,7 +769,7 @@ async function runSoStockAllocation(
          here) hands the line to the pooled walk below, which stamps it once, in
          one place. */
       if (!warehouseCanPromise(n.whId, lineBlockedIds)) continue;
-      const got = dedicatedReady.get(n.id) ?? 0;
+      const got = ownReceivedLeft(dedicatedReady.get(n.id) ?? 0, deliveredBySoItem.get(n.id) ?? 0);
       if (got <= 0) continue;
       const fill = Math.min(got, n.need);
       targetById.set(n.id, fill >= n.need
@@ -904,7 +905,7 @@ async function runSoStockAllocation(
              — the migrated stock this serves rarely forms an exact multiset,
              and the DO flow lets the operator pick the physical batch at
              dispatch, which is the shipping rule already in force. */
-          const got = dedicatedReady.get(s.id) ?? 0;
+          const got = ownReceivedLeft(dedicatedReady.get(s.id) ?? 0, deliveredBySoItem.get(s.id) ?? 0);
           const fill = Math.min(got, s.need);
           targetById.set(s.id, fill >= s.need
             ? { status: 'READY', qtyReady: s.need }

@@ -59,6 +59,7 @@ import { canViewScmFinance } from '../lib/houzs-perms';
 import { scmDb, companyScope, CENTRALISED, type ScopedDb } from '../lib/scopedDb';
 import { mintMonthlyDocNo, insertWithDocNoRetry, docMonthTag } from '../lib/doc-no';
 import { paginateAll, chunkIn } from '../lib/paginate-all';
+import { mytDayWindow } from '../lib/my-time';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
 import { validateItemCodes } from '../lib/validate-item-codes';
 import {
@@ -115,11 +116,11 @@ async function readLots(db: ScopedDb, c: Ctx, warehouseId: string, codes: readon
     chunkIn<{ item_code: string; variant_key: string | null; batch_no: string | null; qty_remaining: number | null }>(uniq, (batch, pFrom, pTo) =>
       db.from('v_inventory_lots_open', companyScope(c))
         .select('item_code, variant_key, batch_no, qty_remaining')
-        .eq('warehouse_id', warehouseId).in('item_code', batch).range(pFrom, pTo)),
+        .eq('warehouse_id', warehouseId).in('item_code', batch).order('id').range(pFrom, pTo)),
     chunkIn<LotCostRow & { item_code: string; variant_key: string | null }>(uniq, (batch, pFrom, pTo) =>
       db.from('inventory_lots', companyScope(c))
         .select('item_code, variant_key, unit_cost_sen, qty_remaining, source_doc_type, received_at')
-        .eq('warehouse_id', warehouseId).in('item_code', batch).range(pFrom, pTo)),
+        .eq('warehouse_id', warehouseId).in('item_code', batch).order('id').range(pFrom, pTo)),
   ]);
   if (openRes.error) throw new Error(openRes.error.message);
   if (lotRes.error) throw new Error(lotRes.error.message);
@@ -194,14 +195,16 @@ inventoryAdjustments.get('/', async (c) => {
   const warehouseId = c.req.query('warehouseId');
   const dateFrom = c.req.query('dateFrom');
   const dateTo = c.req.query('dateTo');
+  const win = mytDayWindow(dateFrom, dateTo);
+  if (!win) return c.json({ error: 'invalid_date', message: 'Dates must be YYYY-MM-DD.' }, 400);
 
   const { data, error } = await paginateAll((from, to) => {
     let q = db.from('stock_adjustments', companyScope(c))
       .select(HEADER)
       .order('created_at', { ascending: false });
     if (warehouseId) q = q.eq('warehouse_id', warehouseId);
-    if (dateFrom) q = q.gte('created_at', dateFrom);
-    if (dateTo) q = q.lte('created_at', `${dateTo}T23:59:59Z`);
+    if (win.startUtc) q = q.gte('created_at', win.startUtc);
+    if (win.endUtc) q = q.lt('created_at', win.endUtc);
     return q.range(from, to);
   });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);

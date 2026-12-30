@@ -22,7 +22,10 @@ import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
 import { qtyCapRefusal } from '../lib/qty-cap';
 import { dateOrNull, coerceEmptyDates } from '../lib/date-coerce';
-import { writeMovements, reverseMovements, defaultWarehouseId } from '../lib/inventory-movements';
+import { writeMovements, reverseMovementsCore, defaultWarehouseId } from '../lib/inventory-movements';
+import { cancelReturnAtomically, cancelReturnRefusal, reversalAsMove, undoUnstockedReturn } from '../lib/return-stock';
+import { refuseWithoutWriting } from '../lib/no-write-refusal';
+import { stockTxFor } from '../lib/stock-post-tx';
 import { readGrnSiteFlag, siteReceivedGrnIds } from '../lib/renovation-site-receipt';
 import { catalogServiceCodes } from '../lib/service-line-guard';
 import { reconcileUncostedAfterIn } from '../lib/oversell-retrocost';
@@ -51,6 +54,7 @@ import {
   type StockShortage,
 } from '../lib/check-stock-availability';
 import { markIdempotencyNoWrite } from '../../middleware/idempotency';
+import { ReadFailedError } from '../lib/read-failure';
 import { unknownProductCodeRefusal } from '../lib/validate-item-codes';
 import { recordEntityAudit } from '../lib/entity-audit';
 import { buildReturnablePool, type GrnLineRow } from '../lib/returnable-grn-lines';
@@ -121,8 +125,9 @@ async function recomputePrTotals(sb: any, prId: string) {
    released back to a GRN line. base = qty_accepted (you can return up to what
    was accepted); remaining = qty_accepted - returned_qty. Mirrors
    adjustGrnInvoicedQty in purchase-invoices.ts. */
-async function adjustGrnReturnedQty(sb: any, grnItemId: string, _delta?: number) {
-  if (!grnItemId) return;
+/* Answers what went wrong, or null. */
+async function adjustGrnReturnedQty(sb: any, grnItemId: string, _delta?: number): Promise<string | null> {
+  if (!grnItemId) return null;
   /* RECOUNT-from-live (Wei Siang 2026-06-03 audit fix) — returned_qty is the SUM
      of qty_returned across LIVE (non-cancelled) purchase_return_items for this GRN
      line, clamped to [0, qty_accepted]. The old `cur + delta` arithmetic drifted
@@ -148,7 +153,7 @@ async function adjustGrnReturnedQty(sb: any, grnItemId: string, _delta?: number)
   if (prLinesErr) {
     /* eslint-disable-next-line no-console */
     console.error('[adjustGrnReturnedQty] PR line read failed — returned_qty left unchanged:', grnItemId, prLinesErr.message);
-    return;
+    return prLinesErr.message;
   }
   const rows = (prLines ?? []) as Array<{ qty_returned: number; purchase_return_id: string }>;
   const prIds = [...new Set(rows.map((r) => r.purchase_return_id).filter(Boolean))];
@@ -162,7 +167,7 @@ async function adjustGrnReturnedQty(sb: any, grnItemId: string, _delta?: number)
     if (prsErr) {
       /* eslint-disable-next-line no-console */
       console.error('[adjustGrnReturnedQty] PR status read failed — returned_qty left unchanged:', grnItemId, prsErr.message);
-      return;
+      return prsErr.message;
     }
     for (const p of (prs ?? []) as Array<{ id: string; status: string }>) {
       if ((p.status ?? '').toUpperCase() === 'CANCELLED') cancelled.add(p.id);
@@ -171,9 +176,10 @@ async function adjustGrnReturnedQty(sb: any, grnItemId: string, _delta?: number)
   let returned = 0;
   for (const r of rows) if (!cancelled.has(r.purchase_return_id)) returned += Number(r.qty_returned ?? 0);
 
-  const { data: gi } = await sb.from('grn_items')
+  const { data: gi, error: giErr } = await sb.from('grn_items')
     .select('qty_accepted, purchase_order_item_id').eq('id', grnItemId).maybeSingle();
-  if (!gi) return;
+  if (giErr) return giErr.message;
+  if (!gi) return null;
   const accepted = (gi as { qty_accepted: number }).qty_accepted ?? 0;
   const next = Math.min(accepted, Math.max(0, returned)); // clamp [0, accepted]
   const { error: updErr } = await sb.from('grn_items').update({ returned_qty: next }).eq('id', grnItemId);
@@ -183,12 +189,13 @@ async function adjustGrnReturnedQty(sb: any, grnItemId: string, _delta?: number)
        recount the PO off a GRN line we failed to move. */
     /* eslint-disable-next-line no-console */
     console.error('[adjustGrnReturnedQty] returned_qty update failed — GRN line left STALE:', grnItemId, updErr.message);
-    return;
+    return updErr.message;
   }
   // Returning goods nets down the parent PO line's received_qty (re-opens for a
   // replacement shipment). Recount it from live GRN lines.
   const poItemId = (gi as { purchase_order_item_id: string | null }).purchase_order_item_id;
   if (poItemId) await recomputePoReceived(sb, [poItemId]);
+  return null;
 }
 
 /* The screen read: the list's filter + order (lib/purchase-return-list-read.ts,
@@ -414,8 +421,9 @@ async function resolvePrLineWarehouses(
   const grnItemToGrn = new Map<string, string | null>();
   const grnIds = new Set<string>();
   if (grnItemIds.length > 0) {
-    const { data: giRows } = await sb.from('grn_items')
+    const { data: giRows, error: giErr } = await sb.from('grn_items')
       .select('id, grn_id').in('id', grnItemIds);
+    if (giErr) throw new ReadFailedError('the receipt lines being returned', giErr);
     for (const r of (giRows ?? []) as Array<{ id: string; grn_id: string | null }>) {
       grnItemToGrn.set(r.id, r.grn_id ?? null);
       if (r.grn_id) grnIds.add(r.grn_id);
@@ -424,8 +432,9 @@ async function resolvePrLineWarehouses(
   if (primaryGrnId) grnIds.add(primaryGrnId);
   const grnWh = new Map<string, string | null>();
   if (grnIds.size > 0) {
-    const { data: grnRows } = await sb.from('grns')
+    const { data: grnRows, error: grnErr } = await sb.from('grns')
       .select('id, warehouse_id').in('id', [...grnIds]);
+    if (grnErr) throw new ReadFailedError('the warehouse the goods were received into', grnErr);
     for (const r of (grnRows ?? []) as Array<{ id: string; warehouse_id: string | null }>) {
       grnWh.set(r.id, r.warehouse_id ?? null);
     }
@@ -456,14 +465,30 @@ async function warehouseCodeMap(
   return out;
 }
 
-async function writePurchaseReturnMovements(sb: any, prId: string, returnNumber: string, grnId: string | null, userId: string): Promise<string[]> {
+const receiptNotUpdated = (itemCode: string, why: string): string =>
+  `the return is saved and its stock moved, but the goods receipt line for ${itemCode} still shows the old returned quantity (${why})`;
+
+/* A failed read here used to leave the return saved with no stock taken out and nobody told, or take the goods out of a
+   guessed warehouse. Nothing is written until every read answered, and the caller shows the sentence. */
+async function writePurchaseReturnMovements(...args: Parameters<typeof writeReturnOut>): Promise<string[]> {
+  try {
+    return await writeReturnOut(...args);
+  } catch (e) {
+    if (e instanceof ReadFailedError) return [`OUT ${args[2]}: no stock was taken out, because ${e.message}`];
+    throw e;
+  }
+}
+
+async function writeReturnOut(sb: any, prId: string, returnNumber: string, grnId: string | null, userId: string): Promise<string[]> {
   // Multi-company: the PR's movements inherit the PR header's company.
-  const { data: prHeader } = await sb.from('purchase_returns')
+  const { data: prHeader, error: prErr } = await sb.from('purchase_returns')
     .select('company_id').eq('id', prId).maybeSingle();
+  if (prErr) throw new ReadFailedError('the return', prErr);
   const prCompanyId = (prHeader as { company_id?: number | null } | null)?.company_id ?? null;
-  const { data: items } = await sb.from('purchase_return_items')
+  const { data: items, error: itemsErr } = await sb.from('purchase_return_items')
     .select('id, grn_item_id, item_code, material_name, qty_returned, item_group, variants')
     .eq('purchase_return_id', prId);
+  if (itemsErr) throw new ReadFailedError('the return lines', itemsErr);
   if (!items) return [];
   // Per-line warehouse — each line draws OUT of its source GRN line's warehouse,
   // not a single primary-GRN default (a batched PR can span warehouses).
@@ -489,7 +514,8 @@ async function writePurchaseReturnMovements(sb: any, prId: string, returnNumber:
     const giIds = [...new Set(itemList.map((it) => it.grn_item_id ?? null).filter((x): x is string => !!x))];
     const giToGrn = new Map<string, string | null>();
     if (giIds.length > 0) {
-      const { data: giRows } = await sb.from('grn_items').select('id, grn_id').in('id', giIds);
+      const { data: giRows, error: giErr } = await sb.from('grn_items').select('id, grn_id').in('id', giIds);
+      if (giErr) throw new ReadFailedError('the receipt lines being returned', giErr);
       for (const r of (giRows ?? []) as Array<{ id: string; grn_id: string | null }>) giToGrn.set(r.id, r.grn_id ?? null);
     }
     for (const it of itemList) {
@@ -507,6 +533,7 @@ async function writePurchaseReturnMovements(sb: any, prId: string, returnNumber:
       if (inRes.error && (inRes.error.message ?? '').includes('batch_no')) {
         inRes = { data: [], error: null } as typeof inRes;
       }
+      if (inRes.error) throw new ReadFailedError('the batches the goods were received in', inRes.error);
       for (const m of (inRes.data ?? []) as Array<{ source_doc_id: string; item_code: string; variant_key: string | null; warehouse_id: string; batch_no?: string | null }>) {
         if (m.batch_no == null) continue;
         batchByBucket.set(`${m.source_doc_id}::${m.warehouse_id}::${m.item_code}::${m.variant_key ?? ''}`, m.batch_no);
@@ -550,9 +577,7 @@ async function writePurchaseReturnMovements(sb: any, prId: string, returnNumber:
     .filter((m): m is NonNullable<typeof m> => m !== null);
   const movementErrors: string[] = [];
   if (movements.length > 0) {
-    /* Capture the best-effort write result so the caller can surface a failed
-       stock OUT (was silently swallowed — PR created with stock NOT returned to
-       the supplier and the caller never told). No rollback; just make it loud. */
+    // One insert: every row goes out or none does. The caller takes the return back out when none did.
     const res = await writeMovements(sb, movements, prCompanyId);
     if (!res.ok) movementErrors.push(`OUT ${returnNumber}: ${res.reason ?? 'unknown'}`);
     /* PR post = stock OUT to supplier → other READY SOs that needed it may
@@ -582,6 +607,9 @@ async function writePurchaseReturnMovements(sb: any, prId: string, returnNumber:
    the shared checkStockAvailability once per warehouse, combining shortages.
    Lines whose warehouse can't be resolved are skipped here — the OUT skips them
    too (writePurchaseReturnMovements drops a null-warehouse line). */
+const RETURN_STOCK_UNREADABLE = { error: 'stock_unreadable', message: 'Nothing was saved: the receipt these goods came in on could not be read. Please try again.' };
+
+/** null = the source receipt could not be read, so which warehouse to check is unknown. */
 async function checkPrStockAvailability(
   sb: any,
   lines: Array<{
@@ -591,7 +619,7 @@ async function checkPrStockAvailability(
   }>,
   headerGrnId: string | null,
   companyId: number | undefined,
-): Promise<StockShortage[]> {
+): Promise<StockShortage[] | null> {
   const requested = lines.filter((l) => Number(l.qty) > 0);
   if (requested.length === 0) return [];
   /* Lines received on site (renovation) were never in stock and take none out,
@@ -600,7 +628,8 @@ async function checkPrStockAvailability(
   const giIds = [...new Set(requested.map((l) => l.grn_item_id).filter((x): x is string => !!x))];
   const giToGrn = new Map<string, string>();
   if (giIds.length > 0) {
-    const { data: giRows } = await sb.from('grn_items').select('id, grn_id').in('id', giIds);
+    const { data: giRows, error: giErr } = await sb.from('grn_items').select('id, grn_id').in('id', giIds);
+    if (giErr) return null;
     for (const r of (giRows ?? []) as Array<{ id: string; grn_id: string }>) giToGrn.set(r.id, r.grn_id);
   }
   const siteGrns = await siteReceivedGrnIds(sb, [...giToGrn.values(), ...(headerGrnId ? [headerGrnId] : [])]);
@@ -609,9 +638,15 @@ async function checkPrStockAvailability(
     ? requested.filter((l) => !siteGrns.has((l.grn_item_id ? giToGrn.get(l.grn_item_id) : null) ?? headerGrnId ?? ''))
     : requested).filter((l) => !catalogService.has(l.item_code));
   if (active.length === 0) return [];
-  const lineWh = await resolvePrLineWarehouses(
-    sb, active.map((l) => ({ id: l.id, grn_item_id: l.grn_item_id ?? null })), headerGrnId, companyId,
-  );
+  let lineWh: Map<string, string | null>;
+  try {
+    lineWh = await resolvePrLineWarehouses(
+      sb, active.map((l) => ({ id: l.id, grn_item_id: l.grn_item_id ?? null })), headerGrnId, companyId,
+    );
+  } catch (e) {
+    if (e instanceof ReadFailedError) return null;
+    throw e;
+  }
   const byWh = new Map<string, StockLineRequest[]>();
   for (const l of active) {
     const wh = lineWh.get(l.id) ?? null;
@@ -665,7 +700,8 @@ async function writePrLineDeltaMovement(
   {
     let srcGrnId: string | null = args.headerGrnId;
     if (args.line.grn_item_id) {
-      const { data: gi } = await sb.from('grn_items').select('grn_id').eq('id', args.line.grn_item_id).maybeSingle();
+      const { data: gi, error: giErr } = await sb.from('grn_items').select('grn_id').eq('id', args.line.grn_item_id).maybeSingle();
+      if (giErr) return [`${args.returnNumber}: stock not adjusted, could not read the receipt line this came from`];
       srcGrnId = (gi as { grn_id?: string | null } | null)?.grn_id ?? srcGrnId;
     }
     if (srcGrnId) {
@@ -698,8 +734,9 @@ async function writePrLineDeltaMovement(
     // same product/variant came from different POs.
     let batchNo: string | null = null;
     if (args.line.grn_item_id) {
-      const { data: gi } = await sb.from('grn_items')
+      const { data: gi, error: giErr } = await sb.from('grn_items')
         .select('purchase_order_item_id').eq('id', args.line.grn_item_id).maybeSingle();
+      if (giErr) throw new ReadFailedError('the batch the goods were received in', giErr);
       const poItemId = (gi as { purchase_order_item_id: string | null } | null)?.purchase_order_item_id ?? null;
       if (poItemId) batchNo = (await resolvePoBatchByItem(sb, [poItemId])).get(poItemId) ?? null;
     }
@@ -713,12 +750,14 @@ async function writePrLineDeltaMovement(
         .eq('movement_type', 'OUT').eq('warehouse_id', warehouseId)
         .eq('item_code', args.line.item_code).eq('variant_key', variantKey)
         .limit(1);
+      if (inRes.error) throw new ReadFailedError('what the returned goods cost', inRes.error);
       const row = ((inRes.data ?? []) as Array<{ unit_cost_sen?: number | null }>)[0];
       unitCostSen = Number(row?.unit_cost_sen ?? 0);
     }
     // Multi-company: the delta movement inherits the PR header's company.
-    const { data: prHeader } = await sb.from('purchase_returns')
+    const { data: prHeader, error: prErr } = await sb.from('purchase_returns')
       .select('company_id').eq('id', args.prId).maybeSingle();
+    if (prErr) throw new ReadFailedError('the return', prErr);
     const deltaRows: Parameters<typeof writeMovements>[1] = [{
       movement_type: isOut ? 'OUT' : 'IN',
       warehouse_id: warehouseId,
@@ -1003,6 +1042,7 @@ purchaseReturns.post('/', async (c) => {
       grnId,
       activeCompanyId(c),
     );
+    if (shortages === null) { markIdempotencyNoWrite(c); return c.json(RETURN_STOCK_UNREADABLE, 503); }
     if (shortages.length > 0) {
       markIdempotencyNoWrite(c);
       return c.json(shortStockResponse(shortages), 409);
@@ -1081,6 +1121,10 @@ purchaseReturns.post('/', async (c) => {
   }
 
   const movementErrors = await writePurchaseReturnMovements(sb, h.id, h.return_number, grnId, user.id);
+  if (movementErrors.length > 0) {
+    const undo = await undoUnstockedReturn(sb, 'purchase', h.id, h.return_number, movementErrors);
+    return undo.undone ? refuseWithoutWriting(c, undo.body, 503) : c.json(undo.body, 503);
+  }
 
   /* Audit fix #3 — consume each GRN-linked line's returned_qty (0106). The
      bare-create path never did this, so a PR raised here didn't net down the
@@ -1088,7 +1132,8 @@ purchaseReturns.post('/', async (c) => {
      Now parity: every GRN-linked line increments returned_qty by its (clamped)
      returned qty. Manual lines (no grn_item_id) are skipped. */
   for (const r of itemRows) {
-    if (r.grn_item_id) await adjustGrnReturnedQty(sb, r.grn_item_id, Number(r.qty_returned));
+    const wrong = r.grn_item_id ? await adjustGrnReturnedQty(sb, r.grn_item_id, Number(r.qty_returned)) : null;
+    if (wrong) movementErrors.push(receiptNotUpdated(String(r.item_code), wrong));
   }
 
   return c.json({ id: h.id, returnNumber: h.return_number, movementErrors: movementErrors.length ? movementErrors : undefined }, 201);
@@ -1200,6 +1245,7 @@ export const createPurchaseReturnFromGrnsHandler = async (c: Context<{ Bindings:
       primaryGrnId,
       activeCompanyId(c),
     );
+    if (shortages === null) { markIdempotencyNoWrite(c); return c.json(RETURN_STOCK_UNREADABLE, 503); }
     if (shortages.length > 0) {
       markIdempotencyNoWrite(c);
       return c.json(shortStockResponse(shortages), 409);
@@ -1246,12 +1292,18 @@ export const createPurchaseReturnFromGrnsHandler = async (c: Context<{ Bindings:
   const { error: iErr } = await sb.from('purchase_return_items').insert(stampCompany(rows, c));
   if (iErr) { await sb.from('purchase_returns').delete().eq('id', h.id); return c.json({ error: 'items_insert_failed', reason: iErr.message }, 500); }
 
-  // Consume each GRN line: increment returned_qty by the returned qty (0106).
-  for (const it of rejectedItems) {
-    await adjustGrnReturnedQty(sb, it.id, it._qty);
+  const movementErrors = await writePurchaseReturnMovements(sb, h.id, h.return_number, primaryGrnId, user.id);
+  if (movementErrors.length > 0) {
+    const undo = await undoUnstockedReturn(sb, 'purchase', h.id, h.return_number, movementErrors);
+    return undo.undone ? refuseWithoutWriting(c, undo.body, 503) : c.json(undo.body, 503);
   }
 
-  const movementErrors = await writePurchaseReturnMovements(sb, h.id, h.return_number, primaryGrnId, user.id);
+  // Consume each GRN line: increment returned_qty by the returned qty (0106).
+  for (const it of rejectedItems) {
+    const wrong = await adjustGrnReturnedQty(sb, it.id, it._qty);
+    if (wrong) movementErrors.push(receiptNotUpdated(it.item_code, wrong));
+  }
+
 
   return c.json({ id: h.id, returnNumber: h.return_number, grnCount: grnList.length, lineCount: rejectedItems.length, movementErrors: movementErrors.length ? movementErrors : undefined }, 201);
 };
@@ -1339,6 +1391,7 @@ export const createPurchaseReturnFromGrnHandler = async (c: Context<{ Bindings: 
       g.id,
       activeCompanyId(c),
     );
+    if (shortages === null) { markIdempotencyNoWrite(c); return c.json(RETURN_STOCK_UNREADABLE, 503); }
     if (shortages.length > 0) {
       markIdempotencyNoWrite(c);
       return c.json(shortStockResponse(shortages), 409);
@@ -1386,12 +1439,18 @@ export const createPurchaseReturnFromGrnHandler = async (c: Context<{ Bindings: 
   const { error: iErr } = await sb.from('purchase_return_items').insert(stampCompany(rows, c));
   if (iErr) { await sb.from('purchase_returns').delete().eq('id', h.id); return c.json({ error: 'items_insert_failed', reason: iErr.message }, 500); }
 
-  // Consume each GRN line: increment returned_qty by the returned remaining (0106).
-  for (const it of lines) {
-    await adjustGrnReturnedQty(sb, it.id, it._remaining);
+  const movementErrors = await writePurchaseReturnMovements(sb, h.id, h.return_number, g.id, user.id);
+  if (movementErrors.length > 0) {
+    const undo = await undoUnstockedReturn(sb, 'purchase', h.id, h.return_number, movementErrors);
+    return undo.undone ? refuseWithoutWriting(c, undo.body, 503) : c.json(undo.body, 503);
   }
 
-  const movementErrors = await writePurchaseReturnMovements(sb, h.id, h.return_number, g.id, user.id);
+  // Consume each GRN line: increment returned_qty by the returned remaining (0106).
+  for (const it of lines) {
+    const wrong = await adjustGrnReturnedQty(sb, it.id, it._remaining);
+    if (wrong) movementErrors.push(receiptNotUpdated(it.item_code, wrong));
+  }
+
   // Refresh header refund_sen from the inserted lines (parity with GRN).
   await recomputePrTotals(sb, h.id);
 
@@ -1464,8 +1523,7 @@ purchaseReturns.patch('/:id/complete', completePurchaseReturnHandler);
      2. Reverses the inventory OUT: writes an IN movement per line for
         qty_returned (negating the original OUT), to the same warehouse the
         create path debited (GRN's warehouse_id, else default).
-   Step 2 is best-effort (mirrors writePurchaseReturnMovements / the GRN cancel
-   in grns.ts) — a movement failure does not un-cancel the PR. */
+   Both are one transaction (lib/return-stock.ts): stock that cannot move leaves the return as it was. */
 export const cancelPurchaseReturnHandler = async (c: any) => {
   const sb = c.get('supabase'); const id = c.req.param('id');
   const user = c.get('user');
@@ -1493,11 +1551,18 @@ export const cancelPurchaseReturnHandler = async (c: any) => {
      the row and only ONE flips it (the other gets no row back → idempotent
      no-op), so the inventory IN reversal + returned_qty release below run
      exactly once, never double-crediting stock. */
-  const { data: updRow, error: updErr } = await scopeToCompanyId(sb.from('purchase_returns').update({
-    status: 'CANCELLED', updated_at: new Date().toISOString(),
-  }).eq('id', id), co.companyId).neq('status', 'CANCELLED').neq('status', 'COMPLETED').select('id').maybeSingle();
-  if (updErr) return c.json({ error: 'cancel_failed', reason: updErr.message }, 500);
-  if (!updRow) {
+  const cancelled = await cancelReturnAtomically(
+    stockTxFor(c.env),
+    (db) => scopeToCompanyId(db.from('purchase_returns').update({
+      status: 'CANCELLED', updated_at: new Date().toISOString(),
+    }).eq('id', id), co.companyId).neq('status', 'CANCELLED').neq('status', 'COMPLETED').select('id, status').maybeSingle(),
+    /* Reads THIS return's own OUT rows and posts an opposite IN per bucket with the batch and cost each OUT stamped. */
+    async (db) => reversalAsMove(await reverseMovementsCore(db, 'PURCHASE_RETURN', id, user.id)),
+  );
+  if (!cancelled.ok && cancelled.reason !== 'status_not_written') {
+    return refuseWithoutWriting(c, cancelReturnRefusal('detail' in cancelled ? cancelled.detail : undefined), 503);
+  }
+  if (!cancelled.ok) {
     // Lost the race (already cancelled) or it became COMPLETED meanwhile.
     const { data: now } = await scopeToCompanyId(sb.from('purchase_returns').select('id, status').eq('id', id), co.companyId).maybeSingle();
     const st = (now as { status: string } | null)?.status;
@@ -1505,50 +1570,29 @@ export const cancelPurchaseReturnHandler = async (c: any) => {
     if (st === 'COMPLETED') return c.json({ error: 'cannot_cancel', message: 'Already completed' }, 409);
     return c.json({ error: 'cannot_cancel' }, 409);
   }
-
-  // Reverse the inventory OUT via the shared helper: it reads THIS PR's own OUT
-  // movements and posts an opposite IN per bucket carrying the EXACT batch_no +
-  // unit_cost_sen the OUT stamped — so a sofa return re-enters its dye-lot at the
-  // real cost (not a zero-cost un-batched lot, the old bespoke bug). Idempotent
-  // (signed-net-per-bucket) + per-line-warehouse aware via the original rows.
-  // Best-effort; never un-cancel on a movement failure.
-  try {
-    const rev = await reverseMovements(sb, 'PURCHASE_RETURN', id, user.id);
-    /* PARTIAL FAILURE IS REPORTED. reverseMovements inserts row by row on
-       purpose ("so a single collision doesn't abort the whole reversal",
-       inventory-movements.ts:571) and returns { ok, reversed, skipped, failed,
-       reason }. Only `reversed > 0` was read, so reversed:3 / failed:2 entered
-       the branch below and the handler returned a clean 200 - the cancel
-       reported success while part of the stock never came back.
-
-       The cancel still STANDS (a ledger hiccup must not un-cancel a document);
-       what changes is that the caller is told. */
-    if (!rev.ok) {
-      reversalErrors.push(
-        `Stock reversal incomplete: ${rev.reversed} reversed, ${rev.failed} failed` +
-        (rev.reason ? ` (${rev.reason})` : '') +
-        '. The return is cancelled; run /inventory/reconcile to repair the ledger.',
-      );
-    }
-    if (rev.reversed > 0) {
-      /* PR cancel reversed stock IN → may unlock PENDING SOs. Re-walk. */
-      try {
-        const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
-        await queueAllocationRecompute(sb, 'post-pr-cancel');
-      } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-pr-cancel failed:', e); }
-    }
-  } catch { /* best-effort: never un-cancel on a movement failure */ }
+  if (cancelled.moved.opened.length > 0) {
+    await reconcileUncostedAfterIn(sb, cancelled.moved.opened, user.id);
+    /* PR cancel reversed stock IN → may unlock PENDING SOs. Re-walk. */
+    try {
+      const { queueAllocationRecompute } = await import('../lib/stock-allocation-job');
+      await queueAllocationRecompute(sb, 'post-pr-cancel');
+    } catch (e) { /* eslint-disable-next-line no-console */ console.error('[so-allocation] post-pr-cancel failed:', e); }
+  }
 
   // Release the GRN-line consumption: decrement returned_qty for every
   // GRN-linked line (best-effort, mirrors the inventory reversal above). The
   // lines are reloaded so we know each line's qty_returned + grn_item_id.
   try {
-    const { data: relLines } = await sb.from('purchase_return_items')
+    const { data: relLines, error: relErr } = await sb.from('purchase_return_items')
       .select('qty_returned, grn_item_id').eq('purchase_return_id', id);
+    if (relErr) reversalErrors.push(`The receipt still counts these goods as returned: the return lines could not be read (${relErr.message})`);
     for (const l of (relLines ?? []) as Array<{ qty_returned: number; grn_item_id: string | null }>) {
-      if (l.grn_item_id) await adjustGrnReturnedQty(sb, l.grn_item_id, -(l.qty_returned ?? 0));
+      const wrong = l.grn_item_id ? await adjustGrnReturnedQty(sb, l.grn_item_id, -(l.qty_returned ?? 0)) : null;
+      if (wrong) reversalErrors.push(`The receipt still counts these goods as returned (${wrong})`);
     }
-  } catch { /* best-effort */ }
+  } catch (e) {
+    reversalErrors.push(`The receipt may still count these goods as returned: ${e instanceof Error ? e.message : 'unknown'}`);
+  }
 
   return c.json({
     purchaseReturn: { id, status: 'CANCELLED' },

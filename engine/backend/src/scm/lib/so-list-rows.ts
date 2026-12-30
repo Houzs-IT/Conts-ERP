@@ -432,6 +432,7 @@ export async function buildSoListRows(
            status; both are emitted. */
       const primaryWh = firstWarehouseByDoc.get(docNo) ?? null;
       (r as Record<string, unknown>).warehouse_name = primaryWh ? (whName.get(primaryWh) ?? null) : null;
+      (r as Record<string, unknown>).amended_delivery_date = amendedDDByDoc.get(docNo) ?? null;
       const effectiveDD = (amendedDDByDoc.get(docNo) ?? null) ?? ((r as Record<string, unknown>).customer_delivery_date as string | null ?? null);
       (r as Record<string, unknown>).planning_state = derivePlanningState({
         storedOverride: overrideByDoc.get(docNo) ?? null,

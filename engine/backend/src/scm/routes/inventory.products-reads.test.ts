@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import { expect, test, vi } from 'vitest';
 import { fakeSb, type Row } from '../lib/fake-postgrest';
 
@@ -41,7 +42,7 @@ async function ask(path: string, fail?: string) {
     return b;
   };
   const app = new Hono();
-  app.onError((e, c) => c.json({ error: e.message }, 500));
+  app.onError((e, c) => (e instanceof HTTPException ? e.getResponse() : c.json({ error: e.message }, 500))); // as index.ts does
   app.use('*', async (c, next) => {
     const set = c.set as (k: string, v: unknown) => void;
     set('supabase', { ...base, from, schema: () => ({ from }) });
@@ -65,7 +66,13 @@ test("one warehouse reads that warehouse's balances", async () => {
   expect(body.products).toMatchObject([{ item_code: 'BED', movement_qty: 4, non_selling_qty: 0 }]);
 });
 
-test('a failed balances read still refuses the whole list', async () => {
-  const { status, body } = await ask('/products', 'inventory_balances');
-  expect([status, body.error]).toEqual([500, 'inventory list read failed: down']);
-});
+// Read as nothing, a failed read showed 0 in stock, or shipped goods as still reserved.
+test.each(['inventory_balances', 'warehouses', 'mfg_sales_order_items', 'delivery_order_items', 'delivery_orders', 'purchase_order_items', 'v_inventory_lots_open'])(
+  'a failed read of %s says the stock list could not load, for the whole list and for a search',
+  async (table) => {
+    for (const path of ['/products', '/products?search=BED']) {
+      const { status, body } = await ask(path, table);
+      expect([path, status, body.error]).toEqual([path, 500, 'load_failed']);
+    }
+  },
+);

@@ -75,6 +75,18 @@ import { userErrorText } from '../../lib/error-sentences';
 
 const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
+/* One sentence per item whose stock changed after it was counted, or null when Confirm was refused for another reason. */
+const movedSinceCountOf = (err: unknown): string[] | null => {
+  try {
+    const b = JSON.parse((err as { body?: string }).body ?? '') as { error?: string; moved?: Array<{ itemCode: string; movedQty: number; docs: string[] }> };
+    if (b.error !== 'stock_moved_since_count' || !b.moved?.length) return null;
+    const shown = b.moved.slice(0, 10).map((m) => `${m.itemCode}: ${fmtQty(Math.abs(m.movedQty))} ${m.movedQty < 0 ? 'went out' : 'came in'} after the count${m.docs.length ? ` (${m.docs.slice(0, 3).join(', ')})` : ''}`);
+    return b.moved.length > 10 ? [...shown, `and ${b.moved.length - 10} more`] : shown;
+  } catch {
+    return null;
+  }
+};
+
 const scopeLabel = (scopeType: string, scopeValue: string | null): string => {
   if (scopeType === 'ALL') return 'All SKUs';
   if (scopeType === 'CATEGORY') return `Category · ${scopeValue ?? '—'}`;
@@ -431,7 +443,12 @@ export const StockTakeDetail = () => {
       confirmLabel: 'Confirm',
     });
     if (!proceed) return;
-    post.mutate(id, {
+    confirmCount(false);
+  };
+
+  const confirmCount = (acceptMoved: boolean) => {
+    if (!id) return;
+    post.mutate({ id, acceptMoved }, {
       onSuccess: (res) => {
         detail.refetch();
         if (res.movementErrors && res.movementErrors.length > 0) {
@@ -448,7 +465,17 @@ export const StockTakeDetail = () => {
           notify({ title: 'Confirmed', body: `Stock changed on ${res.movementsWritten} line${res.movementsWritten === 1 ? '' : 's'}.${rackNote}` });
         }
       },
-      onError: (err) => notify({ title: 'Not confirmed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }),
+      onError: async (err) => {
+        const moved = movedSinceCountOf(err);
+        if (!moved) { void notify({ title: 'Not confirmed', body: userErrorText(err, 'Refresh to check, then try again.'), tone: 'error' }); return; }
+        const stillRight = await askConfirm({
+          title: 'Stock moved after it was counted',
+          body: `${moved.join('\n')}\n\nIf these goods had already left or arrived when they were counted, the counted figure is still right. If not, cancel and count them again.`,
+          confirmLabel: 'Counted figure is right',
+          cancelLabel: 'Count again',
+        });
+        if (stillRight) confirmCount(true);
+      },
     });
   };
 

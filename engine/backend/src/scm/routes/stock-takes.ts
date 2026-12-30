@@ -64,6 +64,8 @@ import { hasHouzsPerm } from '../lib/houzs-perms';
 import { pgrestIn } from '../lib/pgrest-in-list';
 import { readStockTakeSheetHandler } from './stock-take-sheet-read';
 import { applyStockTakeRacks, reverseStockTakeRacks } from '../lib/stock-take-racks';
+import { loadMovedSinceCount, movedMessage } from '../lib/stock-take-moved';
+import { reverseWouldGoNegative } from '../lib/stock-reverse-guard';
 
 export const stockTakes = new Hono<{ Bindings: Env; Variables: Variables }>();
 stockTakes.use('*', supabaseAuth);
@@ -265,7 +267,7 @@ stockTakes.get('/', async (c) => {
       .from('stock_take_lines')
       .select('stock_take_id, system_qty, counted_qty')
       .in('stock_take_id', batch)
-      .range(pFrom, pTo));
+      .order('id').range(pFrom, pTo));
     const list = (lineRows as unknown as Array<{
       stock_take_id: string; system_qty: number | null; counted_qty: number | null;
     }>) ?? [];
@@ -349,7 +351,7 @@ const estimateUnitCosts = async (
         .select('item_code, variant_key, unit_cost_sen, qty_remaining, source_doc_type, received_at')
         .eq('warehouse_id', warehouseId), 'item_code', chunk),
       c,
-    ).range(pFrom, pTo));
+    ).order('id').range(pFrom, pTo));
     if (error) return new Map();
     for (const l of (lots as Array<{ item_code: string; variant_key: string | null } & LotCostRow> | null) ?? []) {
       const key = `${l.item_code} ${l.variant_key ?? ''}`;
@@ -994,7 +996,8 @@ stockTakes.patch('/:id/cancel', async (c) => {
 // Idempotency: status is flipped POSTED → CANCELLED FIRST (single-flight); a
 // second call sees a non-POSTED row and returns 409, so reversal rows are
 // written at most once.
-stockTakes.patch('/:id/reverse', async (c) => {
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- Hono context, exported so the undo is testable (same as postStockTakeHandler)
+export const reverseStockTakeHandler = async (c: any) => {
   const sb = c.get('supabase');
   const user = c.get('user');
   const id = c.req.param('id');
@@ -1007,6 +1010,14 @@ stockTakes.patch('/:id/reverse', async (c) => {
 
   const pf = await assertAuditWritable(sb, { entityType: 'STOCK_TAKE', entityId: id, action: 'REVERSE', companyId: co.companyId });
   if (!pf.ok) return c.json(auditUnavailableBody(), 409);
+
+  /* Undoing a count that FOUND goods takes them out again. If they have since been sold, the undo left stock below zero. */
+  const { data: pre, error: preErr } = await scopeToCompanyId(sb.from('stock_takes').select('take_no, status').eq('id', id), co.companyId).maybeSingle();
+  if (preErr) return c.json({ error: 'reverse_failed', reason: preErr.message }, 500);
+  if ((pre as { status?: string } | null)?.status === 'POSTED') {
+    const gone = await reverseWouldGoNegative(sb, { sourceDocTypes: ['STOCK_TAKE'], docId: id, docNo: String((pre as { take_no?: string }).take_no ?? id), companyId: co.companyId });
+    if (gone) return c.json(gone.body, gone.status);
+  }
 
   // Flip status first so a concurrent reverse can't double-write movements.
   const { data: cancelled, error: cErr } = await scopeToCompanyId(sb.from('stock_takes')
@@ -1032,11 +1043,14 @@ stockTakes.patch('/:id/reverse', async (c) => {
   /* unit_cost_sen is SELECTED now — it was not, so the reversal below could not
      have carried the original basis even if it wanted to. See the note on the
      reversal row. */
-  const { data: movs, error: mLoadErr } = await sb.from('inventory_movements')
+  /* Paged: one page stops at 1,000 rows, so undoing a bigger count left the rest of its changes in stock. A failed read
+     puts the take back to POSTED, or it would say undone with every change still there. */
+  const { data: movs, error: mLoadErr } = await paginateAll((pFrom, pTo) => sb.from('inventory_movements')
     .select('warehouse_id, item_code, product_name, variant_key, batch_no, qty, unit_cost_sen')
     .eq('source_doc_type', 'STOCK_TAKE')
-    .eq('source_doc_id', id);
+    .eq('source_doc_id', id).order('id').range(pFrom, pTo));
   if (mLoadErr) {
+    await scopeToCompanyId(sb.from('stock_takes').update({ status: 'POSTED', cancelled_at: null }).eq('id', id), co.companyId).eq('status', 'CANCELLED');
     return c.json({ error: 'reverse_movements_load_failed', reason: mLoadErr.message }, 500);
   }
 
@@ -1144,7 +1158,8 @@ stockTakes.patch('/:id/reverse', async (c) => {
     racksRestored: racks.restored,
     rackError: racks.error ?? undefined,
   });
-});
+};
+stockTakes.patch('/:id/reverse', reverseStockTakeHandler);
 
 // ── Delete OPEN ───────────────────────────────────────────────────────
 stockTakes.delete('/:id', async (c) => {
@@ -1259,16 +1274,22 @@ export const postStockTakeHandler = async (c: any) => {
      arbitrary ~1,000 and the rest would get no movement on a POSTED take. A
      failed read puts the take back to OPEN rather than post a partial count. */
   const { data: lines, error: linesErr } = await paginateAll((pFrom, pTo) => sb.from('stock_take_lines')
-    .select('item_code, product_name, variant_key, counted_qty, notes')
+    .select('item_code, product_name, variant_key, counted_qty, counted_at, notes')
     .eq('stock_take_id', id)
     .order('item_code').order('variant_key').order('id').range(pFrom, pTo));
+  const backToOpen = () => scopeToCompanyId(sb.from('stock_takes').update({ status: 'OPEN', posted_at: null }).eq('id', id), co.companyId).eq('status', 'POSTED');
+  /* Nothing is written yet at every use of this: the take is open again and Confirm can be pressed once more. */
+  const unreadable = async (what: string, reason: string) => {
+    await backToOpen();
+    return c.json({ error: 'stock_unreadable', message: `Nothing was confirmed: ${what} could not be read. Please try again.`, reason }, 503);
+  };
   if (linesErr) {
-    await scopeToCompanyId(sb.from('stock_takes').update({ status: 'OPEN', posted_at: null }).eq('id', id), co.companyId).eq('status', 'POSTED');
+    await backToOpen();
     return c.json({ error: 'post_failed', reason: linesErr.message }, 500);
   }
   const counted = ((lines as Array<{
     item_code: string; product_name: string | null;
-    variant_key: string | null; counted_qty: number | null; notes: string | null;
+    variant_key: string | null; counted_qty: number | null; counted_at: string | null; notes: string | null;
   }>) ?? []).filter((ln) => ln.counted_qty != null);
 
   // Audit 2026-06-20 (#15) — re-read LIVE on-hand per (item_code, variant_key)
@@ -1284,16 +1305,15 @@ export const postStockTakeHandler = async (c: any) => {
   for (let i = 0; i < codes.length; i += 200) {
     const chunk = codes.slice(i, i + 200);
     if (chunk.length === 0) break;
-    const { data: bal, error: balErr } = await scopeToCompany(
+    /* A balance that could not be read is not a balance of 0: read as 0, every counted piece would be added again. Paged,
+       because 200 items in all their variants can pass the 1,000 rows of one answer. */
+    const { data: bal, error: balErr } = await paginateAll((pFrom, pTo) => scopeToCompany(
       pgrestIn(sb.from('inventory_balances')
         .select('item_code, variant_key, qty')
         .eq('warehouse_id', header.warehouse_id), 'item_code', chunk),
       c,
-    );
-    if (balErr) {
-      // eslint-disable-next-line no-console
-      console.error('[stock-takes] live balances read failed:', (balErr as { message?: unknown }).message ?? balErr);
-    }
+    ).order('item_code').order('variant_key').range(pFrom, pTo));
+    if (balErr) return unreadable('the stock on hand', balErr.message);
     for (const b of (bal as Array<{ item_code: string; variant_key: string | null; qty: number | null }>) ?? []) {
       liveByKey.set(`${b.item_code} ${b.variant_key ?? ''}`, Number(b.qty ?? 0));
     }
@@ -1309,6 +1329,16 @@ export const postStockTakeHandler = async (c: any) => {
       return { ln, variantKey, adjustment: ln.counted_qty! - live };
     })
     .filter((p) => p.adjustment !== 0);
+
+  const acceptMoved = ((await c.req.json().catch(() => ({}))) as { acceptMoved?: unknown } | null)?.acceptMoved === true;
+  if (!acceptMoved && pending.length > 0) {
+    const { moved, error: movedErr } = await loadMovedSinceCount(sb, { companyId: co.companyId, warehouseId: header.warehouse_id, lines: pending.map((p) => p.ln) });
+    if (movedErr) return unreadable('what moved since the count', movedErr);
+    if (moved.length > 0) {
+      const { error: revErr } = await backToOpen();
+      return c.json({ error: 'stock_moved_since_count', message: movedMessage(moved), moved, itemCodes: moved.map((m) => m.itemCode), postReverted: !revErr }, 409);
+    }
+  }
 
   // R3 write-path guard: a POSITIVE variance opens a new lot, so it MUST carry a
   // real unit cost — the FIFO trigger otherwise floors a cost-less lot to RM0 that
@@ -1328,17 +1358,14 @@ export const postStockTakeHandler = async (c: any) => {
   for (let i = 0; i < upCodes.length; i += 200) {
     const chunk = upCodes.slice(i, i + 200);
     if (chunk.length === 0) break;
-    const { data: lots, error: lotsErr } = await scopeToCompany(
+    const { data: lots, error: lotsErr } = await paginateAll<{ item_code: string; variant_key: string | null } & LotCostRow>((pFrom, pTo) => scopeToCompany(
       pgrestIn(sb.from('inventory_lots')
         .select('item_code, variant_key, unit_cost_sen, qty_remaining, source_doc_type, received_at')
         .eq('warehouse_id', header.warehouse_id), 'item_code', chunk),
       c,
-    );
-    if (lotsErr) {
-      // eslint-disable-next-line no-console
-      console.error('[stock-takes] lot cost read failed:', (lotsErr as { message?: unknown }).message ?? lotsErr);
-    }
-    for (const l of (lots as Array<{ item_code: string; variant_key: string | null } & LotCostRow>) ?? []) {
+    ).order('id').range(pFrom, pTo));
+    if (lotsErr) return unreadable('the cost of these items', lotsErr.message);
+    for (const l of lots ?? []) {
       const key = `${l.item_code} ${l.variant_key ?? ''}`;
       (lotsByKey.get(key) ?? lotsByKey.set(key, []).get(key)!).push(l);
     }

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { parseProvenanceNote } from "../src/scm/routes/document-flow";
 import {
+  candidateDocsForPo,
   buildStoredOrigins,
   buildDeliveredSoLock,
   mergeAssignments,
@@ -428,5 +429,14 @@ describe("SO↔PO symmetry (mrpLineCoverage is the exact reverse of mrpReverseCo
     expect(mrpLineCoverage(r).get("soitem-2")).toEqual({ source: "stock", po: null, eta: null });
     // No PO number ⇒ nothing in the reverse map.
     expect([...mrpReverseCoverage(r).keys()]).toEqual([]);
+  });
+});
+
+describe("candidateDocsForPo (Houzs #6746)", () => {
+  test("a note naming another order does not add it once a line links one", () => {
+    expect([...candidateDocsForPo(new Set(["SO-B"]), ["SO-C"])]).toEqual(["SO-B"]);
+  });
+  test("a PO with no linked line still shows the orders its note names", () => {
+    expect([...candidateDocsForPo(new Set(), ["SO-C", "SO-D"])]).toEqual(["SO-C", "SO-D"]);
   });
 });

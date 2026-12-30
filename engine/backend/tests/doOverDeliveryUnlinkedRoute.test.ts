@@ -24,8 +24,12 @@
 // faithful to Postgres, which is what makes case 2 a real pass rather than a
 // false refusal manufactured by the mock.
 import { Hono } from 'hono';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { patchDeliveryOrderStatusHandler } from '../src/scm/routes/delivery-orders-mfg';
+
+/* The first ship writes on a transaction; here it writes on this file's fake. */
+const db = vi.hoisted(() => ({ current: null as unknown }));
+vi.mock('../src/scm/lib/stock-post-tx', async (orig) => ({ ...(await orig<object>()), stockTxFor: () => (work: (tx: unknown) => unknown) => work(db.current) }));
 
 const CO = 1;
 type Row = Record<string, any>;
@@ -73,10 +77,11 @@ class FakeQuery {
 function harness(tables: Record<string, Row[]>) {
   const app = new Hono();
   app.use('*', async (c, next) => {
-    c.set('supabase' as never, {
+    db.current = {
       from: (t: string) => new FakeQuery((tables[t] ||= [])),
       rpc: async () => ({ data: true, error: null }),
-    } as never);
+    };
+    c.set('supabase' as never, db.current as never);
     c.set('companyId' as never, CO as never);
     c.set('user' as never, { id: 'u1' } as never);
     c.set('houzsUser' as never, { id: 9, name: 'Tester', permissions_set: new Set(['*']) } as never);

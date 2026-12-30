@@ -52,7 +52,8 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
-import { paginateAll } from '../lib/paginate-all';
+import { chunkIn, paginateAll } from '../lib/paginate-all';
+import { readFailure } from '../lib/read-failure';
 import { activeCompanyId } from '../lib/companyScope';
 
 export const lorryCapacity = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -200,13 +201,15 @@ lorryCapacity.get('/', async (c) => {
         overlapping rows: a window overlaps if its start <= to AND its end >=
         from.) */
   {
-    const { data: maint } = await paginateAll<Record<string, unknown>>((lo, hi) =>
+    const { data: maint, error } = await paginateAll<Record<string, unknown>>((lo, hi) =>
       sb.from('lorry_maintenance')
         .select('lorry_id, unavailable_from, unavailable_to')
         .lte('unavailable_from', to)
         .gte('unavailable_to', from)
+        .order('id')
         .range(lo, hi),
     );
+    if (error) return c.json(readFailure('lorry_repairs', error), 500);
     for (const m of (maint ?? [])) {
       const lid = dual<string>(m, 'lorry_id');
       const acc = byLorry.get(lid);
@@ -223,14 +226,16 @@ lorryCapacity.get('/', async (c) => {
   type TripMeta = { lorryId: string | null; date: string };
   const tripMeta = new Map<string, TripMeta>();
   {
-    const { data: trips } = await paginateAll<Record<string, unknown>>((lo, hi) =>
+    const { data: trips, error } = await paginateAll<Record<string, unknown>>((lo, hi) =>
       sb.from('trips')
         .select('id, lorry_id, trip_date, status')
         .gte('trip_date', from)
         .lte('trip_date', to)
         .neq('status', 'CANCELLED')
+        .order('id')
         .range(lo, hi),
     );
+    if (error) return c.json(readFailure('lorry_trips', error), 500);
     for (const t of (trips ?? [])) {
       const id = dual<string>(t, 'id');
       const lorryId = dual<string | null>(t, 'lorry_id') ?? null;
@@ -253,13 +258,23 @@ lorryCapacity.get('/', async (c) => {
     const CHUNK = 200;
     for (let i = 0; i < tripIds.length; i += CHUNK) {
       const batch = tripIds.slice(i, i + CHUNK);
-      const { data: stops } = await paginateAll<Record<string, unknown>>((lo, hi) =>
+      const { data: stops, error } = await paginateAll<Record<string, unknown>>((lo, hi) =>
         sb.from('trip_stops')
-          .select('trip_id, stop_type, revenue_sen')
+          .select('trip_id, stop_type, revenue_sen, do_id')
           .in('trip_id', batch)
+          .order('id')
           .range(lo, hi),
       );
+      if (error) return c.json(readFailure('lorry_trips', error), 500);
+      // A stop whose delivery order was cancelled delivered nothing: no drop, no revenue, no delivery day.
+      const doIds = [...new Set((stops ?? []).map((s) => dual<string | null>(s, 'do_id')).filter((x): x is string => !!x))];
+      const gone = await chunkIn<Record<string, unknown>>(doIds, (ids, lo, hi) =>
+        sb.from('delivery_orders').select('id').in('id', ids).eq('status', 'CANCELLED').order('id').range(lo, hi));
+      if (gone.error) return c.json(readFailure('lorry_trips', gone.error), 500);
+      const cancelledDos = new Set(gone.data.map((d) => dual<string>(d, 'id')));
       for (const s of (stops ?? [])) {
+        const stopDo = dual<string | null>(s, 'do_id');
+        if (stopDo && cancelledDos.has(stopDo)) continue;
         const tid = dual<string>(s, 'trip_id');
         const meta = tripMeta.get(tid);
         if (!meta || !meta.lorryId) continue;

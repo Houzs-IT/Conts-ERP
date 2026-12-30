@@ -250,6 +250,13 @@ export function collectProcessingGateProblems(facts: ProcessingGateFacts): SaveP
   //     2026-07-31) — the Processing Date IS the signal that releases the order
   //     to purchasing, so the same facts must be present for either. Only when a date is being SET;
   //     clearing it, or editing something else on a dated order, never blocks.
+  /* An order stored with a Processing Date and no Delivery Date still saves when neither date changes (Houzs #6574). */
+  const storedPairUntouched = soDatePairRefusal({
+    nextProc: facts.procDate,
+    nextDeliv: facts.delivDate,
+    origProc: facts.origProcDate ?? null,
+    origDeliv: facts.origDelivDate ?? null,
+  }) === null;
   if (facts.procDate && facts.completeness) {
     const { hasCustomerName, hasAddress, hasPostcode } = facts.completeness;
     /* Same table the proceed refusal reads (completenessProblem) — the wording
@@ -257,7 +264,7 @@ export function collectProcessingGateProblems(facts: ProcessingGateFacts): SaveP
     if (!hasCustomerName) out.push(completenessProblem('customer_name', 'processing_date'));
     if (!hasAddress) out.push(completenessProblem('address', 'processing_date'));
     if (!hasPostcode) out.push(completenessProblem('postcode', 'processing_date'));
-    if (!facts.delivDate) out.push(completenessProblem('delivery_date', 'processing_date'));
+    if (!facts.delivDate && !storedPairUntouched) out.push(completenessProblem('delivery_date', 'processing_date'));
   }
 
   /* 2. THE DEPOSIT IS NOT A CONDITION OF THIS GATE — owner ruling, 2026-08-20.

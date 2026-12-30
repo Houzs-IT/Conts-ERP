@@ -52,7 +52,7 @@ import { readMfgProductBindings } from '../lib/supplier-bindings';
 import { loadOutstandingSoLines, OUTSTANDING_SO_SELECT } from '../lib/outstanding-so-lines';
 import { parseOutstandingSoPageQuery, readPickerLines, readPickerLinesCached, buildPickerPage, buildPickerGroups, encodeCursor } from '../lib/outstanding-so-page';
 import { poHasDownstream } from '../lib/downstream-lock';
-import { readFailure } from '../lib/read-failure';
+import { readFailure, readFailureError } from '../lib/read-failure';
 import { readPoLinkedGrns } from '../lib/po-grn-links';
 import { PO_VERSION_CONFLICT, poVersionStale } from '../lib/po-version';
 import { findPoReopenConflict, poReopenConflictBody } from '../lib/po-reopen-conflict';
@@ -629,6 +629,8 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
     console.error('[outstanding-so-items] project names not read; the Project column stays blank', projectsRes.error.message);
   }
   for (const project of projectsRes?.data ?? []) projectById.set(Number(project.id), { code: project.code, name: project.name });
+  // A failed read must not show every SKU as "— none —" (unbound, not convertible).
+  if (bindsRes?.error) return c.json(readFailure('po_picker_suppliers', bindsRes.error), 500);
   for (const b of bindsRes?.data ?? []) {
     if (mainSupplierByCode.has(b.item_code)) continue;
     const s = Array.isArray(b.supplier) ? b.supplier[0] : b.supplier;
@@ -678,13 +680,13 @@ async function outstandingSoRows(c: PoCtx, items: unknown[] | null, mrpRun: Prom
         unplanned,
         (batch, from, to) => supabase.from('purchase_order_items')
           .select('so_item_id, qty, purchase_order:purchase_orders!inner(status)')
-          .in('so_item_id', batch).neq('purchase_order.status', 'CANCELLED').range(from, to),
+          .in('so_item_id', batch).neq('purchase_order.status', 'CANCELLED').order('id').range(from, to),
       ),
       chunkIn<{ so_item_id: string; qty: number | string | null }>(
         unplanned,
         (batch, from, to) => supabase.from('production_order_items')
           .select('so_item_id, qty, production_order:production_orders!inner(status)')
-          .in('so_item_id', batch).neq('production_order.status', 'CANCELLED').range(from, to),
+          .in('so_item_id', batch).neq('production_order.status', 'CANCELLED').order('id').range(from, to),
       ),
     ]);
     for (const poRow of poRows) onPo.set(poRow.so_item_id, (onPo.get(poRow.so_item_id) ?? 0) + Number(poRow.qty ?? 0));
@@ -919,14 +921,17 @@ async function poLineReceipts(
 ): Promise<Map<string, PoLineReceipt[]>> {
   const out = new Map<string, PoLineReceipt[]>();
   if (poItemIds.length === 0) return out;
-  const { data: grnLines } = await sb
+  /* A failed read throws: an empty map shows every line as not received. */
+  const { data: grnLines, error: grnLinesErr } = await sb
     .from('grn_items')
     .select('purchase_order_item_id, qty_accepted, returned_qty, grn_id')
     .in('purchase_order_item_id', poItemIds);
+  if (grnLinesErr) throw readFailureError('po_line_receipts', grnLinesErr);
   const rows = (grnLines ?? []) as Array<{ purchase_order_item_id: string | null; qty_accepted: number; returned_qty: number; grn_id: string }>;
   const grnIds = [...new Set(rows.map((r) => r.grn_id).filter(Boolean))];
   if (grnIds.length === 0) return out;
-  const { data: grns } = await sb.from('grns').select('id, grn_number, status').in('id', grnIds);
+  const { data: grns, error: grnsErr } = await sb.from('grns').select('id, grn_number, status').in('id', grnIds);
+  if (grnsErr) throw readFailureError('po_line_receipts', grnsErr);
   const grnMeta = new Map<string, { grnNumber: string; status: string }>();
   for (const g of (grns ?? []) as Array<{ id: string; grn_number: string | null; status: string | null }>) {
     if ((g.status ?? '').toUpperCase() === 'CANCELLED') continue;
@@ -972,7 +977,7 @@ mfgPurchaseOrders.get('/:id', async (c) => {
 
   if (headerRes.error) return c.json({ error: 'load_failed', reason: headerRes.error.message }, 500);
   if (!headerRes.data) return c.json({ error: 'not_found' }, 404);
-
+  if (itemsRes.error) return c.json(readFailure('po_lines', itemsRes.error), 500); // not a PO with no lines
   /* Tier 2 downstream-lock — stamp has_children on the detail header so the
      PO Detail page can lock once any non-cancelled GRN exists. */
   const purchaseOrder = {
@@ -995,7 +1000,7 @@ mfgPurchaseOrders.get('/:id', async (c) => {
   const itemRows = orderSofaModuleRowsWithinBuilds(
     sortSoLinesByGroupRank(
       sortLinesByStoredLineNo(
-        ((itemsRes.data ?? []) as unknown as Array<Record<string, unknown> & { id: string; item_code: string }>)
+        (itemsRes.data as unknown as Array<Record<string, unknown> & { id: string; item_code: string }>)
           .map((it): PoItemRow => ({ ...it, item_code: it.item_code })),
       ),
       (r) => r.item_group as string | null | undefined,
@@ -1032,11 +1037,11 @@ mfgPurchaseOrders.get('/:id', async (c) => {
      only be raised from ONE SO in this flow, so the distinct doc_no set is size 1;
      if a stray multi-SO PO ever appears we key off the first resolved doc_no.
      scopeToCompany: the so_amendments table carries company_id (mig 0080); no-op
-     pre-activation. Best-effort: any failure leaves open_amendment null, never
-     blocks the detail. */
+     pre-activation. A failed read answers 500 rather than hide an open amendment. */
+  let amendmentUnread: unknown = null;
   const stampOpenAmendment = async (soDocNos: string[]): Promise<void> => {
     try {
-      const { data: amRows } = await scopeToCompany(supabase
+      const { data: amRows, error: amErr } = await scopeToCompany(supabase
         .from('so_amendments')
         .select('id, status, amendment_no')
         .in('so_doc_no', soDocNos), c)
@@ -1045,6 +1050,7 @@ mfgPurchaseOrders.get('/:id', async (c) => {
         .gte('created_at', (purchaseOrder as { created_at?: string }).created_at ?? '1970-01-01')
         .order('created_at', { ascending: false })
         .limit(1);
+      if (amErr) { amendmentUnread = amErr; return; }
       const am = ((amRows ?? []) as Array<Record<string, unknown>>)[0];
       if (am) {
         purchaseOrder.open_amendment = {
@@ -1120,6 +1126,7 @@ mfgPurchaseOrders.get('/:id', async (c) => {
     enrichLinesWithFabricSupplierCode(supabase, c, linesWithFabricCode),
   ]);
   await amendmentRead;
+  if (amendmentUnread) return c.json(readFailure('so_amendments', amendmentUnread), 500);
   purchaseOrder.has_children = (await childLockRead)() !== null;
 
   const items = itemRows.map((it, i) => {
@@ -3320,7 +3327,7 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
      server-owned and derived, not an operator edit. */
   const { data: prevRow } = await scopeToCompanyId(sb.from('purchase_order_items')
     .select(PO_LINE_AUDIT_SELECT + ', variants, so_item_id, material_kind, project_id')
-    .eq('id', itemId), co.companyId).maybeSingle();
+    .eq('id', itemId).eq('purchase_order_id', poId), co.companyId).maybeSingle();
   if (!prevRow) return c.json(NOT_THIS_COMPANY, 404);
   const named = await readNamedProject(sb, co.companyId, it.projectId); // the line's own project (lib/po-project.ts)
   if (!named.ok) return c.json(named.body, named.status);
@@ -3516,7 +3523,7 @@ mfgPurchaseOrders.delete('/:id/items/:itemId', async (c) => {
      left to join back to. */
   const { data: doomedRow } = await scopeToCompanyId(sb.from('purchase_order_items')
     .select(PO_LINE_AUDIT_SELECT + ', so_item_id')
-    .eq('id', itemId), co.companyId)
+    .eq('id', itemId).eq('purchase_order_id', poId), co.companyId)
     .maybeSingle();
   if (!doomedRow) return c.json(NOT_THIS_COMPANY, 404);
   /* Cast through `unknown` — see the note on the line PATCH's `prev`. */

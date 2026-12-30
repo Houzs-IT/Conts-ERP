@@ -40,6 +40,7 @@ import { readMfgProductBindings } from '../lib/supplier-bindings';
 import { VALID_STATUSES, addPoLineHandler, parseBulkSupplierDateBody, createMfgPurchaseOrderHandler, cancelPurchaseOrderHandler, reopenPurchaseOrderHandler, BULK_SUPPLIER_DATE_CONCURRENCY, splitBulkDateOutcomes, type BulkDateOutcome } from './mfg-purchase-orders';
 import { computeMrp } from './mrp';
 import { postGrnAndRollup, recordGrnCreate } from './grns';
+import { postRefusalWords, stockTxFor } from '../lib/stock-post-tx';
 import { createDoFromSoLinesHandler, deductInventoryForDo, patchDeliveryOrderStatusHandler, soDeliverableRemaining } from './delivery-orders-mfg';
 import { createDraftGrnsFromPoItemsCore, type GrnFromPoItemsContext } from '../lib/grn-from-po-core';
 import { isBuiltInCategory } from '../lib/unit-bound-sku';
@@ -788,22 +789,19 @@ productionOrders.post('/material-pos', async (c) => {
   const created: Array<{ id: string; poNumber: string }> = [];
   for (const group of groupMaterialPicks(resolved, b.mode === 'per-so')) {
     const first = group[0]!;
-    const projects = [...new Set(group.map((g) => g.projectId))];
+    /* The PO is created already linked to its materials, and for their project when they share one: linking it in a second
+       step left a PO nobody counted when that step failed, and the same materials were ordered again. */
     const body = {
       supplierId: first.supplierId, purchaseLocationId: first.warehouseId,
       expectedAt: group.map((g) => g.deliveryDate).filter(Boolean).sort()[0] ?? null,
       items: group.map((g) => ({
-        materialKind: 'mfg_product', itemCode: g.itemCode, materialName: g.name, description: g.name, qty: g.qty,
+        productionMaterialId: g.materialId, materialKind: 'mfg_product', itemCode: g.itemCode, materialName: g.name, description: g.name, qty: g.qty,
         unitPriceSen: g.unitPriceSen, deliveryDate: g.deliveryDate, warehouseId: g.warehouseId,
       })),
       asDraft: b.asDraft === true,
     };
     const out = await callHandler(c, createMfgPurchaseOrderHandler, body) as unknown as { json: { id?: string; poNumber?: string } & Record<string, unknown>; status: number };
     if (out.status >= 300 || !out.json.id) return c.json({ ...out.json, created }, out.status as 409);
-    const { error: rpcErr } = await sb.rpc('production_link_po', {
-      p_po: out.json.id, p_materials: group.map((g) => g.materialId), p_project: projects.length === 1 ? projects[0] : null,
-    });
-    if (rpcErr) return c.json({ error: 'link_failed', reason: rpcErr.message, created }, 500);
     created.push({ id: out.json.id, poNumber: String(out.json.poNumber) });
   }
   return c.json({ total: created.length, created }, 201);
@@ -1584,6 +1582,12 @@ productionOrders.patch('/:id/confirm', async (c) => {
 
 const START_CLEARED = { actual_start_at: null, actual_start_by: null, actual_start_by_name: null };
 
+/* One stock step at a time on an order (Start, or Cancel giving its stock back). A lock older than two minutes is a step that died. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the scm PostgREST client is untyped here, as in the rest of this file
+const lockForStock = (sb: any, companyId: number, orderId: string) => scopeToCompanyId(sb.from('production_orders')
+  .update({ start_lock_at: new Date().toISOString() }).eq('id', orderId), companyId)
+  .or(`start_lock_at.is.null,start_lock_at.lt.${new Date(Date.now() - 120_000).toISOString()}`);
+
 /* Puts a started order back to not started: its stock returns first, so a stop here leaves it started and repeatable. */
 export async function undoStart(c: any, sb: any, orderId: string): Promise<string | null> {
   const back = await reverseIssues(sb, orderId, c.get('user')?.id ?? null);
@@ -1611,12 +1615,24 @@ productionOrders.patch('/:id/cancel', async (c) => {
     const live = await liveCompletionDocs(sb, o);
     if (live.length > 0) return c.json({ error: 'documents_live', message: `Cancel ${live.join(' and ')} first, then cancel this production order.` }, 409);
   }
-  if (o?.actual_start_at && o.status !== 'RECEIVED') {
+  /* A Start that stopped half way leaves stock out with no start time on the order, so every confirmed order gives back
+     whatever is still out. It takes Start's own lock first: neither can run while the other does. */
+  const unlock = () => sb.from('production_orders').update({ start_lock_at: null }).eq('id', c.req.param('id'));
+  const started = Boolean(o?.actual_start_at);
+  const holdsStock = o?.status === 'SUBMITTED' || (started && o?.status !== 'RECEIVED');
+  if (holdsStock) {
+    const { data: locked, error: lockErr } = await lockForStock(sb, co.companyId, c.req.param('id')).select('id');
+    if (lockErr) return c.json({ error: 'update_failed', reason: lockErr.message }, 500);
+    if (!(locked ?? []).length) return c.json({ error: 'already_running', message: 'Start is running on this order. Wait a moment, then cancel again.' }, 409);
     const problem = await undoStart(c, sb, c.req.param('id'));
-    if (problem) return c.json({ error: 'stock_failed', message: problem }, 409);
-    await touchProjectTasks(sb, c.req.param('id'), 'reopen');
+    if (problem) {
+      await unlock();
+      return c.json({ error: 'stock_failed', message: problem }, 409);
+    }
+    if (started) await touchProjectTasks(sb, c.req.param('id'), 'reopen');
   }
   const res = await setStatus(c, ['DRAFT', 'SUBMITTED', 'ON_HOLD'], 'CANCELLED', { cancelled_at: new Date().toISOString(), start_lock_at: null, completion_step: null, completion_error: null, completion_grn_id: null, completion_do_id: null, ...START_CLEARED }, reason);
+  if (holdsStock && res.status >= 300) await unlock();
   if (res.status >= 300 || o?.status === 'CANCELLED') return res;
   const notes: string[] = [];
   if (o?.source_po_id) {
@@ -1752,9 +1768,9 @@ async function completeGrnStep(c: any, sb: any, companyId: number, o: Completion
     if (status && status !== 'CANCELLED') {
       /* Posted with no stock behind it is an earlier failed move: posting again books only what is missing. */
       if (status === 'POSTED' && await movedStock(sb, 'GRN', o.completion_grn_id, 'IN')) return null;
-      const posted = await postGrnAndRollup(sb, o.completion_grn_id, c.get('user').id, companyId);
-      if (!posted.ok && !staleCompletionDraft(status, posted.reason)) return `The goods receipt was raised but not posted: ${posted.reason}`;
-      if (posted.ok) return posted.movementErrors?.length ? `The goods receipt posted but its stock did not move: ${posted.movementErrors.join('; ')}` : null;
+      const posted = await postGrnAndRollup(sb, o.completion_grn_id, c.get('user').id, companyId, undefined, stockTxFor(c.env));
+      if (!posted.ok && !staleCompletionDraft(status, posted.reason)) return `The goods receipt was raised but not posted: ${postRefusalWords(posted)}`;
+      if (posted.ok) return null;
       /* The PO line was received by hand after this draft was made, so the database cap (migration 0272) refuses it on
          every retry. It moved no stock: drop it and receive only what is still open below (nothing, if all of it was). */
       await sb.from('grn_items').delete().eq('grn_id', o.completion_grn_id);
@@ -1786,10 +1802,9 @@ async function completeGrnStep(c: any, sb: any, companyId: number, o: Completion
   /* The team's own works carry no purchase cost until labour is costed, and the receipt says so. */
   await sb.from('grn_items').update({ zero_cost_ack: true, zero_cost_reason: `In-house works, ${o.po_number}`, zero_cost_ack_by: c.get('user').id, zero_cost_ack_at: new Date().toISOString() })
     .eq('grn_id', draft.id).eq('unit_price_sen', 0);
-  const posted = await postGrnAndRollup(sb, draft.id, c.get('user').id, draft.companyId);
-  if (!posted.ok) return `The goods receipt was raised but not posted: ${posted.reason}`;
+  const posted = await postGrnAndRollup(sb, draft.id, c.get('user').id, draft.companyId, 'DRAFT', stockTxFor(c.env));
+  if (!posted.ok) return `The goods receipt was raised but not posted: ${postRefusalWords(posted)}`;
   await recordGrnCreate(sb, c.get('houzsUser'), companyId, draft.id, draft.lineCount, `Received from ${draft.poNumbers.join(', ')} on completing ${o.po_number}`);
-  if (posted.movementErrors?.length) return `The goods receipt posted but its stock did not move: ${posted.movementErrors.join('; ')}`;
   return null;
 }
 
@@ -1845,8 +1860,9 @@ export async function completeDoStep(c: any, sb: any, o: CompletionOrder): Promi
     return null;
   }
   const out = await callHandler(c, createDoFromSoLinesHandler, { picks, confirmShortStock: true, warehouseId: o.purchase_location_id ?? undefined });
+  /* Its stock could not leave: it was kept as a Draft, and is still this order's, so the next Complete ships that one. */
+  if (out.json.id) await sb.from('production_orders').update({ completion_do_id: out.json.id }).eq('id', o.id);
   if (out.status >= 300 || !out.json.id) return words(out.json, 'The delivery order could not be raised.');
-  await sb.from('production_orders').update({ completion_do_id: out.json.id }).eq('id', o.id);
   await carryLinePhotos(sb, o.id, out.json.id as string);
   const moved = out.json.movementErrors as string[] | undefined;
   return moved?.length ? `The delivery order was raised but its stock did not move: ${moved.join('; ')}` : null;
@@ -1943,9 +1959,7 @@ productionOrders.post('/:id/start', async (c) => {
   if (order.on_hold) return c.json({ error: 'validation', message: 'This production order is on hold. Take it off hold first.' }, 409);
   const heldSo = await heldSoBehindLines(sb, 'production_order_items', 'production_order_id', id);
   if (heldSo) return c.json(soOnHoldResponse(heldSo), 409);
-  const stale = new Date(Date.now() - 120_000).toISOString();
-  const { data: locked, error: lockErr } = await scopeToCompanyId(sb.from('production_orders').update({ start_lock_at: new Date().toISOString() }).eq('id', id), co.companyId)
-    .is('actual_start_at', null).or(`start_lock_at.is.null,start_lock_at.lt.${stale}`).select('id');
+  const { data: locked, error: lockErr } = await lockForStock(sb, co.companyId, id).is('actual_start_at', null).eq('status', 'SUBMITTED').select('id');
   if (lockErr) return c.json({ error: 'update_failed', reason: lockErr.message }, 500);
   if (!(locked ?? []).length) return c.json({ error: 'already_running', message: 'Start is already running. Wait a moment, then look again.' }, 409);
   const staffId = c.get('user')?.id ?? null;

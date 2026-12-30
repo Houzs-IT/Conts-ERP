@@ -14,7 +14,16 @@
 // also asserts the victim row was left UNCHANGED (a 404 that still mutated
 // would pass a status-only assertion).
 import { Hono } from 'hono';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
+import type { StockTx } from '../src/scm/lib/stock-post-tx';
+
+/* The post runs in a PostgreSQL transaction, which this harness has no database for: it runs on the request's stub. */
+let postOn: Parameters<Parameters<StockTx>[0]>[0];
+vi.mock('../src/scm/lib/stock-post-tx', async (original) => ({
+  ...(await original<typeof import('../src/scm/lib/stock-post-tx')>()),
+  stockTxFor: (): StockTx => (work) => work(postOn),
+}));
+
 import { postGrnHandler } from '../src/scm/routes/grns';
 import { cancelPaymentVoucherHandler, postPaymentVoucherHandler } from '../src/scm/routes/payment-vouchers';
 import { postStockTakeHandler } from '../src/scm/routes/stock-takes';
@@ -97,6 +106,7 @@ function harness(tables: Record<string, Row[]>, companyId: number | undefined) {
       // on an unreachable audit sink and the scope assertions never run.
       rpc: async () => ({ data: true, error: null }),
     } as never);
+    postOn = c.get('supabase' as never);
     c.set('companyId' as never, companyId as never);
     c.set('user' as never, { id: 'u1' } as never);
     c.set('houzsUser' as never, { id: 9, name: 'Tester', permissions_set: new Set(['*']) } as never);

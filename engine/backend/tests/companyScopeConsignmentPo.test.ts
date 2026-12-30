@@ -17,7 +17,7 @@
 // status-only assertion) AND A can still act on its OWN row (the failure mode of
 // a scope sweep is hiding a company's own data from its own users).
 import { Hono } from 'hono';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { confirmMfgPurchaseOrderHandler } from '../src/scm/routes/mfg-purchase-orders';
 import { cancelPurchaseConsignmentOrderHandler } from '../src/scm/routes/purchase-consignment-orders';
 import { patchDeliveryReturnStatusHandler } from '../src/scm/routes/delivery-returns';
@@ -27,6 +27,10 @@ import { patchConsignmentReturnStatusHandler } from '../src/scm/routes/consignme
 import { cancelPurchaseConsignmentReturnHandler } from '../src/scm/routes/purchase-consignment-returns';
 import { cancelPurchaseConsignmentReceiveHandler } from '../src/scm/routes/purchase-consignment-receives';
 import { cancelPurchaseReturnHandler } from '../src/scm/routes/purchase-returns';
+
+/* A cancel writes its status and its stock in one transaction; here that work runs on the same tables. */
+let store: unknown;
+vi.mock('../src/scm/lib/stock-post-tx', async (orig) => ({ ...(await orig<object>()), stockTxFor: () => (work: (db: unknown) => unknown) => work(store) }));
 
 const CO_A = 1; // HOUZS
 const CO_B = 2; // 2990
@@ -90,12 +94,14 @@ function harness(tables: Record<string, Row[]>, companyId: number | undefined) {
   const log: string[] = [];
   const app = new Hono();
   app.use('*', async (c, next) => {
-    c.set('supabase' as never, {
+    const db = {
       from: (t: string) => new FakeQuery((tables[t] ||= []), t, log),
       // The entity-audit pre-flight probe reports writable so the handlers get
       // past it to the statement under test.
       rpc: async () => ({ data: true, error: null }),
-    } as never);
+    };
+    store = db;
+    c.set('supabase' as never, db as never);
     c.set('companyId' as never, companyId as never);
     c.set('user' as never, { id: 'u1', user_metadata: { name: 'Tester' } } as never);
     c.set('houzsUser' as never, { id: 9, name: 'Tester', permissions_set: new Set(['*']) } as never);

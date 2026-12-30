@@ -8,6 +8,7 @@ import { createContext, useContext, useState } from "react";
 import { api } from "../api/client";
 import { useNotify } from "../vendor/scm/components/NotifyDialog";
 import { userErrorText } from "../lib/error-sentences";
+import { fmtDateTime } from "../vendor/shared/format";
 
 // ── Defect-file ACTION TIMELINE (owner 2026-07-29) ──────────────
 // Append-only Ongoing / Done log the purchaser (Sim) + BD stamp on each
@@ -68,7 +69,6 @@ export function DefectFileActions({ att }: { att: { id: number } }) {
       setSaving(false);
     }
   };
-  const ts = (v: string) => String(v || "").slice(0, 16).replace("T", " ");
   return (
     <div style={{ paddingLeft: 2 }}>
       {isFresh && ctx.canReview && (
@@ -98,7 +98,7 @@ export function DefectFileActions({ att }: { att: { id: number } }) {
               <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                 <span style={{ width: 6, height: 6, borderRadius: 3, background: a.status === "done" ? "#2f8a5b" : a.status === "replace" ? "#b4362f" : "#c9971f", flex: "none" }} />
                 <span className="rbadge" style={{ background: a.status === "done" ? "#e2f0e9" : a.status === "replace" ? "#f7e3e3" : "#f6efd9", color: a.status === "done" ? "#2f8a5b" : a.status === "replace" ? "#b4362f" : "#6e4d12" }}>{a.status === "done" ? "Done" : a.status === "replace" ? "Replace" : "Ongoing"}</span>
-                <span style={{ fontSize: 10.5, color: "#9aa093" }}>{a.user_name || "—"} · {ts(a.created_at)}</span>
+                <span style={{ fontSize: 10.5, color: "#9aa093" }}>{a.user_name || "—"} · {fmtDateTime(a.created_at)}</span>
               </div>
               {a.remark && <div style={{ fontSize: 11.5, color: "#6b6f63", marginLeft: 12, marginTop: 2, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>{a.remark}</div>}
             </div>

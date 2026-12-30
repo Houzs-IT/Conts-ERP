@@ -82,6 +82,20 @@ const isRefusal = (e: Exit) => e.status !== '200' && e.status !== '201';
    nothing survives. Each needs a reason a reader can check, because getting one
    of these wrong is how a corrected resubmit receives the same goods twice. */
 const RELEASES_PAST_A_WRITE: Record<string, string> = {
+  "if (!wrote.ok) return refuseWithoutWriting(c, { error: 'relocate_failed', message: 'The stock could not be moved to the new warehouse, so the warehouse was not changed. Please try again.', reason: wrote.reason ?? 'unknown' }, 500);":
+    'PATCH /:id: the move is ONE insert and it was refused, so neither the stock nor the header changed.',
+  "if (!recount.ok) return refuseWithoutWriting(c, { error: 'po_recount_failed', message: 'The PO received quantity could not be recounted, so the line was not removed. Please try again.', reason: recount.reason ?? 'unknown' }, 500);":
+    'DELETE /:id/items/:itemId: runs in runScmPgCommand, which rolls the line delete back on any non-2xx answer.',
+  "if (!wrote.ok) return refuseWithoutWriting(c, { error: 'stock_reversal_failed', message: 'The received stock could not be taken back out, so the line was not removed. Please try again.', reason: wrote.reason ?? 'unknown' }, 500);":
+    'DELETE /:id/items/:itemId: runs in runScmPgCommand, which rolls the line delete back on any non-2xx answer.',
+  "if (grnHeaderErr) return refuseWithoutWriting(c, { error: 'lookup_failed', message: 'The receipt could not be re-read, so the line was not removed. Please try again.', reason: grnHeaderErr.message }, 500);":
+    'DELETE /:id/items/:itemId: runs in runScmPgCommand, which rolls the line delete back on any non-2xx answer.',
+  "if (!warehouseId) return refuseWithoutWriting(c, { error: 'warehouse_required', message: 'This receipt has no warehouse to take the goods back out of, so the line was not removed. Set the warehouse first.' }, 409);":
+    'DELETE /:id/items/:itemId: runs in runScmPgCommand, which rolls the line delete back on any non-2xx answer.',
+  'if (isStockTxFailure(postRes)) return refuseWithoutWriting(c, STOCK_TX_REFUSAL, 503);':
+    'POST / and POST /from-pos: the post is one transaction that rolled back, and dropDraftReceipt has just removed the DRAFT these handlers inserted.',
+  'if (isStockTxFailure(res)) return refuseWithoutWriting(c, STOCK_TX_REFUSAL, 503);':
+    'PATCH /:id/post: the post is one transaction that rolled back, so the GRN is still DRAFT and nothing moved.',
   'return refuseZeroCostReceipt(c, postRes.zeroCost, { nothingWritten: true });':
     'POST / and POST /from-pos: both delete their grn_items and grns rows in the two lines above, and the zero-cost gate returns before postGrnAndRollup flips status or moves stock.',
   'if (res.zeroCost) return refuseZeroCostReceipt(c, res.zeroCost, { nothingWritten: true });':

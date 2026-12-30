@@ -23,6 +23,10 @@ pages_build_output_dir = "dist"
 binding = "HYPERDRIVE"
 id = "e0781ccdee9046919161c28cb95694c0"
 
+[[hyperdrive]]
+binding = "REVIEW_HYPERDRIVE"
+id = "2316bb423d1b4d2d8fdf3069058efbcd"
+
 # Media storage for photos and documents (documents.storage_key).
 [[r2_buckets]]
 binding = "MEDIA"
@@ -56,6 +60,8 @@ HOSTPLATFORM_BASE_URL = "https://nebulapi-asg.hostplatform.com"
 # Service cases and Projects open its screens once these and the secret SCM_ENGINE_SSO_SECRET are all set.
 SCM_ENGINE_API = "https://conts-scm-engine.conts-erp.workers.dev"
 SCM_ENGINE_SITE = "https://theconts-scm-live.pages.dev"
+REVIEW_SCM_ENGINE_API = "https://conts-scm-engine-review.conts-erp.workers.dev"
+REVIEW_SCM_ENGINE_SITE = "https://theconts-scm-review.pages.dev"
 
 # ---------------------------------------------------------------------------
 # Secrets — never in this file. Set each with:
