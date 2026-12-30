@@ -1860,8 +1860,9 @@ export async function completeDoStep(c: any, sb: any, o: CompletionOrder): Promi
     return null;
   }
   const out = await callHandler(c, createDoFromSoLinesHandler, { picks, confirmShortStock: true, warehouseId: o.purchase_location_id ?? undefined });
+  /* Its stock could not leave: it was kept as a Draft, and is still this order's, so the next Complete ships that one. */
+  if (out.json.id) await sb.from('production_orders').update({ completion_do_id: out.json.id }).eq('id', o.id);
   if (out.status >= 300 || !out.json.id) return words(out.json, 'The delivery order could not be raised.');
-  await sb.from('production_orders').update({ completion_do_id: out.json.id }).eq('id', o.id);
   await carryLinePhotos(sb, o.id, out.json.id as string);
   const moved = out.json.movementErrors as string[] | undefined;
   return moved?.length ? `The delivery order was raised but its stock did not move: ${moved.join('; ')}` : null;

@@ -65,7 +65,7 @@ const JSON_COLUMNS = new Set([
   'custom_specials', 'default_free_gifts', 'default_variants', 'eligible',
   'eligible_reward_model_ids', 'field_changes', 'gifts', 'heights_sub_assemblies',
   'included_addons', 'lines', 'meta', 'modules', 'new_variants', 'old_snapshot',
-  'option_groups', 'payload', 'pieces', 'price_matrix', 'prices_by_height',
+  'option_groups', 'payload', 'pieces', 'pod_photo_keys', 'price_matrix', 'prices_by_height',
   'pwp_prices_by_height', 'reward_combo_ids', 'seat_height_prices', 'selling_prices_by_height',
   'snapshot', 'sub_assemblies', 'trigger_combo_ids', 'variants',
 ]);
