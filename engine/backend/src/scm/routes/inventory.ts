@@ -612,6 +612,50 @@ inventory.get('/products', async (c) => {
       .from('delivery_order_items').select('id, so_item_id, qty, delivery_order_id')
       .not('so_item_id', 'is', null).order('id').range(from, to)))
     : null;
+  /* Neither what was delivered nor the balances need the totals' rows, so they are read beside them too. */
+  const deliveredRead = eager((async () => {
+    const { data: demand, error: demandErr } = (await demandRead)();
+    if (demandErr) {
+      // eslint-disable-next-line no-console
+      console.error('[inventory] SO demand read failed:', (demandErr as { message?: unknown }).message ?? demandErr);
+    }
+    const demandRows = ((demand ?? []) as Array<{ id: string; item_code: string; qty: number; line_delivery_date: string | null; so: { status: string; customer_delivery_date: string | null } | Array<{ status: string; customer_delivery_date: string | null }> | null }>)
+      .map((r) => ({ id: r.id, item_code: r.item_code, qty: Number(r.qty ?? 0), line_delivery_date: r.line_delivery_date, so: Array.isArray(r.so) ? r.so[0] : r.so }))
+      .filter((r) => r.so != null && !SO_DONE.has(r.so.status) && r.qty > 0);
+
+    // Net-of-delivered per line — mirror so-stock-allocation: an open SO line's
+    // live claim is qty − Σ delivered + Σ returned, floored at 0. Summing gross
+    // qty double-counts the shipped units of a partially-delivered SO and drives
+    // available_qty wrongly negative. (Delivered lines net out here — this is the
+    // logic the PART 3 committed/delivered verification traces.)
+    const delivered = await deliveredReturnedBySoItem(
+      sb, demandRows.map((r) => r.id), linkedDoLinesRead ? (await linkedDoLinesRead)().data as LinkedDoLine[] : null);
+    return { demandRows, ...delivered };
+  })());
+  // Warehouse-scoped Stock: the totals view is a cross-warehouse rollup, so a
+  // per-warehouse view must recompute on-hand qty (balances) for the chosen
+  // warehouse only. Value is (re)computed from the open lots below for BOTH
+  // scopes, so it no longer reads v_inventory_value (which counts consignment).
+  const warehouseBalancesRead = warehouseId
+    ? eager(readByCode((batch, from, to) => ofCodes(scopeToCompany(sb
+      .from('inventory_balances').select('item_code, qty'), c)
+      .eq('warehouse_id', warehouseId), batch).order('item_code').order('warehouse_id').order('variant_key').order('company_id').range(from, to)))
+    : null;
+  /* Non-selling on-hand per SKU. Read from the balances rather than the lots so
+     it matches the Stock column's own arithmetic; scoped to the chosen
+     warehouse when there is one, so a showroom view reports all of its stock as
+     non-selling and a KL view reports none of it. Skipped entirely when the
+     company has no showroom/display/service warehouse — the common case. */
+  const nonSellingBalancesRead = eager((async () => {
+    const nonSellingIds = await loadNonSellingWarehouseIds(sb, c);
+    const scopedNonSelling = warehouseId
+      ? (nonSellingIds.has(warehouseId) ? [warehouseId] : [])
+      : [...nonSellingIds];
+    if (scopedNonSelling.length === 0) return { data: [], error: null };
+    return readByCode((batch, from, to) => ofCodes(scopeToCompany(sb
+      .from('inventory_balances').select('item_code, qty'), c)
+      .in('warehouse_id', scopedNonSelling), batch).order('item_code').order('warehouse_id').order('variant_key').order('company_id').range(from, to));
+  })());
   const { data, error } = (await totalsRead)();
   if (error) {
     if (/relation .* does not exist/i.test(error.message)) {
@@ -677,14 +721,8 @@ inventory.get('/products', async (c) => {
   const nonSellingQty = new Map<string, number>();
 
   if (codes.length > 0) {
-    // Warehouse-scoped Stock: the totals view is a cross-warehouse rollup, so a
-    // per-warehouse view must recompute on-hand qty (balances) for the chosen
-    // warehouse only. Value is (re)computed from the open lots below for BOTH
-    // scopes, so it no longer reads v_inventory_value (which counts consignment).
-    if (warehouseId) {
-      const { data: bal, error: balErr } = await readByCode((batch, from, to) => ofCodes(scopeToCompany(sb
-        .from('inventory_balances').select('item_code, qty'), c)
-        .eq('warehouse_id', warehouseId), batch).order('item_code').order('warehouse_id').order('variant_key').order('company_id').range(from, to));
+    if (warehouseBalancesRead) {
+      const { data: bal, error: balErr } = (await warehouseBalancesRead)();
       if (balErr) {
         // eslint-disable-next-line no-console
         console.error('[inventory] warehouse balances read failed:', (balErr as { message?: unknown }).message ?? balErr);
@@ -694,26 +732,13 @@ inventory.get('/products', async (c) => {
       }
     }
 
-    /* Non-selling on-hand per SKU. Read from the balances rather than the lots so
-       it matches the Stock column's own arithmetic; scoped to the chosen
-       warehouse when there is one, so a showroom view reports all of its stock as
-       non-selling and a KL view reports none of it. Skipped entirely when the
-       company has no showroom/display/service warehouse — the common case. */
-    const nonSellingIds = await loadNonSellingWarehouseIds(sb, c);
-    const scopedNonSelling = warehouseId
-      ? (nonSellingIds.has(warehouseId) ? [warehouseId] : [])
-      : [...nonSellingIds];
-    if (scopedNonSelling.length > 0) {
-      const { data: nsBal, error: nsErr } = await readByCode((batch, from, to) => ofCodes(scopeToCompany(sb
-        .from('inventory_balances').select('item_code, qty'), c)
-        .in('warehouse_id', scopedNonSelling), batch).order('item_code').order('warehouse_id').order('variant_key').order('company_id').range(from, to));
-      if (nsErr) {
-        // eslint-disable-next-line no-console
-        console.error('[inventory] non-selling balances read failed:', (nsErr as { message?: unknown }).message ?? nsErr);
-      }
-      for (const r of (nsBal ?? []) as Array<{ item_code: string; qty: number }>) {
-        nonSellingQty.set(r.item_code, (nonSellingQty.get(r.item_code) ?? 0) + Number(r.qty ?? 0));
-      }
+    const { data: nsBal, error: nsErr } = (await nonSellingBalancesRead)();
+    if (nsErr) {
+      // eslint-disable-next-line no-console
+      console.error('[inventory] non-selling balances read failed:', (nsErr as { message?: unknown }).message ?? nsErr);
+    }
+    for (const r of (nsBal ?? []) as Array<{ item_code: string; qty: number }>) {
+      nonSellingQty.set(r.item_code, (nonSellingQty.get(r.item_code) ?? 0) + Number(r.qty ?? 0));
     }
 
     // chunkIn — codes can now exceed 1000 (un-truncated catalogue), so batch the
@@ -722,22 +747,7 @@ inventory.get('/products', async (c) => {
     // and the open-lots query below are already company-scoped, so leaving demand
     // un-scoped would subtract OTHER companies' claims on a shared SKU from THIS
     // company's stock (mfg_sales_order_items carries company_id, mig 0083).
-    const { data: demand, error: demandErr } = (await demandRead)();
-    if (demandErr) {
-      // eslint-disable-next-line no-console
-      console.error('[inventory] SO demand read failed:', (demandErr as { message?: unknown }).message ?? demandErr);
-    }
-    const demandRows = ((demand ?? []) as Array<{ id: string; item_code: string; qty: number; line_delivery_date: string | null; so: { status: string; customer_delivery_date: string | null } | Array<{ status: string; customer_delivery_date: string | null }> | null }>)
-      .map((r) => ({ id: r.id, item_code: r.item_code, qty: Number(r.qty ?? 0), line_delivery_date: r.line_delivery_date, so: Array.isArray(r.so) ? r.so[0] : r.so }))
-      .filter((r) => r.so != null && !SO_DONE.has(r.so.status) && r.qty > 0);
-
-    // Net-of-delivered per line — mirror so-stock-allocation: an open SO line's
-    // live claim is qty − Σ delivered + Σ returned, floored at 0. Summing gross
-    // qty double-counts the shipped units of a partially-delivered SO and drives
-    // available_qty wrongly negative. (Delivered lines net out here — this is the
-    // logic the PART 3 committed/delivered verification traces.)
-    const { deliveredBySoItem, returnedBySoItem } = await deliveredReturnedBySoItem(
-      sb, demandRows.map((r) => r.id), linkedDoLinesRead ? (await linkedDoLinesRead)().data as LinkedDoLine[] : null);
+    const { demandRows, deliveredBySoItem, returnedBySoItem } = (await deliveredRead)();
     timer.lap('delivered');
 
     for (const r of demandRows) {
