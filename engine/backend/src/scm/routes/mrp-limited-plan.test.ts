@@ -109,6 +109,15 @@ describe('a plan limited to some item codes: a PO line of one code raised for a 
   });
 });
 
+test("a row's PO Outstanding counts the PO raised for its own project line", async () => {
+  const { skus } = await plan({
+    ...master([['TABLE', 'ACCESSORY']]),
+    mfg_sales_order_items: [soLine({ id: 'a', code: 'TABLE', qty: 3, date: '2027-01-05', project: 5 })],
+    purchase_order_items: [poLine('1', 'TABLE', 2, 'a')],
+  }, 1);
+  expect(skus.map((s) => [s.itemCode, s.qtyNeeded, s.poOutstanding, s.shortage])).toEqual([['TABLE', 3, 2, 1]]);
+});
+
 test('codes are followed along every link, and codes with none are left out', () => {
   const links = [{ poCode: 'A', soCode: 'B' }, { poCode: 'C', soCode: 'B' }, { poCode: 'C', soCode: 'D' }, { poCode: 'E', soCode: 'F' }, { poCode: 'A', soCode: null }, { poCode: 'G', soCode: 'G' }];
   expect(codesLinkedByPoLines(['A'], links).sort()).toEqual(['B', 'C', 'D']);

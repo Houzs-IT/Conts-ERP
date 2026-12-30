@@ -650,6 +650,7 @@ async function runSoStockAllocation(
     const { data: balRows, error: balanceError } = await chunkIn<{ warehouse_id: string; item_code: string; variant_key: string | null; qty: number }>(itemCodes, (batch, from, to) => pgrestIn(sb
       .from('inventory_balances')
       .select('warehouse_id, item_code, variant_key, qty'), 'item_code', batch)
+      .order('item_code').order('warehouse_id').order('variant_key').order('company_id')
       .range(from, to));
     if (balanceError) throw new Error(`allocation balance load failed: ${balanceError.message}`);
     const onHandByBucket = new Map<string, number>();

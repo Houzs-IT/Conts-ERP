@@ -103,6 +103,7 @@ import { signSoItemPhotoUrl, soItemPhotoBindings } from '../lib/r2';
 import { baseKeyOf, thumbKeyFor } from '../../services/photoThumbs';
 import { proxyFallbackPayload, type PhotoUrlPayload } from '../lib/photoProxyFallback';
 import { refuseWithoutWriting } from '../lib/no-write-refusal';
+import { FROM_SOS_NO_WRITE, mrpPlanStaleRefusal } from '../lib/mrp-plan-freshness';
 import { loadMaterialsForLines, materialIdOf, materialLineFields, materialLineRefusal, singleMaterialProject } from '../lib/renovation-po-material-lines';
 import { projectChange, projectOfSoLines, readNamedLineProjects, readNamedProject } from '../lib/po-project';
 import { noteWithClaims, savePoWithClaims } from '../../conts/claims-follow-po';
@@ -1666,6 +1667,8 @@ export async function convertSosToPosCore(c: PoConvertContext): Promise<PoConver
        part of that supply pool — NOT by per-line locking. The ordinary From-SO
        picker leaves this false → keeps its cap. */
     fromMrp?: boolean;
+    /* When the MRP plan on the buyer's screen was worked out (lib/mrp-plan-freshness.ts). */
+    planAsOf?: string;
     /* Land the created POs as DRAFT instead of SUBMITTED (owner 2026-07-17 —
        the Procurement Agent's Stage 1: propose, then approve).
 
@@ -1809,6 +1812,8 @@ export async function convertSosToPosCore(c: PoConvertContext): Promise<PoConver
 
   if (body.picks && body.picks.length > 0) {
     const ids = body.picks.map((p) => p.soItemId);
+    const stale = fromMrp ? await mrpPlanStaleRefusal(supabase, activeCompanyId(c) ?? null, ids, body.planAsOf) : null;
+    if (stale) return c.json(stale.body, stale.status);
     const { data: planRows } = await scopeToCompany(supabase
       .from('reno_beta_line_plans')
       .select('so_item_id, deliver_on')
@@ -2604,6 +2609,9 @@ mfgPurchaseOrders.post('/from-sos', async (c) => {
     env: c.env,
     json: (b, status) => ({ status: status ?? 200, body: b as Record<string, unknown> }),
   });
+  if (out.status >= 400 && FROM_SOS_NO_WRITE.has(String(out.body.error))) return refuseWithoutWriting(c, out.body, out.status as 409);
+  /* New POs are supply: drop the stored plan so the next buyer to open MRP does not see these lines as still short. */
+  if (Number(out.body.total ?? 0) > 0) await expireMrpSnapshot(c.get('supabase'), activeCompanyId(c), 'po-from-sos');
   return c.json(out.body, out.status as 201);
 });
 

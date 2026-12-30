@@ -23,6 +23,7 @@ const sku = (itemCode: string, shortage: number): MrpSku => ({
 
 const mrpData: MrpResponse = {
   asOf: '2026-11-27T00:00:00Z',
+  computedAt: '2026-11-27T01:02:03.000Z',
   categories: ['MATTRESS'], warehouses: [], sofaSets: [],
   skus: [sku('MT-SHORT', 2)],
   undated: { lines: 0, shortageUnits: 0, sofaSets: 0, sofaShortageUnits: 0, hidden: true },
@@ -78,5 +79,14 @@ describe('MRP Proceed PO draft', () => {
     await waitFor(() => expect(createPos).toHaveBeenCalledTimes(1));
     expect(createPos.mock.calls[0]![0]).not.toHaveProperty('asDraft');
     expect(await screen.findByText('Successfully created 1 PO')).toBeTruthy();
+  });
+
+  test('sends the time of the plan, and says so when another buyer ordered first', async () => {
+    createPos.mockRejectedValueOnce(Object.assign(new Error('Some of these lines were put on a PO.'), { status: 409, body: '{"error":"mrp_plan_stale"}' }));
+    const dialog = openProceedDialog();
+    fireEvent.click(within(dialog).getByRole('button', { name: /^Confirm/ }));
+    expect(await screen.findByText('Already ordered')).toBeTruthy();
+    expect(createPos.mock.calls[0]![0]).toMatchObject({ planAsOf: '2026-11-27T01:02:03.000Z' });
+    expect(screen.queryByText('Order failed')).toBeNull();
   });
 });
