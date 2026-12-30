@@ -323,6 +323,18 @@ describe('Delivery Order template', () => {
     expect(spans.some((s) => Math.abs(s.left - railX) < 0.5 && /^\d$/.test(s.text))).toBe(false);
   });
 
+  test('a DO nobody confirmed yet says DRAFT once on every page; a confirmed one never does', async () => {
+    const marks = async (status: string, lines: number) => {
+      const { doc, spans } = await renderDo(Array.from({ length: lines }, (_, i) => itemAt(i + 1)), { ...HEADER, status });
+      return { pages: doc.getNumberOfPages(), on: spans.filter((s) => s.text === 'DRAFT').map((s) => s.page) };
+    };
+    const long = await marks('DRAFT', 30);
+    expect(long.pages).toBeGreaterThan(1);
+    expect(long.on).toEqual(Array.from({ length: long.pages }, (_, i) => i + 1));
+    expect((await marks('DRAFT', 1)).on).toEqual([1]);
+    for (const status of ['LOADED', 'DISPATCHED', 'DELIVERED', 'INVOICED', 'CANCELLED']) expect((await marks(status, 1)).on).toEqual([]);
+  });
+
   test('a spilled DO repeats its column header, signs once, and numbers its own pages', async () => {
     setBrandingCache({ ...BRANDING_2990 }, '2990');
     const { doc, spans } = await renderDo(Array.from({ length: 30 }, (_, i) => itemAt(i + 1)));

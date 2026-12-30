@@ -58,7 +58,7 @@ import {
 import { isAttachmentKey, loadDocPdfPhotos } from './pdf-doc-photos';
 import { ROW_PHOTO_PX, loadRowSkuPhotos, rowSkuPhotoHooks } from './pdf-row-sku-photos';
 import { fetchDoItemPhotoBlob } from './sales-order-queries';
-import { renoDetailRows, renoLineNote, type RenoDocInfo } from './renovation-doc-print';
+import { renoDetailRows, renoLineNote, type RenoDocInfo } from './renovation-doc-print';
 /* Conts prints no "The Conts ERP · date" footer (owner, 17 Nov 2026). */
 import { CONTS_LINES_BY_NAME } from '../../../conts/flowRules';
 import { publicLinkOrigin } from '../../../conts/embed';
@@ -457,6 +457,19 @@ function drawFooterOnly(doc: Doc, header: DoHeader, pageOf: { page: number; tota
   doc.text(`${header.do_number} · Page : ${pageOf.page} of ${pageOf.total}`, PAGE_W - M, footBaseline, { align: 'right' });
 }
 
+/** A delivery order nobody confirmed yet says so across the page (owner, 30 Dec 2026): its goods have not left the
+ *  stock, so the paper must not travel with a lorry. The same mark the unposted credit note prints. */
+function drawDraftMark(doc: Doc): void {
+  doc.saveGraphicsState();
+  doc.setGState(doc.GState({ opacity: 0.14 }));
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(64);
+  doc.setTextColor(180, 30, 30);
+  doc.text('DRAFT', PAGE_W / 2, PAGE_H / 2, { align: 'center', angle: 30 });
+  doc.restoreGraphicsState();
+  setInk(doc, T.ink);
+}
+
 /* Draw ONE delivery order's content into `doc`. Does NOT create the doc or
    save — the caller finalizes, so several DOs can share one doc (batch "Export
    PDF"). The footer loop starts at the page this DO began on (startPage) so
@@ -704,11 +717,14 @@ export async function renderDeliveryOrderInto(
 
   const pageCount = doc.getNumberOfPages();
   const total = pageCount - startPage + 1;
+  /* The Consignment Note borrows this sheet under its own title; the mark is for delivery orders. */
+  const notConfirmed = !opts?.docTitle && header.status?.toUpperCase() === 'DRAFT';
   for (let p = startPage; p <= pageCount; p += 1) {
     doc.setPage(p);
     const pageOf = { page: p - startPage + 1, total };
     if (p === pageCount) drawClosing(doc, header, pageOf);
     else drawFooterOnly(doc, header, pageOf);
+    if (notConfirmed) drawDraftMark(doc);
   }
   setInk(doc, T.ink);
 }
