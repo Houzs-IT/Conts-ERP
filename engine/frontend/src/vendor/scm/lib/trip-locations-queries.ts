@@ -66,15 +66,15 @@ export function useActiveTripLocations(enabled = true) {
 
 /* ── DRIVER CAPTURE ────────────────────────────────────────────────────────*/
 
-/* The driver's own ACTIVE (IN_PROGRESS) trip, or null. The trips list is already
-   row-scoped to a Driver/Helper's own trips on the backend, so this returns only
-   trips the caller is crewed on. First IN_PROGRESS trip wins (a driver runs one
+/* The driver's own ACTIVE (IN_PROGRESS) trip, or null. `mine=1`: an office user
+   sees every trip on the board and must not be tracked as its driver, so only
+   trips the caller is crewed on come back. First IN_PROGRESS trip wins (a driver runs one
    lorry-day at a time). Cheap poll so a trip started by the dispatcher becomes
    trackable without a manual refresh. */
 export function useMyActiveTrip() {
   const q = useQuery({
-    queryKey: ['scm-trips', '', '', 'IN_PROGRESS'],
-    queryFn: () => authedFetch<{ trips: TripRow[] }>(`/trips?status=IN_PROGRESS`),
+    queryKey: ['scm-trips', '', '', 'IN_PROGRESS', 'mine'],
+    queryFn: () => authedFetch<{ trips: TripRow[] }>(`/trips?status=IN_PROGRESS&mine=1`),
     staleTime: DISPATCH_POLL_MS,
     refetchInterval: DISPATCH_POLL_MS,
   });

@@ -56,7 +56,7 @@ import {
   type MasterName as DayMasterName, type MasterLorry as DayMasterLorry,
   type MasterWarehouse as DayMasterWarehouse, type LatLng as DayLatLng,
 } from '../lib/fleet-day-view';
-import { resolveDeliveryScope, scopeMatchesAssignment, type CrewAssignment } from '../lib/deliveryScope';
+import { ownFleetScope, resolveDeliveryScope, scopeMatchesAssignment, type CrewAssignment } from '../lib/deliveryScope';
 import { reconcileStopsToBoard, reconcileFieldsFor, type ReconcileStop } from '../lib/tripReconcile';
 import { validatePing, shouldAcceptPing, latestPerDriver, PING_ACCEPTED_STATUSES } from '../lib/tripLocation';
 import { dateOrNull } from '../lib/date-coerce';
@@ -175,8 +175,11 @@ trips.get('/', async (c) => {
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   /* PER-ASSIGNEE ROW SCOPE (owner rule): a Driver/Helper sees ONLY the trips
      they are crewed on; ops/dispatcher/management resolve to `all` and see every
-     trip (the shared cross-company queue), unchanged. */
-  const scope = await resolveDeliveryScope(sb, c.get('houzsUser'));
+     trip (the shared cross-company queue), unchanged. `mine=1` asks for the
+     caller's own trips whatever their position: the phone's live GPS uses it. */
+  const user = c.get('houzsUser');
+  const scope = c.req.query('mine') === '1' ? await ownFleetScope(sb, Number(user?.id ?? 0)) : await resolveDeliveryScope(sb, user);
+  if (!scope) return c.json({ error: 'load_failed', reason: 'Could not check which trips are yours' }, 500);
   const scoped = scope.mode === 'all'
     ? (data ?? [])
     : (data ?? []).filter((r) => scopeMatchesAssignment(scope, tripAssignment(r)));
@@ -1281,17 +1284,18 @@ trips.post('/:id/location', async (c) => {
   if (!v.ok) return c.json({ error: 'invalid_ping', reason: v.error }, 400);
 
   const sb = c.get('supabase');
-  // The trip must exist, be visible to this caller, and be IN_PROGRESS. A
-  // Driver/Helper is row-scoped to their OWN trips (same self-scope as the rest
-  // of the trips router), so they can only ping a trip they are crewed on.
+  // The trip must exist, be IN_PROGRESS, and carry this caller on its crew. The
+  // position is saved as the DRIVER's, so an office user who only has the board
+  // open must never send one: it would put the lorry at the office.
   const { data: trip } = await sb.from('trips')
     .select('id, status, company_id, driver_id, helper_1_id, helper_2_id')
     .eq('id', tripId).maybeSingle();
   if (!trip) return c.json({ error: 'trip_not_found' }, 404);
   const t = trip as Record<string, unknown>;
 
-  const scope = await resolveDeliveryScope(sb, c.get('houzsUser'));
-  if (scope.mode === 'self' && !scopeMatchesAssignment(scope, tripAssignment(t))) {
+  const own = await ownFleetScope(sb, Number(c.get('houzsUser')?.id ?? 0));
+  if (!own) return c.json({ error: 'load_failed', reason: 'Could not check whose trip this is' }, 503);
+  if (!scopeMatchesAssignment(own, tripAssignment(t))) {
     return c.json({ error: 'not_your_trip' }, 403);
   }
 
