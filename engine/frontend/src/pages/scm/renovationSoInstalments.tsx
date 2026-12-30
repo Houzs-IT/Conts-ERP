@@ -47,7 +47,7 @@ export interface BillingView {
   paidBeforeGoLiveSen?: number; orderPaidBeforeGoLiveSen?: number; orderPoolSen?: number;
   /** Money recorded, order and invoices, finance has not confirmed yet. */
   waitingSen?: number;
-  revisedContractSen: number; instalments: BillingInstalment[];
+  revisedContractSen: number; creditedSen?: number; instalments: BillingInstalment[];
   /** Whether the system invoices what is paid, and what it would invoice now (BillHoldTick). */
   autoBill?: AutoBillState;
 }
@@ -172,7 +172,7 @@ export function SoInstalments({ rows, money, onBill, onPrintInvoice }: {
           <div key={r.seq} className={`flex min-w-0 flex-col gap-1 rounded-lg border p-3 ${paid ? "border-synced/30 bg-synced-bg/40" : due || part ? "border-warning-text/40" : "border-border-subtle"}`}>
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-secondary">{r.label}</span>
-              {!r.slot && <span className="text-[11px] text-ink-muted">{(r.pctBp / 100).toFixed(r.pctBp % 100 ? 1 : 0)}%</span>}
+              {!r.slot && <span className="text-[11px] text-ink-muted">{r.pctBp / 100}%</span>}
             </div>
             <div className="text-[17px] font-bold tabular-nums text-ink">{r.slot && r.amountSen === 0 ? "-" : money(r.amountSen)}</div>
             {r.voNote && <div className="text-[11px] leading-snug text-ink-muted">{r.voNote}</div>}

@@ -250,6 +250,10 @@ describe("Conts Sales order boxes", () => {
     expect(keysFor({ scInvoices: "view" })).toContain("scm.so.view_all");
   });
 
+  it("never implies signed-order terms from Sales or payment terms at Full", () => {
+    expect(keysFor({ scSales: "full", renoTerms: "full" })).not.toContain("scm.renovation.terms_signed");
+  });
+
   it("lets a ticked power override the old rule", () => {
     expect(keysFor({ scInvoices: "full", soSeeAllOrders: "none" })).not.toContain("scm.so.view_all");
     expect(keysFor({ scSales: "view", soSeeAllOrders: "view" })).toContain("scm.so.view_all");
@@ -312,6 +316,7 @@ describe("Conts Hinlim stock status area", () => {
 describe("Conts Procurement and Warehouse boxes, and the actions inside them", () => {
   const keysFor = (extra: Record<string, string>) => contsPermissions(parseContsAccess(all("none", extra))!);
   const ACTION_KEYS: Record<string, string> = {
+    renoTermsSigned: "scm.renovation.terms_signed",
     soPriceOverride: "scm.so.price_override",
     soRemoveProcessingDate: "scm.so.remove_processing_date",
     productSetupEdit: "scm.config.write",
@@ -359,6 +364,6 @@ describe("Conts Procurement and Warehouse boxes, and the actions inside them", (
 
   it("needs every new box Full for Full everywhere, but not the actions", () => {
     expect(isFullEverywhere(parseContsAccess(all("full", { scStockTakes: "edit" }))!)).toBe(false);
-    expect(isFullEverywhere(parseContsAccess(all("full", { soPriceOverride: "none", stockTakeSupervise: "none" }))!)).toBe(true);
+    expect(isFullEverywhere(parseContsAccess(all("full", { renoTermsSigned: "none", soPriceOverride: "none", stockTakeSupervise: "none" }))!)).toBe(true);
   });
 });

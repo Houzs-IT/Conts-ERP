@@ -8,6 +8,8 @@ import { newPageRooms, type SoPrintRooms } from "../../vendor/scm/lib/so-print-r
 import { renoGet, type BrandProfile, type ContractView } from "../../lib/renovation/api";
 import { soInfoApi } from "../projects/renovation/customerPropertyApi";
 import { projectDatesText } from "../projects/renovation/customerPropertyModel";
+import { formatRm } from "../../vendor/shared/renovation-money";
+import { instalmentRows } from "./renovationSoInstalments";
 
 function soPdfBrand(brand: BrandProfile): SoPdfBrand {
   return { brandName: brand.name, logoKey: brand.logoR2Key, letterhead: [...brand.companyLines, brand.contactLine].filter(Boolean) };
@@ -15,10 +17,12 @@ function soPdfBrand(brand: BrandProfile): SoPdfBrand {
 
 /** A renovation contract's brand block and instalments, as the SO PDF prints them. */
 export function soPdfContract(contract: ContractView | undefined, brand: BrandProfile | undefined): SoPdfContract | undefined {
-  return contract && brand ? {
+  if (!contract || !brand) return undefined;
+  const amountBySeq = new Map(instalmentRows(contract.billing).map((row) => [row.seq, `RM ${formatRm(row.amountSen)}`]));
+  return {
     ...soPdfBrand(brand), bankLine: brand.bankLine, termsLines: brand.termsLines,
-    instalments: contract.instalments.map((i) => ({ label: i.label, percent: `${i.pctBp / 100}%`, description: i.description })),
-  } : undefined;
+    instalments: contract.instalments.map((i) => ({ label: i.label, percent: `${i.pctBp / 100}%`, amount: amountBySeq.get(i.seq), description: i.description })),
+  };
 }
 
 /** The brand picked on the order, saved as its branding (owner, 19 Nov 2026: a Dream Crafter SO printed The Conts).

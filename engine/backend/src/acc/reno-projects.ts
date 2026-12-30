@@ -78,7 +78,7 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     inChunks(docs, (b, f, t) => sb.from('mfg_sales_orders').select('doc_no, debtor_code, debtor_name, agent').eq('company_id', companyId).in('doc_no', b).order('doc_no').range(f, t), 'orders'),
     inChunks(projectIds, (b, f, t) => sb.schema('public').from('projects').select('id, code, name, reno_stage, planned_handover_date, salesperson_name')
       .eq('company_id', companyId).in('id', b).order('id').range(f, t), 'projects'),
-    inChunks(docs, (b, f, t) => sb.from('reno_doc_instalments').select('so_doc_no, seq, label, pct_bp, trigger').in('so_doc_no', b).order('so_doc_no').order('seq').range(f, t), 'instalments'),
+    inChunks(docs, (b, f, t) => sb.from('reno_doc_instalments').select('so_doc_no, seq, label, pct_bp, amount_sen, trigger').in('so_doc_no', b).order('so_doc_no').order('seq').range(f, t), 'instalments'),
     inChunks(docs, (b, f, t) => sb.from('reno_instalment_bills').select('so_doc_no, seq, kind, amount_sen, invoice_date, sales_invoice_id, credit_note_id').in('so_doc_no', b).order('so_doc_no').order('seq').range(f, t), 'bills'),
     inChunks(docs, (b, f, t) => sb.from('mfg_sales_order_payments').select('id, so_doc_no, paid_at, amount_sen').eq('company_id', companyId).in('so_doc_no', b).order('id').range(f, t), 'order payments'),
     inChunks(docs, (b, f, t) => sb.from('sales_invoices').select('id, so_doc_no, status, total_sen, debtor_code').eq('company_id', companyId).in('so_doc_no', b).order('id').range(f, t), 'invoices'),
@@ -279,7 +279,7 @@ export async function renoProjectRows(sb: Db, companyId: number, asOf: string): 
     const myBills = bills.filter((b) => String(b.so_doc_no) === c.soDocNo && day(b.invoice_date) <= asOf && !(b.sales_invoice_id && cancelledSi.has(String(b.sales_invoice_id)))
       && !(b.credit_note_id && cancelledCn.has(String(b.credit_note_id))))
       .sort((a, b) => Number(a.seq) - Number(b.seq));
-    const schedule = instalmentPreview(myInst.map((i) => ({ seq: Number(i.seq), pctBp: Number(i.pct_bp) })), c.revisedContractSen,
+    const schedule = instalmentPreview(myInst.map((i) => ({ seq: Number(i.seq), pctBp: Number(i.pct_bp), amountSen: i.amount_sen == null ? null : Number(i.amount_sen) })), c.revisedContractSen,
       new Map(myBills.map((b) => [Number(b.seq), Number(b.amount_sen ?? 0)])), c.creditedSen, c.billedBeforeGoLiveSen);
     const due = schedule.find((i) => !i.billed && !i.beforeGoLive);
     const next = due && myInst.find((i) => Number(i.seq) === due.seq);

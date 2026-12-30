@@ -161,6 +161,7 @@ export const AREAS: Area[] = [
   { key: 'soSeeAllOrders', under: 'scSales', label: "See every salesperson's orders", group: 'Supply chain', api: [], ownGrant: true, tickAt: 'view' },
   { key: 'renoTerms', under: 'scSales', label: 'Payment terms and letterheads', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
   // Today only Full everywhere holds these engine keys; each starts unticked for everyone.
+  { key: 'renoTermsSigned', under: 'scSales', label: 'Change payment terms on signed orders', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
   { key: 'soPriceOverride', under: 'scSales', label: 'Override line price', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
   { key: 'soRemoveProcessingDate', under: 'scSales', label: 'Remove processing date', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },
   { key: 'renoBillOwn', under: 'scSales', label: 'Bill own renovation instalments', group: 'Supply chain', api: [], ownGrant: true, tickAt: 'edit' },

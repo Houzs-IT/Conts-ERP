@@ -146,7 +146,7 @@ const confirmReceipt = (id) => db.q(`update scm.acc_official_receipts set status
 const THROUGH = ['sales_invoices', 'sales_invoice_payments', 'customer_credits', 'acc_official_receipts', 'journal_entries', 'journal_entry_lines', 'reno_revenue_allocations'];
 const tables = {};
 const COPIED = ['public.companies', 'public.projects', ...['accounts', 'acc_account_roles', 'acc_item_group_accounts', 'acc_company_settings', 'debtors', 'mfg_products', 'mfg_sales_orders', 'mfg_sales_order_items',
-  'mfg_sales_order_payments', 'reno_so_contracts', 'reno_doc_sections', 'reno_doc_lines', 'reno_instalment_bills', 'reno_contract_credits', 'sales_invoice_items', ...THROUGH].map((t) => `scm.${t}`)];
+  'mfg_sales_order_payments', 'reno_so_contracts', 'reno_doc_sections', 'reno_doc_lines', 'reno_doc_instalments', 'reno_instalment_bills', 'reno_contract_credits', 'sales_invoice_items', ...THROUGH].map((t) => `scm.${t}`)];
 const keyOf = (r) => String(r.id ?? r.doc_no ?? r.so_doc_no ?? r.account_code ?? r.group_code ?? r.role ?? r.company_id);
 let copiedAt = null;
 async function copyOver() {
@@ -510,6 +510,41 @@ const run = await M.billPaidStages({ sql, sb: call().sb }, { actor: person, soDo
 same('out of time: nothing is started, and what is left is said', [run.issued, run.left.map((l) => l.noTime)], [[], [true, true, true]]);
 same('a contract that cannot be read does not stop the others', (await M.billPaidStages({ sql, sb: call().sb }, { actor: person, soDocNos: ['TC-SO-0000-000', A] })).left.map((l) => l.soDocNo), ['TC-SO-0000-000']);
 check('every journal balances', tables.journal_entries.every((e) => tables.journal_entry_lines.filter((l) => String(l.journal_entry_id) === String(e.id)).reduce((s, l) => s + Number(l.debit_sen ?? 0) - Number(l.credit_sen ?? 0), 0) === 0));
+
+/* ---------- payment terms changed on a signed order ---------- */
+const SIGNED_TERMS = ['scm.renovation.terms_signed', 'scm.so.view_all'];
+const termsOrder = await contract('TC-SO-2612-930', '2026-12-01', 'P-2-2', RM(40000));
+await signed(termsOrder, '2026-12-01');
+await confirmAndBill(await pay(termsOrder, '2026-12-02', RM(4000), 'DRAFT'));
+const changeTerms = (permissions, amounts, docNo = termsOrder, description = 'On site start') => as(permissions, 'PUT', `/sales-orders/${docNo}/payment-terms`,
+  { payments: Object.entries(amounts).map(([seq, rm]) => ({ seq: Number(seq), amountSen: RM(rm), description })) });
+const termsOf = async (docNo) => (await M.billingView(db, docNo, CO)).instalments.map((i) => i.bill?.amountSen ?? i.amountSen);
+const pctOf = async (docNo) => (await db.q('select pct_bp from scm.reno_doc_instalments where so_doc_no = $1 order by seq', [docNo])).map((r) => r.pct_bp);
+const agreedRm = { 2: 18000.5, 3: 13999.5, 4: 4000 };
+const rowsBefore = await db.q('select id, seq, pct_bp from scm.reno_doc_instalments where so_doc_no = $1 order by seq', [termsOrder]);
+same('Terms: only the tick opens it, not the other payment terms powers', [(await changeTerms([], agreedRm))[0], (await changeTerms([...FINANCE, 'scm.renovation.quote', 'scm.so.view_all'], agreedRm))[0]], [403, 403]);
+same('Terms: short of the order total is refused, and so is the invoiced payment', [(await changeTerms(SIGNED_TERMS, { 2: 18000, 3: 13000, 4: 4000 }))[0], (await changeTerms(SIGNED_TERMS, { 1: 4000, 2: 18000, 3: 14000, 4: 4000 }))[0], (await changeTerms(SIGNED_TERMS, { 2: -1, 3: 32001, 4: 4000 }))[0] >= 400], [422, 409, true]);
+same('Terms: refused, nothing moved', [await termsOf(termsOrder), await pctOf(termsOrder)], [[RM(4000), RM(20000), RM(14000), RM(2000)], [1000, 5000, 3500, 500]]);
+same('Terms: saved', (await changeTerms(SIGNED_TERMS, agreedRm))[0], 200);
+same('Terms: each payment is the RM agreed', await termsOf(termsOrder), [RM(4000), RM(18000.5), RM(13999.5), RM(4000)]);
+same('Terms: the percentages follow and add up', [(await pctOf(termsOrder)).reduce((s, bp) => s + bp, 0), (await pctOf(termsOrder))[0]], [10000, 1000]);
+same('Terms: the same rows, so the invoice keeps its payment', (await db.q('select id from scm.reno_doc_instalments where so_doc_no = $1 order by seq', [termsOrder])).map((r) => r.id), rowsBefore.map((r) => r.id));
+check('Terms: History says who changed what', (await db.q(`select actor_name_snapshot as who, field_changes::text as changes from scm.mfg_so_audit_log where so_doc_no = $1 and note ilike 'Payment terms changed%'`, [termsOrder])).some((r) => r.who === 'Fiona' && /20,000\.00/.test(r.changes) && /18,000\.50/.test(r.changes)));
+same('Terms: Renovation projects reads the same next payment', (await M.renoProjectRows(call().sb, CO, '2026-12-30')).find((r) => r.soDocNo === termsOrder)?.nextInstalment?.amountSen ?? null, RM(18000.5));
+await variation(termsOrder, 1000, '2026-12-15');
+same('Terms: a later variation order lands on the last payment', await termsOf(termsOrder), [RM(4000), RM(18000.5), RM(13999.5), RM(5000)]);
+same('Terms: once paid, the invoice is the RM agreed', (await confirmAndBill(await pay(termsOrder, '2026-12-16', RM(18000.5), 'DRAFT'))).issued.map(([seq, sen]) => [seq, sen]), [[2, RM(18000.5)]]);
+await confirmAndBill(await pay(termsOrder, '2026-12-17', RM(18999.5), 'DRAFT'));
+same('Terms: with every payment invoiced it is locked', [(await billsOf(termsOrder)).map((b) => b.sen), (await changeTerms(SIGNED_TERMS, { 4: 5000 }))[0]], [[RM(4000), RM(18000.5), RM(13999.5), RM(5000)], 409]);
+const carriedOrder = await contract('TC-SO-2612-931', '2026-12-01', 'P-3-3', RM(10000));
+await db.q(`update scm.reno_so_contracts set billed_before_golive_sen = $2, golive_contract_sen = $3 where so_doc_no = $1`, [carriedOrder, RM(1000), RM(10000)]);
+await tx((d) => M.setBillHold(d, person, carriedOrder, true));
+same('Terms, carried order: what AutoCount invoiced stays, the later payments change', [(await changeTerms(SIGNED_TERMS, { 2: 4500, 3: 4000, 4: 500 }, carriedOrder))[0], (await M.billingView(db, carriedOrder, CO)).instalments.map((i) => [i.billedBeforeGoLive, i.beforeGoLiveSen, i.amountSen])],
+  [200, [[true, RM(1000), 0], [false, 0, RM(4500)], [false, 0, RM(4000)], [false, 0, RM(500)]]]);
+await db.q(`update scm.mfg_sales_orders set status = 'CLOSED' where doc_no = $1`, [carriedOrder]);
+same('Terms, carried order: a closed order can be corrected too', await changeTerms(SIGNED_TERMS, { 2: 5000, 3: 3500, 4: 500 }, carriedOrder), [200, { soDocNo: carriedOrder, instalments: 4 }]);
+await db.q(`update scm.mfg_sales_orders set status = 'CANCELLED' where doc_no = $1`, [carriedOrder]);
+same('Terms, carried order: a cancelled one cannot', (await changeTerms(SIGNED_TERMS, { 2: 5000, 3: 3500, 4: 500 }, carriedOrder))[0] >= 400, true);
 
 /* ---------- the code before its migration ---------- */
 const reversal = readFileSync(join(root, 'migrations-pg/0572_reno_auto_bill.sql'), 'utf8').split('\n').filter((l) => l.startsWith('-- REVERSAL') || l.startsWith('--   alter table')).join(' ').replace(/--/g, ' ').replace(/^.*?:/, '');

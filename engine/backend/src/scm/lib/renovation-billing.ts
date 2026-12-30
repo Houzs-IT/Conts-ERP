@@ -47,7 +47,7 @@
 import { auditSo, mintDocNo, refuse, todayKl, yymmOf, type RenoDb, type UnsafeRunner, renoDbOf } from './renovation-db';
 import { readContractHead, recomputeSoHeader, RENO_LIVE_STATUSES } from './renovation-so';
 import type { RenoActor } from './renovation-quotation';
-import { BP_SCALE, instalmentBillRange, instalmentPreview, instalmentVoShares, nextInstalmentAmount, type VoMoney } from '../shared/renovation-money';
+import { BP_SCALE, instalmentBillRange, instalmentPreview, instalmentVoShares, hasAgreedAmounts, nextInstalmentAmount, type VoMoney } from '../shared/renovation-money';
 import { fmtSen } from '../shared/format';
 import { creditNotMoney } from './credit-once';
 import { renderRenoDescription } from './reno-invoice-description';
@@ -66,7 +66,7 @@ export interface BillRow {
 }
 
 export interface BillingInstalment {
-  id: string; seq: number; label: string; pctBp: number; cumBp: number; description: string; stageCode: string | null;
+  id: string; seq: number; label: string; pctBp: number; agreedSen: number | null; cumBp: number; description: string; stageCode: string | null;
   trigger: string; bill: BillRow | null; isNext: boolean;
   /** Covered by what AutoCount invoiced before go-live: shown as billed before go-live, never billed here. */
   billedBeforeGoLive: boolean;
@@ -179,8 +179,8 @@ export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: read
         where o.doc_no in (select jsonb_array_elements_text($1::text::jsonb)) and ($2::bigint is null or o.company_id = $2)`,
       [docsJson, companyId ?? null],
     ),
-    db.q<{ id: string; so_doc_no: string; seq: number; label: string; pct_bp: number; description: string; stage_code: string | null; trigger: string }>(
-      `select id, so_doc_no, seq, label, pct_bp, description, stage_code, trigger from scm.reno_doc_instalments
+    db.q<{ id: string; so_doc_no: string; seq: number; label: string; pct_bp: number; amount_sen?: number | string | null; description: string; stage_code: string | null; trigger: string }>(
+      `select id, so_doc_no, seq, label, pct_bp, amount_sen, description, stage_code, trigger from scm.reno_doc_instalments
         where so_doc_no in (select jsonb_array_elements_text($1::text::jsonb)) order by so_doc_no, seq`,
       [docsJson],
     ),
@@ -271,7 +271,7 @@ export async function billingViews(runner: RenoDb | UnsafeRunner, soDocNos: read
   for (const so of sos) {
     const instalments = instRows
       .filter((r) => r.so_doc_no === so.doc_no)
-      .map((r) => ({ id: r.id, seq: Number(r.seq), label: r.label, pctBp: Number(r.pct_bp), description: r.description, stageCode: r.stage_code, trigger: r.trigger }));
+      .map((r) => ({ id: r.id, seq: Number(r.seq), label: r.label, pctBp: Number(r.pct_bp), amountSen: r.amount_sen == null ? null : Number(r.amount_sen), description: r.description, stageCode: r.stage_code, trigger: r.trigger }));
     const soBills = bills.filter((b) => b.so_doc_no === so.doc_no);
     const credits: ContractCredit[] = creditRows.filter((r) => r.so_doc_no === so.doc_no).map((r) => ({
       creditNoteId: r.credit_note_id, noteNumber: r.note_number, amountSen: Number(r.amount_sen), noteDate: r.note_date, reason: r.reason, noteStatus: r.cn_status,
@@ -324,7 +324,7 @@ export function assembleView(
   status: string,
   originalContractSen: number | null,
   revised: number,
-  instalments: Array<{ id: string; seq: number; label: string; pctBp: number; description: string; stageCode: string | null; trigger: string }>,
+  instalments: Array<{ id: string; seq: number; label: string; pctBp: number; amountSen?: number | null; description: string; stageCode: string | null; trigger: string }>,
   bills: Array<{
     instalment_id: string; seq: number; kind: BillRow['kind']; amount_sen: number; billed_at?: string | null; invoice_date: string; invoice_number: string | null;
     sales_invoice_id: string | null; note_number: string | null; credit_note_id: string | null; paid_sen: number | null; si_status: string | null; cn_status: string | null;
@@ -381,7 +381,9 @@ export function assembleView(
     const b = billByInst.get(i.id);
     if (b) billedMap.set(i.seq, Number(b.amount_sen));
   }
-  const preview = instalmentPreview(instalments.map((i) => ({ seq: i.seq, pctBp: i.pctBp })), revised, billedMap, creditedSen, billedBeforeGoLiveSen);
+  const schedule = instalments.map((i) => ({ seq: i.seq, pctBp: i.pctBp, amountSen: i.amountSen ?? null }));
+  const hasAgreed = hasAgreedAmounts(schedule);
+  const preview = instalmentPreview(schedule, revised, billedMap, creditedSen, billedBeforeGoLiveSen);
   const covered = new Set(preview.filter((p) => p.beforeGoLive).map((p) => p.seq));
   const nextSeq = [...instalments].sort((a, b) => a.seq - b.seq).find((i) => !billByInst.has(i.id) && !covered.has(i.seq))?.seq ?? null;
   /* A covered instalment's share of what AutoCount invoiced: its cumulative target (the one instalmentPreview tested
@@ -393,11 +395,11 @@ export function assembleView(
   const shareOf = new Map<number, number>();
   const paidOfSeq = new Map<number, number>();
   if (billedBeforeGoLiveSen > 0) {
-    const sched = [...instalments].sort((a, b) => a.seq - b.seq).map((i) => ({ seq: i.seq, pctBp: i.pctBp }));
+    const sched = [...schedule].sort((a, b) => a.seq - b.seq);
     let prevTarget = 0;
     let left = paidBefore;
     for (const r of sched) {
-      const target = nextInstalmentAmount({ instalments: sched, seq: r.seq, revisedContractSen: revised, billedSen: 0 }).targetSen;
+      const target = nextInstalmentAmount({ instalments: sched, seq: r.seq, revisedContractSen: hasAgreed ? revised + creditedSen : revised, billedSen: 0 }).targetSen;
       if (covered.has(r.seq)) {
         const share = Math.max(0, target - prevTarget);
         const take = Math.min(left, share);
@@ -420,8 +422,10 @@ export function assembleView(
     ...[...covered].map((seq) => [seq, 0] as const),
     ...live.map((b) => [Number(b.seq), b.billed_at ? Date.parse(b.billed_at) : 0] as const),
   ]);
-  const vosHere = billedBeforeGoLiveSen <= 0 ? vos : goLiveContractSen === null ? [] : vosSinceGoLive(vos, revised + creditedSen - goLiveContractSen);
-  const voShareOf = new Map(instalmentVoShares(instalments.map((i) => ({ seq: i.seq, pctBp: i.pctBp })), vosHere, billedAt).map((v) => [v.seq, v]));
+  const agreedTotalSen = schedule.reduce((s, i) => s + (i.amountSen ?? 0), 0);
+  const vosHere = hasAgreed ? vosSinceGoLive(vos, revised + creditedSen - agreedTotalSen)
+    : billedBeforeGoLiveSen <= 0 ? vos : goLiveContractSen === null ? [] : vosSinceGoLive(vos, revised + creditedSen - goLiveContractSen);
+  const voShareOf = new Map(instalmentVoShares(schedule, vosHere, billedAt).map((v) => [v.seq, v]));
   let cum = 0;
   const rows: BillingInstalment[] = instalments.map((i) => {
     cum += i.pctBp;
@@ -430,7 +434,7 @@ export function assembleView(
     const share = shareOf.get(i.seq) ?? 0;
     const paidHere = paidOfSeq.get(i.seq) ?? 0;
     return {
-      id: i.id, seq: i.seq, label: i.label, pctBp: i.pctBp, cumBp: cum, description: i.description, stageCode: i.stageCode, trigger: i.trigger,
+      id: i.id, seq: i.seq, label: i.label, pctBp: i.pctBp, agreedSen: i.amountSen ?? null, cumBp: cum, description: i.description, stageCode: i.stageCode, trigger: i.trigger,
       isNext: i.seq === nextSeq,
       billedBeforeGoLive: before,
       beforeGoLiveSen: share,
@@ -505,11 +509,13 @@ export async function billInstalment(
   if (inst.bill) throw refuse(409, 'already_billed', `Instalment ${inst.seq} is already billed.`);
   if (!inst.isNext) throw refuse(409, 'not_next', `Bill instalment ${view.nextSeq} first: instalments are billed in order.`, { nextSeq: view.nextSeq });
   const billedBefore = billedBeforeInstalment(view, inst.seq);
+  const schedule = view.instalments.map((i) => ({ seq: i.seq, pctBp: i.pctBp, amountSen: i.agreedSen }));
   const n = nextInstalmentAmount({
-    instalments: view.instalments.map((i) => ({ seq: i.seq, pctBp: i.pctBp })),
+    instalments: schedule,
     seq: inst.seq,
     revisedContractSen: view.revisedContractSen,
     billedSen: billedBefore,
+    creditedSen: view.creditedSen,
   });
   if (n.amountSen !== body.expectedAmountSen) {
     throw refuse(409, 'stale_amount', 'The amount changed since this screen was opened (a variation order moved the contract sum). Check the new amount and bill again.',
@@ -539,7 +545,7 @@ export async function billInstalment(
     ? (tpl?.reno_invoice_description_conts ?? DEFAULT_RENO_DESCRIPTION_CONTS)
     : (tpl?.reno_invoice_description ?? null);
   /* A raised amount prints the share of the contract it is, e.g. 20% where the schedule said 15%. */
-  const scheduled = nextInstalmentAmount({ instalments: view.instalments.map((i) => ({ seq: i.seq, pctBp: i.pctBp })), seq: inst.seq, revisedContractSen: view.revisedContractSen, billedSen: billedBefore }).amountSen;
+  const scheduled = nextInstalmentAmount({ instalments: schedule, seq: inst.seq, revisedContractSen: view.revisedContractSen, billedSen: billedBefore, creditedSen: view.creditedSen }).amountSen;
   const pctBp = n.amountSen !== scheduled && view.revisedContractSen > 0 ? Math.round((n.amountSen * BP_SCALE) / view.revisedContractSen) : inst.pctBp;
   const label = renderRenoDescription(template, { seq: inst.seq, pctBp, label: inst.label, soDocNo });
   const creditLabel = `Credit: ${label}`.length > MAX_DESCRIPTION ? `Credit: ${label}`.slice(0, MAX_DESCRIPTION - 1) + '…' : `Credit: ${label}`;
