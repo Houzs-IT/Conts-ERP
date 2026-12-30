@@ -50,7 +50,7 @@ export function useConfirmRenovationDraft(): (draft: DraftToConfirm) => Promise<
     if (!(await askConfirm(confirmDraftQuestion(draft.doc_no)))) return false;
     if (problems.length === 0) return true;
     const saved = { customerName: draft.debtor_name ?? "", customerPhone: draft.phone ?? "" };
-    const customer = await askCustomer(saved, "Save and confirm", { canEditName: true, isPhoneOptional: true });
+    const customer = await askCustomer(saved, "Save and confirm", { canEditName: true });
     return customer !== null && saveCustomer(draft.doc_no, customer);
   };
 

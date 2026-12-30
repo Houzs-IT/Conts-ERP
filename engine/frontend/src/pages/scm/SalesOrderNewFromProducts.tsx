@@ -244,7 +244,7 @@ export function SalesOrderNewFromProducts() {
   // Submit
   const [postError, setPostError] = useState<string | null>(null);
   const notify = useNotify();
-  const customerValid = customer.name.trim() && customer.phone.trim();
+  const customerValid = customer.name.trim();
   const canSubmit = customerValid && cartLines.length > 0 && !create.isPending;
 
   /* Backend authors the blocker list (owner 2026-09-16); a cart CAN mix sofa +
@@ -252,13 +252,12 @@ export function SalesOrderNewFromProducts() {
      turns the cart into the validate payload; this surface just displays. */
   const buildValidateDraft = useCallback(() => ({
     debtorName: customer.name,
-    phone: customer.phone,
     items: cartLines.map((l) => ({ itemCode: l.code, itemGroup: itemGroupFor(l.sku.category), qty: l.qty })),
     asDraft: landsDraft,
     hasVenue: true,
     hasSalesperson: true,
     companyCode: branding.companyCode,
-  }), [customer.name, customer.phone, cartLines, landsDraft, branding.companyCode]);
+  }), [customer.name, cartLines, landsDraft, branding.companyCode]);
   const liveValidateDraft = useMemo(() => buildValidateDraft(), [buildValidateDraft]);
   const { problems: blockingProblems } = useSoValidate(liveValidateDraft, cartLines.length > 0);
   const openBlockingList = () => {
@@ -854,9 +853,7 @@ function CartCard({
       {/* Validation hint */}
       {showValidation && !canSubmit && (
         <div className="mt-3 rounded-md border border-err/40 bg-err/5 p-2.5 text-[11.5px] text-err">
-          {(!customer.name.trim() || !customer.phone.trim()) && (
-            <div>Customer name and phone are required.</div>
-          )}
+          {!customer.name.trim() && <div>Customer name is required.</div>}
           {cartLines.length === 0 && <div>Add at least one product first.</div>}
         </div>
       )}
@@ -915,7 +912,6 @@ function CustomerBlock({
     setShowSuggest(false);
   };
   const nameMissing = showValidation && !customer.name.trim();
-  const phoneMissing = showValidation && !customer.phone.trim();
   return (
     <div>
       <div className="text-[10px] font-semibold uppercase tracking-brand text-ink-muted">
@@ -962,10 +958,7 @@ function CustomerBlock({
         <PhoneInput
             value={customer.phone}
             onChange={(v) => setCustomer({ ...customer, phone: v })}
-            className={cn(
-            "block w-full rounded-md border bg-surface px-3 py-1.5 font-money text-[12.5px] text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20",
-            phoneMissing ? "border-err" : "border-border",
-            )}
+            className="block w-full rounded-md border border-border bg-surface px-3 py-1.5 font-money text-[12.5px] text-ink outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
           />
         <input
           type="email"

@@ -1311,7 +1311,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoVenue]);
 
-  /* Customer name is compulsory on every SO, phone too. We no longer pre-disable the Save
+  /* Customer name is compulsory on every SO. We no longer pre-disable the Save
      button on it — onSave validates and tells the operator exactly what's
      missing (a silently-greyed button left them guessing). */
 
@@ -1600,7 +1600,6 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
      wording is the server's collectSoSubmitProblems. */
   const buildValidateDraft = useCallback((asDraftFlag: boolean) => ({
     debtorName,
-    phone,
     items: lines.map((l) => ({
       itemCode: l.itemCode, itemGroup: l.itemGroup, variants: l.variants, ...qtySaveFields(l.qty, false), unitPriceSen: l.unitPriceSen, discountSen: l.discountSen,
     })),
@@ -1629,7 +1628,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     })),
     /* Renovation mode: no fair and no venue; the block's own required fields instead. */
     ...(reno ? { renovation: { ...toRenovationBlock(renoInfo), instalments: instalmentsForSave(soInstalments) }, noFair: true } : {}),
-  }), [debtorName, phone, lines, effectiveVenueId, fairPick, noFair, salespersonId, branding.companyCode, salesLocation, state, processingDate, deliveryDate, fillAddressLater, address1, address2, city, postcode, paymentDrafts, reno, renoInfo, soInstalments]);
+  }), [debtorName, lines, effectiveVenueId, fairPick, noFair, salespersonId, branding.companyCode, salesLocation, state, processingDate, deliveryDate, fillAddressLater, address1, address2, city, postcode, paymentDrafts, reno, renoInfo, soInstalments]);
 
   /* Live "Can't save — N to fix" list, asked of the backend as the operator
      types (debounced). Based on the CONFIRMED create (asDraft:false), which is
@@ -2298,7 +2297,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
             </label>
             )}
             <label className={`${styles.field} ${reno ? styles.renoSpan2 : ''}`} style={reno ? undefined : { gridColumn: 'span 2' }}>
-              <span className={`${styles.fieldLabel} ${styles.fieldLabelReq}`}>Phone <span className={styles.req}>*</span></span>
+              <span className={styles.fieldLabel}>Phone</span>
               <PhoneInput
                 className={styles.fieldInput}
                 value={phone}
