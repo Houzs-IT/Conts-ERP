@@ -19,10 +19,10 @@ import { fmtDate, fmtSenPlain, todayMY } from "../vendor/shared/format";
 import { startsIn, useSaveCostShares, useSaveSignedOn, type PerformanceRead } from "./pnlQueries";
 import { recordsSideOf } from "./pnlRecords";
 import {
-  BRAND_LABEL, KINDS_OF, KIND_LABEL, PERFORMANCE_NOTES, RENO_COLUMN, RENO_KINDS, WHY, amountOf, brandColumns, countedOf, dayOf, notCountedOf, ordersSheets, ordersWords,
-  performanceChecks, sharesAt, type CostShareSet, type CostShares, type RenoBrand, type RenoOrder, type RenoPerformanceAnswer,
+  BRAND_LABEL, KINDS_OF, KIND_LABEL, PERFORMANCE_NOTES, RENO_COLUMN, RENO_KINDS, WHY, amountOf, countedOf, dayOf, notCountedOf, ordersSheets, ordersWords, performanceChecks,
+  sharesAt, type CostShareSet, type CostShares, type RenoBrand, type RenoOrder, type RenoPerformanceAnswer,
 } from "./pnlReno";
-import { linesAtLevel, monthWords, sideSheet, statementSheet, viewInfo, viewName } from "./profitAndLossData";
+import { PCT_NOTE, linesAtLevel, monthWords, sideSheet, statementSheet, viewInfo, viewName } from "./profitAndLossData";
 import { C, ChecksCard, DepartmentRow, SideTable, StatTiles, StatementHead, StatementTable, ToolButton, card, profitStats, td, th, type StatementPeriod } from "./statementParts";
 
 /** Who sets the percentages and the signed days: finance, as the server asks. */
@@ -35,11 +35,11 @@ export function RenoPerformance({ read, period, children }: { read: PerformanceR
   const info = viewInfo("renovation");
   const ready = read.state === "ready" ? read : null;
   const words = ready?.words ?? period.words;
-  const columns = brandColumns(words);
+  const columns = ready?.columns ?? [];
   const shown = ready ? linesAtLevel(ready.lines, level) : [];
   const comparison = ready ? linesAtLevel(ready.comparison, level) : [];
   const checks = ready ? performanceChecks(ready.answer) : [];
-  const notes = [...(period.open ? [period.open] : []), ...PERFORMANCE_NOTES];
+  const notes = [...(period.open ? [period.open] : []), ...(ready && ready.tiles.marginPct !== null ? [PCT_NOTE] : []), ...PERFORMANCE_NOTES];
   const stats = profitStats(ready?.tiles ?? null, {
     names: ["GROSS PROFIT", "ORDERS SIGNED", "COST OF SALES", "GROSS MARGIN"],
     says: [ready ? ordersWords(countedOf(ready.answer).length) : "", "Expected cost, with the other costs as booked", "Gross profit ÷ orders signed"],

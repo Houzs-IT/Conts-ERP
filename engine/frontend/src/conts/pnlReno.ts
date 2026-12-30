@@ -6,14 +6,15 @@
 //   · Actual: the department in the ledger, as every other view's, by brand too (owner, 29 Dec 2026).
 // Below the orders and their expected cost, Performance has the ledger's own lines: salaries, every other cost, the
 // expenses. So it differs from Actual by the income and the cost of the projects alone, and actualComparison goes from one
-// net profit to the other by those. A brand is a column: a The Conts order is a package at one price, a Dream Crafter order
-// goes by kind of work.
+// net profit to the other by those. A brand is a column, in the period and in each of its months (owner, 30 Dec 2026): a The
+// Conts order is a package at one price, a Dream Crafter order goes by kind of work.
 import { pctLabel } from "../pages/renovation/shared";
 import { fmtDate } from "../vendor/shared/format";
 import { mergeColumns, type FlatLine, type MonthColumn, type MonthlyLine } from "../vendor/scm/lib/report-monthly";
 import type { SheetTable } from "../vendor/scm/lib/report-sheet";
 import { count } from "./pnlRecords";
-import { inBlocks, lessLines, recut, sideSheet, sumRows, tilesOf, withPcts, type SideColumn, type Tiles } from "./profitAndLossData";
+import { inBlocks, lessLines, periodWords, recut, sideSheet, sumRows, withPcts, type SideColumn } from "./profitAndLossData";
+import type { StatementColumn } from "./statementParts";
 
 /* ── What the backend answers ───────────────────────────────────────────── */
 
@@ -32,13 +33,18 @@ export type RenoOrder = {
   /** Why it is not counted; null when it is. */
   why: null | "autocount" | "other_month" | "not_contract";
 };
-export type RenoPerformanceAnswer = {
-  /** The first month that has shares; null when none are set. Nothing before it is counted or listed. */
-  startMonth: string | null;
+/** What the orders signed in a period come to. */
+export type SignedOrders = {
   /** The kinds that have orders. `ratesBp`: the shares the period's months were worked out at. */
   kinds: Array<{ kind: RenoKind; salesSen: number; costSen: number; ratesBp: number[] }>;
   /** Dream Crafter's discounts, below zero: they lower the sales and not the cost. */
   discountSen: number;
+};
+export type RenoPerformanceAnswer = SignedOrders & {
+  /** The first month that has shares; null when none are set. Nothing before it is counted or listed. */
+  startMonth: string | null;
+  /** Each month (YYYY-MM) that has orders counted. */
+  months: Array<SignedOrders & { month: string }>;
   orders: RenoOrder[];
   /** Products no income account says the kind of: their price is with the fee and others. */
   unsorted: string[];
@@ -61,27 +67,40 @@ export function sharesAt(rates: readonly CostShareSet[], month: string): CostSha
 
 /* ── By brand ───────────────────────────────────────────────────────────── */
 
-/** The three columns. `cumulative` marks Total renovation, banded as the months-together column is; `totalKey`, its cells' key. */
-export const brandColumns = (periodName: string, totalKey = "total"): Array<MonthColumn & { sub: string }> => [
-  { key: "theconts", label: BRAND_LABEL.theconts, sub: "Whole packages", from: "", to: "", cumulative: false },
-  { key: "dreamcrafter", label: BRAND_LABEL.dreamcrafter, sub: "By kind of work", from: "", to: "", cumulative: false },
-  { key: totalKey, label: "Total renovation", sub: periodName, from: "", to: "", cumulative: true },
-];
+/** A column of a period's or a month's: one brand's (`split`), or the two together's. */
+export type BrandColumn = StatementColumn & { split?: RenoBrand };
+/** The key of a brand's cells; the two together have their period's own. */
+const brandKey = (period: string, brand: RenoBrand): string => `${period}:${brand}`;
 
-/** The department's P&L in the ledger for a period, and each brand's. `supply`: the department's; `theConts`: its The Conts
-    team's. Every other line is Dream Crafter's, as in the ledger, those of no team too. An account the two brands cancel out on
-    is no line of the department's: put back at nothing, so that each brand has its own. */
-function byBrand(supply: FlatLine[], theConts: FlatLine[]): Record<RenoBrand | "total", FlatLine[]> {
+/** Three columns for each of the periods: the brands, then the two together, banded as the months-together column is
+    (`cumulative`). A period alone says under them what each brand sells; several each have their name over their three. */
+export const brandColumns = (periods: readonly MonthColumn[]): BrandColumn[] => periods.flatMap((p) => {
+  const said = (sub: string) => (periods.length > 1 ? { headerGroup: p.label } : { sub });
+  const brand = (split: RenoBrand, sub: string): BrandColumn => ({ ...p, key: brandKey(p.key, split), label: BRAND_LABEL[split], cumulative: false, split, ...said(sub) });
+  return [brand("theconts", "Whole packages"), brand("dreamcrafter", "By kind of work"), { ...p, label: "Total renovation", cumulative: true, ...said(periodWords(p)) }];
+});
+
+/** The ledger's P&L for a column's months: the department's, and its The Conts team's. */
+export type RenoLedger = { key: string; supply: FlatLine[]; theConts: FlatLine[] };
+
+/** The department's P&L in the ledger, and each brand's: every line that is not The Conts' is Dream Crafter's, as in the
+    ledger, those of no team too. An account the two brands cancel out on is no line of the department's: put back at nothing,
+    so that each brand has its own. */
+function byBrand({ supply, theConts }: RenoLedger): Record<RenoBrand | "total", FlatLine[]> {
   const total = mergeColumns([{ key: "supply", lines: supply }, { key: "theconts", lines: theConts }])
     .map(({ cells, ...l }): FlatLine => ({ ...l, amountSen: cells.supply?.amountSen ?? 0, pct: null }));
   return { total, theconts: theConts, dreamcrafter: lessLines(total, [theConts]) };
 }
 
-/** Actual's lines in the three columns, the whole first: it has every line the brands have. `supply` and `theConts`: as
-    byBrand's; `totalKey`: as brandColumns'. */
-export function actualLines(supply: FlatLine[], theConts: FlatLine[], totalKey: string): Array<{ key: string; lines: FlatLine[] }> {
-  const of = byBrand(supply, theConts);
-  return [{ key: totalKey, lines: withPcts(of.total) }, ...BRANDS.map((key) => ({ key, lines: withPcts(of[key]) }))];
+type ColumnLines = { key: string; lines: FlatLine[] };
+/** A period's lines in its three columns, the whole first: it has every line the brands have. */
+const inColumns = (period: string, linesOf: (brand: RenoBrand | "total") => FlatLine[]): ColumnLines[] =>
+  [{ key: period, lines: withPcts(linesOf("total")) }, ...BRANDS.map((b) => ({ key: brandKey(period, b), lines: withPcts(linesOf(b)) }))];
+
+/** Actual's lines for one of the periods, in its three columns. */
+export function actualLines(ledger: RenoLedger): ColumnLines[] {
+  const of = byBrand(ledger);
+  return inColumns(ledger.key, (brand) => of[brand]);
 }
 
 /* ── Performance's statement ────────────────────────────────────────────── */
@@ -94,7 +113,7 @@ const isProjectCost = (l: FlatLine): boolean => PROJECT_COSTS.test(l.code ?? "")
 const sum = (list: ReadonlyArray<{ salesSen: number; costSen: number }>, of: "salesSen" | "costSen"): number => list.reduce((n, x) => n + x[of], 0);
 
 /** One column: its orders and their expected cost, then the ledger's other lines, with the profits moved by the difference. */
-function columnLines(p: RenoPerformanceAnswer, brand: RenoBrand | "total", ledger: readonly FlatLine[]): FlatLine[] {
+function columnLines(p: SignedOrders, brand: RenoBrand | "total", ledger: readonly FlatLine[]): FlatLine[] {
   const kinds = p.kinds.filter((k) => brand === "total" || KINDS_OF[brand].includes(k.kind));
   const discountSen = brand === "theconts" ? 0 : p.discountSen;
   const salesSen = sum(kinds, "salesSen") + discountSen;
@@ -120,23 +139,24 @@ function columnLines(p: RenoPerformanceAnswer, brand: RenoBrand | "total", ledge
   ];
 }
 
-/** The statement, with a cell per brand and the total, and the total's four figures. `supply` and `theConts`: as byBrand's. */
-export function renoStatement(p: RenoPerformanceAnswer, supply: FlatLine[], theConts: FlatLine[]): { lines: MonthlyLine[]; tiles: Tiles } {
-  const ledger = byBrand(supply, theConts);
-  const column = (key: RenoBrand | "total") => ({ key, lines: withPcts(columnLines(p, key, ledger[key])) });
-  const total = column("total");
-  return { lines: mergeColumns([total, ...BRANDS.map(column)]), tiles: tilesOf(total.lines) };
+/** The statement: each of the periods in its three columns. `whole`: the first one's lines, the two brands together. */
+export function renoStatement(periods: ReadonlyArray<RenoLedger & { signed: SignedOrders }>): { lines: MonthlyLine[]; whole: FlatLine[] } {
+  const columns = periods.flatMap((p) => {
+    const ledger = byBrand(p);
+    return inColumns(p.key, (brand) => columnLines(p.signed, brand, ledger[brand]));
+  });
+  return { lines: mergeColumns(columns), whole: columns[0]!.lines };
 }
 
 /* ── Compared with Actual ───────────────────────────────────────────────── */
 
 export const RENO_COLUMN: SideColumn = { key: "total", label: "Total renovation" };
 
-/** From the net profit on this page to the one on Actual: what each step adds, a minus in brackets. `lines`: renoStatement's;
-    `supply`: as its. */
-export function actualComparison(lines: readonly MonthlyLine[], supply: readonly FlatLine[]): MonthlyLine[] {
-  const here = (id: string): number => lines.find((l) => l.id === id)?.cells.total?.amountSen ?? 0;
-  const actual = (id: string): number => supply.find((l) => l.id === id)?.amountSen ?? 0;
+/** From the net profit on this page to the one on Actual: what each step adds, a minus in brackets. `whole`: renoStatement's;
+    `supply`: the ledger's for the same months. */
+export function actualComparison(whole: readonly FlatLine[], supply: readonly FlatLine[]): MonthlyLine[] {
+  const amountIn = (lines: readonly FlatLine[]) => (id: string): number => lines.find((l) => l.id === id)?.amountSen ?? 0;
+  const [here, actual] = [amountIn(whole), amountIn(supply)];
   const step = (id: string, label: string, kind: MonthlyLine["kind"], depth: number, amountSen: number): MonthlyLine =>
     ({ id: `cmp:${id}`, label, kind, depth, cells: { total: { amountSen, pct: null } } });
   const spentSen = sumRows(inBlocks(supply, ["costOfSales"]).filter(isProjectCost));

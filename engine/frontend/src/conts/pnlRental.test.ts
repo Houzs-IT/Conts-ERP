@@ -144,14 +144,14 @@ describe("Rental from the records", () => {
     expect(recordsNotes({ ...SPLIT, leftOut: { own: 0, none: 0 }, cleaning: { internalSen: 1, cleans: 1, noCost: 0 }, paidBack: [], o2Left: { chargesSen: 0, creditsSen: 0 } }, false)).toHaveLength(2);
   });
 
-  it("prints as the page shows: a % on the profits alone, a dash where a contract type can have no figure, nothing below", () => {
+  it("prints as the page shows: each figure's % of its own column's income, a dash where a contract type can have no figure, nothing below", () => {
     const t = statementSheet(splitColumns("Nov 2026"), ["split:blk:owners", "split:owners:back", "net:operator", "tot:expenses"].map((id) => row(id)));
     expect(t.columns.map((c) => c.label)).toEqual(["PS", "%", "LT", "%", "LM", "%", "R2R", "%", "Total rental", "%"]);
     expect(t.rows.map((r) => r.cells)).toEqual([
       [],
-      ["–", "", -22_000, "", "–", "", "–", "", -22_000, ""],
+      ["–", "", -22_000, -7.3, "–", "", "–", "", -22_000, -1.4],
       [185_000, 18.5, -27_000, -9, 5_000, 10, 5_000, 2.8, 168_000, 11],
-      ["", "", "", "", "", "", "", "", 21_500, ""],
+      ["", "", "", "", "", "", "", "", 21_500, 1.4],
     ]);
   });
 });

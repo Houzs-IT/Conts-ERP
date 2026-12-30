@@ -391,20 +391,23 @@ describe("profit and loss by department", () => {
     });
   });
 
-  it("exports what the page shows: the same tables, a % on the profits alone, and its notes", async () => {
+  it("exports what the page shows: the same tables, each line's % of its month's income, and its notes", async () => {
     settings = { ledgerStartDate: "2026-09-01", fiscalYearEndMonth: 8 };
     draw("overall");
     fireEvent.click(screen.getByRole("button", { name: "6 months" }));
     await screen.findByRole("table", { name: "By department" });
+    const airbnb = within(screen.getByRole("table", { name: "Profit and loss · Overall (whole company)" })).getByText("550-0010 · AIRBNB").closest("tr")!;
+    expect(within(airbnb).getAllByRole("cell").slice(1, 3).map((c) => c.textContent)).toEqual(["1,500.00", "88.2%"]);
     fireEvent.click(screen.getByRole("button", { name: "Export" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Excel" }));
     const { sheet, fileName } = saved.sheets[0] as { sheet: import("../vendor/scm/lib/report-sheet").ReportSheet; fileName: string };
     expect(fileName).toBe("pnl-overall-2026-09-to-2026-11.xlsx");
     expect(sheet.tables.map((t) => [t.title, t.columns.length])).toEqual([[undefined, 8], ["By department", 6]]);
     const cells = (label: string) => sheet.tables[0]!.rows.find((r) => r.label === label)!.cells.slice(0, 2);
-    expect(cells("550-0010 · AIRBNB")).toEqual([150_000, ""]);
+    expect(cells("550-0010 · AIRBNB")).toEqual([150_000, 88.2]);
     expect(cells("Gross profit")).toEqual([100_000, 58.8]);
     expect(sheet.notes![0]).toBe("The books start in Sep 2026, so earlier months are not shown.");
+    expect(sheet.notes).toContain("Each % is of its own column's income.");
     expect(sheet.notes!.at(-1)).toBe("Opening and closing stock come from the stock records, not from vouchers.");
   });
 
