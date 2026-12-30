@@ -100,6 +100,7 @@ import { SO_TERMINAL_STATES } from '../shared/so-terminal-states';
 import { isDefaultMrpView, readMrpSnapshot, refreshMrpSnapshot } from '../lib/mrp-snapshot';
 import { allocSourceOf, allocSourceCoveringPo, type AllocSource } from '../shared/mrp-alloc-source';
 import { isHardBoundLine, HARD_BOUND_COMPANY_ID } from '../lib/so-stock-allocation';
+import { ownReceivedLeft } from '../lib/own-po-received';
 import { isDoneOnReceiptCategory, isUnitBoundCategory } from '../lib/unit-bound-sku';
 import { effectiveNoPo, isRenoSystemCode } from '../lib/in-house-service';
 import { customizedKey, isCustomizedLine } from '../lib/so-line-customized';
@@ -1661,7 +1662,7 @@ export async function computeMrp(
          `boundCompany` gates the whole branch. */
       const bound = boundCompany && (boundLine(r.item_group, r.item_code) || isCustomizedLine(r.remark));
       const fromStock = bound
-        ? Math.min(need, dedicatedReceivedByLine.get(r.id) ?? 0)
+        ? Math.min(need, ownReceivedLeft(dedicatedReceivedByLine.get(r.id) ?? 0, deliveredNetOf(r.id)))
         : drawBucketStock(bucketStock, batchClaims.qtyByLine.get(r.id) ?? 0, need);
       need -= fromStock;
       /* Works and a bought service keep no stock, so their own purchase order received in full is the job finished, not
@@ -1887,7 +1888,7 @@ export async function computeMrp(
       /* Bound: the units RECEIVED on this set's own purchase order. Unbound
          (company 2): the pooled on-hand carve, batch claims honoured. */
       const fromStock = boundSofa
-        ? Math.min(need, dedicatedReceivedByLine.get(d.id) ?? 0)
+        ? Math.min(need, ownReceivedLeft(dedicatedReceivedByLine.get(d.id) ?? 0, deliveredNetOf(d.id)))
         : drawBucketStock(bucketStock, batchClaims.qtyByLine.get(d.id) ?? 0, need);
       need -= fromStock;
       let poNumber: string | null = null;
