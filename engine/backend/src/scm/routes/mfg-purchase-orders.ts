@@ -3320,7 +3320,7 @@ mfgPurchaseOrders.patch('/:id/items/:itemId', async (c) => {
      server-owned and derived, not an operator edit. */
   const { data: prevRow } = await scopeToCompanyId(sb.from('purchase_order_items')
     .select(PO_LINE_AUDIT_SELECT + ', variants, so_item_id, material_kind, project_id')
-    .eq('id', itemId), co.companyId).maybeSingle();
+    .eq('id', itemId).eq('purchase_order_id', poId), co.companyId).maybeSingle();
   if (!prevRow) return c.json(NOT_THIS_COMPANY, 404);
   const named = await readNamedProject(sb, co.companyId, it.projectId); // the line's own project (lib/po-project.ts)
   if (!named.ok) return c.json(named.body, named.status);
@@ -3516,7 +3516,7 @@ mfgPurchaseOrders.delete('/:id/items/:itemId', async (c) => {
      left to join back to. */
   const { data: doomedRow } = await scopeToCompanyId(sb.from('purchase_order_items')
     .select(PO_LINE_AUDIT_SELECT + ', so_item_id')
-    .eq('id', itemId), co.companyId)
+    .eq('id', itemId).eq('purchase_order_id', poId), co.companyId)
     .maybeSingle();
   if (!doomedRow) return c.json(NOT_THIS_COMPANY, 404);
   /* Cast through `unknown` — see the note on the line PATCH's `prev`. */
