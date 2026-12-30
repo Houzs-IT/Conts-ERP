@@ -56,7 +56,8 @@ describe('setSignedPaymentTerms', () => {
 });
 
 describe('parseSignedPayments', () => {
-  it('refuses an empty list, a repeated number and a zero amount', () => {
-    for (const input of [[], sent({ 1: 0 }), [...sent({ 1: 5 }), ...sent({ 1: 5 })]]) expect(() => parseSignedPayments(input)).toThrow();
+  it('refuses an empty list, a repeated number and a negative amount, and takes RM 0', () => {
+    for (const input of [[], sent({ 1: -1 }), [...sent({ 1: 5 }), ...sent({ 1: 5 })]]) expect(() => parseSignedPayments(input)).toThrow();
+    expect(() => parseSignedPayments(sent({ 1: 0 }))).not.toThrow();
   });
 });
