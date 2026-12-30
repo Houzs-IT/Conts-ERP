@@ -36,7 +36,11 @@ const bin = (dir, pkg, path) => resolve(dir, 'node_modules', pkg, path);
 // wrangler's own program, not its bin launcher: the launcher can exit first on Ctrl+C and leave this running
 // out of reach of the tree kill below.
 const wrangler = dir => ['--no-warnings', bin(dir, 'wrangler', 'wrangler-dist/cli.js')];
-const hyperdrive = { ...process.env, CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: db };
+// wrangler will not start without an address for every Hyperdrive entry. Nothing listens on this one, so a reviewer
+// sign-in made here can never reach the database chosen above.
+const NO_REVIEW_DATABASE = 'postgres://pos_review:none@127.0.0.1:1/none';
+const hyperdrive = { ...process.env, CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_HYPERDRIVE: db,
+  CLOUDFLARE_HYPERDRIVE_LOCAL_CONNECTION_STRING_REVIEW_HYPERDRIVE: NO_REVIEW_DATABASE };
 
 // Fresh debugger ports each run: Windows lets a second workerd bind 9229 while another dev server holds it,
 // and wrangler then talks to the wrong one and never answers a request.

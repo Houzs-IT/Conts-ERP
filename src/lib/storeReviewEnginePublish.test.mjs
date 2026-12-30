@@ -201,7 +201,7 @@ test('first apply publishes everything; a second keeps the sign-on secret; sso =
   assert.match(screens.config, /name = "theconts-scm-review"[\s\S]*API_ORIGIN = "https:\/\/conts-scm-engine-review\.conts-erp\.workers\.dev"[\s\S]*DEMO_COPY = "1"/);
   // wrangler is given the Cloudflare token and no other secret.
   for (const call of world.calls) assert.deepEqual(call.env.filter((n) => /REVIEW_ENGINE|DATABASE|SERVICE/.test(n)), []);
-  assert.match(first.out, /REVIEW_SCM_ENGINE_API = "https:\/\/conts-scm-engine-review\.conts-erp\.workers\.dev"\nREVIEW_SCM_ENGINE_SITE = "https:\/\/theconts-scm-review\.pages\.dev"/);
+  assert.match(first.out, /REVIEW_SCM_ENGINE_API = "https:\/\/conts-scm-engine-review\.conts-erp\.workers\.dev"\nREVIEW_SCM_ENGINE_SITE = "https:\/\/theconts-scm-review\.pages\.dev"|names the copy already\. The sign-on secret is new: run "Deploy Property OS"/);
   assert.match(first.out, /::add-mask::/);
   assert.deepEqual(leaked(first), []);
   // Nothing outside the copy's own names, but for the one secret on the app.
