@@ -9,6 +9,7 @@
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { todayMyt } from './my-time';
+import { computeVariantKey, type VariantAttrs } from '../shared';
 
 type AnySb = any;
 
@@ -25,13 +26,17 @@ export async function refreshRackStatus(sb: AnySb, rackId: string): Promise<void
     .eq('id', rackId);
 }
 
+type PlacedLine = { rack_id: string; item_code: string; item_group: string | null; variants: VariantAttrs | null; material_name: string | null; qty_accepted: number };
+/* The variant goes on the rack with the goods, so a delivery takes the right colour off it. */
+const lineVariant = (l: PlacedLine) => computeVariantKey(l.item_group, l.variants);
+
 /** Place each accepted GRN line that chose a rack onto that rack. Idempotent:
  *  skips if this GRN already has rack items (so a double-post won't duplicate). */
 export async function placeGrnLinesOnRacks(
   sb: AnySb, grnId: string, grnNo: string, userId: string,
 ): Promise<void> {
   const { data: items } = await sb.from('grn_items')
-    .select('rack_id, item_code, material_name, qty_accepted, company_id')
+    .select('rack_id, item_code, item_group, variants, material_name, qty_accepted, company_id')
     .eq('grn_id', grnId);
   const lines = (items ?? []).filter(
     (it: { rack_id: string | null; qty_accepted: number | null }) =>
@@ -53,10 +58,11 @@ export async function placeGrnLinesOnRacks(
   const rackMap = new Map((racks ?? []).map((r: { id: string }) => [r.id, r]));
   const today = todayMyt();
 
-  const itemRows = lines.map((l: { rack_id: string; item_code: string; material_name: string | null; qty_accepted: number }) => ({
+  const itemRows = lines.map((l: PlacedLine) => ({
     ...companyCol,
     rack_id: l.rack_id,
     item_code: l.item_code,
+    variant_key: lineVariant(l),
     product_name: l.material_name,
     source_doc_no: grnNo,
     source_grn_id: grnId,
@@ -67,7 +73,7 @@ export async function placeGrnLinesOnRacks(
   const { error: insErr } = await sb.from('warehouse_rack_items').insert(itemRows);
   if (insErr) return; // best-effort
 
-  const moveRows = lines.map((l: { rack_id: string; item_code: string; material_name: string | null; qty_accepted: number }) => {
+  const moveRows = lines.map((l: PlacedLine) => {
     const r = rackMap.get(l.rack_id) as { rack?: string; warehouse_id?: string } | undefined;
     return {
       ...companyCol,
@@ -76,6 +82,7 @@ export async function placeGrnLinesOnRacks(
       rack_label: r?.rack ?? null,
       warehouse_id: r?.warehouse_id ?? null,
       item_code: l.item_code,
+      variant_key: lineVariant(l),
       product_name: l.material_name,
       source_doc_no: grnNo,
       quantity: l.qty_accepted,
@@ -92,7 +99,7 @@ export async function reverseGrnRacks(
   sb: AnySb, grnId: string, grnNo: string, userId: string,
 ): Promise<void> {
   const { data: items } = await sb.from('warehouse_rack_items')
-    .select('id, rack_id, item_code, product_name, qty, company_id')
+    .select('id, rack_id, item_code, variant_key, product_name, qty, company_id')
     .eq('source_grn_id', grnId);
   if (!items || items.length === 0) return;
   // Multi-company (mig 0061): STOCK_OUT movements inherit the placed items' company.
@@ -106,7 +113,7 @@ export async function reverseGrnRacks(
 
   await sb.from('warehouse_rack_items').delete().eq('source_grn_id', grnId);
 
-  const moveRows = items.map((i: { rack_id: string; item_code: string; product_name: string | null; qty: number }) => {
+  const moveRows = items.map((i: { rack_id: string; item_code: string; variant_key: string | null; product_name: string | null; qty: number }) => {
     const r = rackMap.get(i.rack_id) as { rack?: string; warehouse_id?: string } | undefined;
     return {
       ...companyCol,
@@ -115,6 +122,7 @@ export async function reverseGrnRacks(
       rack_label: r?.rack ?? null,
       warehouse_id: r?.warehouse_id ?? null,
       item_code: i.item_code,
+      variant_key: i.variant_key ?? '',
       product_name: i.product_name,
       source_doc_no: grnNo,
       quantity: i.qty,
