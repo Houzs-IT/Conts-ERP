@@ -60,10 +60,10 @@ function neededLitres(paint: PaintSaveRequest['paints'][number], catalog: PaintC
 
 function SavedPaintText({ paint, isCalculated, catalog }: { paint: PaintSaveRequest['paints'][number]; isCalculated: boolean; catalog: PaintCatalog }): ReactElement {
   const option = lookUpPaint(catalog, paint.key).paint;
-  const tins = (paint.tins ?? []).map(({ code, count }) => {
-    const litres = option?.tins.find((tin) => tin.code === code)?.litres;
-    return `${count} × ${litres === undefined ? code : `${litres}L`}`;
-  });
+  const tins = (paint.tins ?? [])
+    .map(({ code, count }) => ({ code, count, litres: option?.tins.find((tin) => tin.code === code)?.litres }))
+    .sort((left, right) => (right.litres ?? 0) - (left.litres ?? 0))
+    .map(({ code, count, litres }) => `${count} × ${litres === undefined ? code : `${litres}L`}`);
   const litres = isCalculated ? neededLitres(paint, catalog) : null;
   return <li><b>{option?.name ?? 'Paint no longer in the list'}</b>: {tins.join(' + ')}{litres === null ? '' : `, for ${litreText(litres)} L`}</li>;
 }
