@@ -87,10 +87,12 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
 }
 
 /** Search renovation projects by code, name, building or customer; picking one fills the block. */
-function ProjectPicker({ value, project, onPick, disabled, id }: {
-  value: number | null; project: ProjectShared | null; onPick: (p: ProjectShared | null) => void; disabled?: boolean; id: string;
+function ProjectPicker({ value, project, onPick, disabled, id, startSearch = "" }: {
+  value: number | null; project: ProjectShared | null; onPick: (p: ProjectShared | null) => void; disabled?: boolean; id: string; startSearch?: string;
 }) {
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(startSearch);
+  /* An IR CRM quotation names its project once it is read: the box then opens on that search. */
+  useEffect(() => { if (startSearch) setQ((typed) => typed || startSearch); }, [startSearch]);
   const [open, setOpen] = useState(false);
   const [rows, setRows] = useState<ProjectShared[]>([]);
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
@@ -171,6 +173,8 @@ function ProjectPicker({ value, project, onPick, disabled, id }: {
 
 
 export interface CustomerBlockProps {
+  /** What the Project box searches for before anything is typed. */
+  projectSearch?: string;
   /** "so": the Project field picks a project; "project": it names the project itself. */
   mode: "so" | "project";
   value: CustomerPropertyValue;
@@ -205,7 +209,7 @@ export interface CustomerBlockProps {
 
 export function CustomerBlock({
   mode, value, onChange, lists, project, onPickProject, missing, disabled, lockedKeys, readOnly = false, orderInfoTitle,
-  canChangeSalesperson = true, isNew = false, isProjectRequired = false, isCustomerRequired = true, isAddressRequired = true, hideProperty = false, arrangement = "stack", orderInfoFooter,
+  canChangeSalesperson = true, isNew = false, isProjectRequired = false, isCustomerRequired = true, isAddressRequired = true, hideProperty = false, arrangement = "stack", orderInfoFooter, projectSearch,
 }: CustomerBlockProps) {
   const uid = useId();
   const id = (k: string) => `${uid}-${k}`;
@@ -372,7 +376,7 @@ export function CustomerBlock({
       <div className="grid grid-cols-2 gap-x-3 gap-y-3 sm:grid-cols-4">
         <Cell label="Project" required={isProjectRequired} missing={miss("Project")} className="col-span-2" htmlFor={id("project")}>
           {mode === "so"
-            ? <ProjectPicker id={id("project")} value={value.projectId} project={project ?? null} onPick={(p) => onPickProject?.(p)} disabled={off("projectId")} />
+            ? <ProjectPicker id={id("project")} value={value.projectId} project={project ?? null} onPick={(p) => onPickProject?.(p)} disabled={off("projectId")} startSearch={projectSearch} />
             : <ReadOnly>{projectLabel}</ReadOnly>}
           {gaps.length > 0 && (
             <p className="mt-1 text-[11px] text-ink-secondary">
