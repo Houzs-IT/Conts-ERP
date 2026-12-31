@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useKept } from '../lib/keptScreen';
 import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import { StaleBanner } from '../components/DataState';
@@ -89,7 +90,7 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
   const t = usePortalText();
   const { weekday, short } = usePortalDates();
   // 'today', 'tomorrow', or the day of a job opened from a notice.
-  const [pick, setPick] = useState('today');
+  const [pick, setPick] = useKept<string>('jobs-day', 'today');
   const [noticeDay, setNoticeDay] = useState<string | null>(null);
   const isOtherDay = pick !== 'today' && pick !== 'tomorrow';
   const date = pick === 'today' ? mytDay(0) : pick === 'tomorrow' ? mytDay(1) : pick;
@@ -105,7 +106,7 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
     return () => { window.clearInterval(t); document.removeEventListener('visibilitychange', tick); };
   }, [date]); // eslint-disable-line react-hooks/exhaustive-deps
   const [open, setOpen] = useState<string | null>(null);
-  const [tab, setTab] = useState<ListTab>('all');
+  const [tab, setTab] = useKept<ListTab>('jobs-tab', 'all');
   const [building, setBuilding] = useState('');
   const [cleanType, setCleanType] = useState('');
   const [unitSearch, setUnitSearch] = useState('');

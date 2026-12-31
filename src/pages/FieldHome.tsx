@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { BEFORE_NEW_VERSION, keepForNewVersion, takeKept } from '../lib/keptScreen';
+import { useEffect } from 'react';
+import { useKept } from '../lib/keptScreen';
 import { lazyPage } from '../lib/lazyPage';
 import { useSearchParams } from 'react-router-dom';
 import { useSession } from '../lib/session';
@@ -17,15 +17,7 @@ const FieldRepairsPage = lazyPage(() => import('./FieldRepairsPage'));
 export default function FieldHome() {
   const { user } = useSession();
   const tech = user!.role === 'technician';
-  const [view, setView] = useState<'cleaning' | 'repairs'>(() => {
-    const kept = takeKept('field-home');
-    return kept === 'cleaning' || kept === 'repairs' ? kept : tech ? 'repairs' : 'cleaning';
-  });
-  useEffect(() => {
-    const keep = () => keepForNewVersion('field-home', view);
-    window.addEventListener(BEFORE_NEW_VERSION, keep);
-    return () => window.removeEventListener(BEFORE_NEW_VERSION, keep);
-  }, [view]);
+  const [view, setView] = useKept<'cleaning' | 'repairs'>('field-home', tech ? 'repairs' : 'cleaning');
   const [params, setParams] = useSearchParams();
   const linkTask = params.get('task');
   const linkRepair = params.get('repair');

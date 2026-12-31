@@ -10,7 +10,7 @@ const { watchNewVersion, isBusyHere, claimVersion, BACK_AFTER_MS, IDLE_AFTER_MS,
 const { watchFields, hasFilledBox } = await import('./inUse.ts');
 const { sentOff, sinceSave, savingNow, TAB_OLD_AFTER_MS } = await import('./onTheWay.ts');
 const { holdUnsavedWork } = await import('./unsavedWork.ts');
-const { keepForNewVersion, takeKept } = await import('./keptScreen.ts');
+const { keepForNewVersion, readKept, dropKept } = await import('./keptScreen.ts');
 
 const memory = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: k => m.delete(k) }; };
 
@@ -184,6 +184,7 @@ test('the sign-in screen waits while a box is filled', () => {
 test('a screen chosen in memory comes back once, so the person is where they were', () => {
   globalThis.sessionStorage = memory();
   keepForNewVersion('field-home', 'repairs');
-  assert.equal(takeKept('field-home'), 'repairs');
-  assert.equal(takeKept('field-home'), null);
+  assert.equal(readKept('field-home'), 'repairs');
+  dropKept('field-home');
+  assert.equal(readKept('field-home'), null);
 });

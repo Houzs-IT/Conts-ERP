@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useKept } from '../lib/keptScreen';
 import { useUnsavedWork } from '../lib/unsavedWork';
 import { Button } from '../components/Button';
 import Icon from '../components/Icon';
@@ -131,8 +132,8 @@ export default function FieldRepairsPage({ above, linkRepair, onLinked }: { abov
     const t = window.setInterval(() => { if (document.visibilityState === 'visible') poll(); }, 60_000);
     return () => window.clearInterval(t);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [tab, setTab] = useState<ListTab>('all');
-  const [passKeyDayShown, setPassKeyDayShown] = useState<PassKeyDay>('today');
+  const [tab, setTab] = useKept<ListTab>('repairs-tab', 'all');
+  const [passKeyDayShown, setPassKeyDayShown] = useKept<PassKeyDay>('repairs-keys-day', 'today');
   const [open, setOpen] = useState<string | null>(null);
   // A notice tapped in the bell: open that repair (the sheet loads it by id and says so if it is not theirs).
   useEffect(() => { if (linkRepair) { setTab('all'); setOpen(linkRepair); onLinked?.(); } }, [linkRepair]); // eslint-disable-line react-hooks/exhaustive-deps
