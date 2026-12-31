@@ -11,9 +11,10 @@
 // shows when closed (a saved value never blanks); an empty search shows every
 // option, so a short list still just opens-and-picks.
 
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useAnchoredPanel, anchoredPanelStyle } from "../../../lib/anchoredPanel";
+import styles from "./SearchableSelect.module.css";
 
 export type SearchableSelectOption = { value: string; label: string };
 
@@ -29,10 +30,7 @@ export type SearchableSelectOption = { value: string; label: string };
 const OPTION_PAGE = 60;
 
 /** Extend the window by one page, never past the end. Pure, so it is testable
- *  without a DOM. (Our menu has no keyboard navigation, so unlike HOOKKA's
- *  version this does not need to lead a highlight index — if arrow keys are
- *  ever added here, the slice must also stay ahead of the highlight or Enter
- *  will commit an option that was never rendered.) */
+ *  without a DOM. */
 export function nextOptionWindow(current: number, total: number, step = OPTION_PAGE): number {
   if (total <= 0) return 0;
   const safeCurrent = Math.max(0, Math.floor(current));
@@ -107,18 +105,70 @@ export function SearchableSelect({
   // state changes — DURING RENDER, not in an effect, so no frame ever shows the
   // previous term's scroll depth against the new term's results.
   const [shown, setShown] = useState(OPTION_PAGE);
+  const [highlighted, setHighlighted] = useState(-1);
+  const listId = useId();
+  const highlightedRef = useRef<HTMLLIElement>(null);
   const windowKey = `${open ? "o" : "c"}:${search}`;
   const [lastWindowKey, setLastWindowKey] = useState(windowKey);
   if (windowKey !== lastWindowKey) {
     setLastWindowKey(windowKey);
     setShown(OPTION_PAGE);
+    // Server search: the rows on screen still answer the previous term, so Enter must not pick one unseen.
+    setHighlighted(open && hasTypedSearch && search.trim() && !onSearchChange ? 0 : -1);
   }
-  const visible = filtered.length > shown ? filtered.slice(0, shown) : filtered;
+  const visible = filtered.slice(0, Math.max(shown, highlighted + 1));
   const hiddenCount = filtered.length - visible.length;
+  useEffect(() => {
+    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom has no scrollIntoView
+    highlightedRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [highlighted, windowKey]);
+  const hasHighlight = highlighted >= 0 && highlighted < visible.length;
+  const optionId = (index: number): string => `${listId}-${index}`;
+
+  const openMenu = (input: HTMLInputElement): void => {
+    setOpen(true);
+    /* A server search starts from the newest rows: the selected label as a search term would match only itself. */
+    setSearch(onSearchChange ? "" : selectedLabel);
+    setHasTypedSearch(false);
+    onSearchChange?.("");
+    input.select();
+  };
+
+  const pickOption = (option: SearchableSelectOption): void => {
+    onChange(option.value);
+    setSearch("");
+    setOpen(false);
+  };
+
+  const moveHighlight = (step: 1 | -1): void => {
+    if (filtered.length === 0) return;
+    const start = filtered.findIndex((o) => o.value === value);
+    const next = highlighted < 0 ? Math.max(start, 0) : highlighted + step;
+    setHighlighted(Math.min(Math.max(next, 0), filtered.length - 1));
+  };
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>): void => {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (open) moveHighlight(e.key === "ArrowDown" ? 1 : -1);
+      else openMenu(e.currentTarget);
+    } else if (open && e.key === "Enter" && hasHighlight) {
+      e.preventDefault();
+      e.stopPropagation();
+      pickOption(visible[highlighted]);
+    } else if (open && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      setSearch("");
+      setOpen(false);
+    }
+  };
 
   return (
     <div ref={wrapRef} style={{ position: "relative" }}>
       <input
+        type="text"
         className={className}
         aria-label={ariaLabel}
         // Closed → the selected label; open → the live search term.
@@ -129,22 +179,27 @@ export function SearchableSelect({
            current value in view — seed the search with it, select-all so
            typing replaces. Blur without a pick restores via the value
            binding. Same non-lossy pattern as Divan/Gap native selects. */
-        onFocus={(e) => {
-          setOpen(true);
-          /* A server search starts from the newest rows: the selected label as a search term would match only itself. */
-          setSearch(onSearchChange ? "" : (selectedLabel ?? ""));
-          setHasTypedSearch(false);
-          onSearchChange?.("");
-          e.currentTarget.select();
+        onFocus={(e) => openMenu(e.currentTarget)}
+        onClick={(e) => {
+          if (!open) openMenu(e.currentTarget);
         }}
+        onKeyDown={handleKeyDown}
+        autoComplete="off"
+        aria-autocomplete="list"
+        aria-haspopup="listbox"
+        aria-controls={open ? listId : undefined}
+        aria-activedescendant={open && hasHighlight ? optionId(highlighted) : undefined}
         onBlur={() => {
           if (clearable && open && !onSearchChange && value && !search.trim()) onChange("");
           setTimeout(() => setOpen(false), 150);
         }}
         onChange={(e) => {
-          setSearch(e.target.value);
+          // Typing after a pick or Esc, with the label showing, searches for what was typed, not the label plus it.
+          const typed = e.target.value;
+          const term = !open && selectedLabel && typed.startsWith(selectedLabel) ? typed.slice(selectedLabel.length) : typed;
+          setSearch(term);
           setHasTypedSearch(true);
-          onSearchChange?.(e.target.value);
+          onSearchChange?.(term);
           setOpen(true);
         }}
         title={title ?? (selectedLabel || undefined)}
@@ -153,6 +208,9 @@ export function SearchableSelect({
       {open && !disabled && menuPos &&
         createPortal(
           <ul
+            id={listId}
+            role="listbox"
+            aria-label={ariaLabel}
             style={{
               ...anchoredPanelStyle(menuPos),
               overflowY: "auto",
@@ -175,37 +233,22 @@ export function SearchableSelect({
             }}
           >
             {filtered.length > 0 ? (
-              visible.map((o) => {
+              visible.map((o, index) => {
                 const isSel = o.value === value;
                 return (
                   <li
                     key={o.value}
+                    ref={index === highlighted ? highlightedRef : undefined}
+                    id={optionId(index)}
+                    role="option"
+                    aria-selected={isSel}
+                    className={styles.option}
+                    data-highlighted={index === highlighted || undefined}
                     // onMouseDown + preventDefault so the input doesn't blur-close
                     // before the pick lands.
                     onMouseDown={(e) => {
                       e.preventDefault();
-                      onChange(o.value);
-                      setSearch("");
-                      setOpen(false);
-                    }}
-                    style={{
-                      padding: "6px 10px",
-                      borderRadius: 6,
-                      cursor: "pointer",
-                      fontSize: "var(--fs-13, 13px)",
-                      color: "var(--c-ink, #1a1a1a)",
-                      background: isSel ? "var(--c-cream, #f3f0e9)" : "transparent",
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                    onMouseEnter={(e) => {
-                      (e.currentTarget as HTMLElement).style.background = "var(--c-cream, #f3f0e9)";
-                    }}
-                    onMouseLeave={(e) => {
-                      (e.currentTarget as HTMLElement).style.background = isSel
-                        ? "var(--c-cream, #f3f0e9)"
-                        : "transparent";
+                      pickOption(o);
                     }}
                   >
                     {o.label}

@@ -879,7 +879,7 @@ export const GrnNew = () => {
                   value={manualSupplierId}
                   onChange={setManualSupplierId}
                   disabled={suppliersQ.isLoading}
-                  placeholder={suppliersQ.isLoading ? 'Loading suppliers…' : '— Pick a supplier —'}
+                  placeholder={suppliersQ.isLoading ? 'Loading suppliers…' : 'Type a supplier code or name'}
                   options={sortByText(suppliersQ.data ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` }))}
                 />
               ) : (

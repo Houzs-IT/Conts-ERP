@@ -62,6 +62,7 @@ import { useSuppliers, useSupplierDetail } from '../../vendor/scm/lib/suppliers-
 import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel } from '../../vendor/scm/lib/mfg-products-queries';
 import { useDebouncedValue } from '../../vendor/scm/lib/hooks';
 import { sortByText, sortByNumeric } from '../../vendor/scm/lib/sort-options';
+import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { SaveBlockedIndicator } from '../../vendor/scm/components/SaveBlockedIndicator';
@@ -768,17 +769,16 @@ export const PurchaseInvoiceNew = () => {
               <>
                 <label className={styles.field}>
                   <span className={`${styles.fieldLabel} ${styles.fieldLabelReq}`}>Supplier <span className={styles.req}>*</span></span>
-                  <select
-                    value={manualSupplierId}
-                    onChange={(e) => setManualSupplierId(e.target.value)}
+                  <SearchableSelect
                     className={styles.fieldInput}
+                    value={manualSupplierId}
+                    onChange={setManualSupplierId}
+                    clearable
                     disabled={suppliersQ.isLoading}
-                  >
-                    <option value="">{suppliersQ.isLoading ? 'Loading suppliers…' : '— Pick a supplier —'}</option>
-                    {sortByText(suppliersQ.data ?? []).map((s) => (
-                      <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
-                    ))}
-                  </select>
+                    placeholder={suppliersQ.isLoading ? 'Loading suppliers…' : 'Type a supplier code or name'}
+                    ariaLabel="Supplier"
+                    options={sortByText(suppliersQ.data ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` }))}
+                  />
                 </label>
                 <label className={styles.field}>
                   <span className={styles.fieldLabel}>PI #</span>

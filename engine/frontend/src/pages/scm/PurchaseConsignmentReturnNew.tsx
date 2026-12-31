@@ -42,6 +42,7 @@ import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { useNotify } from '../../vendor/scm/components/NotifyDialog';
 import { sortByText } from '../../vendor/scm/lib/sort-options';
+import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
 import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '../../vendor/shared/total-height';
@@ -346,12 +347,15 @@ export const PurchaseConsignmentReturnNew = () => {
               {grn || po ? (
                 <input type="text" readOnly value={supplierName} className={styles.fieldInput} style={{ background: 'var(--c-cream)', color: 'var(--fg-muted)' }} />
               ) : (
-                <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className={styles.fieldInput} required>
-                  <option value="">— Pick a supplier —</option>
-                  {sortByText(suppliersQ.data ?? []).map((s) => (
-                    <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
-                  ))}
-                </select>
+                <SearchableSelect
+                  className={styles.fieldInput}
+                  value={supplierId}
+                  onChange={setSupplierId}
+                  clearable
+                  placeholder="Type a supplier code or name"
+                  ariaLabel="Supplier"
+                  options={sortByText(suppliersQ.data ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` }))}
+                />
               )}
             </label>
             <label className={styles.field}>

@@ -64,6 +64,7 @@ import { useDebouncedValue } from '../../vendor/scm/lib/hooks';
 import { ItemGroupPill } from '../../vendor/scm/lib/category-badges';
 import { sortByText } from '../../vendor/scm/lib/sort-options';
 import { LinePoRefLink } from '../../vendor/scm/components/LinePoRefLink';
+import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { DiscountInput } from '../../vendor/scm/components/DiscountInput';
@@ -1346,13 +1347,16 @@ const SupplierCard = ({
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
             <span className={styles.fieldLabel}>Supplier *</span>
             <span className={styles.selectWrap}>
-              <select className={styles.fieldSelect} value={draft.supplierId} disabled={inheritedLocked}
-                onChange={(e) => onField('supplierId', e.target.value)}>
-                <option value="">— Pick supplier —</option>
-                {sortByText(suppliers).map((s) => (
-                  <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
-                ))}
-              </select>
+              <SearchableSelect
+                className={styles.fieldSelect}
+                value={draft.supplierId}
+                disabled={inheritedLocked}
+                onChange={(v) => onField('supplierId', v)}
+                clearable
+                placeholder="Type a supplier code or name"
+                ariaLabel="Supplier"
+                options={sortByText(suppliers).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` }))}
+              />
               <ChevronDown size={14} strokeWidth={1.75} className={styles.selectChevron} />
             </span>
           </label>
