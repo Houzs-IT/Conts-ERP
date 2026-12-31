@@ -130,7 +130,7 @@ export interface DocHeader {
   salesLocation?: string;
 }
 
-export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED' | 'DELETED';
+export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED';
 
 export interface QuotationHead {
   id: string; quoteNo: string; projectId: number | null; brandId: number | null; status: QuotationStatus; currentRev: number;
@@ -155,12 +155,6 @@ export interface QuotationCancellation {
   reason: string | null;
 }
 
-export interface QuotationDeletion {
-  by: string | null;
-  on: string;
-  restorableUntil: string;
-}
-
 export interface QuotationView {
   quotation: QuotationHead;
   revisions: Array<{ revNo: number; docNo: string; frozenAt: string | null; createdAt: string }>;
@@ -170,7 +164,7 @@ export interface QuotationView {
   propertyReady?: boolean;
   /** Set on a cancelled quotation when its audit log says who cancelled it. */
   cancellation?: QuotationCancellation | null;
-  deletion?: QuotationDeletion | null;
+  rejection?: QuotationCancellation | null;
 }
 
 export interface BillRow {

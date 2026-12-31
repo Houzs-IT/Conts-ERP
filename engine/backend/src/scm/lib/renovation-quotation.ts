@@ -23,10 +23,9 @@ export interface RenoActor {
   docPrefix: string;
 }
 
-export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED' | 'DELETED';
+export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED';
 
-/* Only a draft with no project can be deleted (deleteQuotation); it can be restored for 7 days. Any other quotation is kept (owner, 26 Dec 2026):
-   rejected, revised, or cancelled while draft or sent. A cancelled
+/* Quotations are never deleted (owner, 26 Dec 2026): rejected with a reason, revised, or cancelled while draft or sent. A cancelled
    one can be restored (owner, 27 Dec 2026, in place of his 26 Dec ruling that cancel was the end): it goes back to
    Draft or Sent, the only two it can be cancelled from, and nothing else moves it until then. */
 const NEXT_STATUS: Record<QuotationStatus, QuotationStatus[]> = {
@@ -36,7 +35,6 @@ const NEXT_STATUS: Record<QuotationStatus, QuotationStatus[]> = {
   REJECTED: [],
   EXPIRED: [],
   CANCELLED: ['DRAFT', 'SENT'],
-  DELETED: [],
 };
 
 export function quotationTransitionAllowed(from: QuotationStatus, to: QuotationStatus): boolean {
@@ -269,30 +267,32 @@ async function revisionId(db: RenoDb, quotationId: string, revNo: number): Promi
   return r.id;
 }
 
-export interface QuotationCancellation {
-  /** Who cancelled it, as the audit row names them (their name, or their email when the account has none). */
+export interface QuotationStatusChange {
+  /** Who made the change, as the audit row names them (their name, or their email when the account has none). */
   by: string | null;
-  /** The Malaysian calendar day it was cancelled, YYYY-MM-DD. */
+  /** The Malaysian calendar day it was made, YYYY-MM-DD. */
   on: string;
   reason: string | null;
 }
 
-/** The cancel the banner and Restore both read, with the status the quotation held before it. */
-interface CancelRow extends QuotationCancellation {
-  /** The status the cancel moved away from, as its own audit row holds it; null when the row does not say. */
+/** The change the banner and Restore both read, with the status the quotation held before it. */
+interface StatusChangeRow extends QuotationStatusChange {
+  /** The status the change moved away from, as its own audit row holds it; null when the row does not say. */
   fromStatus: QuotationStatus | null;
 }
 
-/** A quotation's latest cancel on the audit log: who did it, on which Malaysian day, the reason setQuotationStatus kept
- *  as the row's note, and the status it moved away from. The latest, so a quotation cancelled, restored and cancelled
- *  again reads the last cancel. Null when the log holds none. */
-async function readCancelRow(db: RenoDb, quotationId: string): Promise<CancelRow | null> {
+type ReasonedStatus = Extract<QuotationStatus, 'CANCELLED' | 'REJECTED'>;
+
+/** A quotation's latest move to `status` on the audit log: who did it, on which Malaysian day, the reason
+ *  setQuotationStatus kept as the row's note, and the status it moved away from. The latest, so a quotation cancelled,
+ *  restored and cancelled again reads the last cancel. Null when the log holds none. */
+async function readStatusChangeRow(db: RenoDb, quotationId: string, status: ReasonedStatus): Promise<StatusChangeRow | null> {
   const row = (await db.q<{ actor_name: string | null; on_date: string; reason: string | null; from_status: string | null }>(
     `select actor_name_snapshot as actor_name, (created_at at time zone 'Asia/Kuala_Lumpur')::date::text as on_date, note as reason,
             (select c->>'from' from jsonb_array_elements(field_changes) c where c->>'field' = 'status' limit 1) as from_status
        from scm.entity_audit_log
       where entity_type = 'reno_quotation' and entity_id = $1 and action = 'STATUS'
-        and field_changes @> '[{"field": "status", "to": "CANCELLED"}]'::jsonb
+        and field_changes @> '[{"field": "status", "to": "${status}"}]'::jsonb
       order by created_at desc limit 1`,
     [quotationId],
   )).at(0);
@@ -303,32 +303,10 @@ async function readCancelRow(db: RenoDb, quotationId: string): Promise<CancelRow
   };
 }
 
-/** Who cancelled a quotation, on which day and why, for the banner on a cancelled one. */
-export async function readCancellation(db: RenoDb, quotationId: string): Promise<QuotationCancellation | null> {
-  const row = await readCancelRow(db, quotationId);
+/** Who cancelled or rejected a quotation, on which day and why, for its banner. */
+export async function readStatusChange(db: RenoDb, quotationId: string, status: ReasonedStatus): Promise<QuotationStatusChange | null> {
+  const row = await readStatusChangeRow(db, quotationId, status);
   return row ? { by: row.by, on: row.on, reason: row.reason } : null;
-}
-
-export interface QuotationDeletion {
-  by: string | null;
-  on: string;
-  /** The last Malaysian calendar day it can be restored, YYYY-MM-DD. */
-  restorableUntil: string;
-}
-
-export const DELETED_QUOTATION_KEPT_DAYS = 7;
-
-async function readDeletion(db: RenoDb, quotationId: string): Promise<QuotationDeletion | null> {
-  const row = (await db.q<{ actor_name: string | null; on_date: string; until_date: string }>(
-    `select (q.deleted_at at time zone 'Asia/Kuala_Lumpur')::date::text as on_date,
-            ((q.deleted_at at time zone 'Asia/Kuala_Lumpur')::date + $2::int)::text as until_date,
-            (select a.actor_name_snapshot from scm.entity_audit_log a
-              where a.entity_type = 'reno_quotation' and a.entity_id = q.id::text and a.action = 'DELETE'
-              order by a.created_at desc limit 1) as actor_name
-       from scm.reno_quotations q where q.id = $1`,
-    [quotationId, DELETED_QUOTATION_KEPT_DAYS],
-  )).at(0);
-  return row ? { by: row.actor_name?.trim() || null, on: row.on_date, restorableUntil: row.until_date } : null;
 }
 
 export async function getQuotation(db: RenoDb, idOrQuoteNo: string, companyId: number, revNo?: number) {
@@ -351,8 +329,8 @@ export async function getQuotation(db: RenoDb, idOrQuoteNo: string, companyId: n
     revision,
     editable: head.status === 'DRAFT' && !head.lockedAt && revision.revNo === head.currentRev,
     propertyReady: await quotePropertyReady(db),
-    cancellation: head.status === 'CANCELLED' ? await readCancellation(db, head.id) : null,
-    deletion: head.status === 'DELETED' ? await readDeletion(db, head.id) : null,
+    cancellation: head.status === 'CANCELLED' ? await readStatusChange(db, head.id, 'CANCELLED') : null,
+    rejection: head.status === 'REJECTED' ? await readStatusChange(db, head.id, 'REJECTED') : null,
   };
 }
 
@@ -396,7 +374,6 @@ export async function newRevision(db: RenoDb, actor: RenoActor, id: string, vers
   if (q.lockedAt || q.convertedSoDocNo) throw refuse(409, 'quotation_locked', 'This quotation has been converted to a sales order and is locked.');
   if (q.status === 'ACCEPTED') throw refuse(409, 'quotation_accepted', 'An accepted quotation cannot be revised. Set it back to Sent first.');
   if (q.status === 'CANCELLED') throw refuse(409, 'quotation_cancelled', 'A cancelled quotation cannot be revised. Copy it as a new quotation instead.');
-  if (q.status === 'DELETED') throw refuse(409, 'quotation_deleted', 'A deleted quotation cannot be revised. Restore it first.');
   const cur = await readRevision(db, await revisionId(db, id, q.currentRev));
   const revNo = q.currentRev + 1;
   const docNo = revisionDocNo(q.quoteNo, revNo);
@@ -425,7 +402,7 @@ function cancelNotReadyOf(err: unknown): RenoError | null {
     : null;
 }
 
-/** `reason`: why it was cancelled (or any other move), kept as the note on its audit row. */
+/** `reason`: why it was cancelled or rejected (or any other move), kept as the note on its audit row. */
 export async function setQuotationStatus(
   db: RenoDb, actor: RenoActor, id: string, to: QuotationStatus, version: number, reason: string | null = null,
 ): Promise<{ status: QuotationStatus; version: number }> {
@@ -436,6 +413,7 @@ export async function setQuotationStatus(
     throw refuse(409, 'not_cancellable', 'Only a draft or sent quotation can be cancelled.');
   }
   if (!quotationTransitionAllowed(q.status, to)) throw refuse(409, 'bad_transition', `A ${q.status.toLowerCase()} quotation cannot become ${to.toLowerCase()}.`);
+  if (to === 'REJECTED' && !reason?.trim()) throw refuse(400, 'reason_required', 'Enter a reason for rejecting this quotation.');
   const [v] = await db.q<{ version: number }>(
     `update scm.reno_quotations set status = $2, accepted_rev = case when $2 = 'ACCEPTED' then current_rev else null end,
         version = version + 1, updated_at = now() where id = $1 returning version`,
@@ -448,72 +426,17 @@ export async function setQuotationStatus(
   return { status: to, version: Number(v.version) };
 }
 
-/** A deleted quotation goes back to Draft, the only status it can be deleted from.
- *  Restoring a cancelled quotation (owner, 27 Dec 2026): it goes back to the status it had before the cancel, which the
+/** Restoring a cancelled quotation (owner, 27 Dec 2026): it goes back to the status it had before the cancel, which the
  *  cancel's own audit row holds, and to Draft when that row cannot be read. Only a draft or a sent quotation can be
  *  cancelled, so those are the only two it comes back as. The move is audited as a status change like the cancel. */
 export async function restoreQuotation(
   db: RenoDb, actor: RenoActor, id: string, version: number,
 ): Promise<{ status: QuotationStatus; version: number }> {
   const q = await lockQuotation(db, id, actor.companyId);
-  if (q.status === 'DELETED') return restoreDeleted(db, actor, q, version);
-  if (q.status !== 'CANCELLED') throw refuse(409, 'not_restorable', 'Only a cancelled or deleted quotation can be restored.');
-  const before = (await readCancelRow(db, id))?.fromStatus ?? null;
+  if (q.status !== 'CANCELLED') throw refuse(409, 'not_restorable', 'Only a cancelled quotation can be restored.');
+  const before = (await readStatusChangeRow(db, id, 'CANCELLED'))?.fromStatus ?? null;
   const to = before && quotationTransitionAllowed('CANCELLED', before) ? before : 'DRAFT';
   return setQuotationStatus(db, actor, id, to, version);
-}
-
-async function restoreDeleted(
-  db: RenoDb, actor: RenoActor, q: QuotationHead, version: number,
-): Promise<{ status: QuotationStatus; version: number }> {
-  if (q.version !== version) throw refuse(409, 'stale_version', 'Someone else saved this quotation first. Reload to see their changes.', { version: q.version });
-  const [v] = await db.q<{ version: number }>(
-    `update scm.reno_quotations set status = 'DRAFT', deleted_at = null, version = version + 1, updated_at = now() where id = $1 returning version`,
-    [q.id],
-  );
-  await auditEntity(db, {
-    companyId: actor.companyId, entityType: 'reno_quotation', entityId: q.id, docNo: q.quoteNo, action: 'STATUS', actorName: actor.name,
-    changes: [{ field: 'status', from: 'DELETED', to: 'DRAFT' }],
-  });
-  return { status: 'DRAFT', version: Number(v.version) };
-}
-
-export async function deleteQuotation(db: RenoDb, actor: RenoActor, id: string, version: number): Promise<{ deleted: true; quoteNo: string }> {
-  const q = await lockQuotation(db, id, actor.companyId);
-  if (q.version !== version) throw refuse(409, 'stale_version', 'Someone else saved this quotation first. Reload to see their changes.', { version: q.version });
-  if (q.lockedAt || q.convertedSoDocNo) throw refuse(409, 'quotation_locked', 'This quotation has been converted to a sales order and is locked.');
-  if (q.status !== 'DRAFT') throw refuse(409, 'not_deletable', 'Only a draft quotation can be deleted.');
-  if (q.projectId !== null) throw refuse(409, 'quotation_has_project', `Quotation ${q.quoteNo} is linked to a project, so it cannot be deleted. Cancel it instead.`);
-  await db.q(
-    `update scm.reno_quotations set status = 'DELETED', deleted_at = now(), version = version + 1, updated_at = now() where id = $1 and company_id = $2`,
-    [id, actor.companyId],
-  );
-  await auditEntity(db, { companyId: actor.companyId, entityType: 'reno_quotation', entityId: id, docNo: q.quoteNo, action: 'DELETE', actorName: actor.name });
-  return { deleted: true, quoteNo: q.quoteNo };
-}
-
-/** Revisions, sections, lines and instalments go by ON DELETE CASCADE. Attachments have no foreign key, so they are
- *  hidden here as removing one by hand does. The lock makes a restore running at the same moment win or wait. */
-export async function purgeDeletedQuotations(db: RenoDb): Promise<string[]> {
-  const purged = await db.q<{ quote_no: string }>(
-    `with due as (
-       select id, company_id, quote_no from scm.reno_quotations
-        where status = 'DELETED'
-          and (deleted_at at time zone 'Asia/Kuala_Lumpur')::date + $1::int < (now() at time zone 'Asia/Kuala_Lumpur')::date
-        for update
-     ), files as (
-       update scm.doc_attachments a set deleted_at = now(), deleted_by_name = 'Daily clean-up' from due
-        where a.company_id = due.company_id and a.doc_type = 'quotation' and a.doc_id = due.id::text and a.deleted_at is null
-     ), gone as (
-       delete from scm.reno_quotations q using due where q.id = due.id returning q.id, q.company_id, q.quote_no
-     ), logged as (
-       insert into scm.entity_audit_log (company_id, entity_type, entity_id, entity_doc_no, action, actor_name_snapshot, source)
-       select company_id, 'reno_quotation', id::text, quote_no, 'PURGE', 'Daily clean-up', 'renovation' from gone
-     )
-     select quote_no from gone order by quote_no`,
-    [DELETED_QUOTATION_KEPT_DAYS],
-  );
-  return purged.map((q) => q.quote_no);
 }
 
 /** The most quotations one list answers. Rows are heads only, so this is far above a year's; the screen says so when a

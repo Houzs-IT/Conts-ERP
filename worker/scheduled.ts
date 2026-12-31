@@ -12,7 +12,7 @@ import { SCHEDULE, runJobs } from '../functions/_lib/cronJobs';
  *   *\/15 * * * *  email / WhatsApp outbox (quiet hours, retries); calendar blocks of finished repair jobs; Airbnb guest reviews;
  *                  AI Connector morning briefs + urgent alerts (asks the website: POST /api/mcp/proactive/tick)
  *   0 * * * *      overdue cleans and repairs, statements finalised but unsent; the meeting-room staff list to the IT Hub
- *   0 0 * * *      the 08:00 "today" digest for operations; quotations deleted more than 7 days ago are removed
+ *   0 0 * * *      the 08:00 "today" digest for operations
  *
  * Each trigger's jobs are idempotent: a run that is repeated or overlaps another does no harm.
  */

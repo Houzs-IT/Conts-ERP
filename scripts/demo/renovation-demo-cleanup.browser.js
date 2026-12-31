@@ -154,7 +154,7 @@
           status = 'SENT'; version = r.json.version;
         }
         if (status === 'DRAFT' || status === 'SENT') {
-          const r = await api('POST', `/api/scm/renovation/quotations/${q.id}/status`, { status: 'REJECTED', version });
+          const r = await api('POST', `/api/scm/renovation/quotations/${q.id}/status`, { status: 'REJECTED', version, reason: 'Demo clean-up' });
           if (r.status === 200) did(`quotation ${q.quoteNo} rejected`); else { fail(`reject quotation ${q.quoteNo}`, r); continue; }
         }
         stays(`quotation ${q.quoteNo} (rejected)`);

@@ -239,7 +239,6 @@ const RENOVATION: Record<string, Entry> = {
   REJECTED:         { label: 'Rejected',  tone: 'danger' },
   EXPIRED:          { label: 'Expired',   tone: 'danger' },
   CANCELLED:        SO.CANCELLED,
-  DELETED:          { label: 'Deleted',   tone: 'danger' },
   CLOSED:           SO.CLOSED,
   RENO_CONFIRMED:   SO.RENO_CONFIRMED,
   RENO_IN_PROGRESS: SO.RENO_IN_PROGRESS,

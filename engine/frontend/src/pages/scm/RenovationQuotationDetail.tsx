@@ -43,7 +43,6 @@ const STATUS = withStatusLabels('renovation', {
   REJECTED: { tone: 'error', blurb: 'Rejected' },
   EXPIRED: { tone: 'error', blurb: 'Expired' },
   CANCELLED: { tone: 'error', blurb: 'Cancelled' },
-  DELETED: { tone: 'error', blurb: 'Deleted' },
 } satisfies Record<string, { tone: 'success' | 'warning' | 'error' | 'neutral'; blurb: string }>);
 const LINE_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total', 'photos'];
 const AREA_COLUMNS = ['item', 'qty', 'unit', 'disc', 'total'];
@@ -92,6 +91,10 @@ function QuotationView_({ view }: { view: QuotationView }) {
   const lineColumns = columns.filter((c) => LINE_COLUMNS.includes(c.key));
   const shownCount = rows.length;
   const editable = view.editable && canQuote;
+  const actions = (
+    <QuotationActions view={view} canQuote={canQuote} editable={editable} sections={revision.sections} header={header} instalments={revision.instalments}
+      brandId={quotation.brandId} onEdit={() => setParams((p) => { p.set('edit', '1'); return p; })} />
+  );
 
   return (
     <div>
@@ -101,9 +104,10 @@ function QuotationView_({ view }: { view: QuotationView }) {
         status={status}
         meta={[`Quotation date ${fmtDate(header.docDate)}`, `${shownCount} line${shownCount === 1 ? '' : 's'}`, ...(quotation.projectName ? [quotation.projectName] : [])]}
         onBack={() => navigate('/scm/renovation/quotations')}
-        actions={<QuotationActions view={view} canQuote={canQuote} editable={editable} sections={revision.sections} header={header} instalments={revision.instalments}
-          brandId={quotation.brandId} onEdit={() => setParams((p) => { p.set('edit', '1'); return p; })} />}
+        actions={actions}
       />
+      {/* SoDetailHeader draws its actions from md up only. */}
+      <div className="flex flex-wrap gap-2 pt-3 md:hidden">{actions}</div>
 
       <div className="space-y-3 pt-3">
         <QuotationNotices view={view} editable={editable} />

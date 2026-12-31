@@ -16,17 +16,21 @@ import { FilterPills } from '../../components/FilterPills';
 import { StatCard } from '../../components/StatCard';
 import { ResizableDetailDrawer } from '../../components/ResizableDetailDrawer';
 import { useAuth } from '../../auth/AuthContext';
-import { refusalOf, useQuotation, useQuotations, type QuotationListRow } from '../../lib/renovation/api';
+import { refusalOf, renoSend, useQuotation, useQuotations, useRenoMutation, type QuotationListRow } from '../../lib/renovation/api';
+import { useToast } from '../../hooks/useToast';
+import { usePrompt } from '../../vendor/scm/components/PromptDialog';
+import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
+import { quotationRowMenu } from '../scm/row-menus';
 import { fmtDate, rm, StatusPill } from './shared';
 import { quotationLines } from '../scm/renovationQuotationForm';
 import { lineDiscountNote, quotationTotals } from './DocParts';
-import { cancelledNotice, deletedNotice } from './renovationQuotationCancel';
+import { cancelledNotice, cancelPrompt, isCancellable, isRejectable, isRestorable, rejectedNotice, rejectPrompt, restoreConfirm } from './renovationQuotationCancel';
 import { cn } from '../../lib/utils';
 
 const FILTERS = [
   { value: '', label: 'All' }, { value: 'DRAFT', label: 'Draft' }, { value: 'SENT', label: 'Sent' },
   { value: 'ACCEPTED', label: 'Accepted' }, { value: 'REJECTED', label: 'Rejected' }, { value: 'EXPIRED', label: 'Expired' },
-  { value: 'CANCELLED', label: 'Cancelled' }, { value: 'DELETED', label: 'Deleted' },
+  { value: 'CANCELLED', label: 'Cancelled' },
 ];
 
 /* The same columns, names and order as the Sales Orders list (owner, 5 Nov 2026: "它就是 sales order 来的"). */
@@ -170,8 +174,8 @@ export function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null
             {view.data?.quotation.status === 'CANCELLED' && (
               <div className="mt-4 rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">{cancelledNotice(view.data.cancellation)}</div>
             )}
-            {view.data?.quotation.status === 'DELETED' && (
-              <div className="mt-4 rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">{deletedNotice(view.data.deletion)}</div>
+            {view.data?.quotation.status === 'REJECTED' && (
+              <div className="mt-4 rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">{rejectedNotice(view.data.rejection)}</div>
             )}
 
             <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border border-border bg-surface-2 px-4 py-4">
@@ -270,7 +274,7 @@ export function QuotationsList() {
   const { can } = useAuth();
   const canQuote = can('scm.renovation.quote');
   const all = list.data?.quotations ?? [];
-  const activeQuotations = all.filter((r) => r.status !== 'CANCELLED' && r.status !== 'DELETED');
+  const activeQuotations = all.filter((r) => r.status !== 'CANCELLED');
   const rows = status ? all.filter((r) => r.status === status) : activeQuotations;
   const emptyLabel = q || status || all.length > 0 ? 'No quotations match.' : 'No quotations yet.';
   const of = (s: string) => all.filter((r) => r.status === s);
@@ -279,6 +283,36 @@ export function QuotationsList() {
     setView(v);
     try { localStorage.setItem(VIEW_KEY, v); } catch { /* remembered for this visit only */ }
   };
+  const prompt = usePrompt();
+  const toast = useToast();
+  const statusChange = useRenoMutation((send: () => Promise<unknown>) => send());
+  const sendChange = async (quotation: QuotationListRow, action: 'status' | 'restore', body: Record<string, unknown>) => {
+    try {
+      await statusChange.mutateAsync(() => renoSend(`/quotations/${quotation.id}/${action}`, 'POST', { ...body, version: quotation.version }));
+    } catch (e) { toast.error(refusalOf(e).message); }
+  };
+  const rejectQuotation = async (quotation: QuotationListRow) => {
+    const reason = await prompt(rejectPrompt(quotation.quoteNo));
+    if (reason !== null) await sendChange(quotation, 'status', { status: 'REJECTED', reason: reason.trim() });
+  };
+  const cancelQuotation = async (quotation: QuotationListRow) => {
+    const reason = await prompt(cancelPrompt(quotation.quoteNo));
+    if (reason !== null) await sendChange(quotation, 'status', { status: 'CANCELLED', reason: reason.trim() || null });
+  };
+  const restoreQuotation = async (quotation: QuotationListRow) => {
+    if (await serviceConfirm(restoreConfirm(quotation.quoteNo))) await sendChange(quotation, 'restore', {});
+  };
+  const rowMenu = quotationRowMenu<QuotationListRow>({
+    open: (quotation) => navigate(`/scm/renovation/quotations/${quotation.id}`),
+    edit: (quotation) => navigate(`/scm/renovation/quotations/${quotation.id}?edit=1`),
+    reject: (quotation) => void rejectQuotation(quotation),
+    cancel: (quotation) => void cancelQuotation(quotation),
+    restore: (quotation) => void restoreQuotation(quotation),
+    canEdit: (quotation) => canQuote && quotation.status === 'DRAFT' && !quotation.lockedAt,
+    canReject: (quotation) => canQuote && isRejectable(quotation),
+    canCancel: (quotation) => canQuote && isCancellable(quotation),
+    canRestore: (quotation) => canQuote && isRestorable(quotation.status, quotation.lockedAt),
+  });
   const pending = list.isLoading;
   const failed = { failed: Boolean(list.error), onRetry: () => void list.refetch() };
   return (
@@ -295,7 +329,7 @@ export function QuotationsList() {
       />
 
       <div className="mb-3 flex flex-wrap gap-2">
-        <StatCard compact pending={pending} {...failed} label="Total Quotations" value={activeQuotations.length.toLocaleString('en-MY')} subtitle="Excl. cancelled, deleted" active />
+        <StatCard compact pending={pending} {...failed} label="Total Quotations" value={activeQuotations.length.toLocaleString('en-MY')} subtitle="Excluding cancelled" active />
         <StatCard compact pending={pending} {...failed} label="Open Value" value={rm(sumSen([...of('DRAFT'), ...of('SENT')]))} subtitle={`${of('DRAFT').length + of('SENT').length} draft or sent`} />
         <StatCard compact pending={pending} {...failed} label="Accepted" value={rm(sumSen(of('ACCEPTED')))} subtitle={`${of('ACCEPTED').length} quotations`} tone="success" />
         <StatCard compact pending={pending} {...failed} label="Rejected / Expired" value={rm(sumSen([...of('REJECTED'), ...of('EXPIRED')]))} subtitle={`${of('REJECTED').length + of('EXPIRED').length} quotations`} tone="error" />
@@ -334,6 +368,7 @@ export function QuotationsList() {
         getRowKey={(r) => r.id}
         onRowClick={setSelected}
         onRowDoubleClick={(r) => navigate(`/scm/renovation/quotations/${r.id}`)}
+        contextMenu={rowMenu}
         expandable={{ render: (r) => <QuotationLinesExpansion id={r.id} /> }}
         mobileCard={{ primary: 'docNo', sub: 'customer', state: 'status', cells: ['unit', 'date', 'total'] }}
         emptyLabel={emptyLabel}
