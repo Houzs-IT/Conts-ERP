@@ -43,7 +43,7 @@ function SaveBar({ state, onCancel }: { state: SelectionDraftState; onCancel: ()
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
       <p role="status" className={`${HELP_CLASS} basis-full text-right empty:hidden`}>{savedText}</p>
-      {opened.saved && <Button type="button" variant="secondary" className={`${BUTTON_CLASS} me-auto !text-err`} disabled={isSaving} onClick={() => void confirmDelete()}>Delete</Button>}
+      {opened.saved && <Button type="button" variant="secondary" className={`${BUTTON_CLASS} me-auto !text-[color:var(--c-error)]`} disabled={isSaving} onClick={() => void confirmDelete()}>Delete</Button>}
       {failureText && <div className="basis-full text-right"><ErrorText>{failureText}</ErrorText></div>}
       <Button type="button" variant="secondary" className={BUTTON_CLASS} disabled={isSaving} onClick={onCancel}>Cancel</Button>
       {canSaveDraft(opened) && <Button type="button" variant="secondary" className={BUTTON_CLASS} disabled={isSaving} onClick={() => void saveDraft()}>Save draft</Button>}

@@ -94,7 +94,7 @@ export function FormulaField({ text, names, canEdit, hint, problem, onChange }: 
           onChange={(event) => onChange(event.target.value.replace(/\s*\n\s*/g, ' '))} onBlur={tidy}
         />
       </div>
-      <p id={hintId} aria-live="polite" className={`min-h-[18px] break-words ${problem ? 'text-[12px] font-medium text-err' : HELP_CLASS}`}>{problem ?? hint}</p>
+      <p id={hintId} aria-live="polite" className={`min-h-[18px] break-words ${problem ? 'text-[12px] font-medium text-[color:var(--c-error)]' : HELP_CLASS}`}>{problem ?? hint}</p>
     </>
   );
 }
