@@ -97,6 +97,32 @@ describe('GET /accounting/journal-entries — labelled and filterable', () => {
     expect(j2.doc).toBeTruthy();
   });
 
+  /* Conts (finance, 30 Dec 2026): the entries with a line for one unit or project, whole, newest first, paged. */
+  test('?unit= and ?project= keep the entries with a line for it; each line names its unit and project', async () => {
+    const entry = (n: number, day: string, type = 'MANUAL') => ({ id: `j${n}`, je_no: `JE-${n}`, entry_date: day, source_type: type, source_doc_no: null, narration: null, total_debit_sen: 1, total_credit_sen: 1, posted: true, reversed: false, company_id: CO });
+    const line = (n: number, no: number, over: Row = {}) => ({ id: `l${n}-${no}`, journal_entry_id: `j${n}`, line_no: no, account_code: '601-0003', debit_sen: 1, credit_sen: 0, party_name: null, notes: null, unit_id: null, project_id: null, company_id: CO, ...over });
+    const sb = fakeSb({
+      journal_entries: [entry(1, '2026-11-01'), entry(2, '2026-11-30'), entry(3, '2026-11-15'), entry(4, '2026-12-05'), { ...entry(5, '2026-11-20'), company_id: 9 }],
+      journal_entry_lines: [line(1, 1, { unit_id: 'u-1' }), line(1, 2), line(2, 1, { unit_id: 'u-1' }), line(2, 2, { unit_id: 'u-1' }), line(2, 3, { unit_id: 'u-2' }), line(3, 1, { project_id: 7 }), line(4, 1, { unit_id: 'u-1' }), line(5, 1, { unit_id: 'u-1', company_id: 9 })],
+      acc_account_roles: [], conts_units: [{ id: 'u-1', building: 'SV2', unit_number: 'C-10-09', unit_code: null, main_unit_code: null }], projects: [{ id: 7, company_id: CO, code: 'P7', name: 'HARBOUR', building: null }],
+    });
+    const { journalEntriesList } = await import('../src/scm/routes/accounting');
+    const app = new Hono();
+    app.use('*', async (c, next) => { c.set('supabase' as never, sb as never); c.set('companyId' as never, CO as never); await next(); });
+    app.get('/je', journalEntriesList as never);
+    type Out = { total: number; journalEntries: Array<{ je_no: string; lines: Array<{ unit: string | null; project: string | null }> }> };
+    const ask = async (qs: string) => (await (await app.request(`/je?withLines=1&from=2026-11-01&to=2026-11-30&${qs}`)).json()) as Out;
+    const u1 = await ask('page=0&pageSize=50&unit=u-1');
+    expect([u1.total, u1.journalEntries.map((e) => e.je_no)]).toEqual([2, ['JE-2', 'JE-1']]);
+    expect(u1.journalEntries[0]!.lines.map((l) => l.unit)).toEqual(['SV2 C-10-09', 'SV2 C-10-09', 'u-2']);
+    const second = await ask('page=1&pageSize=1&unit=u-1');
+    expect([second.total, second.journalEntries.map((e) => e.je_no)]).toEqual([2, ['JE-1']]);
+    const p7 = await ask('project=7');
+    expect(p7.journalEntries.map((e) => [e.je_no, e.lines[0]!.project])).toEqual([['JE-3', 'HARBOUR']]);
+    expect((await ask('page=0&unit=u-none')).total).toBe(0);
+    expect((await app.request('/je?project=abc')).status).toBe(400);
+  });
+
   test('?journal= filters on the label', async () => {
     const { app } = await harness();
     const res = await app.request('/accounting/journal-entries?journal=PURCHASE');

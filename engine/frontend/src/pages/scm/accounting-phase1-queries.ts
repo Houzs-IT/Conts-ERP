@@ -72,7 +72,11 @@ export const useEditJournalEntry = () => {
 
 /** The Journal page grouped per entry (docs/bugs/0935): every entry of the
     period with its lines in order and the references the GL page prints. */
-export type JournalLineLite = { line_no: number; account_code: string; debit_sen: number; credit_sen: number; party_name: string | null; notes: string | null };
+export type JournalLineLite = {
+  line_no: number; account_code: string; debit_sen: number; credit_sen: number; party_name: string | null; notes: string | null;
+  /** The line's unit and project: the id the filter goes by, and the name shown. */
+  unit_id?: string | null; project_id?: number | null; unit?: string | null; project?: string | null;
+};
 export type JournalEntryGrouped = JournalEntry & {
   journal_class: string;
   lines: JournalLineLite[];
@@ -81,10 +85,15 @@ export type JournalEntryGrouped = JournalEntry & {
   who: string | null;
   reference: string | null;
 };
-export type JournalGroupedFilters = { from: string; to: string; sourceType?: string };
+export type JournalGroupedFilters = { from: string; to: string; sourceType?: string; unit?: string; project?: number | null };
+const setFilters = (params: URLSearchParams, f: JournalGroupedFilters): void => {
+  if (f.sourceType) params.set('sourceType', f.sourceType);
+  if (f.unit) params.set('unit', f.unit);
+  if (f.project != null) params.set('project', String(f.project));
+};
 export const useJournalEntriesGrouped = (f: JournalGroupedFilters, enabled = true) => {
   const params = new URLSearchParams({ withLines: '1', from: f.from, to: f.to });
-  if (f.sourceType) params.set('sourceType', f.sourceType);
+  setFilters(params, f);
   const qs = params.toString();
   return useQuery({
     queryKey: ['journal-entries', 'grouped', qs],
@@ -97,9 +106,9 @@ export const useJournalEntriesGrouped = (f: JournalGroupedFilters, enabled = tru
 
 export type JournalPagedFilters = JournalGroupedFilters & { page: number; pageSize: number; q: string };
 type JournalEntriesPage = { journalEntries: JournalEntryGrouped[]; total: number };
-const journalPagedPath = (f: JournalPagedFilters): string => {
+export const journalPagedPath = (f: JournalPagedFilters): string => {
   const params = new URLSearchParams({ withLines: '1', from: f.from, to: f.to, page: String(f.page), pageSize: String(f.pageSize) });
-  if (f.sourceType) params.set('sourceType', f.sourceType);
+  setFilters(params, f);
   if (f.q.trim()) params.set('q', f.q.trim());
   return `/accounting/journal-entries?${params.toString()}`;
 };

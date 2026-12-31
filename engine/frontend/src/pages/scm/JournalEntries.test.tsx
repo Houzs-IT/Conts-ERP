@@ -77,7 +77,7 @@ afterEach(cleanup);
 describe('the filters in the URL', () => {
   it('reads from, to, source and journal; defaults to this month and every journal', () => {
     const p = journalParamsFromSearch(new URLSearchParams('tab=je&from=2026-08-01&to=2026-08-31&source=PV&journal=bank'));
-    expect(p).toEqual({ from: '2026-08-01', to: '2026-08-31', sourceType: 'PV', journal: 'BANK' });
+    expect(p).toEqual({ from: '2026-08-01', to: '2026-08-31', sourceType: 'PV', journal: 'BANK', unit: '', project: null });
     const d = journalParamsFromSearch(new URLSearchParams('tab=je&journal=nonsense'));
     expect(d.from.endsWith('-01')).toBe(true);
     expect(d.to >= d.from).toBe(true);
@@ -169,9 +169,9 @@ describe('the page', () => {
 describe('the CSV', () => {
   it('is one row per line, the head repeated in front, the reversal state on the status', () => {
     const rows = journalCsv(ENTRIES.slice(0, 1).concat(ENTRIES[2]!), nameOf).split('\n');
-    expect(rows[0]).toBe('Date,Entry,Journal,Ref. 1,Ref. 2,Description,Debit,Credit,Status,Account,Account name,Party,Note,Line debit,Line credit');
-    expect(rows[1]).toBe('10/08/2026,2990-JE-2608-0002,Bank,2990-HPV-2608-017,,Facebook ads August,300.00,300.00,Posted,900-A001,ADVERTISEMENT,LOO WEN WEI,Facebook ads,300.00,');
-    expect(rows[2]).toBe('10/08/2026,2990-JE-2608-0002,Bank,2990-HPV-2608-017,,Facebook ads August,300.00,300.00,Posted,310-0010,CASH AT BANK - MAYBANK,,,,300.00');
+    expect(rows[0]).toBe('Date,Entry,Journal,Ref. 1,Ref. 2,Description,Debit,Credit,Status,Account,Account name,Party,Note,Unit,Project,Line debit,Line credit');
+    expect(rows[1]).toBe('10/08/2026,2990-JE-2608-0002,Bank,2990-HPV-2608-017,,Facebook ads August,300.00,300.00,Posted,900-A001,ADVERTISEMENT,LOO WEN WEI,Facebook ads,,,300.00,');
+    expect(rows[2]).toBe('10/08/2026,2990-JE-2608-0002,Bank,2990-HPV-2608-017,,Facebook ads August,300.00,300.00,Posted,310-0010,CASH AT BANK - MAYBANK,,,,,,300.00');
     expect(rows[3]).toContain('Posted contra,300-0000');
     expect(rows).toHaveLength(5);
   });
