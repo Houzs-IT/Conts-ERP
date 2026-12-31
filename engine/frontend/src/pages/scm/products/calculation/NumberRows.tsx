@@ -1,21 +1,17 @@
 import type { ReactElement } from 'react';
 import { Plus, X } from 'lucide-react';
 import { Button } from '../../../../components/Button';
-import { NAME_MAX_LENGTH, UNIT_MAX_LENGTH, hasCoverageInput, newNumber, type FormulaTemplate, type NumberDraft, type Problems } from './calculationDraft';
-import { CopyTemplate } from './CopyTemplate';
+import { NAME_MAX_LENGTH, UNIT_MAX_LENGTH, hasCoverageInput, newNumber, type NumberDraft, type Problems } from './calculationDraft';
 import { BUTTON_CLASS, ErrorText, HEADING_CLASS, HELP_CLASS, ICON_BUTTON_CLASS, INPUT_CLASS, LABEL_CLASS } from './fields';
 
 const ROW_CLASS = 'grid grid-cols-[minmax(0,1fr)_60px_56px_44px] max-sm:[&_input]:!px-2 items-center gap-1.5 md:grid-cols-[minmax(0,1fr)_90px_90px_36px] md:gap-2';
 const ADD_BUTTON_ID = 'calculation-add-number';
 
-export function NumberRows({ measurements, templates, hasFormula, problems, canEdit, onChange, onCopyTemplate, focusAfterRender }: {
+export function NumberRows({ measurements, problems, canEdit, onChange, focusAfterRender }: {
   measurements: readonly NumberDraft[];
-  templates: readonly FormulaTemplate[];
-  hasFormula: boolean;
   problems: Problems;
   canEdit: boolean;
   onChange: (measurements: NumberDraft[]) => void;
-  onCopyTemplate: (template: FormulaTemplate) => void;
   focusAfterRender: (elementId: string) => void;
 }): ReactElement {
   const addNumber = (): void => {
@@ -43,9 +39,8 @@ export function NumberRows({ measurements, templates, hasFormula, problems, canE
       ))}
       <ErrorText>{problems.blankNumbers}</ErrorText>
       {canEdit && (
-        <div className="flex flex-wrap gap-2">
+        <div>
           <Button type="button" id={ADD_BUTTON_ID} variant="secondary" className={BUTTON_CLASS} data-invalid={Boolean(problems.blankNumbers)} onClick={addNumber}><Plus size={14} strokeWidth={1.75} /> Add input</Button>
-          <CopyTemplate templates={templates} willReplace={hasFormula || measurements.length > 0} onCopy={onCopyTemplate} />
         </div>
       )}
     </section>

@@ -10,7 +10,6 @@ export const UNIT_MAX_LENGTH = 12;
 export const UNSAVED_PAINTING_KEY = 'unsaved-painting';
 export const DISCARD_CHANGES_QUESTION = { title: 'Discard your changes?', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', danger: true };
 export const DELETE_FORMULA_QUESTION = { title: 'Delete this formula?', body: 'Its SKUs will have no formula. Saved orders keep their quantities.', confirmLabel: 'Delete', cancelLabel: 'Keep it', danger: true };
-export const REPLACE_INPUTS_QUESTION = { title: 'Replace the inputs and formula?', body: 'The work and SKUs stay the same.', confirmLabel: 'Replace', cancelLabel: 'Keep mine' };
 
 export const USUAL_WASTE_TEXT = '5';
 const MAX_TYPED_NUMBER = 1_000_000;
@@ -23,7 +22,6 @@ export interface FormulaDraft extends Omit<MaterialFormula, 'wastePercent' | 'is
 export interface SelectionDraft { workSkuId: string | null; measurements: NumberDraft[]; formula: FormulaDraft }
 export interface SelectionEntry { selectionKey: string; savedName: string; isDraft: boolean; draft: SelectionDraft }
 export interface OpenedSelection extends SelectionEntry { saved: { id: string; version: number } | null; startedAs: SelectionDraft }
-export interface FormulaTemplate { templateKey: string; name: string; measurements: NumberDraft[]; text: string; wasteText: string | null }
 export type Problems = Readonly<Record<string, string>>;
 type TypedReading = ReturnType<typeof parseTypedAmount>;
 
@@ -46,6 +44,11 @@ export function toDraft({ workSkuId, measurements, formulas }: Omit<SavedMateria
 export function openNewSelection(): OpenedSelection {
   const draft: SelectionDraft = { workSkuId: null, measurements: [], formula: newFormula('') };
   return { selectionKey: newKey('s'), savedName: '', isDraft: false, saved: null, draft, startedAs: draft };
+}
+
+// A SKU sits in one formula of a work, so a copy starts without any instead of taking them from the original.
+export function openCopy({ workSkuId, measurements, formula }: SelectionDraft): OpenedSelection {
+  return { ...openNewSelection(), draft: { workSkuId, measurements, formula: { ...newFormula(formula.text), wasteText: formula.wasteText } } };
 }
 
 export function openSelection({ id, version, name, ...calculation }: SavedMaterialCalculation): OpenedSelection {
@@ -81,32 +84,6 @@ export function withWork(draft: SelectionDraft, workSkuId: string, entries: read
 }
 
 const COVERAGE_LABEL = 'Coverage';
-const PAINT_TEMPLATE: FormulaTemplate = {
-  templateKey: 'paint',
-  name: 'Paint',
-  // The same keys as the built-in Painting formula, so numbers typed on earlier orders still match.
-  measurements: [
-    { key: 'wall', label: 'Wall', nameInFormula: 'Wall', unit: 'sqft', startsText: '' },
-    { key: 'openings', label: 'Doors and windows', nameInFormula: 'Doors and windows', unit: 'sqft', startsText: '' },
-    { key: 'coats', label: 'Coats', nameInFormula: 'Coats', unit: '', startsText: '2' },
-    { key: 'coverage', label: COVERAGE_LABEL, nameInFormula: COVERAGE_LABEL, unit: 'sqft/L', startsText: '90' },
-  ],
-  text: `({Wall} - {Doors and windows}) * {Coats} / {${COVERAGE_LABEL}}`,
-  wasteText: null,
-};
-
-export function listTemplates(entries: readonly SelectionEntry[], opened: SelectionEntry, choices: Pick<CalculationChoices, 'works' | 'subCategories'>): FormulaTemplate[] {
-  const saved = entries.filter(({ selectionKey, isDraft, draft }) => selectionKey !== opened.selectionKey && !isDraft && draft.formula.text.trim() !== '');
-  return [PAINT_TEMPLATE, ...saved.map((entry): FormulaTemplate => ({
-    templateKey: entry.selectionKey,
-    name: `${nameOfSelection(entry, choices.works)}, ${describePicked(entry.draft.formula, choices)}`,
-    measurements: entry.draft.measurements, text: entry.draft.formula.text, wasteText: entry.draft.formula.wasteText,
-  }))];
-}
-
-export const withTemplate = (draft: SelectionDraft, { measurements, text, wasteText }: FormulaTemplate): SelectionDraft => (
-  { ...draft, measurements, formula: { ...draft.formula, text, wasteText } }
-);
 
 export function withSubCategory(formula: FormulaDraft, code: string, isTicked: boolean, materials: readonly MaterialChoice[]): FormulaDraft {
   if (!isTicked) return { ...formula, subCategories: formula.subCategories.filter((other) => other !== code) };

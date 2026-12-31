@@ -1,12 +1,12 @@
 import type { ReactElement } from 'react';
-import { Plus } from 'lucide-react';
+import { Copy, Plus } from 'lucide-react';
 import { Button } from '../../../../components/Button';
 import type { CalculationChoices } from '../../../../vendor/scm/lib/material-calculation-queries';
 import { describePicked, nameOfSelection, type SelectionEntry } from './calculationDraft';
 import styles from './CalculationTab.module.css';
 import { BUTTON_CLASS, CARD_CLASS } from './fields';
 
-export function SelectionList({ entries, choices, openKey, canEdit, isBusy, onOpen, onAdd }: {
+export function SelectionList({ entries, choices, openKey, canEdit, isBusy, onOpen, onAdd, onCopy }: {
   entries: readonly SelectionEntry[];
   choices: CalculationChoices;
   openKey: string;
@@ -14,6 +14,7 @@ export function SelectionList({ entries, choices, openKey, canEdit, isBusy, onOp
   isBusy: boolean;
   onOpen: (selectionKey: string) => void;
   onAdd: () => void;
+  onCopy: (() => void) | null;
 }): ReactElement {
   return (
     <nav aria-label="Works" className={`${CARD_CLASS} ${styles.works} !p-2`}>
@@ -28,6 +29,7 @@ export function SelectionList({ entries, choices, openKey, canEdit, isBusy, onOp
         </button>
       ))}
       {canEdit && <Button type="button" variant="ghost" className={`!justify-start !px-2.5 ${BUTTON_CLASS}`} disabled={isBusy} onClick={onAdd}><Plus size={14} strokeWidth={1.75} /> Add work</Button>}
+      {canEdit && onCopy && <Button type="button" variant="ghost" className={`!justify-start !px-2.5 ${BUTTON_CLASS}`} disabled={isBusy} onClick={onCopy}><Copy size={14} strokeWidth={1.75} /> Copy work</Button>}
     </nav>
   );
 }

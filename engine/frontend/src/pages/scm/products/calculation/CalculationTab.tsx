@@ -4,7 +4,7 @@ import { userErrorText } from '../../../../lib/error-sentences';
 import { useUnsavedWork } from '../../../../lib/unsavedWork';
 import { useConfirm } from '../../../../vendor/scm/components/ConfirmDialog';
 import { useCalculationChoices, useMaterialCalculations, type CalculationChoices, type MaterialCalculationList } from '../../../../vendor/scm/lib/material-calculation-queries';
-import { DISCARD_CHANGES_QUESTION, hasChanges, openListed, openNewSelection } from './calculationDraft';
+import { DISCARD_CHANGES_QUESTION, hasChanges, isStarted, openCopy, openListed, openNewSelection } from './calculationDraft';
 import styles from './CalculationTab.module.css';
 import { EditorCard } from './EditorCard';
 import { BUTTON_CLASS, CARD_CLASS, ErrorText, HELP_CLASS } from './fields';
@@ -87,11 +87,17 @@ function Workspace({ loaded, choices, onUnsavedChange, onManageWorks }: {
       focusAfterRender('calculation-work');
     });
   };
+  const copyWork = (): void => {
+    void guardLeave(() => {
+      show(openCopy(opened.startedAs));
+      focusAfterRender('calculation-work');
+    });
+  };
 
   return (
     <div className={styles.tab}>
       <div className={styles.grid}>
-        <SelectionList entries={entries} choices={choices} openKey={opened.selectionKey} canEdit={canEdit} isBusy={state.isSaving} onOpen={openKey} onAdd={addWork} />
+        <SelectionList entries={entries} choices={choices} openKey={opened.selectionKey} canEdit={canEdit} isBusy={state.isSaving} onOpen={openKey} onAdd={addWork} onCopy={isStarted(opened.startedAs) ? copyWork : null} />
         <EditorCard
           state={state} choices={choices} canEdit={canEdit} focusAfterRender={focusAfterRender} onManageWorks={onManageWorks}
           onCancel={() => show(openListed(calculations, opened.selectionKey))}

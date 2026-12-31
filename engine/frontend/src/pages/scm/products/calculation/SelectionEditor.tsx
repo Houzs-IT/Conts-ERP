@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import type { CalculationChoices } from '../../../../vendor/scm/lib/material-calculation-queries';
-import { isStarted, listTemplates, othersOfWork, withMeasurements, withTemplate, withWork, type FormulaDraft, type Problems, type SelectionDraft, type SelectionEntry } from './calculationDraft';
+import { isStarted, othersOfWork, withMeasurements, withWork, type FormulaDraft, type Problems, type SelectionDraft, type SelectionEntry } from './calculationDraft';
 import { HEADING_CLASS, HELP_CLASS } from './fields';
 import { FormulaStep } from './FormulaStep';
 import { NumberRows } from './NumberRows';
@@ -35,8 +35,8 @@ export function SelectionEditor({ opened, entries, choices, problems, canEdit, o
       {hasStarted && (
         <>
           <NumberRows
-            measurements={draft.measurements} templates={listTemplates(entries, opened, choices)} hasFormula={draft.formula.text.trim() !== ''} problems={problems} canEdit={canEdit}
-            onChange={(measurements) => onChange(withMeasurements(draft, measurements))} onCopyTemplate={(template) => onChange(withTemplate(draft, template))} focusAfterRender={focusAfterRender}
+            measurements={draft.measurements} problems={problems} canEdit={canEdit}
+            onChange={(measurements) => onChange(withMeasurements(draft, measurements))} focusAfterRender={focusAfterRender}
           />
           <FormulaStep draft={draft} others={others} materials={choices.materials} problems={problems} canEdit={canEdit} onChange={changeFormula} />
         </>
