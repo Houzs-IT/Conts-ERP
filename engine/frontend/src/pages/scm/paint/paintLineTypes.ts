@@ -41,6 +41,8 @@ export interface PaintSaveRequest {
   paints: Array<PaintMeasure & { key: string; tins: TinCount[] | null }>;
 }
 
+export type LinePaint = PaintSaveRequest & { kind?: 'paint' };
+
 export interface PaintTinPick { code: string | null; qty: string }
 export interface PaintRowDraft {
   id: number;

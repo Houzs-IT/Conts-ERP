@@ -28,8 +28,11 @@ import {
   createQuotation, createTemplate, getQuotation, getTemplate, listQuotations, listTemplates, newRevision, QUOTATION_LIST_MAX, restoreQuotation, saveRevision,
   saveTemplate, setQuotationStatus, type QuotationStatus, type RenoActor,
 } from '../lib/renovation-quotation';
-import { convertQuotationToSo, patchContract, readContract, setContractStatus, type RenoSoStatus } from '../lib/renovation-so';
+import { convertQuotationToSo, patchContract, readContract, setContractStatus, type PaintedOrderLine, type RenoSoStatus } from '../lib/renovation-so';
 import { readTurnFacts, suggestAccounts, turnOrderIntoContract, turnPreview, type TurnInput } from '../lib/renovation-from-order';
+import { insertNewLineMaterials } from '../lib/renovation-line-materials';
+import { planPaintSave, resolveQuotationPaint } from '../../services/renovation/paintLines';
+import type { Db } from '../../services/renovation/load';
 import { previewPoSplit, raisePos } from '../lib/renovation-po-split';
 import { billingView, billInstalment, creditContract } from '../lib/renovation-billing';
 import { applyCustomerCreditToSi } from '../lib/customer-credits';
@@ -134,6 +137,31 @@ const docIn = async (c: C, db: RenoDb, sections: NormSection[] | undefined, befo
     ? sections
     : keepLineCosts(db, sections, actorOf(c).companyId, before ? previousLines(await before()) : []);
 
+const database = (c: C): Db => c.env.DB as unknown as Db;
+
+const withPaint = async (c: C, sections: NormSection[] | undefined): Promise<NormSection[] | undefined> => {
+  if (sections === undefined) return undefined;
+  const resolved = await resolveQuotationPaint(database(c), actorOf(c).companyId, sections);
+  if (!resolved.ok) throw new RenoError(422, 'invalid_paint', resolved.message);
+  return resolved.value;
+};
+
+async function carryPaintToOrder(c: C, tx: <T>(f: (db: RenoDb) => Promise<T>) => Promise<T>, paintedLines: readonly PaintedOrderLine[]): Promise<string[]> {
+  const { companyId, userId } = actorOf(c);
+  const problems: string[] = [];
+  for (const { soItemId, name, paint } of paintedLines) {
+    try {
+      const plan = await planPaintSave(database(c), soItemId, companyId, paint);
+      if (plan.ok) await tx((db) => insertNewLineMaterials(db, { soItemId, companyId, userId: userId ?? 0, ...plan.value }));
+      else problems.push(`${name}: ${plan.message}`);
+    } catch (failure) {
+      console.error('[renovation] quotation paint not carried to the sales order:', failure);
+      problems.push(`${name}: the paint was not copied. Add it on the sales order.`);
+    }
+  }
+  return problems;
+}
+
 /* ── Sales scope (owner, 26 Dec 2026, decision 2 option A: a salesperson sees their own whole chain) ────────────── */
 
 /** The caller's sales scope (lib/salesScope.ts): their own staff ids and their reports', or null for view-all. */
@@ -181,7 +209,7 @@ renovation.get('/quotations', handle(null, async (c, { sqlRead }) => {
 renovation.post('/quotations', handle(PERM.quote, async (c, { tx, sqlRead }) => {
   const b = await json(c);
   const header = need(normaliseHeader(b.header));
-  const sections = await docIn(c, sqlRead, b.sections !== undefined ? need(normaliseSections(b.sections, 'doc', await loadUomsSql(sqlRead))) : undefined);
+  const sections = await withPaint(c, await docIn(c, sqlRead, b.sections !== undefined ? need(normaliseSections(b.sections, 'doc', await loadUomsSql(sqlRead))) : undefined));
   const instalments = b.instalments !== undefined ? need(normaliseInstalments(b.instalments)) : undefined;
   const out = await tx((db) => createQuotation(db, actorOf(c), {
     projectId: b.projectId == null || b.projectId === '' ? null : intParam(b.projectId, 'projectId'), brandId: b.brandId ?? header.brandId ?? null, templateId: b.templateId ?? null, header, sections, instalments,
@@ -202,8 +230,8 @@ renovation.put('/quotations/:id', handle(PERM.quote, async (c, { tx, sqlRead }) 
     version: intParam(b.version, 'version'),
     projectId: b.projectId === undefined ? undefined : b.projectId == null || b.projectId === '' ? null : intParam(b.projectId, 'projectId'),
     header: b.header !== undefined ? need(normaliseHeader(b.header)) : undefined,
-    sections: await docIn(c, sqlRead, b.sections !== undefined ? need(normaliseSections(b.sections, 'doc', await loadUomsSql(sqlRead))) : undefined,
-      () => getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId)),
+    sections: await withPaint(c, await docIn(c, sqlRead, b.sections !== undefined ? need(normaliseSections(b.sections, 'doc', await loadUomsSql(sqlRead))) : undefined,
+      () => getQuotation(sqlRead, param(c, 'id'), actorOf(c).companyId))),
     instalments: b.instalments !== undefined ? need(normaliseInstalments(b.instalments)) : undefined,
   };
   return c.json(docOut(c, await tx((db) => saveRevision(db, actorOf(c), param(c, 'id'), body))));
@@ -244,10 +272,11 @@ renovation.post('/quotations/:id/convert', handle(PERM.quote, async (c, { tx, sq
     }).partial().optional(),
   }).safeParse(b);
   if (!customer.success) throw new RenoError(400, 'invalid_customer', 'Check the customer name, phone, unit and delivery address.');
-  const out = await tx((db) => convertQuotationToSo(db, actor, param(c, 'id'), { version: intParam(b.version, 'version'), soDate: b.soDate ?? null, ...customer.data }));
+  const { paintedLines, ...out } = await tx((db) => convertQuotationToSo(db, actor, param(c, 'id'), { version: intParam(b.version, 'version'), soDate: b.soDate ?? null, ...customer.data }));
   await onRenovationSoLinesChanged(out.docNo, sqlRead);
+  const paintProblems = await carryPaintToOrder(c, tx, paintedLines);
   const posting = await postContractAfterCommit(c, actor, out.docNo, out.soDate);
-  return c.json({ ...out, posting }, 201);
+  return c.json({ ...out, posting, paintProblems }, 201);
 }));
 
 /* Finance: whether the ledger carries the contract as it stands, and posting it again when a post after commit was

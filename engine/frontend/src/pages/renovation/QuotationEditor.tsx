@@ -15,7 +15,7 @@ import { usePrompt } from '../../vendor/scm/components/PromptDialog';
 import { cancelledNotice, cancelPrompt, isCancellable, isRestorable, restoreConfirm } from './renovationQuotationCancel';
 import { useToast } from '../../hooks/useToast';
 import {
-  contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, sectionsWithRemarkInItem, useBrands, useQuotation, useQuotationNumberInAddress, useRenoMutation, useTerms,
+  contractPostingWarning, paintCarryWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, sectionsWithRemarkInItem, useBrands, useQuotation, useQuotationNumberInAddress, useRenoMutation, useTerms,
   type ContractPosting, type DocHeader, type DocSection, type Instalment,
 } from '../../lib/renovation/api';
 import { DocEditor, type RoomLayout } from './DocEditor';
@@ -26,6 +26,8 @@ import { DocAttachments } from '../../components/doc-attachments/DocAttachments'
 import { useQuery } from '@tanstack/react-query';
 import { soInfoApi, useSoInfoLists } from '../projects/renovation/customerPropertyApi';
 import { HeaderForm, InstalmentEditor, totalsOfSections, TotalsCard } from './DocParts';
+import { findQuotationPaintProblem } from '../scm/paint/QuotationPaint';
+import { usePaintCatalogs } from '../scm/paint/paintLineQueries';
 import { useConvertAskingCustomer } from './useCustomerForSo';
 import { QuotationCustomerCard } from './QuotationCustomerCard';
 import { useRenovationDraft } from '../../lib/renovation/renovationFormDraft';
@@ -45,6 +47,7 @@ export function QuotationEditor() {
   const prompt = usePrompt();
   const { can } = useAuth();
   const canQuote = can('scm.renovation.quote');
+  const paintCatalogs = usePaintCatalogs(canQuote).data;
 
   const [header, setHeader] = useState<DocHeader | null>(null);
   const [sections, setSections] = useState<DocSection[]>([]);
@@ -124,7 +127,8 @@ export function QuotationEditor() {
   const { quotation, revision, revisions, cancellation } = q.data;
   const version = quotation.version;
 
-  const save = () => (partyProblems.length ? Promise.resolve(setError(partyProblems.join(' '))) : act(() => renoSend(`/quotations/${quotation.id}`, 'PUT', {
+  const saveProblems = [...partyProblems, findQuotationPaintProblem(sections.flatMap((section) => section.lines), paintCatalogs)].filter(Boolean);
+  const save = () => (saveProblems.length ? Promise.resolve(setError(saveProblems.join(' '))) : act(() => renoSend(`/quotations/${quotation.id}`, 'PUT', {
     version, header: { ...header, brandId }, sections: sectionsForSave(sections), instalments: instalmentsForSave(instalments),
   })).then(() => { setDirty(false); setSettling(true); draft.clear(); }).catch(() => undefined));
   const partyHere = q.data.propertyReady === true;
@@ -156,10 +160,12 @@ export function QuotationEditor() {
     setError(null);
     try {
       const r = await run.mutateAsync(() => convertAskingCustomer(revision.header, (customer) => (
-        renoSend<{ docNo: string; posting?: ContractPosting }>(`/quotations/${quotation.id}/convert`, 'POST', { version, soDate: todayIso(), ...customer })))) as { docNo: string; posting?: ContractPosting } | null;
+        renoSend<{ docNo: string; posting?: ContractPosting; paintProblems?: string[] }>(`/quotations/${quotation.id}/convert`, 'POST', { version, soDate: todayIso(), ...customer })))) as { docNo: string; posting?: ContractPosting; paintProblems?: string[] } | null;
       if (!r) return;
       const warning = contractPostingWarning(r.posting);
       if (warning) toast.warning(warning);
+      const paintWarning = paintCarryWarning(r.paintProblems);
+      if (paintWarning) toast.warning(paintWarning);
       navigate(`/scm/renovation/contracts/${encodeURIComponent(r.docNo)}`);
     } catch (e) { setError(refusalOf(e).message); }
   };
@@ -225,7 +231,7 @@ export function QuotationEditor() {
             <HeaderForm header={header} disabled={locked} brands={brands.data?.brands ?? []} brandId={brandId} partyElsewhere={partyHere}
               onBrand={(b) => { setBrandId(b); setDirty(true); }} onChange={(p) => { setHeader({ ...header, ...p }); setDirty(true); }} />
           </Card>
-          <DocEditor sections={sections} disabled={locked} roomLayout={roomLayout} onChange={(s) => { setSections(s); setDirty(true); }}
+          <DocEditor hasPaint sections={sections} disabled={locked} roomLayout={roomLayout} onChange={(s) => { setSections(s); setDirty(true); }}
             files={{ docType: 'quotation', docId: quotation.id, canEdit: canQuote }}
             onPickPackage={locked ? undefined : (hit, sectionIndex, lineIndex) => setPackagePick({ packageId: hit.id, kind: hit.kind, defaultArea: sections[sectionIndex]?.heading ?? '', sectionIndex, lineIndex })} />
           <SaveAsPackageDialog docNo={revision.docNo} defaultName={`${header.building || header.customerName} ${header.unitNo}`.trim()} sections={sections}

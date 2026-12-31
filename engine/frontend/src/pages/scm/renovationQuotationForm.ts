@@ -8,6 +8,7 @@ import type { QuoteParty } from '../renovation/QuotationCustomerCard';
 import { placeRows } from '../renovation/roomSections';
 import type { SoPrintRooms } from '../../vendor/scm/lib/so-print-rooms';
 import { roundDiv } from '../../vendor/shared/renovation-money';
+import type { LinePaint } from './paint/paintLineTypes';
 import type { SoDisplayLine } from './soDetailParts';
 
 export type QuotationLine = SoDisplayLine;
@@ -24,6 +25,7 @@ export interface QuoteFormLine {
   remark: string;
   photoUrls?: string[];
   variants: Record<string, unknown>;
+  paint?: LinePaint | null;
 }
 
 export interface QuoteSources {
@@ -109,6 +111,7 @@ export function seedQuoteForm(sections: readonly DocSection[], newRid: () => str
       lines.push({
         rid, itemCode: l.itemCode ?? '', description: l.description, uom: (l.measure ? l.measureUom : null) ?? l.uom ?? 'UNIT', qty: formQty(l),
         unitPriceSen: l.unitPriceSen, discountSen, unitCostSen: l.unitCostSen, remark: l.remark ?? '', photoUrls: l.photoUrls, variants: l.variants ?? {},
+        ...(l.paint ? { paint: l.paint } : {}),
       });
       lineRoom[rid] = room;
       sources.lines[rid] = l;
@@ -231,7 +234,7 @@ export function sectionsFromForm(
           ...(o ?? emptyDocLine(heading)),
           room: heading, itemCode: l.itemCode.trim() || (o?.itemCode ?? null), uom: l.uom || null, ...(unchanged ? { qty: o.qty, measure: o.measure, measureUom: o.measureUom } : qtyFields(l.qty, l.uom, Boolean(o?.measure))),
           unitPriceSen: l.unitPriceSen, unitCostSen: l.unitCostSen,
-          description: l.description, remark: l.remark.trim(), ...(l.photoUrls ? { photoUrls: l.photoUrls } : {}), variants: l.variants,
+          description: l.description, remark: l.remark.trim(), ...(l.photoUrls ? { photoUrls: l.photoUrls } : {}), variants: l.variants, ...(l.paint === undefined ? {} : { paint: l.paint }),
           ...(unchanged ? { discountBp: o.discountBp, amountOverrideSen: o.amountOverrideSen } : discountFields(gross, l.discountSen)),
         };
       }),

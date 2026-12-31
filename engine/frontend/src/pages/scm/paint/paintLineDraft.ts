@@ -3,7 +3,7 @@ import {
   type CalculationSettings, type FormulaSettings, type Measurement,
 } from '../../../vendor/shared/material-formula';
 import type {
-  PaintCatalog, PaintCatalogs, PaintLineDraft, PaintMeasure, PaintOption, PaintRowDraft, PaintSaveRequest, PaintTinPick, SavedPaintLine, TinCount,
+  PaintCatalog, PaintCatalogs, PaintLineDraft, PaintMeasure, PaintOption, PaintRowDraft, PaintSaveRequest, PaintTinPick, TinCount,
 } from './paintLineTypes';
 
 const MAX_LITRES = 1000;
@@ -77,7 +77,7 @@ export function picksFromTins(tins: readonly TinCount[]): PaintTinPick[] {
   return picks.length ? picks : blankPicks();
 }
 
-export function draftFromSaved(saved: SavedPaintLine, takeId: () => number): PaintLineDraft {
+export function draftFromSaved(saved: PaintSaveRequest, takeId: () => number): PaintLineDraft {
   return {
     isCalculated: saved.isCalculated,
     rows: saved.paints.map((paint) => ({
@@ -89,10 +89,10 @@ export function draftFromSaved(saved: SavedPaintLine, takeId: () => number): Pai
         amount === null ? [] : [[numberKey, String(amount)]]
       ))),
       sparePercent: wasteText(paint.sparePercent),
-      counts: paint.tins.length
+      counts: paint.tins?.length
         ? Object.fromEntries(paint.tins.map((tin): [string, string] => [tin.code, String(tin.count)]))
         : null,
-      picks: picksFromTins(paint.tins),
+      picks: picksFromTins(paint.tins ?? []),
     })),
   };
 }

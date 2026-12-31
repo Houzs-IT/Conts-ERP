@@ -8,7 +8,7 @@ import { Button } from '../../components/Button';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
 import { useToast } from '../../hooks/useToast';
 import {
-  contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, useBrands, useRenoMutation, useTerms,
+  contractPostingWarning, paintCarryWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, useBrands, useRenoMutation, useTerms,
   type ContractPosting, type DocHeader, type DocSection, type Instalment, type QuotationView,
 } from '../../lib/renovation/api';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
@@ -91,10 +91,12 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
   const convert = async () => {
     if (!(await serviceConfirm({ title: 'Convert to the sales order?', body: `Every line of ${revision.docNo} becomes the contract of this project, and the quotation locks.`, confirmLabel: 'Convert' }))) return;
     const r = await act((version) => convertAskingCustomer(revision.header, (customer) => (
-      renoSend<{ docNo: string; posting?: ContractPosting }>(`/quotations/${quotation.id}/convert`, 'POST', { version, soDate: todayIso(), ...customer })))) as { docNo: string; posting?: ContractPosting } | null;
+      renoSend<{ docNo: string; posting?: ContractPosting; paintProblems?: string[] }>(`/quotations/${quotation.id}/convert`, 'POST', { version, soDate: todayIso(), ...customer })))) as { docNo: string; posting?: ContractPosting; paintProblems?: string[] } | null;
     if (!r) return;
     const warning = contractPostingWarning(r.posting);
     if (warning) toast.warning(warning);
+    const paintWarning = paintCarryWarning(r.paintProblems);
+    if (paintWarning) toast.warning(paintWarning);
     navigate(`/scm/renovation/contracts/${encodeURIComponent(r.docNo)}`);
   };
   /* Copy as new (owner, 9 Nov 2026): a renovation package reused for another customer. Lines, payment terms and

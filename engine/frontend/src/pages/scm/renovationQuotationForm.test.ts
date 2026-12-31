@@ -263,3 +263,30 @@ describe('the total discount reopens as its Discount line (staff, 24 Dec 2026)',
     expect(discountIntoForm(emptySeed, { docDiscountSen: 0, docDiscountLabel: '' }, rid)).toBe(emptySeed);
   });
 });
+
+describe('paint on a painting line', () => {
+  const paint = { kind: 'paint' as const, isCalculated: true, paints: [{ key: 'easywash', unit: 'sqft' as const, litres: null, numbers: { wall: 540 }, sparePercent: 0, tins: [{ code: 'EW-5L', count: 2 }] }] };
+  const openLine = (saved: typeof paint | undefined) => {
+    const line: DocLine = {
+      kind: 'ITEM', room: 'Living hall', itemCode: 'RN-PAINTING', description: 'Works - Painting', qty: 1, measure: null, measureUom: null, uom: 'LOT', unitPriceSen: 220000,
+      listPriceSen: null, discountBp: 0, amountOverrideSen: null, isFoc: false, supplyByOwner: false, highlight: 'NONE', supplierId: null, unitCostSen: 0, stageCode: null,
+      pageBreakBefore: false, paint: saved,
+    };
+    return seedQuoteForm([{ heading: 'Living hall', bandColor: null, lumpSumSen: null, pageBreakBefore: false, lines: [line] }], () => 'p1');
+  };
+
+  test('an untouched line saves the paint it opened with, and the price stays', () => {
+    const { rooms, lines, lineRoom, sources } = openLine(paint);
+    expect(sectionsFromForm(rooms, lines, lineRoom, sources)[0].lines[0]).toMatchObject({ paint, unitPriceSen: 220000 });
+  });
+
+  test('paint removed on the form is removed on the save', () => {
+    const { rooms, lines, lineRoom, sources } = openLine(paint);
+    expect(sectionsFromForm(rooms, lines.map((line) => ({ ...line, paint: null })), lineRoom, sources)[0].lines[0].paint).toBeNull();
+  });
+
+  test('the rows that print carry no paint', () => {
+    const { rooms, lines, lineRoom, sources } = openLine(paint);
+    expect(JSON.stringify(quotationLines(sectionsFromForm(rooms, lines, lineRoom, sources)))).not.toContain('EW-5L');
+  });
+});

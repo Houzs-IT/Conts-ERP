@@ -5,6 +5,7 @@
 
 import { z } from 'zod';
 import { isUom, UOMS, type UomDef } from '../shared/renovation-catalog';
+import { readPaintSaveRequest, type PaintSaveRequest } from './paint-tins';
 import { isStageKey } from '../shared/renovation-stages';
 import { instalmentPctError, parseMeasureMilli, type RenoLineKind } from '../shared/renovation-money';
 
@@ -49,6 +50,7 @@ const lineSchema = z.object({
   remark: z.string().max(500).optional(),
   photoUrls: z.array(z.string().regex(RENO_PHOTO_KEY_PATTERN)).max(MAX_LINE_PHOTOS).optional(),
   variants: z.record(z.string(), z.unknown()).optional(),
+  paint: z.unknown().optional(),
   pageBreakBefore: z.boolean().optional().default(false),
   voChange: z.enum(['ADD', 'OMIT']).nullable().optional(),
   omitTargetLineId: z.guid().nullable().optional(),
@@ -103,6 +105,7 @@ export interface NormLine {
   remark?: string;
   photoUrls?: string[];
   variants?: Record<string, unknown>;
+  paint?: PaintSaveRequest | null;
   pageBreakBefore: boolean;
   voChange: 'ADD' | 'OMIT' | null;
   omitTargetLineId: string | null;
@@ -173,6 +176,8 @@ export function normaliseSections(input: unknown, mode: 'doc' | 'vo' = 'doc', uo
       if (mode === 'vo' && l.voChange === 'OMIT' && !l.omitTargetLineId) problems.push(`${at}: an omit line names the contract line it omits.`);
       if (l.isFoc && l.amountOverrideSen != null) problems.push(`${at}: a FOC line cannot also carry a typed amount.`);
       if (l.processingAfterDays != null && l.deliveryAfterDays != null && l.processingAfterDays > l.deliveryAfterDays) problems.push(`${at}: the processing day cannot come after the delivery day.`);
+      const paint = priced && l.paint != null ? readPaintSaveRequest(l.paint) : null;
+      if (paint?.ok === false) problems.push(`${l.description.trim() || itemCode || at}: ${paint.message}`);
       return {
         id,
         parentId,
@@ -201,6 +206,7 @@ export function normaliseSections(input: unknown, mode: 'doc' | 'vo' = 'doc', uo
         remark: (l.remark ?? '').trim(),
         photoUrls: l.photoUrls ?? [],
         variants: l.variants ?? {},
+        paint: paint?.ok && paint.value.paints.length > 0 ? paint.value : null,
         pageBreakBefore: l.pageBreakBefore,
         voChange: mode === 'vo' ? (l.voChange ?? 'ADD') : null,
         omitTargetLineId: mode === 'vo' ? (l.omitTargetLineId ?? null) : null,

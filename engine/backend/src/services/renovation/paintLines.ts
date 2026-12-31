@@ -5,6 +5,7 @@ import { formulaFinder, formulaProblem, isDraftCalculation, PAINTING_SUB_CATEGOR
 import { lineVisible, type CategoryScope } from "../categoryAccess";
 import { materialsClosedBy, PROJECT_SO, readLineMaterials, readPlans } from "./betaLines";
 import { isMissingRelation, type Db } from "./load";
+import type { NormSection } from "../../scm/lib/renovation-validate";
 
 const PAINTING_GROUP = "WORKS";
 const MAIN_PAINTING_CODE = "RN-PAINTING";
@@ -143,6 +144,29 @@ export async function loadLinePaints(db: Db, projectId: number, companyId: numbe
     const tins = splitLineTins({ materials: materials.get(line.id) ?? [], calculation, catalog, tinSizedCodes, settings });
     return [[line.id, { itemCode: line.item_code ?? "", isCalculated: calculation?.isCalculated ?? false, ...tins, closedBy: closedBy.get(line.id) ?? null }]];
   }));
+}
+
+export async function resolveQuotationPaint(db: Db, companyId: number, sections: NormSection[]): Promise<Checked<NormSection[]>> {
+  if (!sections.some((section) => section.lines.some((line) => line.paint))) return { ok: true, value: sections };
+  const [works, book] = await Promise.all([loadWorkSkus(db, companyId), loadPaintBook(db, companyId)]);
+  const paintingCodes = new Set(works.filter(({ subCategory }) => subCategory === PAINTING_SUB_CATEGORY).map(({ code }) => code));
+  const resolved: NormSection[] = [];
+  for (const section of sections) {
+    const lines: NormSection["lines"] = [];
+    for (const line of section.lines) {
+      const paint = line.paint && paintingCodes.has(line.itemCode ?? "") ? line.paint : null;
+      if (!paint?.paints.some(({ tins }) => tins === null)) {
+        lines.push({ ...line, paint });
+        continue;
+      }
+      const { settings, paints: catalog } = choicesFor(book.rawSkus, settingsOfItem(book, line.itemCode));
+      const calculation = resolvePaintSave(paint, catalog, settings);
+      if (!calculation.ok) return { ok: false, message: `${line.description || line.itemCode}: ${calculation.message}` };
+      lines.push({ ...line, paint: calculation.value });
+    }
+    resolved.push({ ...section, lines });
+  }
+  return { ok: true, value: resolved };
 }
 
 interface SoLine { item_code: string | null; qty: number | string }

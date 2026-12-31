@@ -8,6 +8,7 @@ import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tansta
 import { useDocByRef, useDocNumberInAddress, type DocRefSpec } from '../docRef';
 import { authedFetch, humanApiError } from '../../vendor/scm/lib/authed-fetch';
 import type { RenoLineKind } from '../../vendor/shared/renovation-money';
+import type { LinePaint } from '../../pages/scm/paint/paintLineTypes';
 import type { PrintFormat } from './print-formats';
 import { setDocLetterhead } from './renovation-doc-theme';
 import type { ContractOutcome } from '../../conts/newContract';
@@ -47,6 +48,7 @@ export interface DocLine {
   remark?: string;
   photoUrls?: string[];
   variants?: Record<string, unknown>;
+  paint?: LinePaint | null;
   pageBreakBefore: boolean;
   voChange?: 'ADD' | 'OMIT' | null;
   omitTargetLineId?: string | null;
@@ -369,6 +371,9 @@ export type ContractPosting = { ok?: boolean; status: string; reason?: string };
 
 /** The warning to show when a saved change did not post (null when it posted, had nothing to post, or the contract
     predates the ledger start). */
+export const paintCarryWarning = (problems: readonly string[] | undefined): string | null =>
+  (problems?.length ? `The sales order is created, but some paint was not copied. ${problems.join(' ')}` : null);
+
 export function contractPostingWarning(p: ContractPosting | undefined): string | null {
   if (!p || ['posted', 'already_posted', 'nothing', 'before_ledger_start'].includes(p.status)) return null;
   return `The contract was saved but not posted: ${p.reason ?? p.status}. Finance can post it again from the contract.`;
@@ -464,6 +469,7 @@ export function sectionsForSave(sections: DocSection[]): unknown[] {
       ...(l.remark ? { remark: l.remark } : {}),
       ...(l.photoUrls?.length ? { photoUrls: l.photoUrls } : {}),
       ...(l.variants && Object.keys(l.variants).length > 0 ? { variants: l.variants } : {}),
+      ...(l.paint ? { paint: l.paint } : {}),
       ...(l.voChange ? { voChange: l.voChange, omitTargetLineId: l.omitTargetLineId ?? null, omitQty: l.omitQty ?? null } : {}),
     })),
   }));

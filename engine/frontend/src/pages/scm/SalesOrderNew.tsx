@@ -137,7 +137,9 @@ import { CustomerBlock } from '../projects/renovation/CustomerBlock';
 import { RenovationSoRooms, roomLayoutKey, roomLayoutOf } from './RenovationSoRooms';
 import { autoRoomsPlan, moveKeyNear, placeRows } from '../renovation/roomSections';
 import { usePaintLines } from './paint/usePaintLines';
-import { findAddedLineIds } from './paint/paintLineQueries';
+import { findAddedLineIds, usePaintCatalogs } from './paint/paintLineQueries';
+import type { LinePaint } from './paint/paintLineTypes';
+import { findQuotationPaintProblem, QuotationPaintBlock } from './paint/QuotationPaint';
 import {
   instalmentsForSave, prefetchQuotation, refusalOf, renoSend, saveSoInstalments, sectionsForSave, useBrands, useQuotation, useRenoMutation, useTemplates,
   type DocHeader, type DocSection, type Instalment,
@@ -168,7 +170,7 @@ const ICON = { size: 16, strokeWidth: 1.75 } as const;
 
 /* PR #114/#125 — Draft line shape mirrors SoLineDraft from SoLineCard but
    adds a stable React id so the local list can re-order / edit inline. */
-type DraftLine = SoLineDraft & { rid: string };
+type DraftLine = SoLineDraft & { rid: string; paint?: LinePaint | null };
 
 /* PR-E — New lines inherit the SO header's delivery date by default.
    The header date isn't persisted until the SO is saved, so we seed the
@@ -386,6 +388,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   const renoPending = renoListsQ.isLoading;
   const [renoInfo, setRenoInfo] = useState<CustomerPropertyValue>(EMPTY_CUSTOMER_PROPERTY);
   const paintLines = usePaintLines({ projectId: renoInfo.projectId, docNo: null, isEditing: reno && !asQuotation, canWrite: can('projects.write') });
+  const quotePaintCatalogs = usePaintCatalogs(asQuotation && canQuote).data;
   const [renoProject, setRenoProject] = useState<ProjectShared | null>(null);
   const renoBrandId = quoteBrandFor(renoProject, quoteBrands.data?.brands ?? []);
   useStartingTerms(reno && !asQuotation, renoBrandId, setSoInstalments);
@@ -813,7 +816,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
      swatches + pricing tier all follow. */
   const FABRIC_SYNC_KEYS = FABRIC_IDENTITY_KEYS;
 
-  const updateLine = (rid: string, patch: Partial<SoLineDraft>) =>
+  const updateLine = (rid: string, patch: Partial<Omit<DraftLine, 'rid'>>) =>
     setLines((prev) => {
       const target = prev.find((l) => l.rid === rid);
       /* Loo 2026-06-09 — sofa remark auto-fills every compartment. A POS sofa
@@ -1703,6 +1706,8 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
       void notify({ title: saveProblemsTitle(wholeQtyExtras.length), body: <SaveProblemsList problems={wholeQtyExtras} />, tone: 'error' });
       return null;
     }
+    const paintProblem = findQuotationPaintProblem(lines, quotePaintCatalogs);
+    if (paintProblem) problems.push(paintProblem);
     if (problems.length) { void notify({ title: 'The quotation did not save', body: problems.join(' '), tone: 'error' }); return null; }
     /* The lines carry the total discount (discountIntoForm): no Discount line left means no discount. */
     const discounted = discountLinesToHeader(quoteSections, { docDiscountSen: 0, docDiscountLabel: '' });
@@ -1726,6 +1731,11 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     }
     if (!quoteBrandId) {
       void notify({ title: 'Choose the letterhead', body: 'A quotation prints under one brand.', tone: 'error' });
+      return;
+    }
+    const paintProblem = findQuotationPaintProblem(lines, quotePaintCatalogs);
+    if (paintProblem) {
+      void notify({ title: 'The quotation did not save', body: paintProblem, tone: 'error' });
       return;
     }
     setQuoteBusy(true);
@@ -2275,6 +2285,9 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
                   searchHint={!line.itemCode ? irUnmatched[line.rid] ?? (meta?.rawText || undefined) : undefined}
                 />
                 {reno && paintLines.renderNewBlock(line.rid, line.itemCode, paintLineName(line))}
+                {asQuotation && canQuote && (
+                  <QuotationPaintBlock itemCode={line.itemCode} lineName={paintLineName(line)} paint={line.paint} onChange={(paint) => updateLine(line.rid, { paint })} />
+                )}
                 {!line.itemCode.trim() && irUnmatched[line.rid] && <NoSkuNote quoted={irUnmatched[line.rid]!} />}
               </div>
             );

@@ -10,6 +10,7 @@
    - patchContract: cosmetic edits only (prices change through a VO).
    - setContractStatus: Confirmed -> In progress -> Completed -> Closed, or Cancelled. */
 
+import type { PaintSaveRequest } from './paint-tins';
 import { fillSlaDates } from './renovation-sla';
 import { auditEntity, auditSo, mintDocNo, refuse, todayKl, yymmOf, type RenoDb } from './renovation-db';
 import { contractOrderKind, ensureDebtorSql } from '../../conts/parties';
@@ -166,12 +167,14 @@ export async function fillProjectBrand(db: RenoDb, projectId: number | null, bra
   );
 }
 
+export interface PaintedOrderLine { soItemId: string; name: string; paint: PaintSaveRequest }
+
 export async function convertQuotationToSo(
   db: RenoDb,
   actor: RenoActor,
   quotationId: string,
   body: { version: number; soDate?: string | null; customerName?: string; customerPhone?: string; unitNo?: string; deliveryAddress?: Partial<DeliveryAddress> },
-): Promise<{ docNo: string; contractSen: number; soDate: string }> {
+): Promise<{ docNo: string; contractSen: number; soDate: string; paintedLines: PaintedOrderLine[] }> {
   const q = await lockQuotation(db, quotationId, actor.companyId);
   if (q.version !== body.version) throw refuse(409, 'stale_version', 'Someone else saved this quotation first. Reload to see their changes.', { version: q.version });
   if (q.convertedSoDocNo) throw refuse(409, 'already_converted', `This quotation is already sales order ${q.convertedSoDocNo}.`, { docNo: q.convertedSoDocNo });
@@ -293,7 +296,10 @@ export async function convertQuotationToSo(
   );
   await auditSo(db, { companyId: actor.companyId, docNo, action: 'CREATE', actorName: actor.name, status: 'RENO_CONFIRMED', note: `Renovation contract from quotation ${rev.docNo}` });
   await auditEntity(db, { companyId: actor.companyId, entityType: 'reno_quotation', entityId: quotationId, docNo: rev.docNo, action: 'CONVERT', actorName: actor.name, note: docNo });
-  return { docNo, contractSen: revised, soDate };
+  const paintedLines = sections.flatMap((s) => s.lines).flatMap((l): PaintedOrderLine[] => (
+    l.paint && l.soItemId ? [{ soItemId: l.soItemId, name: l.description || l.itemCode || 'A line', paint: l.paint }] : []
+  ));
+  return { docNo, contractSen: revised, soDate, paintedLines };
 }
 
 export interface ContractHeader {

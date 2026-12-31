@@ -20,6 +20,7 @@ import { LineFilesButton } from '../../components/doc-attachments/DocAttachments
 import type { DocType } from '../../components/doc-attachments/docAttachmentsApi';
 import type { PackageHit } from '../../lib/renovation/renovationPackagesApi';
 import { PackageHits, usePackageSearch } from './renovationPackagePick';
+import { QuotationPaintBlock, SavedQuotationPaint } from '../scm/paint/QuotationPaint';
 import { PkgMark } from './renovationPackageParts';
 import { useOptionalAuth } from '../../auth/AuthContext';
 import { canViewProductCost } from '../../auth/salesAccess';
@@ -214,6 +215,7 @@ function MeasureInput({ line, onChange, disabled }: { line: DocLine; onChange: (
 }
 
 interface LineProps {
+  hasPaint?: boolean;
   line: DocLine;
   no: string;
   disabled?: boolean;
@@ -355,6 +357,12 @@ function LineRow(p: LineProps) {
           </div>
         </td>
       </tr>
+      {priced && p.hasPaint && (
+        <tr>
+          <td />
+          <td colSpan={8} className="p-0"><div className="px-2 pb-2 empty:hidden"><LinePaintBlock line={line} disabled={disabled} onChange={p.onChange} /></div></td>
+        </tr>
+      )}
       {open && (
         <tr className="bg-surface-2/60">
           <td />
@@ -363,6 +371,13 @@ function LineRow(p: LineProps) {
       )}
     </>
   );
+}
+
+function LinePaintBlock({ line, disabled, onChange }: Pick<LineProps, 'line' | 'disabled' | 'onChange'>) {
+  const itemCode = line.itemCode ?? '';
+  return disabled
+    ? <SavedQuotationPaint itemCode={itemCode} paint={line.paint} />
+    : <QuotationPaintBlock itemCode={itemCode} lineName={line.description.trim() || itemCode} paint={line.paint} onChange={(paint) => onChange({ paint })} />;
 }
 
 function LineCard(p: LineProps) {
@@ -415,6 +430,7 @@ function LineCard(p: LineProps) {
           )}
         </div>
       )}
+      {priced && p.hasPaint && <div className="mt-2 empty:hidden"><LinePaintBlock line={line} disabled={disabled} onChange={p.onChange} /></div>}
       <div className="mt-2 flex items-center justify-between">
         <button type="button" onClick={() => setOpen((o) => !o)} className="text-[12px] font-semibold text-primary">{open ? 'Hide details' : 'More details'}</button>
         {priced && !inLumpSum && <span className={cn('text-[13px] font-semibold tabular-nums', a.overridden && 'text-warning-text')}>{line.isFoc ? 'FOC' : rm(a.netSen)}{a.overridden ? ' *' : ''}</span>}
@@ -430,8 +446,8 @@ export function numberLines(section: DocSection): string[] {
   return section.lines.map((l) => (l.kind === 'ITEM' || (lump && l.kind === 'DETAIL' && !l.parentId) ? String(++n) : ''));
 }
 
-export function SectionCard({ section, index, count, disabled, showCost, onChange, onMove, onDelete, suppliers, allowLumpSum = true, files, onPickPackage, packageCodes }: {
-  section: DocSection; index: number; count: number; disabled?: boolean; showCost: boolean; allowLumpSum?: boolean; files?: LineFilesTarget;
+export function SectionCard({ hasPaint, section, index, count, disabled, showCost, onChange, onMove, onDelete, suppliers, allowLumpSum = true, files, onPickPackage, packageCodes }: {
+  hasPaint?: boolean; section: DocSection; index: number; count: number; disabled?: boolean; showCost: boolean; allowLumpSum?: boolean; files?: LineFilesTarget;
   onPickPackage?: PickPackage; packageCodes?: Record<string, string>;
   onChange: (s: DocSection) => void; onMove: (d: -1 | 1) => void; onDelete: () => void; suppliers: Array<{ id: string; code: string; name: string }>;
 }) {
@@ -480,7 +496,7 @@ export function SectionCard({ section, index, count, disabled, showCost, onChang
           </thead>
           <tbody>
             {section.lines.map((l, i) => (
-              <LineRow key={i} line={l} no={nos[i]} disabled={disabled} showCost={showCost} inLumpSum={lump} suppliers={suppliers} files={files}
+              <LineRow key={i} hasPaint={hasPaint} line={l} no={nos[i]} disabled={disabled} showCost={showCost} inLumpSum={lump} suppliers={suppliers} files={files}
                 packageCodes={packageCodes} onPickPackage={onPickPackage ? (h) => onPickPackage(h, index, i) : undefined}
                 onChange={(p) => setLine(i, p)} onMove={(d) => onChange({ ...section, lines: move(section.lines, i, d) })}
                 onDelete={() => onChange({ ...section, lines: section.lines.filter((_, j) => j !== i) })} />
@@ -490,7 +506,7 @@ export function SectionCard({ section, index, count, disabled, showCost, onChang
       </div>
       <div className="space-y-2 p-2 md:hidden">
         {section.lines.map((l, i) => (
-          <LineCard key={i} line={l} no={nos[i]} disabled={disabled} showCost={showCost} inLumpSum={lump} suppliers={suppliers} files={files}
+          <LineCard key={i} hasPaint={hasPaint} line={l} no={nos[i]} disabled={disabled} showCost={showCost} inLumpSum={lump} suppliers={suppliers} files={files}
             packageCodes={packageCodes} onPickPackage={onPickPackage ? (h) => onPickPackage(h, index, i) : undefined}
             onChange={(p) => setLine(i, p)} onMove={(d) => onChange({ ...section, lines: move(section.lines, i, d) })}
             onDelete={() => onChange({ ...section, lines: section.lines.filter((_, j) => j !== i) })} />
@@ -512,8 +528,8 @@ export function SectionCard({ section, index, count, disabled, showCost, onChang
 /** "Generate rooms from layout": the document's layout, or why there is none. */
 export type RoomLayout = { label: string; bedrooms: number; bathrooms: number } | { missing: string };
 
-export function DocEditor({ sections, onChange, disabled, showCost: showCostAsked, allowLumpSum = true, roomLayout, files, onPickPackage, packageCodes }: {
-  sections: DocSection[]; onChange: (s: DocSection[]) => void; disabled?: boolean; showCost?: boolean; allowLumpSum?: boolean;
+export function DocEditor({ hasPaint, sections, onChange, disabled, showCost: showCostAsked, allowLumpSum = true, roomLayout, files, onPickPackage, packageCodes }: {
+  hasPaint?: boolean; sections: DocSection[]; onChange: (s: DocSection[]) => void; disabled?: boolean; showCost?: boolean; allowLumpSum?: boolean;
   /** Given (the VO's Add part): the product search also offers packages and kits; the picked one opens its confirm dialog. */
   onPickPackage?: PickPackage;
   /** Package id -> code, for the "from PKG-..." tag on an area and the PKG mark on a line. Screen only. */
@@ -561,7 +577,7 @@ export function DocEditor({ sections, onChange, disabled, showCost: showCostAske
       )}
       {sections.length === 0 && <div className="rounded-xl border border-dashed border-border p-6 text-center text-[13px] text-ink-muted">No sections yet.</div>}
       {sections.map((s, i) => (
-        <SectionCard key={i} section={s} index={i} count={sections.length} disabled={disabled} showCost={showCost} suppliers={suppliers} allowLumpSum={allowLumpSum} files={files}
+        <SectionCard key={i} hasPaint={hasPaint} section={s} index={i} count={sections.length} disabled={disabled} showCost={showCost} suppliers={suppliers} allowLumpSum={allowLumpSum} files={files}
           onPickPackage={onPickPackage} packageCodes={packageCodes}
           onChange={(ns) => onChange(sections.map((x, j) => (j === i ? ns : x)))}
           onMove={(d) => onChange(move(sections, i, d))}

@@ -33,6 +33,7 @@ import {
   AsideCard, Field, fmtMoney, initialsOf, KeyDateRow, OrderTotalCard, PersonRow, soLineColumns, SoAddressFields, SoCustomerFields, SoDetailHeader,
 } from './soDetailParts';
 import { SalesOrderNew } from './SalesOrderNew';
+import { SavedQuotationPaint } from './paint/QuotationPaint';
 import { withStatusLabels } from '../../vendor/scm/lib/status-pill';
 
 /* The word comes from status-pill.ts, the one status dictionary; this page keeps only its tone and blurb. */
@@ -87,7 +88,16 @@ function QuotationView_({ view }: { view: QuotationView }) {
   /* The figures every quotation screen shows and the PDF prints (DocParts quotationTotals). */
   const shown = quotationTotals(revision.sections, header.docDiscountSen);
   const money = (sen: number) => fmtMoney(sen, 'MYR');
-  const columns = soLineColumns<QuotationLine>({ docNo: revision.docNo, docId: undefined, photoSource: 'reno', currency: 'MYR', status: quotation.status, coverage: coverageStateOf({ isLoading: false }) });
+  const savedLineOf = new Map(revision.sections.flatMap((section) => section.lines).map((line) => [line.id, line]));
+  const columns = soLineColumns<QuotationLine>({ docNo: revision.docNo, docId: undefined, photoSource: 'reno', currency: 'MYR', status: quotation.status, coverage: coverageStateOf({ isLoading: false }) }).map((column) => (column.key !== 'item' ? column : {
+    ...column,
+    render: (row: QuotationLine) => (
+      <div className="flex min-w-0 flex-col gap-2">
+        {column.render?.(row)}
+        <SavedQuotationPaint itemCode={row.item_code} paint={savedLineOf.get(row.id)?.paint} />
+      </div>
+    ),
+  }));
   const lineColumns = columns.filter((c) => LINE_COLUMNS.includes(c.key));
   const shownCount = rows.length;
   const editable = view.editable && canQuote;

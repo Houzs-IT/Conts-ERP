@@ -38,6 +38,20 @@ const shares = (tx: RenoDb, soItemId: string, companyId: number): Promise<Share[
      CROSS JOIN LATERAL scm.production_line_shares(i.company_id, i.item_code, i.so_item_id, i.qty, i.share_so_qty) s
     WHERE i.so_item_id = $1::uuid AND i.company_id = $2`, [soItemId, companyId]);
 
+export async function insertNewLineMaterials(
+  tx: RenoDb,
+  x: { soItemId: string; companyId: number; userId: number; materials: ReadonlyArray<{ code: string; qty: number }>; calculation: PaintCalculation },
+): Promise<void> {
+  await tx.q(
+    `WITH kept AS (INSERT INTO scm.so_line_materials (so_item_id, company_id, material_code, qty, updated_by)
+              SELECT $2::uuid, $3, code, qty, $4 FROM jsonb_to_recordset($1::text::jsonb) AS t(code text, qty numeric))
+     INSERT INTO scm.reno_beta_line_plans (so_item_id, company_id, materials_saved, material_calculation, updated_by, updated_at)
+     VALUES ($2::uuid, $3, true, $5::text::jsonb, $4, now())
+     ON CONFLICT (so_item_id) DO UPDATE SET materials_saved = true, material_calculation = excluded.material_calculation, updated_by = excluded.updated_by, updated_at = now()`,
+    [JSON.stringify(x.materials), x.soItemId, x.companyId, x.userId, JSON.stringify(x.calculation)],
+  );
+}
+
 /** Saves the list and moves the open orders. Returns the started orders whose extra must now leave stock. */
 export async function saveMaterialsAndFollow(
   tx: RenoDb,

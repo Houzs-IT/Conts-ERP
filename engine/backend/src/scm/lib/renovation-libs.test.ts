@@ -350,3 +350,25 @@ describe('a draft quotation saved', () => {
     expect(headerForSave({ lastAmended: '2026-11-01' }, { lastAmended: '2020-01-01' }, '2026-12-26').lastAmended).toBe('2026-12-26');
   });
 });
+
+describe('paint on a quotation line', () => {
+  const paint = { isCalculated: true, paints: [{ key: 'easywash', unit: 'L', litres: 20, numbers: {}, sparePercent: 0, tins: [{ code: 'EW-5L', count: 4 }] }] };
+  const normalise = (line: Record<string, unknown>) => normaliseSections([{ heading: 'Living hall', lines: [{ kind: 'ITEM', itemCode: 'RN-PAINTING', description: 'Works - Painting', ...line }] }]);
+
+  test('is kept on a priced line', () => {
+    const saved = normalise({ paint });
+    expect(saved.ok && saved.value[0].lines[0].paint).toEqual(paint);
+  });
+
+  test('no paint, or an empty list, is no paint', () => {
+    for (const none of [{}, { paint: null }, { paint: { isCalculated: false, paints: [] } }]) {
+      const saved = normalise(none);
+      expect(saved.ok && saved.value[0].lines[0].paint).toBeNull();
+    }
+  });
+
+  test('a paint with no whole tins is refused, naming the item', () => {
+    const refused = normalise({ paint: { ...paint, paints: [{ ...paint.paints[0], tins: [{ code: 'EW-5L', count: 1.5 }] }] } });
+    expect(refused.ok ? [] : refused.problems).toEqual(['Works - Painting: Type whole tins only.']);
+  });
+});
