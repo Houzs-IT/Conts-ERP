@@ -20,6 +20,16 @@ export function dropKept(name: string): void {
   try { sessionStorage.removeItem(key(name)); } catch { /* storage blocked */ }
 }
 
+/** Signing out: the next person on this tab starts on their own screens. */
+export function dropAllKept(): void {
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i -= 1) {
+      const name = sessionStorage.key(i);
+      if (name?.startsWith(key(''))) sessionStorage.removeItem(name);
+    }
+  } catch { /* storage blocked: nothing was kept */ }
+}
+
 /** useState for such a choice: kept just before a new version loads, and taken back once. */
 export function useKept<T extends string>(name: string, initial: T) {
   const [value, setValue] = useState<T>(() => (readKept(name) as T | null) ?? initial);

@@ -18,6 +18,7 @@ import {
 } from "../lib/storageIdentity";
 import { clearAllScmHandoffs } from "../lib/scmHandoffStorage";
 import { claimTransientStorage } from "../lib/transientOwner";
+import { forgetStoredScreen } from "../lib/newVersion";
 import { writeRememberedEmail } from "../lib/rememberedEmail";
 import { hydrateTableLayouts } from "../lib/tableLayouts";
 import { forgetNativeSession, rememberNativeSession } from "../lib/nativeSession";
@@ -66,6 +67,7 @@ function resetMemoryCaches(): void {
 function resetSessionCaches(): void {
   clearAllScmHandoffs();
   clearBrowserStorageIdentity();
+  forgetStoredScreen();
   resetMemoryCaches();
   clearQuerySnapshots();
 }

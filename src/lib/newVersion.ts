@@ -1,6 +1,6 @@
 /** When a newer version is loaded by itself while the person stays on the page: as they come back after a while away,
  *  or after a quiet spell. Opening another page is the third moment (components/UpdateNotice.tsx). */
-import { isBeingUsed } from './inUse';
+import { hasActed, isBeingUsed } from './inUse';
 import { stillTalkingToServer, TAB_OLD_AFTER_MS } from './onTheWay';
 import { hasUnsavedWork } from './unsavedWork';
 
@@ -24,11 +24,16 @@ export function claimVersion(version: string, storage: () => Pick<Storage, 'getI
   } catch { return false; }
 }
 
-/** Anything a reload would lose while the person is still on this page. Any doubt counts. The supply chain frame keeps
- *  what was typed in it and takes new versions by itself; a new form's own address may hold what was handed to it. */
-export function isBusyHere(doc: Document, pathname: string): boolean {
+/** What a reload could really lose: Refresh now asks first when this is true. The supply chain frame keeps what was
+ *  typed in it and takes new versions by itself; a new form's own address may hold what was handed to it. */
+export function couldLose(doc: Document, pathname: string): boolean {
   return hasUnsavedWork() || stillTalkingToServer(performance.now()) || doc.querySelector('iframe[title="Supply chain"]') !== null
-    || /\/(new|edit)(\/|$)/.test(pathname) || isBeingUsed(doc, pathname);
+    || /\/(new|edit)(\/|$)/.test(pathname) || isBeingUsed(doc);
+}
+
+/** What holds a reload nobody pressed, while the person is still on this page: any doubt counts. */
+export function isBusyHere(doc: Document, pathname: string): boolean {
+  return hasActed() || couldLose(doc, pathname);
 }
 
 export interface NewVersionPage {

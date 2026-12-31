@@ -1,16 +1,18 @@
 // Is there something on screen that swapping one component tree for the other would throw away?
 // Asked by useIsMobile before it follows a fold or a rotation. It leans towards yes.
 
+import { savedSince } from "../lib/requestCorrelation";
 import { hasUnsavedWork } from "../lib/unsavedWork";
 
-/** Fields the person has typed in, chosen from or attached a file to. They stop counting once gone from the page. */
-const touched = new Set<Element>();
+/** Fields the person has typed in, chosen from or attached a file to, and when last. They stop counting once gone from
+ *  the page; a file also once a save started after it was picked has succeeded. */
+const touched = new Map<Element, number>();
 
 const isField = (el: Element): boolean => el.matches("input, textarea, select, [contenteditable]:not([contenteditable='false'])");
 
-/** A field emptied again (a cleared search box) holds nothing. A file input is emptied by its own handler. */
-function holdsSomething(el: Element): boolean {
-  if (el instanceof HTMLInputElement) return el.type === "file" || el.value !== "";
+/** A field emptied again (a cleared search box) holds nothing. */
+function holdsSomething(el: Element, at: number): boolean {
+  if (el instanceof HTMLInputElement) return el.type === "file" ? !savedSince(at) : el.value !== "";
   if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return el.value !== "";
   return el.textContent.trim() !== "";
 }
@@ -32,16 +34,16 @@ export function isBeingEdited(): boolean {
   // The keyboard is up.
   const focused = document.activeElement;
   if (focused && isField(focused)) return true;
-  for (const el of touched) {
+  for (const [el, at] of touched) {
     if (!el.isConnected) touched.delete(el);
-    else if (holdsSomething(el)) return true;
+    else if (holdsSomething(el, at)) return true;
   }
   return [...document.querySelectorAll(SHEETS)].some(isShowing);
 }
 
 export function watchEdits(): () => void {
   const note = (e: Event) => {
-    if (e.target instanceof Element && isField(e.target)) touched.add(e.target);
+    if (e.target instanceof Element && isField(e.target)) touched.set(e.target, performance.now());
   };
   document.addEventListener("input", note, true);
   document.addEventListener("change", note, true);

@@ -6,11 +6,11 @@ import test from 'node:test';
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
-const { watchNewVersion, isBusyHere, claimVersion, BACK_AFTER_MS, IDLE_AFTER_MS, CHECK_EVERY_MS } = await import('./newVersion.ts');
-const { watchFields, hasFilledBox } = await import('./inUse.ts');
-const { sentOff, sinceSave, savingNow, TAB_OLD_AFTER_MS } = await import('./onTheWay.ts');
+const { watchNewVersion, isBusyHere, couldLose, claimVersion, BACK_AFTER_MS, IDLE_AFTER_MS, CHECK_EVERY_MS } = await import('./newVersion.ts');
+const { watchFields, hasFilledBox, forgetScreen } = await import('./inUse.ts');
+const { sentOff, sinceSave, savingNow, savedSince, TAB_OLD_AFTER_MS } = await import('./onTheWay.ts');
 const { holdUnsavedWork } = await import('./unsavedWork.ts');
-const { keepForNewVersion, readKept, dropKept } = await import('./keptScreen.ts');
+const { keepForNewVersion, readKept, dropKept, dropAllKept } = await import('./keptScreen.ts');
 
 const memory = () => { const m = new Map(); return { getItem: k => m.get(k) ?? null, setItem: (k, v) => m.set(k, v), removeItem: k => m.delete(k) }; };
 
@@ -41,7 +41,7 @@ async function openTab(t, { age = TAB_OLD_AFTER_MS, version = 'v2', storage = me
   const doc = fakeDoc();
   const reloads = [];
   let asked = 0;
-  const stopFields = watchFields(doc, () => '/inbox');
+  const stopFields = watchFields(doc);
   const watch = watchNewVersion({
     doc, win: new EventTarget(),
     latest: async () => { asked++; return version; },
@@ -87,7 +87,7 @@ test('ten minutes without a touch takes it; a touch starts the ten minutes again
   assert.deepEqual(tab.reloads, ['v2']);
 });
 
-test('typed text survives both, until the box is gone or empty', async t => {
+test('typed text survives both; on another screen the empty box holds nothing', async t => {
   const tab = await openTab(t);
   const typed = box('text', 'half a reply');
   tab.doc.send('input', typed);
@@ -95,6 +95,7 @@ test('typed text survives both, until the box is gone or empty', async t => {
   await tab.away(BACK_AFTER_MS);
   assert.deepEqual(tab.reloads, []);
   typed.value = '';
+  forgetScreen();
   await tab.away(BACK_AFTER_MS);
   assert.deepEqual(tab.reloads, ['v2']);
 });
@@ -134,6 +135,62 @@ test('a declared unsaved form, an open dialog, the cursor in a box and the suppl
   assert.deepEqual(held, [true, true, true, true, true, false]);
 });
 
+/** A button of the app's own (Select, Switch, a plain toggle): no field, no link. */
+const button = () => ({ isConnected: true, matches: () => false, closest: () => null, getClientRects: () => [1] });
+
+test('a pick in the shared drop-down or a flipped switch holds both moments', async t => {
+  const tab = await openTab(t);
+  const own = button();
+  tab.doc.send('click', own);
+  tab.doc.send('change', own);
+  await tab.pass(IDLE_AFTER_MS + 60_000);
+  await tab.away(BACK_AFTER_MS);
+  assert.deepEqual(tab.reloads, []);
+  // Refresh now does not ask just because something was pressed.
+  assert.equal(couldLose(tab.doc, '/inbox'), false);
+  forgetScreen();
+  await tab.away(BACK_AFTER_MS);
+  assert.deepEqual(tab.reloads, ['v2']);
+});
+
+test('scrolling and following a link hold nothing', async t => {
+  const tab = await openTab(t);
+  tab.doc.send('scroll');
+  tab.doc.send('click', { closest: () => ({}), matches: () => false });
+  await tab.away(BACK_AFTER_MS);
+  assert.deepEqual(tab.reloads, ['v2']);
+});
+
+test('the picked-file mark goes when a save started after the pick succeeds, or on another screen', async t => {
+  let clock = 1_000;
+  t.mock.method(performance, 'now', () => clock);
+  const tab = await openTab(t);
+  const early = sentOff(true, () => clock);
+  clock = 2_000;
+  tab.doc.send('change', { ...box('file'), isConnected: true });
+  const pickedAt = clock;
+  early(true);
+  clock = 3_000;
+  sentOff(true, () => clock)(false);
+  assert.equal(savedSince(pickedAt), false);
+  clock = 30_000;
+  assert.equal(couldLose(tab.doc, '/inbox'), true);
+  sentOff(true, () => clock)(true);
+  clock = 60_000;
+  assert.equal(couldLose(tab.doc, '/inbox'), false);
+  tab.doc.send('change', { ...box('file') });
+  assert.equal(couldLose(tab.doc, '/inbox'), true);
+  forgetScreen();
+  assert.equal(couldLose(tab.doc, '/inbox'), false);
+});
+
+test('back from the camera, before the photo has arrived, nothing reloads', async t => {
+  const tab = await openTab(t);
+  tab.doc.send('click', button());
+  await tab.away(BACK_AFTER_MS);
+  assert.deepEqual(tab.reloads, []);
+});
+
 test('a save on its way is not cut, nor in the ten seconds after', async t => {
   let clock = 50_000;
   t.mock.method(performance, 'now', () => clock);
@@ -143,7 +200,7 @@ test('a save on its way is not cut, nor in the ten seconds after', async t => {
   await tab.pass(IDLE_AFTER_MS + 60_000);
   await tab.away(BACK_AFTER_MS);
   assert.deepEqual(tab.reloads, []);
-  answered();
+  answered(true);
   clock += 9_000;
   assert.equal(savingNow(clock), true);
   await tab.away(BACK_AFTER_MS);
@@ -187,4 +244,22 @@ test('a screen chosen in memory comes back once, so the person is where they wer
   assert.equal(readKept('field-home'), 'repairs');
   dropKept('field-home');
   assert.equal(readKept('field-home'), null);
+});
+
+test('signing out drops what was kept', () => {
+  const m = new Map([['conts-kept-field-home', 'repairs'], ['other', 'x']]);
+  globalThis.sessionStorage = { get length() { return m.size; }, key: i => [...m.keys()][i], getItem: k => m.get(k) ?? null, removeItem: k => m.delete(k) };
+  dropAllKept();
+  assert.deepEqual([...m.keys()], ['other']);
+});
+
+test('a missing file fetched by a menu hover leaves the page alone, until that screen is opened', async () => {
+  const { quietly, fetchingQuietly } = await import('./quietImport.ts');
+  let fail;
+  const load = quietly(() => new Promise((_, no) => { fail = no; }), '/owners').catch(() => {});
+  assert.equal(fetchingQuietly('/inbox'), true);
+  assert.equal(fetchingQuietly('/owners'), false);
+  fail(new Error('gone'));
+  await load;
+  assert.equal(fetchingQuietly('/inbox'), false);
 });

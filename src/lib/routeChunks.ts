@@ -32,5 +32,5 @@ export function preloadRoute(path: string | undefined) {
   if (!load || asked.has(key)) return;
   asked.add(key);
   // A failed download is retried by the screen's own lazy import when it is opened.
-  quietly(load).catch(() => asked.delete(key));
+  quietly(load, key).catch(() => asked.delete(key));
 }

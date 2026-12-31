@@ -199,7 +199,16 @@ export async function uploadDocFile(
     };
     xhr.onerror = () => reject(new Error('The upload did not reach the server. Check the connection and try again.'));
     xhr.send(body);
-  }).finally(arrived);
+  }).then(
+    (answer) => {
+      arrived(true);
+      return answer;
+    },
+    (error: unknown) => {
+      arrived(false);
+      throw error;
+    },
+  );
 }
 
 export function formatSize(bytes: number): string {

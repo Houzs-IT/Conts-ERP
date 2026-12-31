@@ -33,7 +33,7 @@ async function call<T>(method: string, path: string, body?: unknown, form?: Form
   const write = method !== "GET";
   if (write) wrote();
   const arrived = sentOff(write);
-  let res: Response;
+  let res: Response | undefined;
   try {
     res = await fetch(path, {
       method,
@@ -45,7 +45,7 @@ async function call<T>(method: string, path: string, body?: unknown, form?: Form
     throw new MeetingsApiError(write ? "No answer came back from the server, so this may still have been saved. Refresh and check before trying again." : "Could not reach the server. Check your internet connection and try again.", 0, "");
   } finally {
     if (write) wrote();
-    arrived();
+    arrived(res?.ok === true);
   }
   const raw = await res.text();
   if (!res.ok) throw new MeetingsApiError(messageOf(res.status, raw), res.status, raw);

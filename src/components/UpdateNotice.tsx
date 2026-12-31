@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useConfirm } from './ConfirmDialog';
 import { BUILD_ID } from '../lib/buildId';
-import { hasFilledBox, watchFields } from '../lib/inUse';
+import { forgetScreen, hasFilledBox, watchFields } from '../lib/inUse';
 import { BEFORE_NEW_VERSION } from '../lib/keptScreen';
-import { claimVersion, isBusyHere, REMIND_AFTER_MS, watchNewVersion } from '../lib/newVersion';
+import { claimVersion, couldLose, isBusyHere, REMIND_AFTER_MS, watchNewVersion } from '../lib/newVersion';
 import { canTakeNewVersion, savingNow, sinceSave, stillTalkingToServer } from '../lib/onTheWay';
 import { quietly } from '../lib/quietImport';
 import { useSession } from '../lib/session';
@@ -61,13 +61,14 @@ export default function UpdateNotice() {
   useEffect(() => {
     if (shown.current === pathname) return;
     shown.current = pathname;
+    forgetScreen();
     void look.current();
-    if (stale && canTakeNewVersion({ ageMs: performance.now(), pathname, unsaved: hasUnsavedWork(), frameOpen: frameOpen(), hidden: document.hidden })
+    if (stale && canTakeNewVersion({ ageMs: Date.now() - performance.timeOrigin, now: performance.now(), pathname, unsaved: hasUnsavedWork(), frameOpen: frameOpen(), hidden: document.hidden })
       && claimVersion(version.current ?? 'missing-file')) takeNewVersion();
   }, [pathname, stale]);
 
   useEffect(() => {
-    const stopFields = watchFields(document, address);
+    const stopFields = watchFields(document);
     const watch = watchNewVersion({
       doc: document,
       win: window,
@@ -90,7 +91,7 @@ export default function UpdateNotice() {
   useEffect(() => {
     if (!stale || !role || !FIELD_ROLES.includes(role)) { setWords(ENGLISH); return; }
     let live = true;
-    quietly(() => import('../lib/portalI18n'))
+    quietly(() => import('../lib/portalI18n'), null)
       .then(m => { if (live) setWords(m.STRINGS[m.portalLang()].update); })
       .catch(() => { /* English stays */ });
     return () => { live = false; };
@@ -104,7 +105,7 @@ export default function UpdateNotice() {
   }, [dismissed]);
 
   async function refreshNow() {
-    if (busyHere() && await ask({ title: words.ask, body: words.askBody, confirmLabel: words.refresh, cancelLabel: words.stay }) === null) return;
+    if (couldLose(document, address()) && await ask({ title: words.ask, body: words.askBody, confirmLabel: words.refresh, cancelLabel: words.stay }) === null) return;
     takeNewVersion();
   }
 

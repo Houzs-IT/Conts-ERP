@@ -4,7 +4,7 @@ import { RefreshCw } from "lucide-react";
 import { useVersionCheck } from "../hooks/useVersionCheck";
 import { useNewVersionOnPageChange } from "../hooks/useNewVersionOnPageChange";
 import { useDialogOptional } from "../hooks/useDialog";
-import { keepScreen, REMIND_AFTER_MS, watchQuietMoments, wouldLoseWork } from "../lib/newVersion";
+import { forgetScreenActions, keepScreen, REMIND_AFTER_MS, watchQuietMoments, wouldLoseWork } from "../lib/newVersion";
 import { chunkFailureSnapshot, subscribeChunkFailure } from "../lib/staleBuild";
 import { runBeforeManualReload } from "../lib/beforeManualReload";
 import { usePhoneShellShown } from "../mobile/useIsMobile";
@@ -51,6 +51,7 @@ export function NewVersionBanner() {
   const { pathname } = useLocation();
   const { updateReady, version } = useVersionCheck({ routeKey: pathname });
   useNewVersionOnPageChange({ updateReady, version, pathname });
+  useEffect(() => forgetScreenActions(), [pathname]);
   const newer = useRef(version);
   const quiet = useRef<{ arrived: () => void } | null>(null);
   useEffect(() => {
@@ -82,6 +83,10 @@ export function NewVersionBanner() {
     chunkFailureSnapshot,
     chunkFailureSnapshot,
   );
+  // "Later" was pressed on the message shown then: a failed action that comes afterwards is told again.
+  useEffect(() => {
+    if (chunkFailed) setLater(false);
+  }, [chunkFailed]);
   const [reloading, setReloading] = useState(false);
   if ((!updateReady && !chunkFailed) || later) return null;
 

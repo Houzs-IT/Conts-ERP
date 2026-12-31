@@ -8,6 +8,7 @@ import { useApi } from '../lib/useApi';
 import { api, notifyFailure } from '../lib/api';
 import { time, todayMyt } from '../lib/format';
 import { usePortalText, usePortalDates } from '../lib/portalI18n';
+import { holdUnsavedWork } from '../lib/unsavedWork';
 import type { PunchView } from '../../functions/_lib/attendance';
 
 /* ------------------------------------------------------------------ *
@@ -60,6 +61,8 @@ export default function FieldClockPage() {
   async function punch(photo: File) {
     if (!action) return;
     setBusy(true);
+    // Held by the punch, not the page: it goes on waiting for the location if they open another tab.
+    const done = holdUnsavedWork();
     try {
       const form = new FormData();
       form.set('action', action);
@@ -83,6 +86,7 @@ export default function FieldClockPage() {
       reload();
     }
     finally {
+      done();
       setBusy(false);
       if (camera.current) camera.current.value = '';
     }

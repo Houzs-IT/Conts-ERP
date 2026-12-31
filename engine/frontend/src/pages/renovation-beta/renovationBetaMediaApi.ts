@@ -70,7 +70,16 @@ function xhrSend(method: "POST" | "PUT", path: string, body: Blob, mime: string,
     };
     xhr.onerror = () => reject(new Error("The upload did not reach the server. Check the connection and try again."));
     xhr.send(body);
-  }).finally(arrived);
+  }).then(
+    (answer) => {
+      arrived(true);
+      return answer;
+    },
+    (error: unknown) => {
+      arrived(false);
+      throw error;
+    },
+  );
 }
 
 async function xhrUpload(path: string, body: Blob, mime: string, onProgress?: (fraction: number) => void): Promise<{ key: string }> {

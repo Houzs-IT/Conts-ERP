@@ -44,7 +44,7 @@ function healChunkError(reason: unknown): boolean {
   const msg = String((reason as { message?: string })?.message ?? reason ?? '');
   if (!CHUNK_ERROR.test(msg) || isMeterFailure(msg)) return false;
   // A file nobody asked for (menu hover): leave the page alone; the screen's own download tries again when opened.
-  if (fetchingQuietly()) return false;
+  if (fetchingQuietly(window.location.pathname)) return false;
   // A form holds unsaved typing, or a save is on its way: reloading would lose it. Say so instead (UpdateNotice).
   if (hasUnsavedWork() || savingNow(performance.now())) { window.dispatchEvent(new Event(NEW_VERSION_EVENT)); return false; }
   try {

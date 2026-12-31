@@ -27,6 +27,7 @@ describe("a tab left open takes the new version as another page opens", () => {
     clock = 3 * HOUR;
     sessionStorage.clear();
     vi.spyOn(performance, "now").mockImplementation(() => clock);
+    vi.spyOn(Date, "now").mockImplementation(() => performance.timeOrigin + clock);
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -110,5 +111,22 @@ describe("a tab left open takes the new version as another page opens", () => {
     clock += 1_500;
     go("/scm/grns");
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("stores no phone screen on the way: the new address already names the screen", async () => {
+    vi.resetModules();
+    const { useNewVersionOnPageChange } = await import("./useNewVersionOnPageChange");
+    const { registerScreenKeeper } = await import("../lib/newVersion");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const drop = registerScreenKeeper(() => ({ tab: "orders", screen: { t: "so-detail", docNo: "SO-1" } }));
+    window.history.replaceState(null, "", "/scm/sales-orders/SO-1");
+    const { rerender } = renderHook((pathname: string) => { useNewVersionOnPageChange({ updateReady: true, version: "v2", pathname }); }, {
+      initialProps: "/scm/sales-orders/SO-1",
+    });
+    window.history.replaceState(null, "", "/scm/purchase-orders");
+    rerender("/scm/purchase-orders");
+    expect(sessionStorage.getItem("conts-engine-version-tried")).toBe("v2");
+    expect(sessionStorage.getItem("conts-engine-kept-screen")).toBeNull();
+    drop();
   });
 });

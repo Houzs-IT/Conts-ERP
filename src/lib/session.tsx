@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { dropAllKept } from './keptScreen';
 import { api, ApiFailure } from './api';
 import { twoStepPrompt } from './twoStepPrompt';
 import { invalidateCachePrefix } from './cached-fetch';
@@ -132,6 +133,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     invalidateCachePrefix('');
     clearSnapshots();
     forgetEngineSignIn();
+    dropAllKept();
     go(worker ? '/portal' : '/');
   };
 

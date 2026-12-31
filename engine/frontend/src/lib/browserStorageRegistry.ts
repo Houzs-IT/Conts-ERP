@@ -67,6 +67,8 @@ export const BROWSER_STORAGE_KEY_REGISTRY: readonly StorageKeyRegistration[] = [
   { id: "scm-handoffs", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "houzs:scm-handoff:v<version>:<registered non-payment handoff>", matches: (key) => SCM_TRANSIENT_KEYS.has(key) },
   { id: "projects-board-cache", classification: "CACHE", storage: ["localStorage"], keyFamily: "board-cache:v1:<name>:u<user>:c<company>", matches: (key) => /^board-cache:v1:.+:u\d+:c\d+$/.test(key) },
   { id: "query-snapshots", classification: "CACHE", storage: ["localStorage"], keyFamily: "houzs-rq-snapshot:<build>:<session>:<company>", matches: prefix("houzs-rq-snapshot:") },
+  { id: "new-version-screen", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts-engine-kept-screen (the phone screen open when a new version loaded, ids only, taken once; cleared on sign-out)", matches: exact("conts-engine-kept-screen") },
+  { id: "new-version-tried", classification: "DEVICE_PREF", storage: ["sessionStorage"], keyFamily: "conts-engine-version-tried (the version this tab already loaded by itself)", matches: exact("conts-engine-version-tried") },
   { id: "chunk-recovery", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "chunk-recovered-at", matches: exact("chunk-recovered-at") },
   { id: "chunk-action-reload", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "chunk-action-reload (cooldown for the print-action stale-chunk reload)", matches: exact("chunk-action-reload") },
   { id: "chunk-print-resume", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "chunk-print-resume (the print to reopen after that reload)", matches: exact("chunk-print-resume") },
@@ -201,6 +203,8 @@ export const PRODUCTION_STORAGE_CALLERS = [
   // chunk-action-reload + chunk-print-resume (sessionStorage, TRANSIENT): the
   // cooldown and the print to reopen after a stale-build reload.
   "lib/chunkActionRecovery.ts",
+  // conts-engine-version-tried + conts-engine-kept-screen (sessionStorage): the reload guard and the phone's place.
+  "lib/newVersion.ts",
   // conts.transientOwner.v1 (sessionStorage, TRANSIENT): whose this tab's TRANSIENT keys are; removes them, and only
   // them, when another person signs in.
   "lib/transientOwner.ts",

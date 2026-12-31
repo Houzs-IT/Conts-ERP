@@ -106,6 +106,10 @@ const ASKED_BY_THE_NEXT_PAGE_MS = 1_000;
 const AFTER_A_SAVE_MS = 10_000;
 const onTheWay = new Set<{ since: number; isSave: boolean }>();
 let lastSaveEndedAt = -Infinity;
+let lastGoodSaveStartedAt = -Infinity;
+
+/** A save that started at `since` or later has succeeded. */
+export const savedSince = (since: number): boolean => lastGoodSaveStartedAt >= since;
 
 /** How long ago the last save ended: 0 while one is on its way, Infinity when there has been none. */
 export function sinceSave(now: number): number {
@@ -113,8 +117,8 @@ export function sinceSave(now: number): number {
 }
 
 /** Counts an upload that does not go through correlatedFetch (XMLHttpRequest, for its progress). Call the answer when
- *  it is over. */
-export function uploadSentOff(): () => void {
+ *  it is over, saying whether the server took it. */
+export function uploadSentOff(): (ok: boolean) => void {
   return sendOff("", { method: "PUT" });
 }
 
@@ -124,13 +128,15 @@ export function stillTalkingToServer(now: number): boolean {
   return [...onTheWay].some(({ since, isSave }) => isSave || now - since > ASKED_BY_THE_NEXT_PAGE_MS);
 }
 
-function sendOff(input: RequestInfo | URL, init: RequestInit): () => void {
+function sendOff(input: RequestInfo | URL, init: RequestInit): (ok: boolean) => void {
   const method = init.method ?? (input instanceof Request ? input.method : "GET");
   const request = { since: performance.now(), isSave: !/^(GET|HEAD)$/i.test(method) };
   onTheWay.add(request);
-  return () => {
+  return (ok) => {
     onTheWay.delete(request);
-    if (request.isSave) lastSaveEndedAt = performance.now();
+    if (!request.isSave) return;
+    lastSaveEndedAt = performance.now();
+    if (ok) lastGoodSaveStartedAt = Math.max(lastGoodSaveStartedAt, request.since);
   };
 }
 
@@ -141,6 +147,7 @@ export async function correlatedFetch(input: RequestInfo | URL, init: RequestIni
   headers.set("X-Request-Id", clientRequestId);
   const answered = requestStarted();
   const arrived = NOBODY_WAITS_FOR.test(String(input instanceof Request ? input.url : input)) ? undefined : sendOff(input, init);
+  let taken = false;
   try {
     const response = await fetchPastRelease(() => fetch(input, { ...init, headers }), canSendAgain(input, init));
     responseClientIds.set(response, clientRequestId);
@@ -148,12 +155,13 @@ export async function correlatedFetch(input: RequestInfo | URL, init: RequestIni
        renewal is absorbed at this level rather than per call site — one missed
        site is a user who silently never renews. */
     absorbSessionPass(response);
+    taken = response.ok;
     return response;
   } catch (error) {
     throw correlateError(error, clientRequestId);
   } finally {
     answered();
-    arrived?.();
+    arrived?.(taken);
   }
 }
 

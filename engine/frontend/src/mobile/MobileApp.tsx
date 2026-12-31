@@ -35,7 +35,7 @@ import { staffPageGroups, staffPageTitle, withStaffPages } from "./staffPages";
 import { computerAddress } from "./computerAddress";
 import { FullPageContext } from "./FullPageButton";
 import { useAddressScreens } from "./useAddressScreens";
-import { forgetKeptScreen, keptScreen, registerScreenKeeper } from "../lib/newVersion";
+import { forgetKeptScreen, forgetScreenActions, keptScreen, registerScreenKeeper } from "../lib/newVersion";
 import { MobileMenuSheet } from "./MobileMenuSheet";
 import { CONTS_EMBEDDED } from "../conts/embed";
 import { isContsHiddenPath } from "../conts/navOnly";
@@ -185,10 +185,11 @@ type Screen =
 
 type KeptPlace = { tab: Tab; screen: Screen };
 
-/* The screens whose whole place is `tab` and `screen`. The others keep more inside themselves (an open project or case,
-   a half-scanned delivery), so a new version waits there for another page or for Refresh now. */
+/* The screens whose whole place is `tab` and `screen`, in ids. The others keep more inside themselves (an open project or
+   case, a half-scanned delivery) or carry a whole record, so a new version waits there for another page or for Refresh
+   now. */
 const COMES_BACK: ReadonlySet<Screen["t"]> = new Set([
-  "so-detail", "production-detail", "po-amendment-detail", "amendments", "po-amendments", "module", "module-detail",
+  "so-detail", "production-detail", "po-amendment-detail", "amendments", "po-amendments", "module",
   "searched-record", "staff-page",
 ]);
 const canComeBack = (screen: Screen, tab: Tab): boolean =>
@@ -773,6 +774,8 @@ function MobileAppInner() {
      `screen`, never in the URL, so the desktop shell's pathname key is useless
      here — serialise the state itself, which is a small discriminated union. */
   const screenKey = JSON.stringify(screen);
+  /* These screens change without the address: what was done on the last one went with it (lib/newVersion.ts). */
+  useEffect(() => forgetScreenActions(), [tab, screenKey]);
   const leaveUrlDeadEnd = () => {
     navigate("/", { replace: true });
     setScreen({ t: "tab" });

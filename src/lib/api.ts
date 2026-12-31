@@ -180,7 +180,12 @@ function requestProblem(path: string, status: number | undefined, ms: number, up
 async function requestOnce<T>(path: string, init: RequestInit | undefined, isRead: boolean): Promise<T> {
   const answered = requestStarted();
   const arrived = sentOff(!isRead);
-  try { return await sendAndRead<T>(path, init, isRead); } finally { answered(); arrived(); }
+  let ok = false;
+  try {
+    const answer = await sendAndRead<T>(path, init, isRead);
+    ok = true;
+    return answer;
+  } finally { answered(); arrived(ok); }
 }
 
 /** index.html asks who is signed in before this code has arrived. Its answer is used for the first such read only: a
@@ -304,7 +309,7 @@ export function notifyFailure(e: unknown) {
 /** GET a file (CSV, PDF) and hand it to the browser as a download. Throws with the server's message if it refuses. */
 export async function downloadFile(path: string, params?: Record<string, string | number | undefined | null>) {
   const arrived = sentOff(false);
-  try { await download(path, params); } finally { arrived(); }
+  try { await download(path, params); } finally { arrived(true); }
 }
 async function download(path: string, params?: Record<string, string | number | undefined | null>) {
   const p = new URLSearchParams();

@@ -120,7 +120,7 @@ describe("a new version taken while the person stays on the page", () => {
     const uploaded = uploadSentOff();
     await away(lib.BACK_AFTER_MS);
     expect(reload).not.toHaveBeenCalled();
-    uploaded();
+    uploaded(true);
     await away(lib.BACK_AFTER_MS);
     expect(reload).toHaveBeenCalledTimes(1);
   });
@@ -148,6 +148,87 @@ describe("a new version taken while the person stays on the page", () => {
     drop();
     await away(lib.BACK_AFTER_MS);
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("not after the person has pressed something here: an in-page Edit, a picked option, a removed line", async () => {
+    const { pass, away, reload, lib } = await start();
+    add("button").click();
+    await pass(lib.IDLE_AFTER_MS + 60_000);
+    await away(lib.BACK_AFTER_MS);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("not on the way back from a camera that has not handed the photo over yet", async () => {
+    const { away, reload, lib } = await start();
+    const input = add("input", "file");
+    const take = add("button");
+    take.addEventListener("click", () => input.click());
+    take.click();
+    await away(lib.BACK_AFTER_MS);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it("again on another screen, and Refresh now does not ask just because something was pressed", async () => {
+    const { away, reload, lib } = await start();
+    add("button").click();
+    expect(lib.wouldLoseWork()).toBe(false);
+    lib.forgetScreenActions();
+    await away(lib.BACK_AFTER_MS);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("scrolling and following a link hold nothing", async () => {
+    const { away, reload, lib } = await start();
+    const link = add("a");
+    link.href = "#x";
+    link.click();
+    document.dispatchEvent(new Event("scroll"));
+    await away(lib.BACK_AFTER_MS);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("Refresh now asks for a dropped file, until a save that started after it succeeds", async () => {
+    const { lib, uploadSentOff, pass } = await start();
+    const early = uploadSentOff();
+    await pass(1_000);
+    const drop = new Event("drop", { bubbles: true });
+    Object.assign(drop, { dataTransfer: { files: [{}] } });
+    document.body.dispatchEvent(drop);
+    early(true);
+    await pass(20_000);
+    uploadSentOff()(false);
+    await pass(20_000);
+    expect(lib.wouldLoseWork()).toBe(true);
+    uploadSentOff()(true);
+    await pass(20_000);
+    expect(lib.wouldLoseWork()).toBe(false);
+  });
+
+  it("a picked file's input still on the page holds nothing once the file is saved", async () => {
+    const { lib, uploadSentOff, pass } = await start();
+    add("input", "file").dispatchEvent(new Event("change", { bubbles: true }));
+    expect(lib.wouldLoseWork()).toBe(true);
+    await pass(1_000);
+    uploadSentOff()(true);
+    await pass(20_000);
+    expect(lib.wouldLoseWork()).toBe(false);
+  });
+
+  it("Refresh now asks on a phone screen that cannot be brought back, once something was done there", async () => {
+    const { lib } = await start();
+    const drop = lib.registerScreenKeeper(() => null);
+    expect(lib.wouldLoseWork()).toBe(false);
+    add("button").click();
+    expect(lib.wouldLoseWork()).toBe(true);
+    drop();
+  });
+
+  it("signing out drops the stored screen", async () => {
+    const { lib } = await start();
+    lib.registerScreenKeeper(() => ({ tab: "orders" }));
+    lib.keepScreen();
+    lib.forgetStoredScreen();
+    expect(sessionStorage.getItem("conts-engine-kept-screen")).toBeNull();
   });
 
   it("brings the phone back to the same screen afterwards, on the same address only", async () => {

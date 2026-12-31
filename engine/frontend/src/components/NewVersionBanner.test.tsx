@@ -99,6 +99,18 @@ describe("NewVersionBanner's Later", () => {
   });
 });
 
+describe("NewVersionBanner's Later and a failed action", () => {
+  afterEach(cleanup);
+
+  it("does not hide the message that comes afterwards", async () => {
+    const { dispose } = await mount({ updateReady: true });
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    dispatchPreloadError(CHUNK_GONE);
+    expect(screen.getByText(/refresh to finish that action/)).toBeTruthy();
+    dispose();
+  });
+});
+
 describe("NewVersionBanner and the phone shell", () => {
   afterEach(cleanup);
 
