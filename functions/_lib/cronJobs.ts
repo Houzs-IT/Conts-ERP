@@ -454,7 +454,7 @@ export const SCHEDULE: Record<string, ((env: Env, o?: RunOptions) => Promise<Job
   [CRON.fiveMinutes]: [hostplatformPull, autoGuestLeft, engineMailOutbox, meetingMail],
   [CRON.quarterHour]: [drainOutbox, repairBlockSweep, guestReviewSweep, lateIncomeSweep, aiBriefTick],
   [CRON.hourly]: [overdueSweep, forgottenClockOuts, hostplatformSweep, passKeyUrgencySweep, meetingsDirectory],
-  [CRON.daily]: [dailyDigest, mcpQuestionRetention],
+  [CRON.daily]: [dailyDigest, mcpQuestionRetention, deletedQuotationCleanup],
 };
 
 /** Daily: the AI Connector's call log keeps the redacted question text QUESTION_RETENTION_DAYS (180) days (phase 2,
@@ -463,6 +463,24 @@ export async function mcpQuestionRetention(env: Env, o: RunOptions = {}): Promis
   if (o.dryRun) return { job: 'mcp-question-retention', summary: `Would clear AI Connector question text older than ${QUESTION_RETENTION_DAYS} days.` };
   const n = await clearOldQuestions(env, QUESTION_RETENTION_DAYS);
   return { job: 'mcp-question-retention', summary: `Cleared the question text of ${plural(n, 'AI Connector call')} older than ${QUESTION_RETENTION_DAYS} days.` };
+}
+
+/** Daily: quotations deleted more than 7 days ago are removed for good. pos_app cannot read scm, so the engine does it
+ *  (engine/backend/src/conts/mail-cron.ts). A refusal throws, so System health shows it. */
+export async function deletedQuotationCleanup(env: Env, o: RunOptions = {}): Promise<JobReport> {
+  const job = 'deleted-quotation-cleanup';
+  const key = (env.CONTS_CRON_SECRET ?? '').trim();
+  const api = (env.SCM_ENGINE_API ?? '').trim().replace(/\/+$/, '');
+  if (!key || !api) return { job, summary: 'Not connected here (SCM_ENGINE_API or CONTS_CRON_SECRET not set): nothing removed.' };
+  if (o.dryRun) return { job, summary: `Would ask ${api} to remove quotations deleted more than 7 days ago.` };
+  const res = await fetch(`${api}/api/conts-cron/deleted-quotations`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${key}` },
+    signal: AbortSignal.timeout(25_000),
+  });
+  if (!res.ok) throw new Error(`Deleted quotation clean-up refused (${res.status}).`);
+  const { purged } = await res.json() as { purged: string[] };
+  return { job, summary: purged.length ? `Removed ${plural(purged.length, 'deleted quotation')}.` : 'Nothing to remove.', items: purged };
 }
 
 /** Every hour: the Houzs IT Hub's meeting-room staff list gets every active desk person, so colleagues in Houzs ERP and

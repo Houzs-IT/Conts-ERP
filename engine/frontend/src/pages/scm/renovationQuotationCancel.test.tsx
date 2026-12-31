@@ -124,7 +124,7 @@ describe('Cancel quotation', () => {
 });
 
 describe('Restore quotation', () => {
-  it('is offered on a cancelled quotation only', () => {
+  it('is offered on a cancelled or deleted quotation only', () => {
     actions(viewOf('CANCELLED'));
     expect(screen.getByRole('button', { name: 'Restore quotation' })).toBeTruthy();
     cleanup();
@@ -133,6 +133,14 @@ describe('Restore quotation', () => {
       expect(screen.queryByRole('button', { name: 'Restore quotation' })).toBeNull();
       cleanup();
     }
+  });
+
+  it('on a deleted quotation is the only move offered, and says it goes back to Draft', async () => {
+    actions(viewOf('DELETED'));
+    for (const name of ['Delete', 'Cancel quotation', 'Mark sent', 'Edit', /New revision/]) expect(screen.queryByRole('button', { name })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Restore quotation' }));
+    await waitFor(() => expect(h.sent).toEqual([{ path: '/quotations/q-1/restore', method: 'POST', body: { version: 3 } }]));
+    expect(h.asked[0]?.body).toBe('It goes back to Draft, with its lines, revisions and files.');
   });
 
   it('is not offered on one made into a sales order', () => {
@@ -197,6 +205,14 @@ describe('Delete quotation', () => {
   });
 });
 
+describe('the banner on a deleted quotation', () => {
+  it('says who deleted it, when, and until when it can be restored', () => {
+    wrap(<QuotationNotices view={{ ...viewOf('DELETED'), deletion: { by: 'Lee Wei Siang', on: '2026-12-31', restorableUntil: '2027-01-07' } }} editable={false} />);
+    expect(screen.getByText('Deleted by Lee Wei Siang on 31/12/2026. It can be restored until 07/01/2027, then it is permanently deleted.')).toBeTruthy();
+    expect(screen.queryByText(/start a new revision/)).toBeNull();
+  });
+});
+
 describe('the banner on a cancelled quotation says who cancelled it, when and why', () => {
   it('in the audit row\'s words, the day as dd/mm/yyyy, the reason only when one was given', () => {
     expect(cancelledNotice(BY_LEE)).toBe(`Cancelled by Lee Wei Siang on 26/12/2026: made by mistake. ${AFTER}`);
@@ -253,6 +269,16 @@ describe('the quotation list', () => {
     expect(screen.queryByText('QT-3')).toBeNull();
     expect(screen.getByRole('button', { name: /^All/ }).textContent).toContain('2');
     expect(screen.getByText('Total Quotations').closest('div')?.parentElement?.textContent).toContain('2');
+  });
+
+  it('shows a deleted quotation only under Deleted', () => {
+    h.rows = [row('QT-1', 'DRAFT', 10_000), row('QT-4', 'DELETED', 40_000)];
+    wrap(<QuotationsList />);
+    expect(screen.queryByText('QT-4')).toBeNull();
+    expect(screen.getByRole('button', { name: /^All/ }).textContent).toContain('1');
+    fireEvent.click(screen.getByRole('button', { name: /^Deleted/ }));
+    expect(screen.queryByText('QT-1')).toBeNull();
+    expect(screen.getAllByText('QT-4').length).toBeGreaterThan(0);
   });
 
   it('says so when older quotations are left out, and only then', () => {

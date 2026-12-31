@@ -130,7 +130,7 @@ export interface DocHeader {
   salesLocation?: string;
 }
 
-export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED';
+export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED' | 'DELETED';
 
 export interface QuotationHead {
   id: string; quoteNo: string; projectId: number | null; brandId: number | null; status: QuotationStatus; currentRev: number;
@@ -155,6 +155,12 @@ export interface QuotationCancellation {
   reason: string | null;
 }
 
+export interface QuotationDeletion {
+  by: string | null;
+  on: string;
+  restorableUntil: string;
+}
+
 export interface QuotationView {
   quotation: QuotationHead;
   revisions: Array<{ revNo: number; docNo: string; frozenAt: string | null; createdAt: string }>;
@@ -164,6 +170,7 @@ export interface QuotationView {
   propertyReady?: boolean;
   /** Set on a cancelled quotation when its audit log says who cancelled it. */
   cancellation?: QuotationCancellation | null;
+  deletion?: QuotationDeletion | null;
 }
 
 export interface BillRow {
@@ -344,10 +351,6 @@ export function useQuotation(ref: string | undefined, rev?: number) {
 export function prefetchQuotation(client: QueryClient, id: string): Promise<void> {
   const spec = quotationRef(undefined);
   return client.prefetchQuery({ queryKey: spec.detailKey(id), queryFn: () => spec.fetchDetail(id), staleTime: 30_000 });
-}
-
-export function forgetQuotation(client: QueryClient, id: string): void {
-  client.removeQueries({ queryKey: ['reno', 'quotation', id] });
 }
 
 export function useQuotationNumberInAddress(ref: string | undefined, rev: number | undefined, view: QuotationView | undefined): void {

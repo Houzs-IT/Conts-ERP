@@ -115,11 +115,12 @@ describe('cancelling a quotation', () => {
 });
 
 describe('deleting a quotation', () => {
-  it('a draft with no project is deleted, its files hidden and the delete audited', async () => {
+  it('a draft with no project is marked deleted, its files kept and the delete audited', async () => {
     const db = new ScriptedDb({ status: 'DRAFT' });
     await expect(deleteQuotation(db, actor, 'q-1', 3)).resolves.toEqual({ deleted: true, quoteNo: 'QT-2612-005' });
-    expect(db.call('delete from scm.reno_quotations')?.params).toEqual(['q-1', 1]);
-    expect(db.call('update scm.doc_attachments')?.params).toEqual([1, 'q-1', 11, 'Jin']);
+    expect(db.call("set status = 'DELETED', deleted_at = now()")?.params).toEqual(['q-1', 1]);
+    expect(db.call('delete from')).toBeUndefined();
+    expect(db.call('scm.doc_attachments')).toBeUndefined();
     expect(db.call('insert into scm.entity_audit_log')?.params.slice(0, 6)).toEqual([1, 'reno_quotation', 'q-1', 'QT-2612-005', 'DELETE', 'Jin']);
   });
 
@@ -128,13 +129,30 @@ describe('deleting a quotation', () => {
       { head: { status: 'DRAFT', projectId: 7 }, version: 3, code: 'quotation_has_project' },
       { head: { status: 'DRAFT', lockedAt: '2026-12-21' }, version: 3, code: 'quotation_locked' },
       { head: { status: 'DRAFT' }, version: 2, code: 'stale_version' },
-      ...(['SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED'] as const).map((status) => ({ head: { status }, version: 3, code: 'not_deletable' })),
+      ...(['SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED', 'DELETED'] as const).map((status) => ({ head: { status }, version: 3, code: 'not_deletable' })),
     ] as const;
     for (const { head, version, code } of refusals) {
       const db = new ScriptedDb(head);
       expect((await refusalOf(deleteQuotation(db, actor, 'q-1', version))).code).toBe(code);
       expect(db.calls).toHaveLength(1);
     }
+  });
+});
+
+describe('restoring a deleted quotation', () => {
+  it('comes back as a draft, audited as a status change from Deleted', async () => {
+    const db = new ScriptedDb({ status: 'DELETED' });
+    await expect(restoreQuotation(db, actor, 'q-1', 3)).resolves.toEqual({ status: 'DRAFT', version: 4 });
+    expect(db.call("set status = 'DRAFT', deleted_at = null")?.params).toEqual(['q-1']);
+    expect(db.call('insert into scm.entity_audit_log')?.params[6]).toBe(JSON.stringify([{ field: 'status', from: 'DELETED', to: 'DRAFT' }]));
+  });
+
+  it('nothing else moves it, and a stale restore is refused', async () => {
+    for (const to of ['DRAFT', 'SENT', 'CANCELLED'] as const) expect(quotationTransitionAllowed('DELETED', to)).toBe(false);
+    const db = new ScriptedDb({ status: 'DELETED' });
+    expect((await refusalOf(newRevision(db, actor, 'q-1', 3))).code).toBe('quotation_deleted');
+    expect((await refusalOf(restoreQuotation(db, actor, 'q-1', 2))).code).toBe('stale_version');
+    expect(db.call('update scm.reno_quotations')).toBeUndefined();
   });
 });
 
@@ -163,7 +181,7 @@ describe('restoring a cancelled quotation', () => {
     for (const status of ['DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED'] as const) {
       const db = new ScriptedDb({ status });
       const refused = await refusalOf(restoreQuotation(db, actor, 'q-1', 3));
-      expect([refused.status, refused.code, refused.message]).toEqual([409, 'not_restorable', 'Only a cancelled quotation can be restored.']);
+      expect([refused.status, refused.code, refused.message]).toEqual([409, 'not_restorable', 'Only a cancelled or deleted quotation can be restored.']);
       expect(db.call('update scm.reno_quotations')).toBeUndefined();
     }
   });

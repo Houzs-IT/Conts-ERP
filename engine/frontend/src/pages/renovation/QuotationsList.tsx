@@ -20,13 +20,13 @@ import { refusalOf, useQuotation, useQuotations, type QuotationListRow } from '.
 import { fmtDate, rm, StatusPill } from './shared';
 import { quotationLines } from '../scm/renovationQuotationForm';
 import { lineDiscountNote, quotationTotals } from './DocParts';
-import { cancelledNotice } from './renovationQuotationCancel';
+import { cancelledNotice, deletedNotice } from './renovationQuotationCancel';
 import { cn } from '../../lib/utils';
 
 const FILTERS = [
   { value: '', label: 'All' }, { value: 'DRAFT', label: 'Draft' }, { value: 'SENT', label: 'Sent' },
   { value: 'ACCEPTED', label: 'Accepted' }, { value: 'REJECTED', label: 'Rejected' }, { value: 'EXPIRED', label: 'Expired' },
-  { value: 'CANCELLED', label: 'Cancelled' },
+  { value: 'CANCELLED', label: 'Cancelled' }, { value: 'DELETED', label: 'Deleted' },
 ];
 
 /* The same columns, names and order as the Sales Orders list (owner, 5 Nov 2026: "它就是 sales order 来的"). */
@@ -170,6 +170,9 @@ export function QuotationDrawer({ row, onClose }: { row: QuotationListRow | null
             {view.data?.quotation.status === 'CANCELLED' && (
               <div className="mt-4 rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">{cancelledNotice(view.data.cancellation)}</div>
             )}
+            {view.data?.quotation.status === 'DELETED' && (
+              <div className="mt-4 rounded-lg border border-border bg-surface-2 px-3 py-2 text-[13px] text-ink-secondary">{deletedNotice(view.data.deletion)}</div>
+            )}
 
             <dl className="mt-5 grid grid-cols-2 gap-x-4 gap-y-3 rounded-lg border border-border bg-surface-2 px-4 py-4">
               <Meta k="Project" v={row.projectName ?? (row.projectId ? `#${row.projectId}` : 'Not linked yet')} />
@@ -267,8 +270,8 @@ export function QuotationsList() {
   const { can } = useAuth();
   const canQuote = can('scm.renovation.quote');
   const all = list.data?.quotations ?? [];
-  const notCancelled = all.filter((r) => r.status !== 'CANCELLED');
-  const rows = status ? all.filter((r) => r.status === status) : notCancelled;
+  const activeQuotations = all.filter((r) => r.status !== 'CANCELLED' && r.status !== 'DELETED');
+  const rows = status ? all.filter((r) => r.status === status) : activeQuotations;
   const emptyLabel = q || status || all.length > 0 ? 'No quotations match.' : 'No quotations yet.';
   const of = (s: string) => all.filter((r) => r.status === s);
   const [view, setView] = useState<ListView>(readView);
@@ -292,7 +295,7 @@ export function QuotationsList() {
       />
 
       <div className="mb-3 flex flex-wrap gap-2">
-        <StatCard compact pending={pending} {...failed} label="Total Quotations" value={notCancelled.length.toLocaleString('en-MY')} subtitle="Excluding cancelled" active />
+        <StatCard compact pending={pending} {...failed} label="Total Quotations" value={activeQuotations.length.toLocaleString('en-MY')} subtitle="Excl. cancelled, deleted" active />
         <StatCard compact pending={pending} {...failed} label="Open Value" value={rm(sumSen([...of('DRAFT'), ...of('SENT')]))} subtitle={`${of('DRAFT').length + of('SENT').length} draft or sent`} />
         <StatCard compact pending={pending} {...failed} label="Accepted" value={rm(sumSen(of('ACCEPTED')))} subtitle={`${of('ACCEPTED').length} quotations`} tone="success" />
         <StatCard compact pending={pending} {...failed} label="Rejected / Expired" value={rm(sumSen([...of('REJECTED'), ...of('EXPIRED')]))} subtitle={`${of('REJECTED').length + of('EXPIRED').length} quotations`} tone="error" />
@@ -306,7 +309,7 @@ export function QuotationsList() {
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <FilterPills
-          options={FILTERS.map((f) => ({ ...f, count: pending ? undefined : f.value ? of(f.value).length : notCancelled.length }))}
+          options={FILTERS.map((f) => ({ ...f, count: pending ? undefined : f.value ? of(f.value).length : activeQuotations.length }))}
           value={status}
           onChange={setStatus}
         />

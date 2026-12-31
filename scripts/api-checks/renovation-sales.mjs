@@ -201,7 +201,7 @@ await refusal('before 0545 a cancel is refused in words, nothing changed', 'canc
   () => tx((d) => M.setQuotationStatus(d, actor, cw.id, 'CANCELLED', cwStart)));
 await db.q(`alter table scm.reno_quotations drop constraint reno_quotations_status_check`);
 await db.q(`alter table scm.reno_quotations add constraint reno_quotations_status_check
-  check (status in ('DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED'))`);
+  check (status in ('DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED', 'DELETED'))`);
 check('and the quotation stays a draft', (await M.getQuotation(db, cw.id, 1)).quotation.status === 'DRAFT');
 /* The banner on a cancelled quotation: who, on which Malaysian day and why, from its latest status change to Cancelled. */
 const cxBanner = (await M.getQuotation(db, cx.id, 1)).cancellation;
@@ -219,6 +219,38 @@ check('the latest cancel row is read, never an older one or a later move to anot
   cxLatest?.by === actor.name && cxLatest.reason === 'Customer went with another contractor', JSON.stringify(cxLatest));
 const [klDay] = await db.q(`select (timestamptz '2026-12-25 16:30:00+00' at time zone 'Asia/Kuala_Lumpur')::date::text as d`);
 check('the day is the Malaysian one (16:30 UTC on 25 Dec is 26 Dec in Kuala Lumpur)', klDay.d === '2026-12-26', klDay.d);
+
+/* ---------- delete: kept 7 days, restored, then removed (CONTS-0158) ---------- */
+const dq = await tx((d) => M.createQuotation(d, actor, { projectId: null, sections: oneLine(), header: { customerName: 'DELETE CHECK' } }));
+await db.q(`insert into scm.doc_attachments (company_id, doc_type, doc_id, r2_key, file_name, mime, size_bytes) values (1, 'quotation', $1, 'k/delete-check', 'a.pdf', 'application/pdf', 1)`, [dq.id]);
+const fileShown = async () => (await db.q(`select 1 from scm.doc_attachments where doc_id = $1 and deleted_at is null`, [dq.id])).length === 1;
+const dqStart = await versionOf(dq.id);
+await tx((d) => M.deleteQuotation(d, actor, dq.id, dqStart));
+const dqv = await M.getQuotation(db, dq.id, 1);
+const [weekOn] = await db.q(`select ($1::date + 7)::text as d`, [M.todayKl()]);
+check('a deleted draft is kept, not editable, and says who, when and until when it can be restored',
+  dqv.quotation.status === 'DELETED' && !dqv.editable && dqv.deletion?.by === actor.name && dqv.deletion.on === M.todayKl() && dqv.deletion.restorableUntil === weekOn.d, JSON.stringify(dqv.deletion));
+check('its lines and files are kept', dqv.revision.sections[0]?.lines.length === 1 && await fileShown());
+const dv = dqv.quotation.version;
+await refusal('a deleted quotation cannot be edited or linked to a project', 'not_editable', () => tx((d) => M.saveRevision(d, actor, dq.id, { version: dv, projectId: projC.id })));
+await refusal('a deleted quotation cannot be sent', 'bad_transition', () => tx((d) => M.setQuotationStatus(d, actor, dq.id, 'SENT', dv)));
+await refusal('a deleted quotation cannot be revised', 'quotation_deleted', () => tx((d) => M.newRevision(d, actor, dq.id, dv)));
+await refusal('a deleted quotation cannot be deleted again', 'not_deletable', () => tx((d) => M.deleteQuotation(d, actor, dq.id, dv)));
+check('the clean-up leaves one deleted today', (await tx((d) => M.purgeDeletedQuotations(d))).length === 0);
+const back = await tx((d) => M.restoreQuotation(d, actor, dq.id, dv));
+const backView = await M.getQuotation(db, dq.id, 1);
+check('restore brings it back as an editable draft with the same number, lines and files', back.status === 'DRAFT' && backView.editable
+  && backView.quotation.quoteNo === dq.quoteNo && backView.deletion === null && backView.revision.sections[0]?.lines.length === 1 && await fileShown());
+await tx((d) => M.deleteQuotation(d, actor, dq.id, back.version));
+await db.q(`update scm.reno_quotations set deleted_at = now() - interval '7 days' where id = $1`, [dq.id]);
+check('on the seventh day it is still kept', (await tx((d) => M.purgeDeletedQuotations(d))).length === 0);
+await db.q(`update scm.reno_quotations set deleted_at = now() - interval '8 days' where id = $1`, [dq.id]);
+check('after that the clean-up removes it, and only it', JSON.stringify(await tx((d) => M.purgeDeletedQuotations(d))) === JSON.stringify([dq.quoteNo]));
+await refusal('a removed quotation is gone', 'quotation_not_found', () => M.getQuotation(db, dq.id, 1));
+check('its files are hidden and the removal is on the audit log', !(await fileShown())
+  && (await db.q(`select 1 from scm.entity_audit_log where entity_id = $1 and action = 'PURGE' and entity_doc_no = $2`, [dq.id, dq.quoteNo])).length === 1);
+const dn = await tx((d) => M.createQuotation(d, actor, { projectId: null, sections: oneLine() }));
+check('its number is not issued again', dn.quoteNo !== dq.quoteNo, dn.quoteNo);
 
 /* ---------- convert ---------- */
 await refusal('draft quotation cannot convert', 'not_accepted', () => tx((d) => M.convertQuotationToSo(d, actor, tq.id, { version: tqv.quotation.version })));
