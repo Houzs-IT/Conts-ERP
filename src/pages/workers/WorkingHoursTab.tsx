@@ -1,4 +1,5 @@
 import { useMemo, useState, Suspense } from 'react';
+import { useUnsavedWork } from '../../lib/unsavedWork';
 import { lazyPage } from '../../lib/lazyPage';
 import { useStepParams } from '../../lib/useStepParams';
 import { Button } from '../../components/Button';
@@ -110,6 +111,7 @@ export default function WorkingHoursTab() {
   const people = useMemo(() => new Map((data?.people ?? []).map(p => [personKey(p), p])), [data]);
   const punchOf = useMemo(() => new Map((data?.punches ?? []).map(p => [`${p.employeeId}|${p.date}`, p])), [data]);
   const changes = rows.filter(r => r.dirty).length + removed.length;
+  useUnsavedWork(changes > 0);
   const multiDay = from !== to;
 
   const update = (key: string, patch: Partial<Row>) => setRows(rs => rs.map(r => (r.key === key ? { ...r, ...patch, dirty: true } : r)));

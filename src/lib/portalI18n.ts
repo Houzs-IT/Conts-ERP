@@ -45,6 +45,9 @@ export function setPortalLang(lang: PortalLang): void {
 let current: PortalLang | null = null;
 const read = (): PortalLang => (current ??= stored());
 
+/** The phone's language, for code outside a component. */
+export const portalLang = (): PortalLang => read();
+
 export function usePortalLang(): PortalLang {
   return useSyncExternalStore(cb => { listeners.add(cb); return () => { listeners.delete(cb); }; }, read, () => 'en');
 }
@@ -61,6 +64,12 @@ const en = {
     mins: (min: number): string => `${min} min`,
   },
   home: { show: 'Show', cleaning: 'Cleaning', repairs: 'Repairs' },
+  update: {
+    ready: 'A newer version is ready. It will load by itself when you are free.',
+    saveFirst: 'A newer version is ready. Save your work, then refresh.',
+    refresh: 'Refresh now', later: 'Later',
+    ask: 'Refresh now?', askBody: 'What you have not saved will be lost.', stay: 'Keep working',
+  },
   clock: {
     title: 'Clock', today: 'Today', notIn: 'Not clocked in',
     inSince: (t: string): string => `In since ${t}`,
@@ -309,6 +318,15 @@ const ms: PortalStrings = {
     mins: min => `${min} min`,
   },
   home: { show: 'Tunjuk', cleaning: 'Pembersihan', repairs: 'Pembaikan' },
+  update: {
+    ready: 'Versi baharu sudah sedia. Ia akan dimuatkan sendiri apabila anda lapang.',
+    saveFirst: 'Versi baharu sudah sedia. Simpan kerja anda, kemudian muat semula.',
+    refresh: 'Muat semula',
+    later: 'Kemudian',
+    ask: 'Muat semula sekarang?',
+    askBody: 'Apa yang belum disimpan akan hilang.',
+    stay: 'Teruskan kerja',
+  },
   clock: {
     title: 'Kehadiran', today: 'Hari ini', notIn: 'Belum daftar masuk',
     inSince: t => `Masuk sejak ${t}`,
@@ -549,6 +567,15 @@ const zh: PortalStrings = {
     mins: min => `${min} 分钟`,
   },
   home: { show: '显示', cleaning: '清洁', repairs: '维修' },
+  update: {
+    ready: '新版本已经准备好。您有空时会自动载入。',
+    saveFirst: '新版本已经准备好。请先保存，再刷新。',
+    refresh: '现在刷新',
+    later: '稍后',
+    ask: '现在刷新？',
+    askBody: '还没保存的内容会丢失。',
+    stay: '继续工作',
+  },
   clock: {
     title: '打卡', today: '今天', notIn: '还没上班打卡',
     inSince: t => `${t} 起已上班`,
@@ -789,6 +816,15 @@ const my: PortalStrings = {
     mins: min => `${min} မိနစ်`,
   },
   home: { show: 'ပြရန်', cleaning: 'သန့်ရှင်းရေး', repairs: 'ပြုပြင်ရေး' },
+  update: {
+    ready: 'ဗားရှင်းအသစ် အဆင်သင့်ဖြစ်ပါပြီ။ သင်အားသည့်အခါ အလိုအလျောက် ပွင့်ပါမည်။',
+    saveFirst: 'ဗားရှင်းအသစ် အဆင်သင့်ဖြစ်ပါပြီ။ အရင် သိမ်းပြီးမှ ပြန်ဖွင့်ပါ။',
+    refresh: 'ယခု ပြန်ဖွင့်မည်',
+    later: 'နောက်မှ',
+    ask: 'ယခု ပြန်ဖွင့်မလား?',
+    askBody: 'မသိမ်းရသေးသည်များ ပျောက်သွားပါမည်။',
+    stay: 'ဆက်လုပ်မည်',
+  },
   clock: {
     title: 'အချိန်မှတ်', today: 'ယနေ့', notIn: 'အလုပ်ဝင် မမှတ်ရသေးပါ',
     inSince: t => `${t} မှစ၍ အလုပ်ဝင်နေသည်`,

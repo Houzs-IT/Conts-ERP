@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { useUnsavedWork } from '../lib/unsavedWork';
 import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import { StaleBanner } from '../components/DataState';
@@ -105,6 +106,7 @@ function OwedCard({ o, onSent }: { o: OwedItem; onSent: () => void }) {
   const toast = useToast();
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
+  useUnsavedWork(files.length > 0);
   const f = o.formalInvoice;
   const words = f.state === 'RECEIVED' ? tr.owedSent : f.note ? tr.owedAsked(f.note) : f.auto ? tr.owedQuote : tr.owedNeeded;
   const send = async () => {
@@ -200,6 +202,7 @@ function HandIn({ me, onClose, onDone }: { me: Me; onClose: () => void; onDone: 
   const [wrongBank, setWrongBank] = useState<keyof ClaimBank | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  useUnsavedWork(files.length > 0 || amountSen != null || !!(vendorName.trim() || payeeName.trim() || wantedOn || note.trim()) || rows.some(r => r.target));
   /* One id for this form's request: sent again after a lost reply, the finance system finds the first request instead
      of making a second, so the supplier is not paid twice. */
   const [requestId] = useState(() => crypto.randomUUID());

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useUnsavedWork } from '../lib/unsavedWork';
 import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import { StatusBadge } from '../components/StatusBadge';
@@ -143,6 +144,7 @@ function ApplyForm({ today, onClose, onDone }: { today: string; onClose: () => v
   const [reason, setReason] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  useUnsavedWork(!!reason.trim() || type !== 'annual' || startDate !== today || endDate !== today);
   const n = startDate && endDate && endDate >= startDate ? calendarDays(startDate, endDate) : 0;
 
   async function send() {

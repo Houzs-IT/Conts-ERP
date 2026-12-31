@@ -9,6 +9,8 @@ import './styles/theme-dark.css';
 import './styles/hover.css';
 import { initTheme } from './lib/theme';
 import { hasUnsavedWork, NEW_VERSION_EVENT } from './lib/unsavedWork';
+import { savingNow } from './lib/onTheWay';
+import { fetchingQuietly } from './lib/quietImport';
 import { installNumberWheelGuard } from './lib/numberWheel';
 import { indexedDbBackend, setSnapshotBackend } from './lib/snapshots';
 import { installActionGuard } from './lib/snapshotView';
@@ -41,8 +43,10 @@ const CHUNK_ERROR = /Failed to fetch dynamically imported module|error loading d
 function healChunkError(reason: unknown): boolean {
   const msg = String((reason as { message?: string })?.message ?? reason ?? '');
   if (!CHUNK_ERROR.test(msg) || isMeterFailure(msg)) return false;
-  // A form holds unsaved typing: reloading would throw it away. Ask for it to be saved, then reloaded (UpdateNotice).
-  if (hasUnsavedWork()) { window.dispatchEvent(new Event(NEW_VERSION_EVENT)); return false; }
+  // A file nobody asked for (menu hover): leave the page alone; the screen's own download tries again when opened.
+  if (fetchingQuietly()) return false;
+  // A form holds unsaved typing, or a save is on its way: reloading would lose it. Say so instead (UpdateNotice).
+  if (hasUnsavedWork() || savingNow(performance.now())) { window.dispatchEvent(new Event(NEW_VERSION_EVENT)); return false; }
   try {
     // Loop-safe: reload at most once per 10s. A genuine offline failure then
     // stops reloading; a stale-chunk failure heals on the first reload.

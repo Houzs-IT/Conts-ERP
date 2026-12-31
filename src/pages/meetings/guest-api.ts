@@ -1,5 +1,7 @@
+import { sentOff } from "../../lib/onTheWay";
 export async function callGuestApi<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`/api/public/meetings${path}`, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) } });
+  const arrived = sentOff(!!init?.method && init.method !== "GET");
+  const response = await fetch(`/api/public/meetings${path}`, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) } }).finally(arrived);
   let body: (T & { error?: string }) | null = null;
   try {
     body = (await response.json()) as T & { error?: string };

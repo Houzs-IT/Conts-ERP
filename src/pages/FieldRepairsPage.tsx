@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useUnsavedWork } from '../lib/unsavedWork';
 import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import { StaleBanner } from '../components/DataState';
@@ -421,6 +422,7 @@ function RepairSheet({ id, onClose, onChanged, onPicked, onDropped }: { id: stri
   const [kindId, setKindId] = useState('');
   const [helperId, setHelperId] = useState('');
   const [outsourcing, setOutsourcing] = useState(false);
+  useUnsavedWork(!!(note.trim() || doneNote.trim() || supportNote.trim() || kindId || helperId));
 
   // Once the repair has started, the photos being taken are of the finished work.
   const started = !!j?.startedAt;
@@ -720,6 +722,7 @@ function OutsourceSheet({ job, onClose, onSent }: { job: Repair; onClose: () => 
   const [error, setError] = useState<{ categories?: string; title?: string; photos?: string; form?: string }>({});
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
+  useUnsavedWork(!!(f.categories.length || f.title.trim() || f.detail.trim() || picked.files.length));
   // Escape closes this sheet only, not the job under it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key !== 'Escape') return; e.stopPropagation(); if (!busy) onClose(); };
@@ -836,6 +839,7 @@ function ReportSheet({ onClose, onDone }: { onClose: () => void; onDone: (way: R
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<{ unitId?: string; title?: string; category?: string; detail?: string; taskTypeId?: string; checkTarget?: string; words?: string; form?: string }>({});
   const inBuildingJob = f.unitId === OTHERS_UNIT;
+  useUnsavedWork(!!(f.unitId || f.title.trim() || f.category || f.detail.trim() || f.taskTypeId || f.words.trim() || picked.files.length));
   const mineForm = ready && way === 'mine';
   const kind = mineForm ? opts.data!.kinds.find(k => k.id === f.taskTypeId) ?? null : null;
   // A technician's phone waits for the job list before showing the form, so it never changes under his thumb.

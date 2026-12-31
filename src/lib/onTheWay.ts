@@ -23,6 +23,14 @@ export function stillTalkingToServer(now: number): boolean {
   return [...out].some(({ since, isSave }) => isSave || now - since > ASKED_BY_THE_NEXT_PAGE_MS);
 }
 
+/** How long ago the last save ended: 0 while one is on its way, Infinity when there has been none. */
+export function sinceSave(now: number): number {
+  return [...out].some(({ isSave }) => isSave) ? 0 : now - lastSaveEndedAt;
+}
+
+/** A save on its way, or one that ended a moment ago and may have started another. */
+export const savingNow = (now: number): boolean => sinceSave(now) < AFTER_A_SAVE_MS;
+
 /** Releases come many times a day: a tab takes a new one at most this often by itself. */
 export const TAB_OLD_AFTER_MS = 2 * 60 * 60_000;
 
