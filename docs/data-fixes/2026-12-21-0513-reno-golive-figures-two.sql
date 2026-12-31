@@ -1,3 +1,12 @@
+-- APPLIED to production on 21 Dec 2026 (19:11 Malaysian time) as migration 0513_reno_golive_figures_two
+-- (migrate-production.yml, --only=0513_reno_golive_figures_two, the dry run first, which had it as the only one pending),
+-- after #1856 was merged. Kept here, not in migrations-pg: a one-off change of production rows; public.pos_migrations
+-- keeps its row. The run ended green: "0513: 2 contracts corrected". The engine was not deployed for it: no engine code
+-- came with it.
+-- Confirmed before it ran: the owner, 21 Dec 2026, "帮我改对" to the two, then "合并" to the pull request.
+-- Checked after (read only): the two contracts hold the figures worked out before the run, each with its line in History;
+-- the other 175 contracts read the same before and after, and the ledger has no entry from it. The live sales orders and
+-- Renovation projects show the new figures, and the one hardly begun has its Bill button.
 -- 0513_reno_golive_figures_two: two old renovation contracts get what AutoCount had really billed and collected of them
 -- before go-live. The owner, 21 Dec 2026: "帮我改对", to the two.
 --
