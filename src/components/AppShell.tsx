@@ -86,7 +86,7 @@ export default function AppShell({
   }, [dc]);
 
   return (
-    <div data-print-root data-device={device.cls} data-fold={device.fold} style={{ flex: 1, minWidth: 0, height: '100dvh', display: 'flex', overflow: 'hidden' }}>
+    <div data-print-root data-app-shell data-device={device.cls} data-fold={device.fold} style={{ flex: 1, minWidth: 0, height: '100dvh', display: 'flex', overflow: 'hidden' }}>
       {/* Phones navigate from the bottom tab bar and its menu sheet; there is no sidebar there. */}
       {!isNarrow && <Sidebar path={path} navigate={navigate} open={navOpen} onToggle={toggleNav} />}
 
@@ -97,7 +97,7 @@ export default function AppShell({
           // One row on phones: menu, logo, then search / bell / page action. The desk top bar's crumbs are
           // dropped here because each page's own title sits right below.
           // Installed on an iPhone the page draws under the clock and battery; the top padding clears them.
-          <div data-print-hide style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 10, padding: 'calc(8px + env(safe-area-inset-top)) 16px 8px', ...(dc
+          <div data-print-hide data-app-top style={{ flex: 'none', display: 'flex', alignItems: 'center', gap: 10, padding: 'calc(8px + env(safe-area-inset-top)) 16px 8px', ...(dc
             ? { ...glassLook.card, borderRadius: 0, border: 'none', borderBottom: `1px solid ${glassLook.rule}`, ...glassColourVars(glassLook) }
             : { background: color.card, borderBottom: `1px solid ${color.border}` }) }}>
             {/* Phones navigate from the bottom tab bar. */}

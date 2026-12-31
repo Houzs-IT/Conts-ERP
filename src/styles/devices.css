@@ -66,3 +66,27 @@
 /* Detail panels (Cleaning, Maintenance): each block reads as its own card, with breathing room. */
 .ops-detail > section, .ops-detail > details { border: 1px solid var(--color-line); border-radius: 12px; padding: 14px; background: var(--color-card); }
 .ops-detail > section + section, .ops-detail > details { margin-top: 2px; }
+
+/* ---- The update bar (components/UpdateNotice.tsx): where it says data-in-flow (phones, tablets and the field app) it is
+ * part of the page, at the top, so it covers no button ---- */
+[data-new-version][data-in-flow] {
+  position: static !important;
+  order: -1;
+  /* A flex item keeps its stacking order without a position: a sheet over the page goes over the bar too. */
+  z-index: auto !important;
+  flex: none;
+  width: auto !important;
+  translate: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding-top: calc(env(safe-area-inset-top) + 10px) !important;
+}
+#root:has(> [data-in-flow]) { display: flex; flex-direction: column; }
+/* The full-height shell takes what is left under the bar, which has already cleared the clock and battery. */
+#root:has(> [data-in-flow]):has(> [data-app-shell]) { height: 100dvh; }
+#root:has(> [data-in-flow]) > [data-app-shell] { min-height: 0 !important; }
+#root:has(> [data-in-flow]) > [data-app-shell] > * { height: auto !important; }
+html:not([data-engine-bar]) #root:has(> [data-in-flow]) [data-app-top] { padding-top: 8px !important; }
+
+/* Inside a supply chain screen that shows a bar of its own, this one waits. */
+html[data-engine-bar] [data-new-version]:not([data-save-first]) { display: none; }

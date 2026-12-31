@@ -538,3 +538,26 @@ tr.dt-row-cancelled:hover > td.dt-cancel-keep > * {
 [data-col-edge] { box-shadow: inset -3px 0 0 var(--c-orange); }
 [data-col-resizing], [data-col-resizing] * { cursor: col-resize !important; }
 table[data-resized] :is(td, th):not(:has(input, select, textarea, button)) { overflow: hidden; text-overflow: ellipsis; }
+
+/* The update bar (components/NewVersionBanner.tsx) sits in the page above the app on a phone. */
+#root:has(> [data-new-version]) {
+  display: flex;
+  flex-direction: column;
+}
+#root > [data-new-version] {
+  order: -1;
+}
+#root:has(> [data-new-version]) > [data-app-shell] {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 0;
+}
+#root:has(> [data-new-version]) > [data-app-shell] > * {
+  height: auto !important;
+}
+/* Phone screens are fixed to the window: they start under the bar. */
+.hz-m:not([role="dialog"]):not(.hz-m .hz-m),
+.hz-staff-page,
+.conts-reno-docs {
+  top: var(--update-bar-h, 0px) !important;
+}

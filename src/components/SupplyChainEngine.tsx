@@ -55,6 +55,12 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
   const followed = useRef<string | null>(null);
   const isActive = useRef(active);
   isActive.current = active;
+  // The engine says when it shows an update bar of its own, so only one is drawn (styles/devices.css).
+  const [engineBar, setEngineBar] = useState(false);
+  useEffect(() => {
+    document.documentElement.toggleAttribute('data-engine-bar', active && engineBar && !error);
+    return () => { document.documentElement.removeAttribute('data-engine-bar'); };
+  }, [active, engineBar, error]);
   const signedInAt = useRef(0);
   const sessionUser = useSession().user;
   const userId = sessionUser?.id ?? '';
@@ -124,6 +130,7 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
         tellTheme();
       }
       if (e.data?.type === 'conts:shown') setStarted(true);
+      if (e.data?.type === 'conts:update-bar') setEngineBar(e.data.shown === true);
       if (e.data?.type === 'conts:page-speed') takeRows(e.data.rows, e.data.requests);
       // In the phone app the frame cannot save or print a file itself (engine conts/phoneFiles.ts).
       if (e.data?.type === 'conts:file' && window.Capacitor) {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useConfirm } from './ConfirmDialog';
+import { useDevice } from '../lib/deviceClass';
 import { BUILD_ID } from '../lib/buildId';
 import { beforeQuestion, forgetScreen, hasFilledBox, watchFields } from '../lib/inUse';
 import { BEFORE_NEW_VERSION } from '../lib/keptScreen';
@@ -47,6 +48,7 @@ export default function UpdateNotice() {
   const [words, setWords] = useState(ENGLISH);
   const [confirmDialog, ask] = useConfirm();
   const role = useSession().user?.role;
+  const device = useDevice();
   const version = useRef<string | null>(null);
   const look = useRef<() => Promise<void>>(async () => {});
 
@@ -117,8 +119,10 @@ export default function UpdateNotice() {
   if (!stale || dismissed) return null;
   return (
     <>
-      <div role="status" aria-live="polite" data-new-version
-        className="fixed left-1/2 -translate-x-1/2 bottom-5 z-[90] flex items-center gap-3 w-[min(560px,calc(100vw-24px))] py-2.5 pl-4 pr-2.5 rounded-card bg-toast text-on-toast shadow-[var(--shadow-overlay)] text-[13.5px] max-md:left-3 max-md:right-3 max-md:w-auto max-md:translate-x-0 max-md:bottom-[calc(76px+env(safe-area-inset-bottom))] [body:has([data-action-bar])_&]:bottom-[calc(104px+env(safe-area-inset-bottom))]">
+      {/* On a phone, a tablet and the field app this is part of the page, at the top (styles/devices.css). */}
+      <div role="status" aria-live="polite" data-new-version data-save-first={saveFirst || undefined}
+        data-in-flow={device.cls !== 'desktop' || (!!role && FIELD_ROLES.includes(role)) || undefined}
+        className="fixed left-1/2 -translate-x-1/2 bottom-5 z-[90] flex items-center gap-3 w-[min(560px,calc(100vw-24px))] py-2.5 pl-4 pr-2.5 rounded-card bg-toast text-on-toast shadow-[var(--shadow-overlay)] text-[13.5px]">
         <span className="flex-1 min-w-0 leading-snug">{saveFirst ? words.saveFirst : words.ready}</span>
         <button type="button" onClick={() => void refreshNow()}
           className="h-8 px-3 rounded-control border-none cursor-pointer font-sans text-[13px] font-semibold bg-toast-action text-on-toast-action whitespace-nowrap">{words.refresh}</button>
