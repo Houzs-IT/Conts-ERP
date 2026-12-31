@@ -7,7 +7,7 @@ import { MEASUREMENTS, NIPPON_FORMULA, PAINT_FORMULA } from './paintFixtures';
 import { PaintLineBlock } from './PaintLineBlock';
 import type { PaintCatalog } from './paintLineTypes';
 
-const paintOf = (key: string, name: string, formulaId: string) => ({ key, name, formulaId, coveragePerLitre: 112, tins: [] });
+const paintOf = (key: string, name: string, formulaId: string) => ({ key, name, formulaId, tins: [] });
 const catalog: PaintCatalog = {
   paints: [paintOf('easywash', 'Easywash', 'paint'), paintOf('nippon', 'Nippon', 'nippon')],
   pieces: [],

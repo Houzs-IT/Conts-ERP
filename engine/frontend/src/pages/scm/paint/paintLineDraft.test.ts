@@ -12,7 +12,7 @@ import { readStoredDraft } from './storedPaintDraft';
 
 const settings: FormulaSettings = { measurements: MEASUREMENTS, formula: PAINT_FORMULA };
 const easywash: PaintOption = {
-  key: 'easywash', name: 'Easywash', formulaId: 'paint', coveragePerLitre: 112,
+  key: 'easywash', name: 'Easywash', formulaId: 'paint',
   tins: [
     { code: 'E1', litres: 1, isPriced: true, priceSen: 2600 },
     { code: 'E5', litres: 5, isPriced: true, priceSen: 11000 },
@@ -72,10 +72,10 @@ describe('paint line draft', () => {
     expect(switchCalculated(lineOfRow(measured), true, noSuggestion).rows[0].counts).toEqual({ E5: '3' });
   });
 
-  it('never refuses typed tins over the cover number or the formula', () => {
+  it('never refuses typed tins over the formula', () => {
     const typed = { ...rowWith({ wall: '40', openings: '40' }), counts: { E5: '3' } };
     expect(rowProblem(typed, true, easywash, settings)).toBe('');
-    expect(rowProblem({ ...typed, numbers: { wall: '540' } }, true, { ...easywash, coveragePerLitre: null }, settings)).toBe('');
+    expect(rowProblem({ ...typed, numbers: { wall: '540' } }, true, easywash, settings)).toBe('');
   });
 
   it('does not count a tick on a line with no paint as a change', () => {
@@ -131,7 +131,6 @@ describe('paint line draft', () => {
     const measured = rowWith({ wall: '540' });
     const problemOf = (row: PaintRowDraft, paint = easywash) => rowProblem(row, true, paint, settings);
     expect(problemOf(blankRow())).toBe('type the tins or the sqft for Easywash, or remove it.');
-    expect(problemOf(measured, { ...easywash, coveragePerLitre: null })).toContain('no coverage');
     expect(problemOf(measured, { ...easywash, tins: [] })).toContain('no supplier price');
     expect(problemOf(rowWith({ wall: '100,000' }))).toContain('over 1,000 litres');
     expect(problemOf(rowWith({ wall: '40', openings: '40' }))).toContain('0 or less');
@@ -202,7 +201,7 @@ describe('paint line draft', () => {
 
   it('writes the working out in numbers only', () => {
     const measure = toSaveRequest(lineOfRow(rowWith({ wall: '540', openings: '40' }, { sparePercent: '5' }), true), catalog).paints[0];
-    const suggestion = { litres: 9.4, exactLitres: 9.375, beforeWasteLitres: 8.93, coveragePerLitre: 112, hasUnpricedTin: false, mixes: [] };
+    const suggestion = { litres: 9.4, exactLitres: 9.375, beforeWasteLitres: 8.93, hasUnpricedTin: false, mixes: [] };
     expect(workingText(settings, measure, suggestion))
       .toBe('(540 − 40) × 2 ÷ 112 × 1.05 = 9.38 L');
     expect(workingText(settings, { ...measure, sparePercent: 0 }, { ...suggestion, exactLitres: 8.93 }))
@@ -212,13 +211,13 @@ describe('paint line draft', () => {
   it('works with a formula of one number', () => {
     const single: FormulaSettings = {
       measurements: [{ key: 'area', label: 'Area', unit: 'sqft', startsAt: null }],
-      formula: { id: 'one', text: '{Area} / {SKU covers}', subCategories: [], materialIds: [], wastePercent: 0 },
+      formula: { id: 'one', text: '{Area} / 112', subCategories: [], materialIds: [], wastePercent: 0 },
     };
     const row = { ...newPaintRow(1, 'easywash', single), numbers: { area: '224' } };
     expect(rowProblem(row, true, easywash, single)).toBe('');
     const measure = toSaveRequest(lineOfRow(row, true), catalogOf(single)).paints[0];
     expect(measure.numbers).toEqual({ area: 224 });
-    expect(workingText(single, measure, { litres: 2, exactLitres: 2, beforeWasteLitres: 2, coveragePerLitre: 112, hasUnpricedTin: false, mixes: [] }))
+    expect(workingText(single, measure, { litres: 2, exactLitres: 2, beforeWasteLitres: 2, hasUnpricedTin: false, mixes: [] }))
       .toBe('224 ÷ 112 = 2 L');
   });
 
@@ -239,7 +238,7 @@ describe('paint line draft', () => {
   });
 
   it('takes the main number and defaults from a formula without Wall', () => {
-    const doorFormula: MaterialFormula = { id: 'door', text: '{Doors} * {Layers} / {SKU covers}', subCategories: [], materialIds: [], wastePercent: 0 };
+    const doorFormula: MaterialFormula = { id: 'door', text: '{Doors} * {Layers} / 112', subCategories: [], materialIds: [], wastePercent: 0 };
     const doorCatalog = {
       paints: [easywash, { ...easywash, key: 'varnish', formulaId: 'door' }],
       settings: {

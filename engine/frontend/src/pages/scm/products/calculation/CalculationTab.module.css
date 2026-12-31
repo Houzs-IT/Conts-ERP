@@ -17,9 +17,8 @@
 .formulaInput:focus-visible { border-color: rgb(var(--eng-border-strong)); outline: 2px solid rgb(var(--eng-primary-ink)); outline-offset: 1px; }
 .formulaInput[aria-invalid='true'] { border-color: var(--c-error); }
 .formulaInput:disabled { opacity: 0.6; }
-.inputName, .coverName, .badName { border-radius: 4px; color: transparent; box-shadow: 0 0 0 1px var(--mark-line); background: var(--mark-fill); }
+.inputName, .badName { border-radius: 4px; color: transparent; box-shadow: 0 0 0 1px var(--mark-line); background: var(--mark-fill); }
 .inputName { --mark-fill: rgb(var(--eng-primary-soft)); --mark-line: rgb(var(--eng-primary-ink) / 0.4); }
-.coverName { --mark-fill: rgb(var(--eng-accent-soft)); --mark-line: rgb(var(--eng-accent-ink) / 0.4); }
 .badName { --mark-fill: rgb(var(--eng-err-bg)); --mark-line: var(--c-error); }
 
 .tryFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); align-items: end; }

@@ -52,14 +52,7 @@ function materialChoice(materialId: string, skus: readonly RawSku[]) {
   const activeSkus = skus.filter(({ isActive }) => isActive);
   const shown = activeSkus.length > 0 ? activeSkus : skus;
   const choice = { id: materialId, name: shown[0].modelName ?? shown[0].name, subCategory: shown[0].subCategory, isActive: activeSkus.length > 0 };
-  const tins = shown.filter(({ sizeLabel }) => litresOfSize(sizeLabel) > 0);
-  if (tins.length === 0) {
-    const piece = shown.find(({ covers }) => covers !== null);
-    return { ...choice, isPaint: false, covers: piece?.covers ?? null, coversUnit: piece?.coversUnit ?? null };
-  }
-  const tinCovers = tins.flatMap(({ sizeLabel, covers, coversUnit }) => (coversUnit === 'sqft' && covers !== null && covers > 0 ? [covers / litresOfSize(sizeLabel)] : []));
-  const covers = tinCovers.length > 0 ? Math.min(...tinCovers) : null;
-  return { ...choice, isPaint: true, covers, coversUnit: covers === null ? null : 'sqft' };
+  return { ...choice, isPaint: shown.some(({ sizeLabel }) => litresOfSize(sizeLabel) > 0) };
 }
 
 function materialChoices(rawSkus: readonly RawSku[], calculations: readonly SavedMaterialCalculation[]) {

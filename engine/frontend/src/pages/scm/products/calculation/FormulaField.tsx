@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, type ReactElement, type ReactNode } from 'react';
 import { Plus } from 'lucide-react';
 import { Button } from '../../../../components/Button';
-import { MAX_FORMULA_LENGTH, SKU_COVERS_KEY, SKU_COVERS_LABEL, formulaProblem, readTokens, tidyFormula, type FormulaToken, type Measurement } from '../../../../vendor/shared/material-formula';
+import { MAX_FORMULA_LENGTH, formulaProblem, readTokens, tidyFormula, type FormulaToken, type Measurement } from '../../../../vendor/shared/material-formula';
 import styles from './CalculationTab.module.css';
 import { BUTTON_CLASS, HELP_CLASS } from './fields';
 
@@ -44,8 +44,7 @@ function useWholeNameBackspace(names: NamedNumbers) {
 
 function markClassOf(token: FormulaToken): string | undefined {
   if (token.kind === 'unreadable') return styles.badName;
-  if (token.kind !== 'name') return undefined;
-  return token.key === SKU_COVERS_KEY ? styles.coverName : styles.inputName;
+  return token.kind === 'name' ? styles.inputName : undefined;
 }
 
 function HighlightedText({ text, names }: { text: string; names: NamedNumbers }): ReactElement {
@@ -78,7 +77,7 @@ export function FormulaField({ text, names, canEdit, hint, problem, onChange }: 
     <>
       {canEdit && (
         <div role="group" aria-label="Add a name to the formula" className="flex flex-wrap gap-2">
-          {[...names.map(({ label }) => label).filter(Boolean), SKU_COVERS_LABEL].map((name) => (
+          {names.map(({ label }) => label).filter(Boolean).map((name) => (
             <Button key={name} type="button" variant="secondary" className={`${BUTTON_CLASS} max-w-full !px-3`} onMouseDown={(event) => event.preventDefault()} onClick={() => { if (fieldRef.current) insertName(fieldRef.current, name); }}>
               <Plus size={14} strokeWidth={1.75} className="shrink-0" /> <span className="truncate">{name}</span>
             </Button>

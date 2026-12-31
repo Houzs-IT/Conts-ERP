@@ -5,10 +5,11 @@ import {
   withoutPaintPrices, type PaintMeasure, type PaintOption,
 } from './paint-tins';
 
-const settings = defaultPainting();
+const standard = defaultPainting();
+const settings = { ...standard, measurements: standard.measurements.map((measurement) => (measurement.key === 'coverage' ? { ...measurement, startsAt: 112 } : measurement)) };
 const [paintFormula] = settings.formulas;
 const tin = (litres: number, priceSen: number | null) => ({ code: `PNT-${litres}L`, litres, isPriced: priceSen !== null, priceSen });
-const paint: PaintOption = { key: 'easywash', name: 'Easywash White', formulaId: 'paint', coveragePerLitre: 112, tins: [tin(1, 2600), tin(5, 11000), tin(18, 35200)] };
+const paint: PaintOption = { key: 'easywash', name: 'Easywash White', formulaId: 'paint', tins: [tin(1, 2600), tin(5, 11000), tin(18, 35200)] };
 const wall: PaintMeasure = { unit: 'sqft', litres: null, numbers: { wall: 540, openings: 40, coats: 2 }, sparePercent: 5 };
 const litresTyped = (litres: number | null): PaintMeasure => ({ unit: 'L', litres, numbers: {}, sparePercent: 5 });
 const first = (measure: PaintMeasure, option = paint) => {
@@ -41,7 +42,7 @@ describe('paint tins', () => {
   });
 
   it('keeps an exact figure when rounding up', () => {
-    const litres = paintLitres({ ...wall, numbers: { wall: 33.6, coats: 1 }, sparePercent: 0 }, { measurements: settings.measurements, formula: paintFormula }, 112);
+    const litres = paintLitres({ ...wall, numbers: { wall: 33.6, coats: 1 }, sparePercent: 0 }, { measurements: settings.measurements, formula: paintFormula });
     expect(litres.ok && litres.value.litres).toBe(0.3);
   });
 
@@ -107,7 +108,6 @@ describe('paint tins', () => {
     };
     expect(refusal({ numbers: { openings: 40 } }, paint)).toBe('Easywash White: Type the numbers, or type the tins.');
     expect(refusal({ unit: 'L', litres: null }, paint)).toBe('Easywash White: Type the litres, or type the tins.');
-    expect(refusal({}, { ...paint, coveragePerLitre: null })).toContain('no coverage');
     expect(refusal({}, { ...paint, tins: [tin(5, null)] })).toContain('no tin has a supplier price');
     expect(refusal({ tins: [{ code: 'OTHER', count: 1 }] }, paint)).toContain('not sold');
   });
@@ -141,7 +141,7 @@ describe('paint tins', () => {
       { id: 'nippon', text: '{Doors and windows} / {Coats}', subCategories: [], materialIds: ['nippon-one'], wastePercent: 10 },
     ],
   };
-  const nippon: PaintOption = { key: 'nippon-one', name: 'Nippon One', formulaId: 'nippon', coveragePerLitre: null, tins: [tin(1, 2600), tin(5, 11000), tin(18, 35200)].map((size) => ({ ...size, code: `NIP-${size.litres}L` })) };
+  const nippon: PaintOption = { key: 'nippon-one', name: 'Nippon One', formulaId: 'nippon', tins: [tin(1, 2600), tin(5, 11000), tin(18, 35200)].map((size) => ({ ...size, code: `NIP-${size.litres}L` })) };
 
   it('works out each paint of one save with the formula and waste of its own', () => {
     const request = readPaintSaveRequest({ isCalculated: true, paints: [

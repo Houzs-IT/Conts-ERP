@@ -33,7 +33,7 @@ export function TryBox({ draft, others, materials, triedTexts, onTry }: {
   const [pickedId, setPickedId] = useState('');
   const { formula } = draft;
   const choices = useMemo(() => coveredMaterials(formula, others, materials), [formula, others, materials]);
-  const material = choices.find(({ id }) => id === pickedId) ?? choices.find(({ covers }) => covers !== null) ?? choices.at(0);
+  const material = choices.find(({ id }) => id === pickedId) ?? choices.at(0);
   const readings = pickUsedNumbers(draft).map((number) => {
     const example = number.key === draft.measurements.at(0)?.key ? FIRST_EXAMPLE : OTHER_EXAMPLE;
     const typed = triedTexts[number.key] ?? (number.startsText || example);
@@ -73,17 +73,17 @@ interface AnswerProps { settings: FormulaSettings; material: MaterialChoice; num
 
 const TryAnswer = (answer: AnswerProps): ReactElement => (answer.material.isPaint ? <PaintAnswer {...answer} /> : <PieceAnswerText {...answer} />);
 
-function Working({ settings, material, numbers, result }: AnswerProps & { result: string }): ReactElement {
+function Working({ settings, numbers, result }: AnswerProps & { result: string }): ReactElement {
   return (
     <p className="break-words text-[15px] tabular-nums text-ink">
-      {describeWorking(settings, numbers, material.covers)} = <strong className="whitespace-nowrap">{result}</strong>
+      {describeWorking(settings, numbers)} = <strong className="whitespace-nowrap">{result}</strong>
     </p>
   );
 }
 
 function PaintAnswer(answer: AnswerProps): ReactElement {
-  const { settings, material, numbers } = answer;
-  const tins = useCheapestTins(settings, material, numbers);
+  const { settings, numbers } = answer;
+  const tins = useCheapestTins(settings, numbers);
   if (tins.litres === null) return <ErrorText>{tins.message}</ErrorText>;
   return (
     <>
@@ -94,9 +94,9 @@ function PaintAnswer(answer: AnswerProps): ReactElement {
 }
 
 function PieceAnswerText(answer: AnswerProps): ReactElement | null {
-  const { settings, material, numbers } = answer;
+  const { settings, numbers } = answer;
   const { catalog } = useTryCatalog({ measurements: settings.measurements, formulas: [settings.formula] });
-  const counted = answerPieces(settings, material, { numbers, hasRefused: false });
+  const counted = answerPieces(settings, { numbers, hasRefused: false });
   if (counted.kind === 'none') return null;
   if (counted.kind === 'warning') return <ErrorText>{counted.message}</ErrorText>;
   const priceSen = catalog?.canSeeCosts ? catalog.pieces.at(0)?.priceSen ?? null : null;

@@ -2,7 +2,6 @@ import { fmtMoneySen } from '@2990s/shared';
 import { userErrorText } from '../../../../lib/error-sentences';
 import { solveFormula, type CalculationSettings, type FormulaSettings, type TypedNumbers } from '../../../../vendor/shared/material-formula';
 import { useDebouncedValue } from '../../../../vendor/scm/lib/hooks';
-import type { MaterialChoice } from '../../../../vendor/scm/lib/material-calculation-queries';
 import { useDraftPaintCatalog, usePaintSuggestion } from '../../paint/paintLineQueries';
 import type { PaintCatalog, PaintMeasure, PaintOption, PaintSuggestion } from '../../paint/paintLineTypes';
 
@@ -31,8 +30,8 @@ const describeFailure = (failure: Error): string => ('status' in failure && fail
   ? 'Tins need project access. Editing still works.'
   : userErrorText(failure, 'The tins could not be worked out. Try again.'));
 
-export function useCheapestTins(settings: FormulaSettings, material: MaterialChoice, numbers: TypedNumbers): { litres: number | null; tinText: string; message: string } {
-  const solved = solveFormula(settings, numbers, material.covers);
+export function useCheapestTins(settings: FormulaSettings, numbers: TypedNumbers): { litres: number | null; tinText: string; message: string } {
+  const solved = solveFormula(settings, numbers);
   const isTooMuch = solved.ok && solved.amount > MAX_LITRES;
   const { catalog, failure } = useTryCatalog(solved.ok && !isTooMuch ? { measurements: settings.measurements, formulas: [settings.formula] } : null);
   const paint = catalog?.paints.at(0);

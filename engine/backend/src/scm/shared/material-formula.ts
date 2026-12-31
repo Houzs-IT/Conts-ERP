@@ -1,5 +1,3 @@
-export const SKU_COVERS_KEY = 'sku_covers';
-export const SKU_COVERS_LABEL = 'SKU covers';
 export const COVERAGE_UNITS = ['sqft', 'ft', 'm'] as const;
 export const MAX_FORMULA_LENGTH = 300;
 export const MAX_WASTE_PERCENT = 100;
@@ -55,7 +53,6 @@ function messageOf<T>(read: () => T): { ok: true; value: T } | { ok: false; mess
 const sameName = (left: string, right: string): boolean => left.trim().toLowerCase() === right.trim().toLowerCase();
 
 function findName(name: string, measurements: readonly NamedNumber[]): NamedNumber | undefined {
-  if (sameName(name, SKU_COVERS_LABEL)) return { key: SKU_COVERS_KEY, label: SKU_COVERS_LABEL };
   return measurements.find(({ label }) => label.trim() !== '' && sameName(label, name));
 }
 
@@ -167,16 +164,13 @@ function readFormula(text: string, measurements: readonly NamedNumber[]): Formul
   if (tokens.length === 0) return refuse('Type the formula.');
   for (const token of tokens) if (token.kind === 'unreadable') return refuse(token.message);
   const node = parseTokens(tokens);
-  return tokens.some((token) => token.kind === 'name' && token.key !== SKU_COVERS_KEY) ? node : refuse('Use at least one input.');
+  return tokens.some((token) => token.kind === 'name') ? node : refuse('Use at least one input.');
 }
 
 export function formulaProblem(text: string, measurements: readonly NamedNumber[]): string | null {
   const read = messageOf(() => readFormula(text, measurements));
   return read.ok ? null : read.message;
 }
-
-export const usesSkuCovers = (text: string): boolean =>
-  readTokens(text, []).some((token) => token.kind === 'name' && token.key === SKU_COVERS_KEY);
 
 export const isDraftCalculation = ({ formulas }: Pick<CalculationSettings, 'formulas'>): boolean => formulas.some(({ isDraft }) => isDraft === true);
 
@@ -206,8 +200,7 @@ export function repeatedMaterial(formulas: readonly Pick<MaterialFormula, 'mater
   });
 }
 
-function amountOf(key: string, measurements: readonly Measurement[], typed: TypedNumbers, skuCovers: number | null): number {
-  if (key === SKU_COVERS_KEY) return skuCovers !== null && skuCovers > 0 ? skuCovers : refuse('This SKU has no coverage. In Calculation, add Coverage under 3. Inputs.');
+function amountOf(key: string, measurements: readonly Measurement[], typed: TypedNumbers): number {
   return typed[key] ?? measurements.find((measurement) => measurement.key === key)?.startsAt ?? 0;
 }
 
@@ -225,13 +218,13 @@ function solveNode(node: FormulaNode, readAmount: (key: string) => number, label
 }
 
 export function solveFormula(
-  { measurements, formula }: FormulaSettings, typed: TypedNumbers, skuCovers: number | null, wastePercent = formula.wastePercent,
+  { measurements, formula }: FormulaSettings, typed: TypedNumbers, wastePercent = formula.wastePercent,
 ): FormulaResult {
   const solved = messageOf(() => {
     const total = solveNode(
       readFormula(formula.text, measurements),
-      (key) => amountOf(key, measurements, typed, skuCovers),
-      (key) => measurements.find((measurement) => measurement.key === key)?.label ?? SKU_COVERS_LABEL,
+      (key) => amountOf(key, measurements, typed),
+      (key) => measurements.find((measurement) => measurement.key === key)?.label ?? key,
     );
     if (!Number.isFinite(total)) return refuse('That amount is too large. Check the numbers.');
     return total > 0 ? total : refuse('The amount works out to 0 or less. Check the numbers.');
@@ -251,15 +244,14 @@ function hasOuterSum(tokens: readonly FormulaToken[]): boolean {
 }
 
 export function describeWorking(
-  { measurements, formula }: FormulaSettings, typed: TypedNumbers, skuCovers: number | null, wastePercent = formula.wastePercent,
+  { measurements, formula }: FormulaSettings, typed: TypedNumbers, wastePercent = formula.wastePercent,
 ): string {
   const tokens = readTokens(formula.text, measurements);
   const working = joinTokens(tokens, (token) => {
     if (token.kind === 'sign') return SHOWN_SIGNS[token.sign];
     if (token.kind === 'number') return shownNumber(token.amount);
     if (token.kind !== 'name') return token.text;
-    if (token.key === SKU_COVERS_KEY) return shownNumber(skuCovers ?? 0);
-    return shownNumber(typed[token.key] ?? measurements.find(({ key }) => key === token.key)?.startsAt ?? 0);
+    return shownNumber(amountOf(token.key, measurements, typed));
   });
   if (!(wastePercent > 0)) return working;
   return `${hasOuterSum(tokens) ? `(${working})` : working} × ${shownNumber(1 + wastePercent / 100)}`;

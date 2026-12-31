@@ -18,7 +18,7 @@ const OLDER_PAINT_CODE_PREFIX = 'PNT-';
 
 export type PaintUnit = 'sqft' | 'L';
 export interface PaintTin { code: string; litres: number; isPriced: boolean; priceSen: number | null }
-export interface PaintOption { key: string; name: string; formulaId: string; coveragePerLitre: number | null; tins: PaintTin[] }
+export interface PaintOption { key: string; name: string; formulaId: string; tins: PaintTin[] }
 export interface PieceSku { code: string; name: string; covers: number | null; coversUnit: string | null; priceSen: number | null }
 export interface PaintWorkCatalog {
   itemCodes: string[];
@@ -39,7 +39,6 @@ export interface PaintSuggestion {
   litres: number;
   exactLitres: number;
   beforeWasteLitres: number | null;
-  coveragePerLitre: number | null;
   hasUnpricedTin: boolean;
   mixes: PaintMix[];
 }
@@ -47,7 +46,7 @@ export interface PaintSaveRequest {
   isCalculated: boolean;
   paints: Array<PaintMeasure & { key: string; tins: TinCount[] | null }>;
 }
-export type PaintLitres = Pick<PaintSuggestion, 'litres' | 'exactLitres' | 'beforeWasteLitres' | 'coveragePerLitre'>;
+export type PaintLitres = Pick<PaintSuggestion, 'litres' | 'exactLitres' | 'beforeWasteLitres'>;
 
 interface PricedSize { litres: number; priceSen: number }
 interface Mix { counts: number[]; priceSen: number; steps: number; tinCount: number }
@@ -173,21 +172,21 @@ export function readPaintSaveRequest(input: unknown): Checked<PaintSaveRequest> 
   });
 }
 
-export function paintLitres(measure: PaintMeasure, settings: FormulaSettings, coveragePerLitre: number | null): Checked<PaintLitres> {
+export function paintLitres(measure: PaintMeasure, settings: FormulaSettings): Checked<PaintLitres> {
   return checked(() => {
     const { unit, litres: typedLitres, numbers, sparePercent } = measure;
     if (unit === 'L') {
       if (typedLitres === null) return reject('Type the litres, or type the tins.');
       if (!(typedLitres > 0)) return reject('Type a number above 0, like 9.');
-      return { litres: typedLitres, exactLitres: typedLitres, beforeWasteLitres: null, coveragePerLitre };
+      return { litres: typedLitres, exactLitres: typedLitres, beforeWasteLitres: null };
     }
     const main = settings.measurements.at(0);
     if (main && typeof numbers[main.key] !== 'number') return reject('Type the numbers, or type the tins.');
-    const solved = solveFormula(settings, numbers, coveragePerLitre, sparePercent);
+    const solved = solveFormula(settings, numbers, sparePercent);
     if (!solved.ok) return reject(solved.message);
     const litres = Math.ceil(solved.amount * 10 - 1e-9) / 10;
     if (litres > MAX_LITRES) return reject('That is over 1,000 litres. Check the numbers.');
-    return { litres, exactLitres: solved.amount, beforeWasteLitres: solved.beforeWaste, coveragePerLitre };
+    return { litres, exactLitres: solved.amount, beforeWasteLitres: solved.beforeWaste };
   });
 }
 
@@ -195,7 +194,7 @@ const pricedTins = (tins: readonly PaintTin[]): Array<PaintTin & { priceSen: num
   tins.flatMap((tin) => (tin.priceSen !== null && tin.priceSen > 0 ? [{ ...tin, priceSen: tin.priceSen }] : []));
 
 export function suggestPaint(measure: PaintMeasure, settings: CalculationSettings, paint: PaintOption, canSeeCosts: boolean): Checked<PaintSuggestion> {
-  const amount = paintLitres(measure, settingsForFormula(settings, paint.formulaId), paint.coveragePerLitre);
+  const amount = paintLitres(measure, settingsForFormula(settings, paint.formulaId));
   if (!amount.ok) return amount;
   const priced = pricedTins(paint.tins);
   const mixes = cheapestMixes(amount.value.litres, priced).map((counts) => ({

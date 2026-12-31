@@ -63,12 +63,9 @@ async function loadPaintBook(db: Db, companyId: number): Promise<PaintBook> {
 
 function addTin(paintsByKey: Map<string, PaintOption>, sku: RawSku, litres: number, formulaId: string): void {
   const key = sku.modelId ?? sku.code;
-  const paint = paintsByKey.get(key) ?? { key, name: sku.modelName ?? sku.name, formulaId, coveragePerLitre: null, tins: [] };
+  const paint = paintsByKey.get(key) ?? { key, name: sku.modelName ?? sku.name, formulaId, tins: [] };
   paintsByKey.set(key, paint);
   paint.tins.push({ code: sku.code, litres, isPriced: sku.priceSen !== null, priceSen: sku.priceSen });
-  if (sku.coversUnit === "sqft" && Number(sku.covers) > 0) {
-    paint.coveragePerLitre = Math.min(paint.coveragePerLitre ?? Infinity, Number(sku.covers) / litres);
-  }
 }
 
 const pieceOf = ({ code, name, covers, coversUnit, priceSen }: RawSku): PieceSku => ({ code, name, covers, coversUnit, priceSen });

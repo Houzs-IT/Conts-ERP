@@ -1,5 +1,5 @@
 import {
-  MAX_WASTE_PERCENT, SKU_COVERS_LABEL, formulaProblem, isDraftCalculation, readTokens, renameInFormula, usesSkuCovers,
+  MAX_WASTE_PERCENT, formulaProblem, isDraftCalculation, readTokens, renameInFormula,
   type CalculationSettings, type MaterialCalculation, type MaterialFormula, type Measurement, type SavedMaterialCalculation,
 } from '../../../../vendor/shared/material-formula';
 import type { CalculationChoices, MaterialChoice, WorkChoice } from '../../../../vendor/scm/lib/material-calculation-queries';
@@ -156,15 +156,14 @@ export const hasCoverageInput = (measurements: readonly NumberDraft[]): boolean 
 
 export function findCoverageHint(text: string, measurements: readonly NumberDraft[]): string {
   const coverage = findCoverageInput(measurements);
-  if (!coverage) return usesSkuCovers(text) ? '' : `Add ${COVERAGE_LABEL} in 3. Inputs, then / {${COVERAGE_LABEL}} at the end.`;
+  if (!coverage) return `Add ${COVERAGE_LABEL} in 3. Inputs, then / {${COVERAGE_LABEL}} at the end.`;
   const isUsed = readTokens(text, namedNumbers(measurements)).some((token) => token.kind === 'name' && token.key === coverage.key);
-  if (isUsed) return '';
-  return usesSkuCovers(text) ? `Change {${SKU_COVERS_LABEL}} to {${coverage.nameInFormula}}.` : `Add / {${coverage.nameInFormula}} at the end.`;
+  return isUsed ? '' : `Add / {${coverage.nameInFormula}} at the end.`;
 }
 
 function findUsableNames(measurements: readonly NumberDraft[]): Record<string, string> {
   const typedNames = measurements.map(({ label }) => comparableName(label));
-  const isUsable = (name: string): boolean => name !== '' && name !== comparableName(SKU_COVERS_LABEL) && typedNames.filter((other) => other === name).length === 1;
+  const isUsable = (name: string): boolean => name !== '' && typedNames.filter((other) => other === name).length === 1;
   const keptNames = measurements.filter(({ label }) => !isUsable(comparableName(label))).map(({ nameInFormula }) => comparableName(nameInFormula));
   return Object.fromEntries(measurements.flatMap(({ key, label }): Array<[string, string]> => (
     isUsable(comparableName(label)) && !keptNames.includes(comparableName(label)) ? [[key, tidyName(label)]] : []
@@ -224,7 +223,6 @@ function findNumberProblems(measurements: readonly NumberDraft[]): Record<string
   for (const { key, label, startsText } of measurements) {
     const name = comparableName(label);
     if (!name) problems[`blankLabel:${key}`] = 'Type a name.';
-    else if (name === comparableName(SKU_COVERS_LABEL)) problems[`label:${key}`] = 'This name comes from the SKU. Use another one.';
     else if (earlierNames.includes(name)) problems[`label:${key}`] = `${tidyName(label)} is already used. Use another name.`;
     earlierNames.push(name);
     const { message } = readDefault(startsText);

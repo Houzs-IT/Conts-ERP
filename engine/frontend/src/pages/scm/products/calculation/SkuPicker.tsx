@@ -7,8 +7,6 @@ import { BUTTON_CLASS, HELP_CLASS, INPUT_CLASS } from './fields';
 const MAX_ROWS = 100;
 const IN_OTHER_FORMULA = 'In other formula';
 
-const describeCover = ({ covers, coversUnit }: MaterialChoice): string => (covers === null ? '' : `Covers ${Math.round(covers * 100) / 100} ${coversUnit ?? ''}`.trim());
-
 function countBySubCategory(materials: readonly MaterialChoice[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const { subCategory } of materials) counts.set(subCategory, (counts.get(subCategory) ?? 0) + 1);
@@ -56,7 +54,7 @@ export function SkuPicker({ formula, others, choices, onChange, onClose }: {
   });
   const describeSku = (material: MaterialChoice): string => {
     if (tickedCodes.has(material.subCategory)) return `In ${labelOfSubCategory(material.subCategory, choices)}`;
-    return otherIds.has(material.id) || otherCodes.has(material.subCategory) ? IN_OTHER_FORMULA : describeCover(material);
+    return otherIds.has(material.id) || otherCodes.has(material.subCategory) ? IN_OTHER_FORMULA : '';
   };
 
   return (

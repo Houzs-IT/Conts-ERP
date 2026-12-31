@@ -1,7 +1,7 @@
 import type { Db } from '../../services/renovation/load';
 import type { Measurement, SavedMaterialCalculation } from '../shared/material-formula';
 import { resolveDefaultParty, type BindingForParty } from './default-supply-party';
-import { readStoredMeasurements, upgradeFormulas } from './material-calculation';
+import { readStoredMeasurements, upgradeFormulas, withCoverageInput } from './material-calculation';
 
 const INHOUSE_SUPPLIER_CODE = 'INHOUSE';
 
@@ -93,6 +93,6 @@ export function toSavedCalculation(
 ): SavedMaterialCalculation {
   return {
     id, version, workSkuId, name: works.find((work) => work.id === workSkuId)?.name ?? name,
-    measurements, formulas: upgradeFormulas(formulas, measurements),
+    ...withCoverageInput({ measurements, formulas: upgradeFormulas(formulas, measurements) }),
   };
 }

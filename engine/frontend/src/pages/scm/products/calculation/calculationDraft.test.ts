@@ -7,7 +7,7 @@ import {
 } from './calculationDraft';
 import { answerPieces } from './pieceAnswer';
 
-const WALL_FORMULA = '({Wall} - {Doors and windows}) * {Coats} / {SKU covers}';
+const WALL_FORMULA = '({Wall} - {Doors and windows}) * {Coats} / 32';
 const painting: SavedMaterialCalculation = {
   id: 'p1', version: 3, workSkuId: 'work-painting', name: 'Works - Painting',
   measurements: [
@@ -60,26 +60,26 @@ describe('copying a template', () => {
   });
 
   test('a Coverage input that the formula does not use yet gets a hint', () => {
-    expect(findCoverageHint(WALL_FORMULA, paint.measurements)).toBe('Change {SKU covers} to {Coverage}.');
+    expect(findCoverageHint(WALL_FORMULA, paint.measurements)).toBe('Add / {Coverage} at the end.');
     expect(findCoverageHint('{Wall} * {Coats}', draftOf().measurements)).toContain('3. Inputs');
   });
 });
 
 describe('renaming an input', () => {
   test('changes its name in the formula', () => {
-    expect(relabel(draftOf(), { wall: 'Wall area' }).formula.text).toBe('({Wall area} - {Doors and windows}) * {Coats} / {SKU covers}');
+    expect(relabel(draftOf(), { wall: 'Wall area' }).formula.text).toBe('({Wall area} - {Doors and windows}) * {Coats} / 32');
   });
 
   test('keeps the last good name while the new one is blank or already used', () => {
     expect(relabel(draftOf(), { wall: '' }).formula.text).toBe(WALL_FORMULA);
     const repeated = relabel(draftOf(), { wall: 'Coats' });
     expect(repeated.formula.text).toBe(WALL_FORMULA);
-    expect(relabel(repeated, { coats: 'Layers' }).formula.text).toBe('({Coats} - {Doors and windows}) * {Layers} / {SKU covers}');
+    expect(relabel(repeated, { coats: 'Layers' }).formula.text).toBe('({Coats} - {Doors and windows}) * {Layers} / 32');
   });
 
   test('two inputs can swap names', () => {
     const halfway = relabel(draftOf(), { wall: 'Coats' });
-    expect(relabel(halfway, { coats: 'Wall' }).formula.text).toBe('({Coats} - {Doors and windows}) * {Wall} / {SKU covers}');
+    expect(relabel(halfway, { coats: 'Wall' }).formula.text).toBe('({Coats} - {Doors and windows}) * {Wall} / 32');
   });
 
   test('takes braces out of a name', () => {
@@ -111,7 +111,7 @@ describe('problems', () => {
 });
 
 describe('several formulas for one work', () => {
-  const nippon = (id: string) => ({ id, name: id, subCategory: 'NIPPON', covers: null, coversUnit: null, isPaint: true, isActive: true });
+  const nippon = (id: string) => ({ id, name: id, subCategory: 'NIPPON', isPaint: true, isActive: true });
   const materials = [nippon('white'), nippon('sealer'), { ...nippon('dulux'), subCategory: 'DULUX' }];
   const labels = { subCategories: [{ code: 'NIPPON', label: 'Nippon Paint' }] };
   const saved = openSelection(painting);
@@ -172,11 +172,10 @@ describe('piece answers', () => {
   const typed = { numbers: { wall: 540, openings: 40, coats: 2 }, hasRefused: false };
 
   test('rounds up to whole pieces', () => {
-    expect(answerPieces(settings, { covers: 32, coversUnit: 'sqft' }, typed)).toMatchObject({ kind: 'pieces', pieceCount: 33 });
+    expect(answerPieces(settings, typed)).toMatchObject({ kind: 'pieces', pieceCount: 33 });
   });
 
-  test('warns when the cover unit differs or the cover number is missing', () => {
-    expect(answerPieces(settings, { covers: 32, coversUnit: 'ft' }, typed)).toMatchObject({ kind: 'warning' });
-    expect(answerPieces(settings, { covers: null, coversUnit: null }, typed)).toMatchObject({ kind: 'warning' });
+  test('warns when nothing is left to cover', () => {
+    expect(answerPieces(settings, { ...typed, numbers: { wall: 40, openings: 40, coats: 2 } })).toMatchObject({ kind: 'warning' });
   });
 });

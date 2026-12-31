@@ -1,5 +1,5 @@
 import {
-  MAX_FORMULA_LENGTH, MAX_WASTE_PERCENT, SKU_COVERS_KEY, SKU_COVERS_LABEL, formulaProblem, repeatedMaterial,
+  MAX_FORMULA_LENGTH, MAX_WASTE_PERCENT, formulaProblem, repeatedMaterial,
   type CalculationSettings, type MaterialCalculation, type MaterialFormula, type Measurement,
 } from '../shared/material-formula';
 
@@ -75,7 +75,6 @@ function readMeasurements(input: unknown): Measurement[] {
     return { key: readKey(entry.key, 'input'), label, unit, startsAt: readStartsAt(entry.startsAt, label) };
   });
   if (measurements.length === 0) return reject('Add at least one input.');
-  if (measurements.some(({ key, label }) => key === SKU_COVERS_KEY || label.toLowerCase() === SKU_COVERS_LABEL.toLowerCase())) return reject(`"${SKU_COVERS_LABEL}" comes from the SKU. Use another name.`);
   const braced = measurements.find(({ label }) => /[{}]/.test(label));
   if (braced) return reject(`${braced.label}: take { and } out of the name.`);
   rejectRepeated(measurements.map(({ key }) => key), (key) => `The key ${key} is used twice.`);
@@ -177,12 +176,17 @@ export function readStoredMeasurements(input: unknown): Measurement[] {
   ));
 }
 
+const OLD_COVERAGE_KEY = 'sku_covers';
+const OLD_COVERAGE_NAME = 'SKU covers';
+const OLD_COVERAGE_PATTERN = /\{\s*sku covers\s*\}/gi;
+const COVERAGE_INPUT: Measurement = { key: 'coverage', label: 'Coverage', unit: 'sqft/L', startsAt: 90 };
+
 // The previous shape was worked strictly left to right, so an open + or - is bracketed before a * or / to keep its number.
 function textFromParts(parts: readonly unknown[], measurements: readonly Measurement[]): string {
   let text = '';
   let hasOpenSum = false;
   for (const { sign, key } of parts.filter(isRecord)) {
-    const label = key === SKU_COVERS_KEY ? SKU_COVERS_LABEL : measurements.find((measurement) => measurement.key === key)?.label ?? String(key);
+    const label = key === OLD_COVERAGE_KEY ? OLD_COVERAGE_NAME : measurements.find((measurement) => measurement.key === key)?.label ?? String(key);
     if (!text) {
       text = `{${label}}`;
       continue;
@@ -208,6 +212,17 @@ export function upgradeFormulas(input: unknown, measurements: readonly Measureme
   });
 }
 
+export function withCoverageInput({ measurements, formulas }: CalculationSettings): CalculationSettings {
+  const hasOldName = formulas.some(({ text }) => text.search(OLD_COVERAGE_PATTERN) >= 0);
+  if (!hasOldName || measurements.some(({ label }) => label.toLowerCase() === OLD_COVERAGE_NAME.toLowerCase())) return { measurements, formulas };
+  const own = measurements.find(({ key, label }) => key === COVERAGE_INPUT.key || label.toLowerCase() === COVERAGE_INPUT.label.toLowerCase());
+  const { label } = own ?? COVERAGE_INPUT;
+  return {
+    measurements: own ? measurements : [...measurements, COVERAGE_INPUT],
+    formulas: formulas.map((formula) => ({ ...formula, text: formula.text.replace(OLD_COVERAGE_PATTERN, () => `{${label}}`) })),
+  };
+}
+
 export function withoutClaimed(formula: MaterialFormula, claimed: MaterialFormula): MaterialFormula {
   const claimedCodes = new Set(claimed.subCategories);
   const claimedIds = new Set(claimed.materialIds);
@@ -225,9 +240,10 @@ export const defaultPainting = (): CalculationSettings => ({
     { key: 'wall', label: 'Wall', unit: 'sqft', startsAt: null },
     { key: 'openings', label: 'Doors and windows', unit: 'sqft', startsAt: null },
     { key: 'coats', label: 'Coats', unit: '', startsAt: 2 },
+    COVERAGE_INPUT,
   ],
   formulas: [{
-    id: DEFAULT_PAINTING_FORMULA_ID, text: `({Wall} - {Doors and windows}) * {Coats} / {${SKU_COVERS_LABEL}}`,
+    id: DEFAULT_PAINTING_FORMULA_ID, text: `({Wall} - {Doors and windows}) * {Coats} / {${COVERAGE_INPUT.label}}`,
     subCategories: ['PAINT_SEALANT'], materialIds: [], wastePercent: 0,
   }],
 });

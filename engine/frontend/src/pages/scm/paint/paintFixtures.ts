@@ -7,7 +7,7 @@ export const MEASUREMENTS: Measurement[] = [
 ];
 
 export const PAINT_FORMULA: MaterialFormula = {
-  id: 'paint', text: '({Wall} - {Doors and windows}) * {Coats} / {SKU covers}', subCategories: [], materialIds: [], wastePercent: 0,
+  id: 'paint', text: '({Wall} - {Doors and windows}) * {Coats} / 112', subCategories: [], materialIds: [], wastePercent: 0,
 };
 
-export const NIPPON_FORMULA: MaterialFormula = { id: 'nippon', text: '{Wall} / {SKU covers}', subCategories: [], materialIds: [], wastePercent: 10 };
+export const NIPPON_FORMULA: MaterialFormula = { id: 'nippon', text: '{Wall} / 112', subCategories: [], materialIds: [], wastePercent: 10 };

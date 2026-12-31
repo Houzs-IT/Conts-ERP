@@ -1,8 +1,7 @@
 import { useState, type ReactElement } from 'react';
-import { usesSkuCovers } from '../../../../vendor/shared/material-formula';
 import type { MaterialChoice } from '../../../../vendor/scm/lib/material-calculation-queries';
 import { USUAL_WASTE_TEXT, findCoverageHint, namedNumbers, type FormulaDraft, type NumberDraft, type Problems, type SelectionDraft, type SelectionEntry } from './calculationDraft';
-import { ErrorText, HEADING_CLASS, HELP_CLASS, INPUT_CLASS } from './fields';
+import { ErrorText, HEADING_CLASS, INPUT_CLASS } from './fields';
 import { FormulaField } from './FormulaField';
 import { TryBox } from './TryBox';
 
@@ -25,7 +24,6 @@ export function FormulaStep({ draft, others, materials, problems, canEdit, onCha
           <TryBox draft={draft} others={others} materials={materials} triedTexts={triedTexts} onTry={(key, typed) => setTriedTexts({ ...triedTexts, [key]: typed })} />
         )}
       </div>
-      {usesSkuCovers(formula.text) && <p className={HELP_CLASS}>SKU covers: One piece covers, set in SKU master.</p>}
     </section>
   );
 }

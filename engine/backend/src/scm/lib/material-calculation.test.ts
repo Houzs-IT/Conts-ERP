@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formulaFinder, solveFormula, type MaterialCalculation } from '../shared/material-formula';
-import { defaultPainting, readCalculationSettings, readDraftCalculation, readDraftQuery, readMaterialCalculation, upgradeFormulas, withoutClaimed } from './material-calculation';
+import { defaultPainting, readCalculationSettings, readDraftCalculation, readDraftQuery, readMaterialCalculation, upgradeFormulas, withCoverageInput, withoutClaimed } from './material-calculation';
 
 const settings = defaultPainting();
 const [PAINT_FORMULA] = settings.formulas;
@@ -11,13 +11,13 @@ const refusal = (input: unknown): string => {
   return calculation.ok ? '' : calculation.message;
 };
 const amountOf = (text: string, typed: Record<string, number>) => {
-  const solved = solveFormula({ measurements: settings.measurements, formula: { ...PAINT_FORMULA, text } }, typed, 112);
+  const solved = solveFormula({ measurements: settings.measurements, formula: { ...PAINT_FORMULA, text } }, { ...typed, coverage: 112 });
   return solved.ok ? solved.amount : solved.message;
 };
 
 describe('what is accepted', () => {
   it('takes the default painting settings unchanged', () => {
-    expect(PAINT_FORMULA.text).toBe('({Wall} - {Doors and windows}) * {Coats} / {SKU covers}');
+    expect(PAINT_FORMULA.text).toBe('({Wall} - {Doors and windows}) * {Coats} / {Coverage}');
     expect(PAINT_FORMULA.subCategories).toEqual(['PAINT_SEALANT']);
     expect(readMaterialCalculation(painting)).toEqual({ ok: true, value: painting });
   });
@@ -48,7 +48,6 @@ describe('what is accepted', () => {
       { ...painting, formulas: [PAINT_FORMULA, PAINT_FORMULA] },
       { ...painting, measurements: [wall, wall] },
       { ...painting, measurements: [wall, { ...openings, label: 'WALL' }] },
-      { ...painting, measurements: [{ ...wall, label: 'sku COVERS' }] },
       { ...painting, measurements: [{ ...wall, startsAt: 1_000_001 }] },
     ];
     for (const input of broken) expect(refusal(input), JSON.stringify(input)).not.toBe('');
@@ -108,10 +107,21 @@ describe('rows saved in the previous shape', () => {
   const previous = (parts: Array<[string, string]>) => [{ id: 'paint', subCategories: ['PAINT_SEALANT', 'NIPPON'], parts: parts.map(([sign, key]) => ({ sign, key })), wastePercent: 5 }];
 
   it('keeps the left to right number by adding brackets', () => {
-    const [upgraded] = upgradeFormulas(previous([['+', 'wall'], ['-', 'openings'], ['*', 'coats'], ['+', 'wall'], ['/', 'sku_covers']]), settings.measurements);
-    expect(upgraded.text).toBe('(({Wall} - {Doors and windows}) * {Coats} + {Wall}) / {SKU covers}');
+    const formulas = upgradeFormulas(previous([['+', 'wall'], ['-', 'openings'], ['*', 'coats'], ['+', 'wall'], ['/', 'sku_covers']]), settings.measurements);
+    const [upgraded] = withCoverageInput({ measurements: settings.measurements, formulas }).formulas;
+    expect(upgraded.text).toBe('(({Wall} - {Doors and windows}) * {Coats} + {Wall}) / {Coverage}');
     expect(upgraded.subCategories).toEqual(['PAINT_SEALANT', 'NIPPON']);
     expect(amountOf(upgraded.text, { wall: 540, openings: 40, coats: 2 })).toBe((500 * 2 + 540) / 112);
+  });
+
+  it('gives a formula that used SKU covers a Coverage input', () => {
+    const older = { measurements: settings.measurements.filter(({ key }) => key !== 'coverage'), formulas: [{ ...PAINT_FORMULA, text: '{Wall} / { sku Covers }' }] };
+    const changed = withCoverageInput(older);
+    expect(changed.measurements).toEqual(settings.measurements);
+    expect(changed.formulas[0].text).toBe('{Wall} / {Coverage}');
+    expect(withCoverageInput(changed)).toEqual(changed);
+    const spread = [...older.measurements, { key: 'n_1', label: 'coverage', unit: '', startsAt: 100 }];
+    expect(withCoverageInput({ ...older, measurements: spread })).toMatchObject({ measurements: spread, formulas: [{ text: '{Wall} / {coverage}' }] });
   });
 
   it('keeps new rows and drops any other shape', () => {

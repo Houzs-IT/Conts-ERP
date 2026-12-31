@@ -239,7 +239,7 @@ export function measureOf(row: PaintRowDraft, settings: FormulaSettings): Measur
 
 export function coverageProblem(measure: PaintMeasure, paint: PaintOption, settings: FormulaSettings): string {
   if (measure.unit !== 'sqft' || !hasMeasure(measure, settings)) return '';
-  const result = solveFormula(settings, measure.numbers, paint.coveragePerLitre, measure.sparePercent);
+  const result = solveFormula(settings, measure.numbers, measure.sparePercent);
   if (!result.ok) return result.message;
   return Math.ceil(result.amount * 10 - 1e-9) / 10 > MAX_LITRES ? 'That is over 1,000 litres. Check the numbers.' : '';
 }

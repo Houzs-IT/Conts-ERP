@@ -7,7 +7,7 @@ const MATERIAL_CALCULATIONS_PATH = '/renovation-catalog/material-calculations';
 const materialCalculationsKey = () => ['material-calculations', String(getActiveCompanyId() ?? 'default')];
 
 export interface WorkChoice { id: string; code: string; name: string; isListed: boolean }
-export interface MaterialChoice { id: string; name: string; subCategory: string; covers: number | null; coversUnit: string | null; isPaint: boolean; isActive: boolean }
+export interface MaterialChoice { id: string; name: string; subCategory: string; isPaint: boolean; isActive: boolean }
 export interface SubCategoryChoice { code: string; label: string }
 export interface CalculationChoices { works: WorkChoice[]; materials: MaterialChoice[]; subCategories: SubCategoryChoice[] }
 export interface MaterialCalculationList { calculations: SavedMaterialCalculation[]; canEdit: boolean }
