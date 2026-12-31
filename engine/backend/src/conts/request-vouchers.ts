@@ -2,6 +2,7 @@
 // names it (payment_vouchers.payment_request_id, migration 0178); a voucher paying several requests and staff claims at
 // once (chew, 16 Nov 2026; combined-voucher.ts) names each on its own lines (payment_voucher_lines.payment_request_id,
 // migration 0330). Every reader that asks "what pays this request" asks here, so both kinds count alike.
+import { mapBounded } from '../scm/lib/concurrency';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the modules it sits beside */
 type Db = any;
@@ -12,13 +13,12 @@ const PV_COLS = 'id, pv_number, status, submitted_at, payment_request_id';
 const CHUNK = 150;
 
 async function inParts<T>(ids: string[], read: (part: string[]) => PromiseLike<{ data: unknown; error: { message?: string } | null }>): Promise<T[]> {
-  const out: T[] = [];
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    const { data, error } = await read(ids.slice(i, i + CHUNK));
+  const parts = Array.from({ length: Math.ceil(ids.length / CHUNK) }, (_, i) => ids.slice(i * CHUNK, (i + 1) * CHUNK));
+  const answers = await mapBounded(parts, 4, async part => read(part));
+  return answers.flatMap(({ data, error }) => {
     if (error) throw new Error(String(error.message ?? error));
-    out.push(...((data ?? []) as T[]));
-  }
-  return out;
+    return (data ?? []) as T[];
+  });
 }
 
 /** The vouchers paying each request, and every line of them that pays it: on a voucher naming the request, its lines

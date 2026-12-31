@@ -181,11 +181,11 @@ async function loadReceipt(c: Ctx, companyId: number, id: string): Promise<Recei
 }
 
 /** Receipts with their lines, files, names, and an over-limit flag on any project already past its limit. */
-async function receiptViews(sb: any, companyId: number, rows: ReceiptRow[]) {
+async function receiptViews(sb: any, companyId: number, rows: ReceiptRow[], staff: Map<string, string> | Promise<Map<string, string>>) {
   const ids = rows.map(r => r.id);
   /* Only a claim still waiting has a draft to go on with, and only a float's claim is split. */
   const waiting = rows.filter(r => r.status === 'HANDED_IN' && r.float_id).map(r => r.id);
-  const [{ lines, pos }, files, names, recovers, drafts] = await Promise.all([linesAndPos(sb, rows), filesOf(sb, ids), staffNames(sb), recoveriesOf(sb, ids, 'receipt'), splitDraftsOf(sb, waiting)]);
+  const [{ lines, pos }, files, names, recovers, drafts] = await Promise.all([linesAndPos(sb, rows), filesOf(sb, ids), staff, recoveriesOf(sb, ids, 'receipt'), splitDraftsOf(sb, waiting)]);
   const over = await projectsOverLimit(sb, companyId, [...lines.values()].flat().flatMap(l => (l.project_id != null ? [Number(l.project_id)] : [])));
   return rows.map(r => {
     const ls = lines.get(r.id) ?? [];
@@ -338,7 +338,7 @@ export const floatReceiptsHandler = async (c: Ctx): Promise<Response> => {
     float: { id: f.id, departmentName: depts.get(f.department_id) ?? '', keeperName: names.get(f.keeper_user_id) ?? '',
       accountCode: f.account_code, accountName: f.account_code ? accts.get(f.account_code) ?? '' : null,
       openingSen: Number(f.opening_sen ?? 0), openingOn: f.opening_on ?? null, floatSen: Number(f.float_sen), warnPct: Number(f.warn_pct), active: f.active, canIssuePo: f.can_issue_po === true, ...bal.get(f.id) },
-    receipts: await receiptViews(sb, co.companyId, rows),
+    receipts: await receiptViews(sb, co.companyId, rows, staffNames(sb)),
   });
 };
 
@@ -400,7 +400,7 @@ export const financeReceiptsHandler = async (c: Ctx): Promise<Response> => {
   const toPay = (r: { float_id: string | null; status: string; payback_pv_id: string | null }) =>
     !r.float_id && (r.status === 'HANDED_IN' || r.status === 'CHECKED') && !r.payback_pv_id;
   const [views, saved, keepers] = await Promise.all([
-    receiptViews(sb, co.companyId, rows), savedBanksOf(sb, co.companyId, [...names.keys(), ...rows.map(r => String(r.submitter_user_id))]),
+    receiptViews(sb, co.companyId, rows, names), savedBanksOf(sb, co.companyId, [...names.keys(), ...rows.map(r => String(r.submitter_user_id))]),
     floatKeepersOf(sb, co.companyId, rows.filter(toPay).map(r => String(r.submitter_user_id))),
   ]);
   /* Reading bank details is Ledger full's, as on GET /accounting/staff-bank (final review): view and edit see the bank,

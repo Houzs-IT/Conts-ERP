@@ -108,18 +108,25 @@ async function openReceiptRows(sb: Db, companyId: number, submitter?: string): P
     .sort((a, b) => String(b.spend_date).localeCompare(String(a.spend_date)) || b.receipt_no.localeCompare(a.receipt_no));
 }
 
-/** Both, as the screens show them; a receipt's account by its last four digits for the person themselves. */
+/** Both, as the screens show them; a receipt's account by its last four digits for the person themselves. The requests
+ *  and the receipts share nothing, so each is read and put together beside the other. */
 async function openItems(sb: Db, companyId: number, owner?: string) {
-  const [reqRows, rows] = await Promise.all([openRequestRows(sb, companyId, owner), openReceiptRows(sb, companyId, owner)]);
-  const requests = (await withTargetLabels(sb, companyId, await views(sb, companyId, reqRows))).filter(v => formalInvoiceOpen(v.formalInvoice));
-  const [{ lines, pos }, files, names, floats] = await Promise.all([
-    linesAndPos(sb, rows), filesOf(sb, rows.map(r => r.id)), staffNames(sb), floatDepartments(sb, rows.flatMap(r => (r.float_id ? [r.float_id] : []))),
-  ]);
-  const receipts = await withTargetLabels(sb, companyId, rows.map(r => {
-    const v = receiptView(r, lines.get(r.id) ?? [], files.get(r.id) ?? [], names, pos);
-    return { ...v, floatName: r.float_id ? floats.get(r.float_id) ?? 'Petty cash' : null,
-      bank: owner && v.bank ? { ...v.bank, accountNo: lastFour(v.bank.accountNo) } : v.bank };
-  }));
+  const readRequests = async () => {
+    const rows = await openRequestRows(sb, companyId, owner);
+    return (await withTargetLabels(sb, companyId, await views(sb, companyId, rows))).filter(v => formalInvoiceOpen(v.formalInvoice));
+  };
+  const readReceipts = async () => {
+    const rows = await openReceiptRows(sb, companyId, owner);
+    const [{ lines, pos }, files, names, floats] = await Promise.all([
+      linesAndPos(sb, rows), filesOf(sb, rows.map(r => r.id)), staffNames(sb), floatDepartments(sb, rows.flatMap(r => (r.float_id ? [r.float_id] : []))),
+    ]);
+    return withTargetLabels(sb, companyId, rows.map(r => {
+      const v = receiptView(r, lines.get(r.id) ?? [], files.get(r.id) ?? [], names, pos);
+      return { ...v, floatName: r.float_id ? floats.get(r.float_id) ?? 'Petty cash' : null,
+        bank: owner && v.bank ? { ...v.bank, accountNo: lastFour(v.bank.accountNo) } : v.bank };
+    }));
+  };
+  const [requests, receipts] = await Promise.all([readRequests(), readReceipts()]);
   return { requests, receipts };
 }
 

@@ -6,6 +6,7 @@
 // Staff claims (scm.staff_receipt_recoveries, migration 0363; chew, 23 Nov 2026) work the same way, keyed by the receipt:
 // the owner is charged once finance checks the claim (CHECKED, then TOPPED_UP or PAID_BACK), by
 // pos.charge_owner_receipt_recoveries.
+import { mapBounded } from '../scm/lib/concurrency';
 import type { LineRow } from './claims-lines';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the routes it serves */
@@ -53,8 +54,9 @@ export async function saveRecoveries(sb: any, id: string, byUnit: Map<string, nu
 export async function recoveriesOf(sb: any, ids: string[], of: RecoveryOf = 'request'): Promise<Map<string, Recovery[]>> {
   const { table, key } = STORE[of];
   const out = new Map<string, Recovery[]>();
-  for (let i = 0; i < ids.length; i += 200) {
-    const { data } = await sb.from(table).select(`${key}, unit_id, amount_sen, adjustment_id`).in(key, ids.slice(i, i + 200));
+  const parts = Array.from({ length: Math.ceil(ids.length / 200) }, (_, i) => ids.slice(i * 200, (i + 1) * 200));
+  const read = await mapBounded(parts, 4, async part => sb.from(table).select(`${key}, unit_id, amount_sen, adjustment_id`).in(key, part));
+  for (const { data } of read) {
     for (const r of (data ?? []) as Array<Record<string, unknown>>) {
       const owner = String(r[key]);
       const list = out.get(owner) ?? [];

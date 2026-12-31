@@ -91,7 +91,7 @@ describe("GET /api/public/beta-client/:token/photos/:ref", () => {
     expect((await get(await token(8, 2), await photoRef(LINE_KEY))).status).toBe(404);
     expect((await get(await token(7, 3), await photoRef(LINE_KEY))).status).toBe(404);
     expect((await get(await token(7, 2, Date.now() - 1000), await photoRef(LINE_KEY))).status).toBe(404);
-    expect((await get(`${t.slice(0, -2)}AA`, await photoRef(LINE_KEY))).status).toBe(404);
+    expect((await get(`${t.slice(0, -2)}${t.at(-2) === "A" ? "BA" : "AA"}`, await photoRef(LINE_KEY))).status).toBe(404);
     expect((await get(t, "../../so-items")).status).toBe(404);
     expect((await get(t, encodeURIComponent(LINE_KEY))).status).toBe(404);
   });
