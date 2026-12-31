@@ -1,6 +1,6 @@
 import {
-  formulaForSubCategory, settingsForFormula, solveFormula,
-  type CalculationSettings, type FormulaSettings, type MaterialFormula, type TypedNumbers,
+  settingsForFormula, solveFormula,
+  type CalculationSettings, type FormulaSettings, type TypedNumbers,
 } from '../shared/material-formula';
 import { KEY_PATTERN, LIST_MAX_LENGTH, parseJsonText, type Checked } from './material-calculation';
 
@@ -19,21 +19,20 @@ const OLDER_PAINT_CODE_PREFIX = 'PNT-';
 export type PaintUnit = 'sqft' | 'L';
 export interface PaintTin { code: string; litres: number; isPriced: boolean; priceSen: number | null }
 export interface PaintOption { key: string; name: string; formulaId: string; coveragePerLitre: number | null; tins: PaintTin[] }
-export interface PieceSku { code: string; name: string; subCategory: string; covers: number | null; coversUnit: string | null; priceSen: number | null }
-export interface PaintCatalog {
+export interface PieceSku { code: string; name: string; covers: number | null; coversUnit: string | null; priceSen: number | null }
+export interface PaintWorkCatalog {
+  itemCodes: string[];
   paints: PaintOption[];
   pieces: PieceSku[];
-  canSeeCosts: boolean;
-  paintingCodes: string[];
   settings: CalculationSettings;
-  rawMaterialCount: number;
 }
+export interface PaintCatalogs { catalogs: PaintWorkCatalog[]; canSeeCosts: boolean; paintingCodes: string[] }
 export interface PaintMeasure { unit: PaintUnit; litres: number | null; numbers: TypedNumbers; sparePercent: number }
 export interface TinCount { code: string; count: number }
 export interface SavedPaint extends PaintMeasure { key: string; tins: TinCount[] }
 export interface PaintCalculation { kind: 'paint'; isCalculated: boolean; paints: SavedPaint[] }
 export interface UnlistedTin { code: string; name: string; count: number }
-export interface SavedPaintLine { isCalculated: boolean; paints: SavedPaint[]; unlistedTins: UnlistedTin[]; closedBy: string | null }
+export interface SavedPaintLine { itemCode: string; isCalculated: boolean; paints: SavedPaint[]; unlistedTins: UnlistedTin[]; closedBy: string | null }
 export type SavedPaintLines = Record<string, SavedPaintLine>;
 export interface PaintMix { tins: TinCount[]; litres: number; extraLitres: number; costSen: number | null; moreSen: number | null }
 export interface PaintSuggestion {
@@ -93,9 +92,6 @@ function checked<T>(read: () => T): Checked<T> {
 }
 
 const isRecord = (input: unknown): input is Record<string, unknown> => typeof input === 'object' && input !== null && !Array.isArray(input);
-
-export const formulaIdFor = (formulas: readonly MaterialFormula[], subCategory: string): string =>
-  (formulaForSubCategory(formulas, subCategory) ?? formulas[0]).id;
 
 export const litresOfSize = (sizeLabel: string | null): number => Number(LITRE_SIZE.exec(sizeLabel?.trim() ?? '')?.[1] ?? 0);
 
@@ -185,7 +181,8 @@ export function paintLitres(measure: PaintMeasure, settings: FormulaSettings, co
       if (!(typedLitres > 0)) return reject('Type a number above 0, like 9.');
       return { litres: typedLitres, exactLitres: typedLitres, beforeWasteLitres: null, coveragePerLitre };
     }
-    if (typeof numbers[settings.measurements[0].key] !== 'number') return reject('Type the numbers, or type the tins.');
+    const main = settings.measurements.at(0);
+    if (main && typeof numbers[main.key] !== 'number') return reject('Type the numbers, or type the tins.');
     const solved = solveFormula(settings, numbers, coveragePerLitre, sparePercent);
     if (!solved.ok) return reject(solved.message);
     const litres = Math.ceil(solved.amount * 10 - 1e-9) / 10;
@@ -227,7 +224,7 @@ function savedPaintOf(entry: PaintSaveRequest['paints'][number], paint: PaintOpt
   }
   const suggestion = suggestPaint(entry, settings, paint, false);
   if (!suggestion.ok) return reject(`${paint.name}: ${suggestion.message}`);
-  const cheapest = suggestion.value.mixes[0];
+  const cheapest = suggestion.value.mixes.at(0);
   if (!cheapest) return reject(`${paint.name}: no tin has a supplier price. Type the tins.`);
   return { ...entry, tins: cheapest.tins };
 }
@@ -246,7 +243,7 @@ export function tinMaterials(paints: readonly SavedPaint[]): Array<{ code: strin
   return [...countByCode].map(([code, qty]) => ({ code, qty }));
 }
 
-export function withoutPaintPrices<Catalog extends Pick<PaintCatalog, 'paints' | 'pieces'>>(catalog: Catalog): Catalog {
+export function withoutPaintPrices<Catalog extends Pick<PaintWorkCatalog, 'paints' | 'pieces'>>(catalog: Catalog): Catalog {
   return {
     ...catalog,
     paints: catalog.paints.map((paint) => ({ ...paint, tins: paint.tins.map((tin) => ({ ...tin, priceSen: null })) })),

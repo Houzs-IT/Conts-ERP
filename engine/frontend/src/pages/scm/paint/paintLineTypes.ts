@@ -3,14 +3,15 @@ import type { CalculationSettings } from '../../../vendor/shared/material-formul
 export type PaintUnit = 'sqft' | 'L';
 export interface PaintTin { code: string; litres: number; isPriced: boolean; priceSen: number | null }
 export interface PaintOption { key: string; name: string; formulaId: string; coveragePerLitre: number | null; tins: PaintTin[] }
-export interface PieceSku { code: string; name: string; subCategory: string; covers: number | null; coversUnit: string | null; priceSen: number | null }
+export interface PieceSku { code: string; name: string; covers: number | null; coversUnit: string | null; priceSen: number | null }
+export interface PaintWorkCatalog { itemCodes: string[]; paints: PaintOption[]; pieces: PieceSku[]; settings: CalculationSettings }
+export interface PaintCatalogs { catalogs: PaintWorkCatalog[]; canSeeCosts: boolean; paintingCodes: string[] }
 export interface PaintCatalog {
   paints: PaintOption[];
   pieces: PieceSku[];
-  canSeeCosts: boolean;
-  paintingCodes: string[];
   settings: CalculationSettings;
-  rawMaterialCount: number;
+  canSeeCosts: boolean;
+  itemCode?: string;
   draftSettings?: CalculationSettings;
 }
 
@@ -23,7 +24,7 @@ export interface PaintMeasure {
 export interface TinCount { code: string; count: number }
 export interface SavedPaint extends PaintMeasure { key: string; tins: TinCount[] }
 export interface UnlistedTin { code: string; name: string; count: number }
-export interface SavedPaintLine { isCalculated: boolean; paints: SavedPaint[]; unlistedTins: UnlistedTin[]; closedBy: string | null }
+export interface SavedPaintLine { itemCode: string; isCalculated: boolean; paints: SavedPaint[]; unlistedTins: UnlistedTin[]; closedBy: string | null }
 export type SavedPaintLines = Record<string, SavedPaintLine>;
 
 export interface PaintMix { tins: TinCount[]; litres: number; extraLitres: number; costSen: number | null; moreSen: number | null }

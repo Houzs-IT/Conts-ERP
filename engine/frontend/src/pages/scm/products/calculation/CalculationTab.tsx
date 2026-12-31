@@ -3,29 +3,32 @@ import { Button } from '../../../../components/Button';
 import { userErrorText } from '../../../../lib/error-sentences';
 import { useUnsavedWork } from '../../../../lib/unsavedWork';
 import { useConfirm } from '../../../../vendor/scm/components/ConfirmDialog';
-import { useMaterialCalculations, type MaterialCalculationList } from '../../../../vendor/scm/lib/material-calculation-queries';
-import { useRenovationCatalog } from '../../../../vendor/scm/lib/renovation-catalog-queries';
-import { DISCARD_CHANGES_QUESTION, hasChanges, openListed, openNewSelection, type OpenedSelection, type SelectionEntry } from './calculationDraft';
+import { useCalculationChoices, useMaterialCalculations, type CalculationChoices, type MaterialCalculationList } from '../../../../vendor/scm/lib/material-calculation-queries';
+import { DISCARD_CHANGES_QUESTION, hasChanges, openListed, openNewSelection } from './calculationDraft';
 import styles from './CalculationTab.module.css';
 import { EditorCard } from './EditorCard';
 import { BUTTON_CLASS, CARD_CLASS, ErrorText, HELP_CLASS } from './fields';
 import { SelectionList } from './SelectionList';
-import { TryPanel } from './TryPanel';
 import { useSelectionDraft } from './useSelectionDraft';
 
 type UnsavedListener = (hasUnsaved: boolean) => void;
 
-export function CalculationTab({ onUnsavedChange }: { onUnsavedChange: UnsavedListener }): ReactElement {
+export function CalculationTab({ onUnsavedChange, onManageWorks }: { onUnsavedChange: UnsavedListener; onManageWorks: () => void }): ReactElement {
   const calculations = useMaterialCalculations();
-  if (calculations.data) {
-    return <Workspace loaded={calculations.data} onUnsavedChange={onUnsavedChange} />;
+  const choices = useCalculationChoices();
+  if (calculations.data && choices.data) {
+    return <Workspace loaded={calculations.data} choices={choices.data} onUnsavedChange={onUnsavedChange} onManageWorks={onManageWorks} />;
   }
+  const failure = calculations.error ?? choices.error;
+  const retry = (): void => {
+    for (const query of [calculations, choices]) if (query.error) void query.refetch();
+  };
   return (
     <div className={`${CARD_CLASS} flex flex-col items-start gap-3`}>
-      {calculations.error ? (
+      {failure ? (
         <>
-          <ErrorText>{userErrorText(calculations.error, 'Could not load the calculations. Try again.')}</ErrorText>
-          <Button type="button" variant="secondary" className={BUTTON_CLASS} onClick={() => void calculations.refetch()}>Try again</Button>
+          <ErrorText>{userErrorText(failure, 'Could not load the calculations. Try again.')}</ErrorText>
+          <Button type="button" variant="secondary" className={BUTTON_CLASS} onClick={retry}>Try again</Button>
         </>
       ) : <p role="status" className={HELP_CLASS}>Loading calculations...</p>}
     </div>
@@ -63,41 +66,36 @@ function useDiscardGuard(hasUnsaved: boolean, onUnsavedChange: UnsavedListener):
   };
 }
 
-function useNewSelection(entries: readonly SelectionEntry[]): () => OpenedSelection {
-  const catalog = useRenovationCatalog();
-  return () => {
-    const takenCodes = entries.flatMap(({ draft }) => draft.subCategories);
-    const freeWork = catalog.all.find(({ group, code, active }) => group === 'WORKS' && active !== false && !takenCodes.includes(code));
-    return openNewSelection(freeWork?.code);
-  };
-}
-
-function Workspace({ loaded, onUnsavedChange }: { loaded: MaterialCalculationList; onUnsavedChange: UnsavedListener }): ReactElement {
-  const { calculations, canEdit } = useMaterialCalculations().data ?? loaded;
+function Workspace({ loaded, choices, onUnsavedChange, onManageWorks }: {
+  loaded: MaterialCalculationList;
+  choices: CalculationChoices;
+  onUnsavedChange: UnsavedListener;
+  onManageWorks: () => void;
+}): ReactElement {
+  const { calculations, canEdit } = loaded;
   const state = useSelectionDraft(calculations);
   const { opened, entries, show } = state;
   const guardLeave = useDiscardGuard(canEdit && hasChanges(opened), onUnsavedChange);
-  const buildSelection = useNewSelection(entries);
   const focusAfterRender = useFocusAfterRender();
 
   const openKey = (selectionKey: string): void => {
     if (selectionKey !== opened.selectionKey) void guardLeave(() => show(openListed(calculations, selectionKey)));
   };
-  const addSelection = (): void => {
+  const addWork = (): void => {
     void guardLeave(() => {
-      show(buildSelection());
-      focusAfterRender('calculation-selection-name');
+      show(openNewSelection());
+      focusAfterRender('calculation-work');
     });
   };
 
   return (
     <div className={styles.tab}>
       <div className={styles.grid}>
-        <SelectionList entries={entries} openKey={opened.selectionKey} canEdit={canEdit} isBusy={state.isSaving} onOpen={openKey} onAdd={addSelection} />
-        <EditorCard state={state} canEdit={canEdit} focusAfterRender={focusAfterRender} onCancel={() => show(openListed(calculations, opened.selectionKey))} />
-        <aside aria-label="Try it on an order line" className={`${styles.preview} min-w-0`}>
-          <TryPanel key={state.panelKey} draft={opened.draft} canEdit={canEdit} />
-        </aside>
+        <SelectionList entries={entries} works={choices.works} openKey={opened.selectionKey} canEdit={canEdit} isBusy={state.isSaving} onOpen={openKey} onAdd={addWork} />
+        <EditorCard
+          state={state} choices={choices} canEdit={canEdit} focusAfterRender={focusAfterRender} onManageWorks={onManageWorks}
+          onCancel={() => show(openListed(calculations, opened.selectionKey))}
+        />
       </div>
     </div>
   );

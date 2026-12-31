@@ -40,8 +40,8 @@ import { patchContract } from "../scm/lib/renovation-so";
 import { inRenoTx, RenoError, sqlFor } from "../scm/lib/renovation-db";
 import { readDraftQuery } from "../scm/lib/material-calculation";
 import { saveMaterialsAndFollow } from "../scm/lib/renovation-line-materials";
-import { readPaintMeasureQuery, suggestPaint, withoutPaintPrices, type PaintCalculation, type PaintCatalog } from "../scm/lib/paint-tins";
-import { loadLinePaints, loadPaintChoices, loadPaintingCodes, planPaintSave } from "../services/renovation/paintLines";
+import { readPaintMeasureQuery, suggestPaint, withoutPaintPrices, type PaintCalculation, type PaintCatalogs } from "../scm/lib/paint-tins";
+import { loadLinePaints, loadPaintCatalogs, loadPaintChoices, loadPaintingCodes, planPaintSave } from "../services/renovation/paintLines";
 import { issueMaterials } from "../scm/lib/renovation-production-stock";
 import { getSupabaseService } from "../db/supabase";
 import { LINK_DAYS, signClientLink } from "../services/renovation/betaClientLink";
@@ -1056,9 +1056,9 @@ app.get("/paints", requirePageAccess("projects.list"), async (c) => {
   const canSeeCosts = isProductCostViewer(c.get("user"));
   return readOr(c, "paint", async () => {
     const scope = await categoryScope(c);
-    const [choices, paintingCodes] = await Promise.all([loadPaintChoices(db(c), co.companyId, draft.value), loadPaintingCodes(db(c), co.companyId, scope)]);
-    const catalog: PaintCatalog = { ...choices, canSeeCosts, paintingCodes };
-    return canSeeCosts ? catalog : withoutPaintPrices(catalog);
+    const [catalogs, paintingCodes] = await Promise.all([loadPaintCatalogs(db(c), co.companyId, draft.value), loadPaintingCodes(db(c), co.companyId, scope)]);
+    const answer: PaintCatalogs = { catalogs: canSeeCosts ? catalogs : catalogs.map(withoutPaintPrices), canSeeCosts, paintingCodes };
+    return answer;
   });
 });
 
@@ -1070,7 +1070,7 @@ app.get("/paint-suggestion", requirePageAccess("projects.list"), async (c) => {
   if (!draft.ok) return refused(draft.message);
   const measure = readPaintMeasureQuery(c.req.query("measure"));
   if (!measure.ok) return refused(measure.message);
-  const { settings, paints } = await loadPaintChoices(db(c), co.companyId, draft.value);
+  const { settings, paints } = await loadPaintChoices(db(c), co.companyId, draft.value, c.req.query("item") ?? null);
   const paint = paints.find(({ key }) => key === c.req.query("key"));
   if (!paint) return refused("That paint is no longer available. Pick it again.");
   const suggestion = suggestPaint(measure.value, settings, paint, isProductCostViewer(c.get("user")));

@@ -4,25 +4,36 @@ import { getActiveCompanyId } from '../../../lib/activeCompany';
 import type { CalculationSettings } from '../../../vendor/shared/material-formula';
 import { authedFetch } from '../../../vendor/scm/lib/authed-fetch';
 import { matchAddedLines, type AddedLine, type OrderLineRow } from './matchAddedLines';
-import type { PaintCatalog, PaintMeasure, PaintSaveRequest, PaintSuggestion, SavedPaintLines } from './paintLineTypes';
+import type { PaintCatalog, PaintCatalogs, PaintMeasure, PaintSaveRequest, PaintSuggestion, SavedPaintLines } from './paintLineTypes';
 
 const BETA_PATH = '/api/beta';
 const companyKey = (): string => String(getActiveCompanyId() ?? 'default');
 
 const isRefusedRequest = (error: Error): boolean => 'status' in error && error.status === 400;
 
-const draftQuery = (draftSettings: CalculationSettings | undefined): Record<string, string> =>
-  draftSettings ? { draft: JSON.stringify(draftSettings) } : {};
+type PaintListSource = Pick<PaintCatalog, 'itemCode' | 'draftSettings'>;
 
-export function usePaintCatalog(isEnabled: boolean, draftSettings?: CalculationSettings): UseQueryResult<PaintCatalog> {
+const sourceQuery = ({ itemCode, draftSettings }: PaintListSource): Record<string, string> => {
+  if (draftSettings) return { draft: JSON.stringify(draftSettings) };
+  return itemCode ? { item: itemCode } : {};
+};
+
+export function usePaintCatalogs(isEnabled: boolean): UseQueryResult<PaintCatalogs> {
   return useQuery({
-    queryKey: ['paint-catalog', companyKey(), draftSettings ?? null],
-    queryFn: async ({ signal }) => {
-      const search = new URLSearchParams(draftQuery(draftSettings)).toString();
-      const catalog = await api.get<PaintCatalog>(`${BETA_PATH}/paints${search ? `?${search}` : ''}`, { signal });
-      return { ...catalog, draftSettings };
-    },
+    queryKey: ['paint-catalog', companyKey(), null],
+    queryFn: ({ signal }) => api.get<PaintCatalogs>(`${BETA_PATH}/paints`, { signal }),
     enabled: isEnabled,
+  });
+}
+
+export function useDraftPaintCatalog(draftSettings: CalculationSettings | null): UseQueryResult<PaintCatalog> {
+  return useQuery({
+    queryKey: ['paint-catalog', companyKey(), draftSettings],
+    queryFn: draftSettings === null ? skipToken : async ({ signal }) => {
+      const query = new URLSearchParams(sourceQuery({ draftSettings }));
+      const { catalogs: [catalog], canSeeCosts } = await api.get<PaintCatalogs>(`${BETA_PATH}/paints?${query.toString()}`, { signal });
+      return { ...catalog, canSeeCosts, draftSettings };
+    },
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === companyKey() ? previous : undefined),
   });
 }
@@ -48,16 +59,16 @@ export function useLinePaints(
   });
 }
 
-type SuggestionSettings = Pick<PaintCatalog, 'settings' | 'draftSettings'>;
+type SuggestionSettings = Pick<PaintCatalog, 'settings' | 'itemCode' | 'draftSettings'>;
 
-export function paintSuggestionKey(key: string, measure: PaintMeasure, { settings }: SuggestionSettings): readonly unknown[] {
-  return ['paint-suggestion', companyKey(), key, measure, settings];
+export function paintSuggestionKey(key: string, measure: PaintMeasure, { settings, itemCode }: SuggestionSettings): readonly unknown[] {
+  return ['paint-suggestion', companyKey(), key, measure, settings, itemCode ?? null];
 }
 
 export function fetchPaintSuggestion(
-  key: string, measure: PaintMeasure, { draftSettings }: SuggestionSettings, signal: AbortSignal,
+  key: string, measure: PaintMeasure, source: SuggestionSettings, signal: AbortSignal,
 ): Promise<PaintSuggestion> {
-  const query = new URLSearchParams({ key, measure: JSON.stringify(measure), ...draftQuery(draftSettings) });
+  const query = new URLSearchParams({ key, measure: JSON.stringify(measure), ...sourceQuery(source) });
   return api.get<PaintSuggestion>(`${BETA_PATH}/paint-suggestion?${query.toString()}`, { signal });
 }
 

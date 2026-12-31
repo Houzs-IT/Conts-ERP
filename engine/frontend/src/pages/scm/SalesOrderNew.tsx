@@ -1774,16 +1774,16 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
     }
   };
   /* True when create.mutate was called; `releasePress` then runs when it settles. */
-  const paintedLines = (orderLines: readonly DraftLine[]) => (reno ? orderLines.filter((line) => paintLines.unsavedDrafts[line.rid] && paintLines.isNewPaintLine(line.itemCode)) : []);
+  const paintedLines = (orderLines: readonly DraftLine[]) => (reno ? orderLines.filter((line) => line.rid in paintLines.unsavedDrafts && paintLines.isNewPaintLine(line.itemCode)) : []);
   const paintLineName = (line: DraftLine): string => line.description.trim() || line.itemCode.trim();
   const findPaintProblems = (orderLines: readonly DraftLine[]): SaveProblem[] => {
     const nameOf = new Map(paintedLines(orderLines).map((line) => [line.rid, paintLineName(line)]));
     const message = paintLines.findProblem([...nameOf.keys()], (rid) => nameOf.get(rid) ?? 'A line');
     return message ? [{ code: 'paint_invalid', message, field: 'Raw materials' }] : [];
   };
-  const savePaintOnOrder = async (docNo: string, orderLines: readonly DraftLine[], roomOf: Readonly<Record<string, string>>): Promise<string[]> => {
+  const savePaintOnOrder = async (docNo: string, orderLines: readonly DraftLine[], roomOf: Readonly<Partial<Record<string, string>>>): Promise<string[]> => {
     if (paintedLines(orderLines).length === 0) return [];
-    const savedIdOf = await findAddedLineIds(docNo, orderLines.map((line) => ({ key: line.rid, itemCode: line.itemCode, qty: line.qty, remark: line.remark ?? '', room: roomOf[line.rid] ?? '' })));
+    const savedIdOf = await findAddedLineIds(docNo, orderLines.map((line) => ({ key: line.rid, itemCode: line.itemCode, qty: line.qty, remark: line.remark, room: roomOf[line.rid] ?? '' })));
     const problems: string[] = [];
     for (const line of paintedLines(orderLines)) {
       const problem = await paintLines.saveNewLine(line.rid, line.itemCode, savedIdOf.get(line.rid) ?? null, paintLineName(line));

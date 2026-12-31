@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query';
 import { userErrorText } from '../../../lib/error-sentences';
 import { PaintLineBlock } from './PaintLineBlock';
-import { draftFromSaved, isSameDraft, lineProblem, toSaveRequest } from './paintLineDraft';
-import { linePaintsKey, savePaintLine, useLinePaints, usePaintCatalog } from './paintLineQueries';
-import type { PaintLineDraft } from './paintLineTypes';
+import { catalogForItem, draftFromSaved, isSameDraft, lineProblem, toSaveRequest } from './paintLineDraft';
+import { linePaintsKey, savePaintLine, useLinePaints, usePaintCatalogs } from './paintLineQueries';
+import type { PaintCatalog, PaintLineDraft } from './paintLineTypes';
 import { readStoredDraft } from './storedPaintDraft';
 
 interface EditedPaintLine { baseline: PaintLineDraft; draft: PaintLineDraft; closedBy: string | null }
@@ -36,11 +36,12 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
   const isEnabled = isSavedOrder || (isEditing && isNewOrder);
   const linesQuery = useLinePaints(projectId, docNo, isSavedOrder);
   const savedLines = isSavedOrder ? linesQuery.data?.lines : undefined;
-  const catalogQuery = usePaintCatalog(isEnabled);
-  const catalog = catalogQuery.data;
+  const catalogsQuery = usePaintCatalogs(isEnabled);
+  const catalogs = catalogsQuery.data;
   const [editedLines, setEditedLines] = useState<EditedPaintLines>({});
   const lastRowId = useRef(0);
   const lineNames = useRef<Record<string, string>>({});
+  const newLineItemCodes = useRef<Partial<Record<string, string>>>({});
   const takeRowId = useCallback((): number => (lastRowId.current += 1), []);
 
   useEffect(() => () => setEditedLines({}), [isEditing, docNo]);
@@ -65,27 +66,33 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
     });
   }, [savedLines, takeRowId]);
 
-  const isChanged = ({ baseline, draft }: EditedPaintLine): boolean =>
-    catalog ? !isSameDraft(baseline, draft, catalog) : baseline !== draft;
+  const itemCodeOf = (lineId: string): string => savedLines?.[lineId]?.itemCode ?? newLineItemCodes.current[lineId] ?? '';
+  const catalogOfLine = (lineId: string): PaintCatalog | undefined => catalogs && catalogForItem(catalogs, itemCodeOf(lineId));
+
+  const isChanged = (lineId: string, { baseline, draft }: EditedPaintLine): boolean => {
+    const catalog = catalogOfLine(lineId);
+    return catalog ? !isSameDraft(baseline, draft, catalog) : baseline !== draft;
+  };
 
   const changedLines = (keptItemIds: readonly string[]): Array<[string, EditedPaintLine]> =>
     keptItemIds.flatMap((itemId): Array<[string, EditedPaintLine]> => {
       const line = editedLines[itemId];
-      return line && isChanged(line) ? [[itemId, line]] : [];
+      return line && isChanged(itemId, line) ? [[itemId, line]] : [];
     });
 
-  const missingListMessage = catalogQuery.isError
+  const missingListMessage = catalogsQuery.isError
     ? 'Paint could not be loaded. Refresh the page, then save.'
     : 'Paint is still loading. Try again in a moment.';
 
   const isNewPaintLine = (itemCode: string): boolean =>
-    isEnabled && canWrite && (catalog?.paintingCodes.includes(itemCode.trim()) ?? false);
+    isEnabled && canWrite && (catalogs?.paintingCodes.includes(itemCode.trim()) ?? false);
 
   const renderLine = (lineId: string, lineName: string, line: EditedPaintLine | undefined): ReactNode => {
+    const catalog = catalogOfLine(lineId);
     if (!line || !catalog) {
       return (
         <p role="status" className="text-[12px] text-ink-secondary">
-          {catalogQuery.isError ? 'Raw materials could not be loaded. Refresh the page to try again.' : 'Loading raw materials…'}
+          {catalogsQuery.isError ? 'Raw materials could not be loaded. Refresh the page to try again.' : 'Loading raw materials…'}
         </p>
       );
     }
@@ -109,12 +116,16 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
     return renderLine(itemId, lineName, editedLines[itemId]);
   };
 
-  const renderNewBlock = (lineKey: string, itemCode: string, lineName: string): ReactNode =>
-    isNewPaintLine(itemCode) ? renderLine(lineKey, lineName, editedLines[lineKey] ?? blankLine()) : null;
+  const renderNewBlock = (lineKey: string, itemCode: string, lineName: string): ReactNode => {
+    newLineItemCodes.current[lineKey] = itemCode;
+    return isNewPaintLine(itemCode) ? renderLine(lineKey, lineName, editedLines[lineKey] ?? blankLine()) : null;
+  };
 
   const saveNewLine = async (lineKey: string, itemCode: string, savedItemId: string | null, lineName: string): Promise<string> => {
+    newLineItemCodes.current[lineKey] = itemCode;
+    const catalog = catalogOfLine(lineKey);
     if (!catalog) return isEnabled && changedLines([lineKey]).length > 0 ? `${lineName}: ${missingListMessage}` : '';
-    const [pendingLine] = isNewPaintLine(itemCode) ? changedLines([lineKey]) : [];
+    const pendingLine = isNewPaintLine(itemCode) ? changedLines([lineKey]).at(0) : undefined;
     if (!pendingLine || projectId === null) return '';
     if (savedItemId === null) return `${lineName}: the paint was not saved because the new line is not on the order yet.`;
     try {
@@ -126,9 +137,9 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
   };
 
   const findProblem = (keptItemIds: readonly string[], nameOf: (itemId: string) => string): string => {
-    if (!catalog) return isEnabled && changedLines(Object.keys(editedLines)).length > 0 ? missingListMessage : '';
+    if (!catalogs) return isEnabled && changedLines(Object.keys(editedLines)).length > 0 ? missingListMessage : '';
     for (const [itemId, line] of changedLines(keptItemIds)) {
-      const problem = lineProblem(line.draft, catalog, nameOf(itemId));
+      const problem = lineProblem(line.draft, catalogForItem(catalogs, itemCodeOf(itemId)), nameOf(itemId));
       if (problem) return problem;
     }
     return '';
@@ -137,12 +148,12 @@ export function usePaintLines({ projectId, docNo, isEditing, canWrite }: PaintLi
   const save = async (keptItemIds: readonly string[]): Promise<PaintSaveOutcome> => {
     const pendingLines = changedLines(keptItemIds);
     if (pendingLines.length === 0 || projectId === null) return { ok: true, savedCount: 0 };
-    if (!catalog) return { ok: false, message: missingListMessage };
+    if (!catalogs) return { ok: false, message: missingListMessage };
     let savedCount = 0;
     try {
       for (const [itemId, line] of pendingLines) {
         try {
-          await savePaintLine(projectId, itemId, toSaveRequest(line.draft, catalog));
+          await savePaintLine(projectId, itemId, toSaveRequest(line.draft, catalogForItem(catalogs, itemCodeOf(itemId))));
         } catch (error) {
           const reason = userErrorText(error, 'Check your connection and try again.');
           return { ok: false, message: `Raw materials for ${lineNames.current[itemId] ?? 'a line'}: ${reason}` };

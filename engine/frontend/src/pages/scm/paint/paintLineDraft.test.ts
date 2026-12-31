@@ -1,15 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_PAINTING, SKU_COVERS_KEY, type FormulaSettings, type MaterialFormula } from '../../../vendor/shared/material-formula';
+import { settingsForFormula, type FormulaSettings, type MaterialFormula } from '../../../vendor/shared/material-formula';
 import {
-  changeMeasure, changeNumber, changePaint, changeUnit, draftFromSaved, isSameDraft, lineProblem, measureOf, newPaintRow, picksFromTins,
+  catalogForItem, changeMeasure, changeNumber, changePaint, changeUnit, draftFromSaved, isSameDraft, lineProblem, measureOf, newPaintRow, picksFromTins,
   readTinCount, rowProblem, switchCalculated, toSaveRequest,
 } from './paintLineDraft';
-import type { PaintLineDraft, PaintOption, PaintRowDraft, SavedPaintLine } from './paintLineTypes';
+import { MEASUREMENTS, NIPPON_FORMULA, PAINT_FORMULA } from './paintFixtures';
+import type { PaintCatalogs, PaintLineDraft, PaintOption, PaintRowDraft, SavedPaintLine } from './paintLineTypes';
 import { unpricedText } from './paintText';
 import { workingText } from './paintWorking';
 import { readStoredDraft } from './storedPaintDraft';
 
-const settings: FormulaSettings = { measurements: DEFAULT_PAINTING.measurements, formula: DEFAULT_PAINTING.formulas[0] };
+const settings: FormulaSettings = { measurements: MEASUREMENTS, formula: PAINT_FORMULA };
 const easywash: PaintOption = {
   key: 'easywash', name: 'Easywash', formulaId: 'paint', coveragePerLitre: 112,
   tins: [
@@ -20,14 +21,12 @@ const easywash: PaintOption = {
 const catalogOf = ({ measurements, formula }: FormulaSettings) => ({ paints: [easywash], settings: { measurements, formulas: [formula] } });
 const catalog = catalogOf(settings);
 const nippon: PaintOption = { ...easywash, key: 'nippon', name: 'Nippon', formulaId: 'nippon' };
-const nipponFormula: MaterialFormula = {
-  id: 'nippon', subCategories: ['NIPPON'], parts: [{ sign: '+', key: 'wall' }, { sign: '/', key: SKU_COVERS_KEY }], wastePercent: 10,
-};
 const mixedCatalog = {
   paints: [easywash, nippon],
-  settings: { measurements: settings.measurements, formulas: [settings.formula, nipponFormula] },
+  settings: { measurements: settings.measurements, formulas: [settings.formula, NIPPON_FORMULA] },
 };
 const savedLine: SavedPaintLine = {
+  itemCode: 'WALL-PAINT',
   isCalculated: false,
   unlistedTins: [],
   closedBy: null,
@@ -201,26 +200,26 @@ describe('paint line draft', () => {
     expect(toSaveRequest(lineOfRow(cleared, true), catalog).paints[0].numbers).toEqual({ wall: 540, openings: null, coats: null });
   });
 
-  it('writes the working out with names, amounts and brackets', () => {
+  it('writes the working out in numbers only', () => {
     const measure = toSaveRequest(lineOfRow(rowWith({ wall: '540', openings: '40' }, { sparePercent: '5' }), true), catalog).paints[0];
     const suggestion = { litres: 9.4, exactLitres: 9.375, beforeWasteLitres: 8.93, coveragePerLitre: 112, hasUnpricedTin: false, mixes: [] };
     expect(workingText(settings, measure, suggestion))
-      .toBe('(Wall 540 − Doors and windows 40) × Coats 2 ÷ SKU covers 112 = 8.93 L, + 5% waste = 9.38 L');
+      .toBe('(540 − 40) × 2 ÷ 112 × 1.05 = 9.38 L');
     expect(workingText(settings, { ...measure, sparePercent: 0 }, { ...suggestion, exactLitres: 8.93 }))
-      .toBe('(Wall 540 − Doors and windows 40) × Coats 2 ÷ SKU covers 112 = 8.93 L');
+      .toBe('(540 − 40) × 2 ÷ 112 = 8.93 L');
   });
 
   it('works with a formula of one number', () => {
     const single: FormulaSettings = {
       measurements: [{ key: 'area', label: 'Area', unit: 'sqft', startsAt: null }],
-      formula: { id: 'one', subCategories: [], parts: [{ sign: '+', key: 'area' }, { sign: '/', key: SKU_COVERS_KEY }], wastePercent: 0 },
+      formula: { id: 'one', text: '{Area} / {SKU covers}', materialIds: [], wastePercent: 0 },
     };
     const row = { ...newPaintRow(1, 'easywash', single), numbers: { area: '224' } };
     expect(rowProblem(row, true, easywash, single)).toBe('');
     const measure = toSaveRequest(lineOfRow(row, true), catalogOf(single)).paints[0];
     expect(measure.numbers).toEqual({ area: 224 });
     expect(workingText(single, measure, { litres: 2, exactLitres: 2, beforeWasteLitres: 2, coveragePerLitre: 112, hasUnpricedTin: false, mixes: [] }))
-      .toBe('Area 224 ÷ SKU covers 112 = 2 L');
+      .toBe('224 ÷ 112 = 2 L');
   });
 
   it('works out two paints on one line with their own formulas', () => {
@@ -237,6 +236,38 @@ describe('paint line draft', () => {
     expect(moved).toMatchObject({ key: 'nippon', numbers: typed.numbers, sparePercent: '10', counts: null });
     expect(changePaint(moved, 'easywash', mixedCatalog).sparePercent).toBe('');
     expect(changePaint(typed, 'easywash', mixedCatalog).sparePercent).toBe('3');
+  });
+
+  it('takes the main number and defaults from a formula without Wall', () => {
+    const doorFormula: MaterialFormula = { id: 'door', text: '{Doors} * {Layers} / {SKU covers}', materialIds: [], wastePercent: 0 };
+    const doorCatalog = {
+      paints: [easywash, { ...easywash, key: 'varnish', formulaId: 'door' }],
+      settings: {
+        measurements: [
+          ...MEASUREMENTS,
+          { key: 'doors', label: 'Doors', unit: 'sqft', startsAt: null },
+          { key: 'layers', label: 'Layers', unit: '', startsAt: 3 },
+        ],
+        formulas: [PAINT_FORMULA, doorFormula],
+      },
+    };
+    const moved = changePaint(rowWith({ wall: '540' }), 'varnish', doorCatalog);
+    expect(moved.numbers).toMatchObject({ wall: '540', layers: '3' });
+    const doorSettings = settingsForFormula(doorCatalog.settings, 'door');
+    expect(rowProblem(moved, true, easywash, doorSettings)).toBe('type the tins or the sqft for Easywash, or remove it.');
+    const filled = changeNumber(moved, 'doors', '112', doorSettings);
+    expect(rowProblem(filled, true, easywash, doorSettings)).toBe('');
+    expect(toSaveRequest(lineOfRow(filled, true), doorCatalog).paints[0].numbers).toEqual({ doors: 112, layers: 3 });
+  });
+
+  it('picks the calculation that lists the item code, else the main one', () => {
+    const main = { itemCodes: [], pieces: [], ...catalog };
+    const other = { ...main, itemCodes: ['DOOR-PAINT'], paints: [nippon] };
+    const catalogs: PaintCatalogs = { catalogs: [main, other], canSeeCosts: true, paintingCodes: [] };
+    expect(catalogForItem(catalogs, ' DOOR-PAINT ')).toMatchObject({ itemCode: 'DOOR-PAINT', canSeeCosts: true, paints: [nippon] });
+    expect(catalogForItem(catalogs, 'WALL-PAINT')).toMatchObject({ itemCode: 'WALL-PAINT', paints: [easywash] });
+    expect(lineProblem(lineOfRow(blankRow()), catalogForItem(catalogs, 'DOOR-PAINT'), 'Painting'))
+      .toBe('Painting: choose another paint, or remove this one.');
   });
 
   it('converts an older browser draft and survives garbage', () => {

@@ -18,7 +18,14 @@ vi.mock('../../../vendor/scm/lib/product-models-queries', async (orig) => ({
   useBrandingPool: () => ({ pool: [], distinct: [] }),
 }));
 vi.mock('../../../vendor/scm/lib/material-calculation-queries', () => ({
-  useMaterialCalculations: () => ({ data: { calculations: [], canEdit: true } }),
+  useMaterialCalculations: () => ({ data: {
+    canEdit: true,
+    calculations: [{
+      id: 'p1', version: 1, workSkuId: 'w1', name: 'Works - Painting', measurements: [{ key: 'wall', label: 'Wall', unit: 'sqft', startsAt: null }],
+      formulas: [{ id: 'paint', text: '{Wall} / {SKU covers}', materialIds: [], wastePercent: 0 }],
+    }],
+  } }),
+  useCalculationChoices: () => ({ data: { works: [{ id: 'w1', code: 'RN-PAINTING', name: 'Works - Painting', isListed: true }], materials: [] } }),
   useSaveMaterialCalculation: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
@@ -55,12 +62,12 @@ describe('Products page, Conts renovation catalog', () => {
 
   test('the Calculation tab asks before unsaved changes are left behind', async () => {
     open('/scm/products?tab=calculation');
-    expect(screen.getByRole('button', { name: /^Painting/ }).getAttribute('aria-current')).toBe('true');
-    fireEvent.change(screen.getByLabelText('Selection'), { target: { value: 'Paint work' } });
+    expect(screen.getByRole('button', { name: /^Works - Painting/ }).getAttribute('aria-current')).toBe('true');
+    fireEvent.change(screen.getByLabelText('Name of input 1'), { target: { value: 'Wall area' } });
     fireEvent.click(screen.getByRole('tab', { name: 'Variants' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
-    expect(screen.getByDisplayValue('Paint work')).toBeTruthy();
+    expect(screen.getByDisplayValue('Wall area')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByDisplayValue('Painting')).toBeTruthy();
+    expect(screen.getByDisplayValue('Wall')).toBeTruthy();
   });
 });

@@ -12,6 +12,7 @@ export interface SelectionDraftState {
   entries: SelectionEntry[];
   shownProblems: Problems;
   panelKey: string;
+  takenWorkIds: string[];
   failedSaveCount: number;
   failureText: string;
   savedText: string;
@@ -29,8 +30,8 @@ export function useSelectionDraft(calculations: readonly SavedMaterialCalculatio
   const [panelKey, setPanelKey] = useState(opened.selectionKey);
   const save = useSaveMaterialCalculation();
   const entries = listSelections(calculations, opened);
-  const others = entries.filter(({ selectionKey }) => selectionKey !== opened.selectionKey).map(({ draft }) => draft);
-  const problems = findProblems(opened.draft, others);
+  const takenWorkIds = entries.flatMap(({ selectionKey, draft }) => (selectionKey !== opened.selectionKey && draft.workSkuId !== null ? [draft.workSkuId] : []));
+  const problems = findProblems(opened.draft, takenWorkIds);
   const hasProblems = Object.keys(problems).length > 0;
 
   const clearMessages = (): void => {
@@ -59,7 +60,7 @@ export function useSelectionDraft(calculations: readonly SavedMaterialCalculatio
   };
 
   return {
-    opened, entries, panelKey, failedSaveCount, savedText, show, saveChanges, isSaving: save.isPending,
+    opened, entries, panelKey, takenWorkIds, failedSaveCount, savedText, show, saveChanges, isSaving: save.isPending,
     shownProblems: pickShownProblems(problems, failedSaveCount > 0),
     failureText: describeConflict(opened.saved, calculations) || saveError || (failedSaveCount > 0 && hasProblems ? 'Not saved. Fix the red fields.' : ''),
     changeDraft: (draft) => {

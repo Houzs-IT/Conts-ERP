@@ -1,13 +1,37 @@
 .tab { container: calculation-tab / inline-size; }
 .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
 .grid > * { min-width: 0; }
+.works { display: flex; gap: var(--space-1); overflow-x: auto; }
+.works > * { flex: 0 0 auto; max-width: 220px; }
+
+.formulaBox { position: relative; min-width: 0; border-radius: var(--radius-md); background: var(--input-bg); }
+.formulaText, .formulaInput {
+  box-sizing: border-box; width: 100%; min-height: 50px; margin: 0; padding: 12px 14px;
+  border: 1px solid transparent; border-radius: var(--radius-md);
+  font-family: var(--font-sans); font-size: 16px; font-weight: 600; line-height: 24px; letter-spacing: normal;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.formulaText { color: transparent; pointer-events: none; }
+.formulaInput { position: absolute; inset: 0; height: 100%; overflow: hidden; resize: none; background: transparent; color: var(--input-fg); border-color: rgb(var(--eng-border)); }
+.formulaInput:focus-visible { border-color: rgb(var(--eng-border-strong)); outline: 2px solid rgb(var(--eng-primary-ink)); outline-offset: 1px; }
+.formulaInput[aria-invalid='true'] { border-color: var(--c-error); }
+.formulaInput:disabled { opacity: 0.6; }
+.inputName, .coverName, .badName { border-radius: 4px; color: transparent; box-shadow: 0 0 0 1px var(--mark-line); background: var(--mark-fill); }
+.inputName { --mark-fill: rgb(var(--eng-primary-soft)); --mark-line: rgb(var(--eng-primary-ink) / 0.4); }
+.coverName { --mark-fill: rgb(var(--eng-accent-soft)); --mark-line: rgb(var(--eng-accent-ink) / 0.4); }
+.badName { --mark-fill: rgb(var(--eng-err-bg)); --mark-line: var(--c-error); }
+
+.tryFields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); align-items: end; }
+.tryFields > :first-child { grid-column: 1 / -1; }
 
 @container calculation-tab (min-width: 620px) {
   .grid { grid-template-columns: 200px minmax(0, 1fr); }
-  .preview { grid-column: 1 / -1; }
+  .works { flex-direction: column; overflow-x: visible; }
+  .works > * { width: 100%; max-width: none; }
+  .tryFields { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
-@container calculation-tab (min-width: 1080px) {
-  .grid { grid-template-columns: 200px minmax(0, 1fr) minmax(0, 360px); }
-  .preview { grid-column: auto; }
+@container calculation-tab (min-width: 860px) {
+  .tryFields { grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr)); }
+  .tryFields > :first-child { grid-column: auto; }
 }

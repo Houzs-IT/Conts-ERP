@@ -1,14 +1,20 @@
 import {
-  FORMULA_SIGNS, MAX_WASTE_PERCENT, SKU_COVERS_KEY, SKU_COVERS_LABEL, formulaProblem, repeatedRawSubCategory,
-  type CalculationSettings, type FormulaPart, type MaterialCalculation, type MaterialFormula, type Measurement,
+  MAX_WASTE_PERCENT, SKU_COVERS_KEY, SKU_COVERS_LABEL, formulaProblem, repeatedMaterial,
+  type CalculationSettings, type MaterialCalculation, type MaterialFormula, type Measurement,
 } from '../shared/material-formula';
 
 const NAME_MAX_LENGTH = 60;
 const UNIT_MAX_LENGTH = 12;
 export const LIST_MAX_LENGTH = 200;
+const MATERIALS_MAX_LENGTH = 5000;
 const MAX_STARTS_AT = 1_000_000;
 const MAX_DECIMALS = 4;
 export const KEY_PATTERN = /^[a-z][a-z0-9_]{0,39}$/;
+// SKU ids are text ('mfg-...'), so a material or work id is not always a UUID.
+const ID_PATTERN = /^[^\s\0]{1,80}$/;
+
+export interface UpgradeMaterial { id: string; subCategory: string }
+export type NameOfMaterial = (materialId: string) => string;
 
 export type Checked<T> = { ok: true; value: T } | { ok: false; message: string };
 
@@ -56,70 +62,65 @@ function rejectRepeated(texts: readonly string[], explain: (repeated: string) =>
   if (repeated !== undefined) reject(explain(repeated));
 }
 
-function readCodes(input: unknown, what: string): string[] {
-  if (!Array.isArray(input) || input.length > LIST_MAX_LENGTH) return reject(`Send the ${what} sub-categories as a list of up to ${LIST_MAX_LENGTH}.`);
-  const codes = input.map((code) => readText(code, `a ${what} sub-category code`, NAME_MAX_LENGTH));
-  rejectRepeated(codes, () => `The same ${what} sub-category is picked twice.`);
-  return codes;
-}
-
 const isWithin = (amount: number, max: number): boolean => amount >= 0 && amount <= max && Number(amount.toFixed(MAX_DECIMALS)) === amount;
 
 function readStartsAt(input: unknown, label: string): number | null {
   if (input === null || input === undefined) return null;
-  return typeof input === 'number' && isWithin(input, MAX_STARTS_AT) ? input : reject(`${label}: Starts at must be from 0 to 1,000,000, with up to ${MAX_DECIMALS} decimal places.`);
+  return typeof input === 'number' && isWithin(input, MAX_STARTS_AT) ? input : reject(`${label}: Default must be from 0 to 1,000,000, with up to ${MAX_DECIMALS} decimal places.`);
 }
 
 function readMeasurements(input: unknown): Measurement[] {
-  const measurements = readRecords(input, 'the numbers staff type').map((entry): Measurement => {
-    const label = readText(entry.label, 'a name for each number', NAME_MAX_LENGTH);
+  const measurements = readRecords(input, 'the inputs').map((entry): Measurement => {
+    const label = readText(entry.label, 'a name for each input', NAME_MAX_LENGTH);
     const unit = entry.unit === '' || entry.unit === undefined ? '' : readText(entry.unit, `a unit for ${label}`, UNIT_MAX_LENGTH);
-    return { key: readKey(entry.key, 'number'), label, unit, startsAt: readStartsAt(entry.startsAt, label) };
+    return { key: readKey(entry.key, 'input'), label, unit, startsAt: readStartsAt(entry.startsAt, label) };
   });
-  if (measurements.length === 0) return reject('Add at least one number that staff type.');
+  if (measurements.length === 0) return reject('Add at least one input.');
   if (measurements.some(({ key, label }) => key === SKU_COVERS_KEY || label.toLowerCase() === SKU_COVERS_LABEL.toLowerCase())) return reject(`"${SKU_COVERS_LABEL}" comes from the SKU. Use another name.`);
+  const braced = measurements.find(({ label }) => /[{}]/.test(label));
+  if (braced) return reject(`${braced.label}: take { and } out of the name.`);
   rejectRepeated(measurements.map(({ key }) => key), (key) => `The key ${key} is used twice.`);
   rejectRepeated(measurements.map(({ label }) => label.toLowerCase()), (label) => `The name "${label}" is used twice.`);
   return measurements;
 }
 
-function readParts(input: unknown, measurementKeys: readonly string[]): FormulaPart[] {
-  const parts = readRecords(input, 'the formula').map((part): FormulaPart => {
-    const sign = FORMULA_SIGNS.find((candidate) => candidate === part.sign) ?? reject('The formula has a sign that is not +, -, * or /.');
-    return typeof part.key === 'string' ? { sign, key: part.key } : reject('Pick a number for every part of the formula.');
-  });
-  const problem = formulaProblem(parts, measurementKeys);
-  if (problem) return reject(problem);
-  return parts[0].sign === '+' ? parts : reject('The formula must start with a plus.');
+function readMaterialIds(input: unknown): string[] {
+  const isId = (id: unknown): id is string => typeof id === 'string' && ID_PATTERN.test(id);
+  if (!Array.isArray(input) || input.length > MATERIALS_MAX_LENGTH || !input.every(isId)) return reject(`Send the raw materials as a list of up to ${MATERIALS_MAX_LENGTH}.`);
+  return input;
+}
+
+function readFormulaText(input: unknown, measurements: readonly Measurement[]): string {
+  const text = typeof input === 'string' ? input.trim() : '';
+  const problem = formulaProblem(text, measurements);
+  return problem ? reject(problem) : text;
 }
 
 function readFormula(entry: Record<string, unknown>, measurements: readonly Measurement[]): MaterialFormula {
   const { wastePercent } = entry;
   if (typeof wastePercent !== 'number' || !isWithin(wastePercent, MAX_WASTE_PERCENT)) return reject(`Type the waste as a number from 0 to ${MAX_WASTE_PERCENT}, with up to ${MAX_DECIMALS} decimal places.`);
-  return {
-    id: readKey(entry.id, 'formula'), subCategories: readCodes(entry.subCategories, 'raw material'),
-    parts: readParts(entry.parts, measurements.map(({ key }) => key)), wastePercent,
-  };
+  return { id: readKey(entry.id, 'formula'), text: readFormulaText(entry.text, measurements), materialIds: readMaterialIds(entry.materialIds), wastePercent };
 }
 
-function readFormulas(input: unknown, measurements: readonly Measurement[]): MaterialFormula[] {
+function readFormulas(input: unknown, measurements: readonly Measurement[], nameOf: NameOfMaterial): MaterialFormula[] {
   const formulas = readRecords(input, 'the formulas').map((entry) => readFormula(entry, measurements));
   if (formulas.length === 0) return reject('Add at least one formula.');
   rejectRepeated(formulas.map(({ id }) => id), (id) => `The formula key ${id} is used twice.`);
-  const shared = repeatedRawSubCategory(formulas);
-  return shared === undefined ? formulas : reject(`The raw material sub-category ${shared} is in two formulas. Keep it in one.`);
+  const repeated = repeatedMaterial(formulas);
+  return repeated === undefined ? formulas : reject(`${nameOf(repeated)} is picked twice. Keep it in one formula.`);
 }
 
-export function readMaterialCalculation(input: unknown): Checked<MaterialCalculation> {
+const unnamedMaterial: NameOfMaterial = () => 'A raw material';
+
+export function readMaterialCalculation(input: unknown, nameOf = unnamedMaterial): Checked<MaterialCalculation> {
   return checked(() => {
     if (!isRecord(input)) return reject('The request is not valid.');
-    const name = readText(input.name, 'a name', NAME_MAX_LENGTH);
-    const subCategories = readCodes(input.subCategories, 'work');
-    if (subCategories.length === 0) return reject('Pick at least one work sub-category.');
+    const { workSkuId } = input;
+    if (typeof workSkuId !== 'string' || !ID_PATTERN.test(workSkuId)) return reject('Pick a work SKU.');
     const measurements = readMeasurements(input.measurements);
-    const formulas = readFormulas(input.formulas, measurements);
-    if (formulas.some((formula) => formula.subCategories.length === 0)) return reject('Pick at least one raw material sub-category for every formula.');
-    return { name, subCategories, measurements, formulas };
+    const formulas = readFormulas(input.formulas, measurements, nameOf);
+    if (formulas.some(({ materialIds }) => materialIds.length === 0)) return reject('Pick at least one raw material for every formula.');
+    return { workSkuId, measurements, formulas };
   });
 }
 
@@ -127,10 +128,74 @@ export function readCalculationSettings(input: unknown): Checked<CalculationSett
   return checked(() => {
     if (!isRecord(input)) return reject('The unsaved settings could not be read.');
     const measurements = readMeasurements(input.measurements);
-    return { measurements, formulas: readFormulas(input.formulas, measurements) };
+    return { measurements, formulas: readFormulas(input.formulas, measurements, unnamedMaterial) };
   });
 }
 
 export const readDraftQuery = (text: string | undefined): Checked<CalculationSettings | null> => (
   text === undefined ? { ok: true, value: null } : readCalculationSettings(parseJsonText(text))
 );
+
+const textsOf = (input: unknown): string[] => (Array.isArray(input) ? input.filter((text): text is string => typeof text === 'string') : []);
+
+export function readStoredMeasurements(input: unknown): Measurement[] {
+  if (!Array.isArray(input)) return [];
+  return input.filter(isRecord).flatMap(({ key, label, unit, startsAt }): Measurement[] => (
+    typeof key === 'string' && typeof label === 'string'
+      ? [{ key, label, unit: typeof unit === 'string' ? unit : '', startsAt: typeof startsAt === 'number' ? startsAt : null }]
+      : []
+  ));
+}
+
+// The previous shape was worked strictly left to right, so an open + or - is bracketed before a * or / to keep its number.
+function textFromParts(parts: readonly unknown[], measurements: readonly Measurement[]): string {
+  let text = '';
+  let hasOpenSum = false;
+  for (const { sign, key } of parts.filter(isRecord)) {
+    const label = key === SKU_COVERS_KEY ? SKU_COVERS_LABEL : measurements.find((measurement) => measurement.key === key)?.label ?? String(key);
+    if (!text) {
+      text = `{${label}}`;
+      continue;
+    }
+    const isSum = sign === '+' || sign === '-';
+    if (!isSum && hasOpenSum) text = `(${text})`;
+    hasOpenSum = isSum;
+    text = `${text} ${String(sign)} {${label}}`;
+  }
+  return text;
+}
+
+export function upgradeFormulas(input: unknown, measurements: readonly Measurement[], materials: readonly UpgradeMaterial[]): MaterialFormula[] {
+  if (!Array.isArray(input)) return [];
+  const claimedIds = new Set<string>();
+  return input.filter(isRecord).flatMap((entry): MaterialFormula[] => {
+    const { id, text, materialIds, parts, subCategories } = entry;
+    if (typeof id !== 'string') return [];
+    const wastePercent = typeof entry.wastePercent === 'number' ? entry.wastePercent : 0;
+    if (typeof text === 'string' && Array.isArray(materialIds)) return [{ id, text, materialIds: textsOf(materialIds), wastePercent }];
+    if (!Array.isArray(parts) || !Array.isArray(subCategories)) return [];
+    const codes = new Set(textsOf(subCategories));
+    const matching = new Set(materials.filter((material) => codes.has(material.subCategory) && !claimedIds.has(material.id)).map((material) => material.id));
+    for (const materialId of matching) claimedIds.add(materialId);
+    return [{ id, text: textFromParts(parts, measurements), materialIds: [...matching], wastePercent }];
+  });
+}
+
+const PREVIOUS_DEFAULT_PAINTING = {
+  measurements: [
+    { key: 'wall', label: 'Wall', unit: 'sqft', startsAt: null },
+    { key: 'openings', label: 'Doors and windows', unit: 'sqft', startsAt: null },
+    { key: 'coats', label: 'Coats', unit: '', startsAt: 2 },
+  ],
+  formulas: [{
+    id: 'paint',
+    subCategories: ['PAINT_SEALANT'],
+    parts: [{ sign: '+', key: 'wall' }, { sign: '-', key: 'openings' }, { sign: '*', key: 'coats' }, { sign: '/', key: SKU_COVERS_KEY }],
+    wastePercent: 0,
+  }],
+};
+
+export function defaultPainting(materials: readonly UpgradeMaterial[]): CalculationSettings {
+  const { measurements, formulas } = PREVIOUS_DEFAULT_PAINTING;
+  return { measurements, formulas: upgradeFormulas(formulas, measurements, materials) };
+}

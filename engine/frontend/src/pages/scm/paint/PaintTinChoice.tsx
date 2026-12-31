@@ -36,7 +36,7 @@ export function PaintTinChoice({ paint, mainName, canSeeCosts, counts, suggestio
 }): ReactElement {
   const { tins } = paint;
   const mixes = suggestion?.mixes ?? [];
-  const cheapest = mixes[0];
+  const cheapest = mixes.at(0);
   const fromMix = (mix: PaintMix): Record<string, string> =>
     Object.fromEntries(tins.map((tin) => [tin.code, String(countInMix(mix, tin.code))]));
   const source = counts ?? (cheapest ? fromMix(cheapest) : null);

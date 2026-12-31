@@ -1,9 +1,9 @@
 import {
-  MAX_WASTE_PERCENT, settingsForFormula, solveFormula, usedMeasurements,
+  MAX_WASTE_PERCENT, settingsForFormula, solveFormula,
   type CalculationSettings, type FormulaSettings, type Measurement,
 } from '../../../vendor/shared/material-formula';
 import type {
-  PaintCatalog, PaintLineDraft, PaintMeasure, PaintOption, PaintRowDraft, PaintSaveRequest, PaintTinPick, SavedPaintLine, TinCount,
+  PaintCatalog, PaintCatalogs, PaintLineDraft, PaintMeasure, PaintOption, PaintRowDraft, PaintSaveRequest, PaintTinPick, SavedPaintLine, TinCount,
 } from './paintLineTypes';
 
 const MAX_LITRES = 1000;
@@ -44,6 +44,12 @@ export function readTinCount(typed: string): number | null {
   return count <= MAX_TINS ? count : null;
 }
 
+export function catalogForItem({ catalogs, canSeeCosts }: PaintCatalogs, itemCode: string): PaintCatalog {
+  const code = itemCode.trim();
+  const { paints, pieces, settings } = catalogs.find(({ itemCodes }) => itemCodes.includes(code)) ?? catalogs[0];
+  return { paints, pieces, settings, canSeeCosts, itemCode: code };
+}
+
 export function lookUpPaint({ paints, settings }: PaintList, key: string): { paint: PaintOption | undefined; settings: FormulaSettings } {
   const paint = paints.find((option) => option.key === key);
   return { paint, settings: settingsForFormula(settings, paint?.formulaId) };
@@ -55,12 +61,13 @@ function tinCountProblem(typedCounts: readonly string[]): string {
   return refused.every((typed) => WHOLE_PATTERN.test(typed.trim())) ? 'Type up to 100,000 tins.' : 'type whole tins only.';
 }
 
+const startingNumbers = (measurements: readonly Measurement[]): Record<string, string> => Object.fromEntries(
+  measurements.flatMap(({ key, startsAt }): Array<[string, string]> => (startsAt === null ? [] : [[key, String(startsAt)]])),
+);
+
 export function newPaintRow(id: number, key: string, { measurements, formula }: FormulaSettings): PaintRowDraft {
-  const startingNumbers = measurements.flatMap(({ key: numberKey, startsAt }): Array<[string, string]> => (
-    startsAt === null ? [] : [[numberKey, String(startsAt)]]
-  ));
   return {
-    id, key, unit: 'sqft', litres: '', numbers: Object.fromEntries(startingNumbers),
+    id, key, unit: 'sqft', litres: '', numbers: startingNumbers(measurements),
     sparePercent: wasteText(formula.wastePercent), counts: null, picks: blankPicks(),
   };
 }
@@ -93,9 +100,9 @@ export function draftFromSaved(saved: SavedPaintLine, takeId: () => number): Pai
 export function changePaint(row: PaintRowDraft, key: string, catalog?: PaintList): PaintRowDraft {
   const changed = { ...row, key, counts: null, picks: blankPicks() };
   if (!catalog) return changed;
-  const { formula } = lookUpPaint(catalog, key).settings;
+  const { measurements, formula } = lookUpPaint(catalog, key).settings;
   if (formula.id === lookUpPaint(catalog, row.key).settings.formula.id) return changed;
-  return { ...changed, sparePercent: wasteText(formula.wastePercent) };
+  return { ...changed, numbers: { ...startingNumbers(measurements), ...row.numbers }, sparePercent: wasteText(formula.wastePercent) };
 }
 
 function hasTypedAmount(row: PaintRowDraft, { measurements }: FormulaSettings): boolean {
@@ -219,7 +226,7 @@ function typedProblem(row: PaintRowDraft, settings: FormulaSettings): Refusal | 
   if (row.unit === 'L') return litresProblem(row.litres);
   const main = settings.measurements.at(0);
   if (!main || (row.numbers[main.key] ?? '').trim() === '') return null;
-  for (const [position, measurement] of usedMeasurements(settings).entries()) {
+  for (const [position, measurement] of settings.measurements.entries()) {
     const problem = numberProblem(row.numbers[measurement.key] ?? '', measurement, position === 0);
     if (problem) return problem;
   }

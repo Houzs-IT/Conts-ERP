@@ -1,13 +1,16 @@
 import { useEffect, useRef, type ReactElement } from 'react';
 import { Button } from '../../../../components/Button';
+import type { CalculationChoices } from '../../../../vendor/scm/lib/material-calculation-queries';
 import { BUTTON_CLASS, CARD_CLASS, ErrorText, HELP_CLASS } from './fields';
 import { SelectionEditor } from './SelectionEditor';
 import type { SelectionDraftState } from './useSelectionDraft';
 
-export function EditorCard({ state, canEdit, onCancel, focusAfterRender }: {
+export function EditorCard({ state, choices, canEdit, onCancel, onManageWorks, focusAfterRender }: {
   state: SelectionDraftState;
+  choices: CalculationChoices;
   canEdit: boolean;
   onCancel: () => void;
+  onManageWorks: () => void;
   focusAfterRender: (elementId: string) => void;
 }): ReactElement {
   const editorRef = useRef<HTMLElement>(null);
@@ -16,10 +19,13 @@ export function EditorCard({ state, canEdit, onCancel, focusAfterRender }: {
   }, [state.failedSaveCount]);
 
   return (
-    <section ref={editorRef} aria-label="Selection settings" className={`${CARD_CLASS} flex flex-col gap-5`}>
+    <section ref={editorRef} aria-label="Calculation settings" className={`${CARD_CLASS} flex flex-col gap-5`}>
       {!canEdit && <p className={HELP_CLASS}>View only. Editing needs product edit permission.</p>}
       <fieldset key={state.panelKey} className="min-w-0" disabled={!canEdit || state.isSaving}>
-        <SelectionEditor draft={state.opened.draft} problems={canEdit ? state.shownProblems : {}} canEdit={canEdit} onChange={state.changeDraft} focusAfterRender={focusAfterRender} />
+        <SelectionEditor
+          draft={state.opened.draft} choices={choices} takenWorkIds={state.takenWorkIds} problems={canEdit ? state.shownProblems : {}} canEdit={canEdit}
+          onChange={state.changeDraft} onManageWorks={onManageWorks} focusAfterRender={focusAfterRender}
+        />
       </fieldset>
       {canEdit && <SaveBar state={state} onCancel={onCancel} />}
     </section>

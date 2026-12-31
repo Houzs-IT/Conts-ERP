@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from 'react';
 import { userErrorText } from '../../../lib/error-sentences';
 import { useDebouncedValue } from '../../../vendor/scm/lib/hooks';
-import { usedMeasurements, type FormulaSettings, type Measurement } from '../../../vendor/shared/material-formula';
+import type { FormulaSettings, Measurement } from '../../../vendor/shared/material-formula';
 import { changeMeasure, changeNumber, changePaint, changeUnit, coverageProblem, hasMeasure, lookUpPaint, mainNameOf, measureOf, ownUnitOf, type MeasureField } from './paintLineDraft';
 import { usePaintSuggestion } from './paintLineQueries';
 import type { PaintCatalog, PaintMeasure, PaintRowDraft, PaintSuggestion } from './paintLineTypes';
@@ -100,7 +100,7 @@ function RowDetails({ measure, suggestion, ...fields }: RowFieldsProps & {
 }): ReactElement {
   const [isOpen, setIsOpen] = useState(false);
   const { settings, paintName, row, rowId, errorField, onChange } = fields;
-  const details = usedMeasurements(settings).slice(1).filter(({ startsAt }) => startsAt !== null);
+  const details = settings.measurements.slice(1).filter(({ startsAt }) => startsAt !== null);
   return (
     <details className={styles.maths} open={isOpen} onToggle={(event) => setIsOpen(event.currentTarget.open)}>
       <summary>{summaryText(details, measure, suggestion)}</summary>
@@ -155,7 +155,7 @@ export function PaintCalculatedRow({ row, catalog, rowId, onChange, onRemove, fo
   const isLitres = row.unit === 'L';
   const paintName = paint?.name ?? row.key;
   const fields = { settings, paintName, row, rowId, errorField, onChange };
-  const besideMain = isLitres ? [] : usedMeasurements(settings).slice(1).filter(({ startsAt }) => startsAt === null);
+  const besideMain = isLitres ? [] : settings.measurements.slice(1).filter(({ startsAt }) => startsAt === null);
 
   return (
     <li className={styles.paint}>

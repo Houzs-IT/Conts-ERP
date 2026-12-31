@@ -232,7 +232,7 @@ export const Products = () => {
       {topTab === 'combos' && <SofaComboTab />}
       {topTab === 'variants' && <VariantsTab />}
       {topTab === 'fabric' && <FabricTracking />}
-      {topTab === 'calculation' && <CalculationTab onUnsavedChange={rememberUnsavedCalculation} />}
+      {topTab === 'calculation' && <CalculationTab onUnsavedChange={rememberUnsavedCalculation} onManageWorks={() => void setTopTab('sku')} />}
       {topTab === 'categories' && <Categories />}
     </div>
   );

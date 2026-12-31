@@ -87,7 +87,7 @@ export function PaintLineBlock({ lineName, draft, catalog, closedBy, canEdit, un
   };
 
   const addPaint = (): void => {
-    const unused = catalog.paints.find((paint) => !draft.rows.some((row) => row.key === paint.key)) ?? catalog.paints[0];
+    const unused = catalog.paints.find((paint) => !draft.rows.some((row) => row.key === paint.key)) ?? catalog.paints.at(0);
     if (!unused) return;
     const rowNumber = takeRowId();
     onChange({ ...draft, rows: [...draft.rows, newPaintRow(rowNumber, unused.key, lookUpPaint(catalog, unused.key).settings)] });
@@ -144,7 +144,7 @@ export function PaintLineBlock({ lineName, draft, catalog, closedBy, canEdit, un
         )}
         {catalog.paints.length > 0
           ? <button type="button" id={addId} className={styles.linkButton} onClick={addPaint}>+ Add paint</button>
-          : <p className={styles.help}>No raw materials to pick yet. Choose the sub-categories in Products, Calculation.</p>}
+          : <p className={styles.help}>No raw materials to pick yet. Add SKUs in Products, Calculation.</p>}
       </fieldset>
       <UnlistedNotice tins={unlistedTins} />
     </section>
