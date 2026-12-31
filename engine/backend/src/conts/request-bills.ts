@@ -3,6 +3,7 @@
 // bills, each naming the request (ap_invoices.payment_request_id) and its part (request_part 1 or 2, migration 0546); the
 // request's own ap_invoice_id stays on one of them. A bill that is not a part has no request_part, and nothing here
 // touches it. Every reader that asks "which bills is this request paid through" beyond ap_invoice_id asks here.
+import { mapBounded } from '../scm/lib/concurrency';
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- PostgREST client, untyped as in the modules it sits beside */
 type Db = any;
@@ -16,8 +17,9 @@ const CHUNK = 150;
 export async function splitBillsOf(sb: Db, requestIds: string[]): Promise<Map<string, SplitBill[]>> {
   const out = new Map<string, SplitBill[]>();
   const ids = [...new Set(requestIds)];
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    const { data, error } = await sb.from('ap_invoices').select(COLS).in('payment_request_id', ids.slice(i, i + CHUNK)).in('request_part', [1, 2]);
+  const parts = Array.from({ length: Math.ceil(ids.length / CHUNK) }, (_, i) => ids.slice(i * CHUNK, (i + 1) * CHUNK));
+  const read = await mapBounded(parts, 4, async part => sb.from('ap_invoices').select(COLS).in('payment_request_id', part).in('request_part', [1, 2]));
+  for (const { data, error } of read) {
     if (error) throw new Error(String(error.message ?? error));
     for (const b of (data ?? []) as SplitBill[]) {
       if (b.status !== 'CANCELLED') out.set(b.payment_request_id, [...(out.get(b.payment_request_id) ?? []), b]);

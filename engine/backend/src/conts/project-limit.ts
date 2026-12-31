@@ -201,15 +201,16 @@ export async function limitSettings(sb: Db, companyId: number): Promise<LimitSet
   return { ok: true, checked: st?.project_limit_check !== false, pctBp: st?.project_limit_pct_bp ?? DEFAULT_LIMIT_PCT_BP };
 }
 
-/** A project's limit, used, reserved and left. `exceptPvId`: a voucher left out of the reservation (checking itself). */
-export async function projectLimit(sb: Db, companyId: number, projectId: number, exceptPvId: string | null = null): Promise<ProjectLimit | Fail> {
+/** A project's limit, used, reserved and left. `exceptPvId`: a voucher left out of the reservation (checking itself).
+ *  `known`: the company's settings when the caller has just read them; left out, they are read here. */
+export async function projectLimit(sb: Db, companyId: number, projectId: number, exceptPvId: string | null = null, known?: LimitSettings): Promise<ProjectLimit | Fail> {
   /* Read together, not one after another: each is a round trip, and a list asks this of every project on it. */
   const readProject = Promise.resolve(sb.schema('public').from('projects').select('id, name, funding, limit_pct_bp, budget_sen').eq('company_id', companyId).eq('id', projectId).maybeSingle());
   const [project, rec, requests, st, pl, claims] = await Promise.all([
     readProject,
     readProject.then((p) => (p.data && p.data.funding !== 'internal' ? projectReceived(sb, companyId, projectId) : null)),
     sb.from('project_limit_requests').select('kind, amount_sen, status').eq('company_id', companyId).eq('project_id', projectId).eq('status', 'APPROVED'),
-    limitSettings(sb, companyId),
+    known ?? limitSettings(sb, companyId),
     projectLines(sb, companyId, [projectId]),
     claimsOnProject(sb, companyId, projectId),
   ]);
@@ -254,7 +255,7 @@ export async function projectsOverLimit(sb: Db, companyId: number, projectIds: n
   if (ids.length === 0) return new Set();
   const st = await limitSettings(sb, companyId);
   if (!st.ok || !st.checked) return new Set();
-  const limits = await mapBounded(ids, 4, (id) => projectLimit(sb, companyId, id));
+  const limits = await mapBounded(ids, 4, (id) => projectLimit(sb, companyId, id, null, st));
   return new Set(limits.flatMap((lim) => (lim.ok && lim.checked && lim.leftSen < 0 ? [lim.projectId] : [])));
 }
 
