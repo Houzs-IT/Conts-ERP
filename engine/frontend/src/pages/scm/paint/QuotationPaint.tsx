@@ -63,7 +63,7 @@ function SavedPaintText({ paint, isCalculated, catalog }: { paint: PaintSaveRequ
   const tins = (paint.tins ?? [])
     .map(({ code, count }) => ({ code, count, litres: option?.tins.find((tin) => tin.code === code)?.litres }))
     .sort((left, right) => (right.litres ?? 0) - (left.litres ?? 0))
-    .map(({ code, count, litres }) => `${count} × ${litres === undefined ? code : `${litres}L`}`);
+    .map(({ code, count, litres }) => `${count}\u00a0×\u00a0${litres === undefined ? code : `${litres}L`}`);
   const litres = isCalculated ? neededLitres(paint, catalog) : null;
   return <li><b>{option?.name ?? 'Paint no longer in the list'}</b>: {tins.join(' + ')}{litres === null ? '' : `, for ${litreText(litres)} L`}</li>;
 }
