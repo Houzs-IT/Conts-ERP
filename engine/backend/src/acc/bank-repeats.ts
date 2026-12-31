@@ -85,8 +85,12 @@ export function printMarks(m: { description: string; reference: string | null })
  * For each incoming movement, in order: where it was recorded before — the
  * `where` of the earlier print it repeats — or null when it is new. Each
  * earlier print answers at most one incoming movement.
+ *
+ * `sameDays`: both files are the bank's own list of every movement of their days (Hong Leong's transaction statement
+ * and its monthly statement; finance, 31 Dec 2026). Then what the words and the marks leave, of one day and amount,
+ * is the same money when both sides have as many left: "lee jian xingR6" on one is "lee jian xing R6" on the other.
  */
-export function pairRepeats(earlier: readonly EarlierPrint[], incoming: readonly PrintedMovement[]): Array<string | null> {
+export function pairRepeats(earlier: readonly EarlierPrint[], incoming: readonly PrintedMovement[], opts: { sameDays?: boolean } = {}): Array<string | null> {
   type Pooled = { words: Set<string>; marks: Set<string>; where: string; used: boolean };
   const pools = new Map<string, Pooled[]>();
   for (const e of earlier) {
@@ -124,6 +128,13 @@ export function pairRepeats(earlier: readonly EarlierPrint[], incoming: readonly
   });
   offers.sort((a, b) => b.shared - a.shared || a.i - b.i || a.j - b.j);
   for (const o of offers) if (out[o.i] == null && !o.p.used) take(o.i, o.p);
+  if (opts.sameDays) {
+    for (const pool of pools.values()) {
+      const left = pool.filter((p) => !p.used);
+      const asking = asked.flatMap((q, i) => (q.pool === pool && out[i] == null ? [i] : []));
+      if (left.length === asking.length) asking.forEach((i, n) => take(i, left[n]!));
+    }
+  }
   return out;
 }
 

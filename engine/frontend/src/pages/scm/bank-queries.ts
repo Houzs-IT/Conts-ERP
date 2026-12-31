@@ -254,6 +254,8 @@ export const invalidateAfterBankPosting = (qc: ReturnType<typeof useQueryClient>
   void qc.invalidateQueries({ queryKey: ['daily-bank'] });
 };
 
+export type HongLeongStatement = 'TRANSACTION' | 'MONTHLY';
+
 export const useUploadBankStatement = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -261,6 +263,8 @@ export const useUploadBankStatement = () => {
       accountCode: string; fileName: string; content: string; statementMonth?: string | null;
       /** PDF: `content` is the text pdf.js read off the file, with positions (lib/pdf-text.ts; docs/bugs/0869). */
       format?: 'CSV' | 'PDF';
+      /** Hong Leong's two statements: which one the person says this is. */
+      statementKind?: HongLeongStatement;
     }) =>
       authedFetch<{
         ok: boolean; statementId: number; lines: number; joinedPairs: number; skippedLines: number;

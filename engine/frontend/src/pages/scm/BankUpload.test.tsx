@@ -13,7 +13,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, test, vi } from 'vitest';
 
-const state = vi.hoisted(() => ({ upload: vi.fn(), noAccounts: false }));
+const state = vi.hoisted(() => ({ upload: vi.fn(), noAccounts: false, bank: 'MBB' }));
 
 vi.mock('../../vendor/scm/lib/pdf-text', () => ({
   PDF_TEXT_KIND: 'houzs-pdf-text/1',
@@ -24,7 +24,7 @@ vi.mock('./bank-queries', async (importOriginal) => ({
   leftForYou: (await importOriginal<typeof import('./bank-queries')>()).leftForYou,
   useBankSetup: () => ({
     data: {
-      accounts: state.noAccounts ? [] : [{ account_code: '310-0010', bank_code: 'MBB', bank_name: 'Maybank', account_name: 'MAYBANK CA', account_no: '0000564418610346', statement_format: 'CSV', is_active: true, ready: true }],
+      accounts: state.noAccounts ? [] : [{ account_code: '310-0010', bank_code: state.bank, bank_name: state.bank === 'HLB' ? 'Hong Leong' : 'Maybank', account_name: 'MAYBANK CA', account_no: '0000564418610346', statement_format: 'CSV', is_active: true, ready: true }],
       recognises: ['MBB', 'PBB', 'AEON', 'HLB'],
     },
     isLoading: false,
@@ -46,6 +46,31 @@ const pick = async (file: File, account: string | null = null) => {
   expect(state.upload).toHaveBeenCalledTimes(1);
   return state.upload.mock.calls[0]![0] as { fileName: string; format: string; content: string; accountCode: string };
 };
+
+describe('Hong Leong\'s two statements', () => {
+  test('are chosen on its account, and the choice goes up with the file', async () => {
+    state.upload.mockReset();
+    state.bank = 'HLB';
+    try {
+      render(<BankUploadDrawer account="310-0010" onClose={vi.fn()} />);
+      expect(screen.getByRole('radio', { name: /Transaction statement/ }).getAttribute('aria-checked')).toBe('true');
+      fireEvent.click(screen.getByRole('radio', { name: /Monthly statement/ }));
+      expect(screen.queryByText(/One source per month/)).toBeNull();
+      fireEvent.change(screen.getByLabelText('Bank statement file'), { target: { files: [new File(['Date'], '1216333640.csv', { type: 'text/csv' })] } });
+      const go = screen.getByRole('button', { name: /Upload & match/ }) as HTMLButtonElement;
+      await waitFor(() => { expect(go.disabled).toBe(false); });
+      fireEvent.click(go);
+      expect(state.upload.mock.calls[0]![0]).toMatchObject({ statementKind: 'MONTHLY', fileName: '1216333640.csv', format: 'CSV' });
+    } finally { state.bank = 'MBB'; }
+  });
+
+  test('are not asked of another bank', async () => {
+    state.upload.mockReset();
+    const sent = await pick(new File(['a'], 'x.csv', { type: 'text/csv' }));
+    expect(screen.queryByRole('radiogroup', { name: 'Which statement' })).toBeNull();
+    expect(sent).not.toHaveProperty('statementKind');
+  });
+});
 
 describe('the year-and-month box', () => {
   /* docs/bugs/0794: the month box is ALSO how a file with no transactions is filed. */
