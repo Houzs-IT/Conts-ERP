@@ -63,7 +63,8 @@ export async function loadListedWorkIds(db: Db, companyId: number, works: readon
   const isInhouse = ({ code }: WorkSku): boolean => {
     const own = bindings.filter((binding) => binding.item_code === code);
     const party = resolveDefaultParty(own);
-    return own.some((binding) => binding.id === party?.bindingId && binding.supplier_code === INHOUSE_SUPPLIER_CODE);
+    // Works start on In-house (migration 0221), so one with no supplier yet is in-house too.
+    return own.length === 0 || own.some((binding) => binding.id === party?.bindingId && binding.supplier_code === INHOUSE_SUPPLIER_CODE);
   };
   return new Set(works.filter((work) => work.isActive && isInhouse(work)).map(({ id }) => id));
 }
