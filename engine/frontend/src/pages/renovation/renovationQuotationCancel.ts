@@ -1,10 +1,10 @@
-/* A draft with no project is deleted, never cancelled. Any other draft or sent quotation is cancelled, and keeps its number
+/* A draft with no project is deleted, never cancelled, and can be restored for 7 days. Any other draft or sent quotation is cancelled, and keeps its number
    (owner, 26 Dec 2026).
    A cancelled one can be restored (owner, 27 Dec 2026), back to the status it had before the cancel.
    The words are the same on the quotation page, its quick view and the phone. */
 import type { ConfirmOpts } from '../../vendor/scm/lib/dialog-service';
 import type { PromptOpts } from '../../vendor/scm/components/PromptDialog';
-import type { QuotationCancellation, QuotationStatus } from '../../lib/renovation/api';
+import type { QuotationCancellation, QuotationDeletion, QuotationStatus } from '../../lib/renovation/api';
 import { fmtDate } from '../../vendor/shared/format';
 
 type QuotationState = { status: QuotationStatus; lockedAt: string | null; projectId: number | null };
@@ -16,13 +16,13 @@ export const isDeletable = (quotation: QuotationState): boolean =>
 export const isCancellable = (quotation: QuotationState): boolean =>
   !quotation.lockedAt && (quotation.status === 'DRAFT' || quotation.status === 'SENT') && !isDeletable(quotation);
 
-/** Restore is offered on a cancelled quotation, wherever Cancel is offered on a draft or sent one. */
+/** Restore is offered on a cancelled or deleted quotation, wherever Cancel or Delete is offered on a draft or sent one. */
 export const isRestorable = (status: QuotationStatus, lockedAt: string | null): boolean =>
-  !lockedAt && status === 'CANCELLED';
+  !lockedAt && (status === 'CANCELLED' || status === 'DELETED');
 
 export const deleteConfirm = (quoteNo: string): ConfirmOpts => ({
   title: `Delete quotation ${quoteNo}?`,
-  body: 'It is deleted with its lines, revisions and files. This cannot be undone.',
+  body: 'It moves to Deleted and can be restored for 7 days. After that it is permanently deleted with its lines, revisions and files.',
   confirmLabel: 'Delete quotation',
   cancelLabel: 'Go back',
   danger: true,
@@ -38,9 +38,9 @@ export const cancelPrompt = (quoteNo: string): PromptOpts => ({
 });
 
 /** The question before restoring, which says what the quotation goes back to being. */
-export const restoreConfirm = (quoteNo: string): ConfirmOpts => ({
+export const restoreConfirm = (quoteNo: string, status: QuotationStatus): ConfirmOpts => ({
   title: `Restore quotation ${quoteNo}?`,
-  body: 'It goes back to what it was before it was cancelled, counts in the open value again, '
+  body: status === 'DELETED' ? 'It goes back to Draft, with its lines, revisions and files.' : 'It goes back to what it was before it was cancelled, counts in the open value again, '
     + 'and can be sent, accepted or revised as before.',
   confirmLabel: 'Restore quotation',
 });
@@ -55,4 +55,9 @@ export function cancelledNotice(c: QuotationCancellation | null | undefined): st
   if (!c) return `This quotation was cancelled. ${CANCELLED_AFTER}`;
   const reason = c.reason ? `: ${c.reason}${/[.!?]$/.test(c.reason) ? '' : '.'}` : '.';
   return `Cancelled${c.by ? ` by ${c.by}` : ''} on ${fmtDate(c.on)}${reason} ${CANCELLED_AFTER}`;
+}
+
+export function deletedNotice(d: QuotationDeletion | null | undefined): string {
+  if (!d) return 'This quotation was deleted. Restore quotation puts it back as a draft.';
+  return `Deleted${d.by ? ` by ${d.by}` : ''} on ${fmtDate(d.on)}. It can be restored until ${fmtDate(d.restorableUntil)}, then it is permanently deleted.`;
 }
