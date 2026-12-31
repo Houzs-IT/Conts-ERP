@@ -116,7 +116,12 @@ export type BankReceiptCandidate = {
   daysApart: number;
   /** The bank's text carries the customer's name, or the order / receipt number. */
   named: boolean;
+  /** Confirming it now would leave the bank line open, and why. */
+  blocked?: ReceiptBlock | null;
 };
+
+/** What stops a receipt's money reaching the books, and what puts it right (acc/bank-receipt-blocked). */
+export type ReceiptBlock = { why: string; fix: string; orderNo: string | null; selfCheck: boolean };
 
 export type BankLine = {
   id: number;
@@ -147,6 +152,8 @@ export type BankLine = {
   entryCandidates: BankEntryCandidate[];
   /** Receipts waiting for the bank this credit could confirm. Absent from older servers. */
   receiptCandidates?: BankReceiptCandidate[];
+  /** Receipts already confirmed that could be this money and are not in the books, each saying why. */
+  confirmedReceipts?: Array<BankReceiptCandidate & { blocked: ReceiptBlock }>;
   /** On a DuitNow QR credit only (kind QR). */
   qr_sales?: BankQrSales;
 };
@@ -254,6 +261,8 @@ export const invalidateAfterBankPosting = (qc: ReturnType<typeof useQueryClient>
   void qc.invalidateQueries({ queryKey: ['daily-bank'] });
 };
 
+export type HongLeongStatement = 'TRANSACTION' | 'MONTHLY';
+
 export const useUploadBankStatement = () => {
   const qc = useQueryClient();
   return useMutation({
@@ -261,6 +270,8 @@ export const useUploadBankStatement = () => {
       accountCode: string; fileName: string; content: string; statementMonth?: string | null;
       /** PDF: `content` is the text pdf.js read off the file, with positions (lib/pdf-text.ts; docs/bugs/0869). */
       format?: 'CSV' | 'PDF';
+      /** Hong Leong's two statements: which one the person says this is. */
+      statementKind?: HongLeongStatement;
     }) =>
       authedFetch<{
         ok: boolean; statementId: number; lines: number; joinedPairs: number; skippedLines: number;

@@ -34,6 +34,7 @@
 // ----------------------------------------------------------------------------
 
 import type { BankLine, BankParseResult } from './bank-parse';
+import { parseHongLeong } from './bank-parse-pdf-hlb';
 
 export type PdfCell = { x: number; t: string };
 export type PdfLine = { y: number; cells: PdfCell[] };
@@ -80,7 +81,12 @@ export const pdfDigits = (pdf: PdfStatement): string =>
   pdf.pages.map((p) => p.lines.map((l) => l.cells.map((c) => c.t).join(' ')).join(' ')).join(' ').replace(/\D/g, '');
 
 /** The banks this file can read a statement PDF for, by bank code. */
-export const PDF_LAYOUTS: ReadonlySet<string> = new Set(['MBB']);
+export const PDF_LAYOUTS: ReadonlySet<string> = new Set(['MBB', 'HLB']);
+
+/** Banks whose CSV and PDF print one movement in the same words, so a month may hold both and a repeat is still
+    recognised (acc/bank-repeats). Hong Leong's do: its November monthly statement read the same 847 movements from
+    either. Maybank's do not (docs/bugs/0869). */
+export const PDF_MIXES_WITH_CSV: ReadonlySet<string> = new Set(['HLB']);
 
 const rm = (sen: number) =>
   `RM ${(sen / 100).toLocaleString('en-MY', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -103,6 +109,7 @@ const pad = (n: number) => String(n).padStart(2, '0');
 export function parsePdfStatement(p: { bankCode: string; pdf: PdfStatement; statementMonth: string | null }): BankParseResult {
   const bank = p.bankCode.trim().toUpperCase();
   if (bank === 'MBB') return parseMaybank(p.pdf, p.statementMonth);
+  if (bank === 'HLB') return parseHongLeong(p.pdf);
   return {
     ok: false,
     reason: `No statement-PDF layout is set up for ${bank} yet — upload its CSV export instead.`,

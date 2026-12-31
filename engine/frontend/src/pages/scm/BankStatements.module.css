@@ -211,3 +211,11 @@
 /* An order number inside an entry's document (bank-entry-doc, owner 2026-11-10): the cell's
    own type, so a bold document stays bold; the Finance link keeps its dotted underline. */
 .entryDoc a { font: inherit; }
+
+/* Why a receipt's money is not in the books, on the bank line it belongs to (finance, 31 Dec 2026). */
+.blockNote {
+  margin-bottom: 6px; padding: 8px 10px; max-width: 420px; border: 1px solid rgb(var(--eng-warning-bg)); border-radius: 6px; font-size: 12px; overflow-wrap: anywhere;
+  background: var(--hz-dk-warning-bg, rgb(var(--eng-accent-soft))); color: var(--hz-dk-accent-ink, rgb(var(--eng-warning-text)));
+}
+.blockLinks { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; font-weight: 600; }
+.blockLinks a { color: inherit; text-decoration: underline; }

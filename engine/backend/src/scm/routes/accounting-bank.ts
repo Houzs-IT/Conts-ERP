@@ -23,7 +23,8 @@ import { canReadBooks, hasHouzsPerm } from '../lib/houzs-perms';
 import { requireActiveCompanyId } from '../lib/companyScope';
 import { parseBankStatement } from '../../acc/bank-parse';
 import { REPEAT_KIND, pairRepeats, repeatNote, repeatsAmong } from '../../acc/bank-repeats';
-import { readPdfContent, pdfDigits, parsePdfStatement } from '../../acc/bank-parse-pdf';
+import { PDF_MIXES_WITH_CSV, readPdfContent, pdfDigits, parsePdfStatement } from '../../acc/bank-parse-pdf';
+import { otherHongLeongKind } from '../../acc/bank-parse-pdf-hlb';
 import { monthWindow } from '../../acc/bank-month';
 import {
   groupBankMovements, matchBankMovements, entryCandidatesFor, obviousEntryFor, bankReversalPairs, qrSalesFor,
@@ -245,6 +246,11 @@ export const bankUpload = guard(async (c) => {
     }
   }
 
+  /* Hong Leong gives two statements and the person says which; the other one is refused by name. */
+  const isHongLeong = cfg.config.bank_code.trim().toUpperCase() === 'HLB';
+  const otherKind = isHongLeong ? otherHongLeongKind(body.statementKind, { pdf, content }) : null;
+  if (otherKind) return c.json({ error: 'other_statement', message: otherKind }, 400);
+
   const monthNamed = /^\d{4}-\d{2}$/.test(String(body.statementMonth ?? '')) ? String(body.statementMonth) : null;
   const parsed = pdf
     ? parsePdfStatement({ bankCode: cfg.config.bank_code, pdf, statementMonth: monthNamed })
@@ -282,8 +288,9 @@ export const bankUpload = guard(async (c) => {
      apart — and a month read from both would count everything twice. A PDF
      is refused where the account already holds CSV movements on its days, and
      a CSV where it holds PDF ones (docs/bugs/0869). Two CSV exports overlap as
-     they always did. */
-  {
+     they always did. Hong Leong's PDF and CSV print the same words, so its transaction statement and its monthly
+     statement may share a month in either form (finance, 31 Dec 2026). */
+  if (!PDF_MIXES_WITH_CSV.has(cfg.config.bank_code.trim().toUpperCase())) {
     const { data: others, error: oErr } = await sb.from('acc_bank_statements')
       .select('file_name, period_from, period_to, line_count')
       .eq('company_id', co.companyId).eq('account_code', accountCode);
@@ -355,7 +362,8 @@ export const bankUpload = guard(async (c) => {
      is a copy and is never an earlier print. */
   const earlier = await loadLinesForRepeats(sb, co.companyId, accountCode);
   if (!earlier.ok) return c.json({ error: 'load_failed', reason: earlier.reason }, 500);
-  const alreadyRecorded = pairRepeats(earlier.lines.filter((l) => l.kind !== REPEAT_KIND), decisions.map((d) => d.movement));
+  const alreadyRecorded = pairRepeats(earlier.lines.filter((l) => l.kind !== REPEAT_KIND), decisions.map((d) => d.movement),
+    { sameDays: PDF_MIXES_WITH_CSV.has(cfg.config.bank_code.trim().toUpperCase()) });
 
   const fileHash = await sha256Hex(content);
   const { data: stmtRow, error: stmtErr } = await sb.from('acc_bank_statements').insert({

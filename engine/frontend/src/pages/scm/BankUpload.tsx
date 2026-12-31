@@ -12,7 +12,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Check, FileText, Info, Upload, X } from 'lucide-react';
 import { ResizableDetailDrawer } from '../../components/ResizableDetailDrawer';
-import { leftForYou, useBankSetup, useUploadBankStatement } from './bank-queries';
+import { leftForYou, useBankSetup, useUploadBankStatement, type HongLeongStatement } from './bank-queries';
 import { fmt, refusalText } from './settlement-ui';
 import { fmtDate } from '../../vendor/shared/format';
 import drawer from './finance/FinanceTasks.module.css';
@@ -32,6 +32,13 @@ const readAs = (f: File, as: 'bytes' | 'text'): Promise<ArrayBuffer | string> =>
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/* Hong Leong gives two statements (finance, 31 Dec 2026): any days during the month, and the full month at its end.
+   Both print the same movements, so the second adds only what the first did not have. */
+const HONG_LEONG: Array<{ kind: HongLeongStatement; name: string; what: string }> = [
+  { kind: 'TRANSACTION', name: 'Transaction statement', what: 'Any days, like Transaction_Statement_31Dec2026.pdf. Upload it as often as you like during the month.' },
+  { kind: 'MONTHLY', name: 'Monthly statement', what: 'The full month, like 1216333640.csv. Upload it once, after the month ends.' },
+];
+
 type Read = {
   name: string; text: string; notes: string[];
   piles: { matched: number; decide: number; already: number; reversed: number };
@@ -44,6 +51,8 @@ export function BankUploadDrawer({ account, onClose }: { account: string | null;
   const [accountCode, setAccountCode] = useState(account ?? '');
   const chosen = accounts.find((a) => a.account_code === accountCode) ?? null;
   const bank = chosen?.bank_name ?? chosen?.bank_code ?? '';
+  const isHongLeong = chosen?.bank_code.trim().toUpperCase() === 'HLB';
+  const [kind, setKind] = useState<HongLeongStatement>('TRANSACTION');
   const [file, setFile] = useState<{ name: string; content: string; format: 'CSV' | 'PDF' } | null>(null);
   /* Which year and month, for a file whose dates carry no year or that has no
      transactions at all. It never moves a movement: each lands in the month of
@@ -78,7 +87,7 @@ export function BankUploadDrawer({ account, onClose }: { account: string | null;
   const send = () => {
     if (!accountCode || !file) return;
     setRefused(null);
-    upload.mutate({ accountCode, fileName: file.name, content: file.content, format: file.format, statementMonth: statementMonth || null }, {
+    upload.mutate({ accountCode, fileName: file.name, content: file.content, format: file.format, statementMonth: statementMonth || null, ...(isHongLeong ? { statementKind: kind } : {}) }, {
       onSuccess: (r) => {
         const notes = [
           /* Said, because each is a place a reader could think the file was misread. */
@@ -142,6 +151,20 @@ export function BankUploadDrawer({ account, onClose }: { account: string | null;
             </div>
           )}
 
+          {isHongLeong && (
+            <div className={drawer.field}>
+              <span className={drawer.fieldLabel}>Which statement</span>
+              <div className={styles.kinds} role="radiogroup" aria-label="Which statement">
+                {HONG_LEONG.map((k) => (
+                  <button key={k.kind} type="button" role="radio" aria-checked={kind === k.kind} className={`${styles.kind} ${kind === k.kind ? styles.kindOn : ''}`}
+                    onClick={() => { setKind(k.kind); setRefused(null); }}>
+                    <b>{k.name}</b><span>{k.what}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <label className={drawer.field}>
             <span className={drawer.fieldLabel}>Year and month <span className={drawer.optional}>· optional</span></span>
             <input className={drawer.input} type="month" value={statementMonth} aria-label="Statement month" onChange={(e) => setStatementMonth(e.target.value)} />
@@ -149,7 +172,7 @@ export function BankUploadDrawer({ account, onClose }: { account: string | null;
             <span className={styles.hint}>
               For a file whose dates carry no year, or one with no transactions at all (a quiet month&apos;s statement is filed
               under the month chosen here). For a file that prints full dates, naming the month says it covers that whole
-              month; each movement still belongs to the month of its own date. One source per month: the PDF or the CSV, never both.
+              month; each movement still belongs to the month of its own date.{!isHongLeong && ' One source per month: the PDF or the CSV, never both.'}
             </span>
           </label>
 

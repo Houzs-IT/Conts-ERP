@@ -163,9 +163,9 @@ describe('a Maybank statement PDF', () => {
   });
 
   it('refuses a bank with no PDF layout by name, and a page with nothing of a statement on it', () => {
-    const hlb = parsePdfStatement({ bankCode: 'HLB', pdf: pdf([PAGE1]), statementMonth: null });
-    expect(hlb).toMatchObject({ ok: false });
-    if (!hlb.ok) expect(hlb.reason).toMatch(/HLB/);
+    const other = parsePdfStatement({ bankCode: 'PBB', pdf: pdf([PAGE1]), statementMonth: null });
+    expect(other).toMatchObject({ ok: false });
+    if (!other.ok) expect(other.reason).toMatch(/PBB/);
     const blank = parsePdfStatement({ bankCode: 'MBB', pdf: pdf([{ lines: [...HEADER(1).slice(0, 3), ...FOOTER] }]), statementMonth: '2026-08' });
     expect(blank).toMatchObject({ ok: false });
     if (!blank.ok) expect(blank.reason).toMatch(/No transaction rows/);
