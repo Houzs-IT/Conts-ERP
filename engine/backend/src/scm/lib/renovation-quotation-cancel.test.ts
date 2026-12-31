@@ -181,7 +181,7 @@ describe('restoring a cancelled quotation', () => {
     for (const status of ['DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED'] as const) {
       const db = new ScriptedDb({ status });
       const refused = await refusalOf(restoreQuotation(db, actor, 'q-1', 3));
-      expect([refused.status, refused.code, refused.message]).toEqual([409, 'not_restorable', 'Only a cancelled quotation can be restored.']);
+      expect([refused.status, refused.code, refused.message]).toEqual([409, 'not_restorable', 'Only a cancelled or deleted quotation can be restored.']);
       expect(db.call('update scm.reno_quotations')).toBeUndefined();
     }
   });
