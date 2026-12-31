@@ -83,8 +83,9 @@ export interface VersionCheckOptions {
     navigations in a minute now issues N+1 of those GETs instead of 0.2. */
 export function useVersionCheck(
   { routeKey, intervalMs = 60_000 }: VersionCheckOptions,
-): { updateReady: boolean } {
+): { updateReady: boolean; version: string | null } {
   const [updateReady, setUpdateReady] = useState(false);
+  const [version, setVersion] = useState<string | null>(null);
   /** Lets the navigation effect below fire a check WITHOUT taking routeKey as a
       dependency of the polling effect — that would tear down and rebuild the
       interval on every click, so a busy operator would reset the 60s clock
@@ -103,6 +104,7 @@ export function useVersionCheck(
         if (!res.ok) return; // transient / offline — try again next tick
         const latest = latestBuildIdFrom(await res.text());
         if (latest && latest !== boot) {
+          setVersion(latest);
           setUpdateReady(true);
           stopped = true;
         }
@@ -153,5 +155,5 @@ export function useVersionCheck(
     checkNow.current();
   }, [routeKey]);
 
-  return { updateReady };
+  return { updateReady, version };
 }

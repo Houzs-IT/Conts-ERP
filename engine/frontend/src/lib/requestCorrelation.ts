@@ -107,6 +107,17 @@ const AFTER_A_SAVE_MS = 10_000;
 const onTheWay = new Set<{ since: number; isSave: boolean }>();
 let lastSaveEndedAt = -Infinity;
 
+/** How long ago the last save ended: 0 while one is on its way, Infinity when there has been none. */
+export function sinceSave(now: number): number {
+  return [...onTheWay].some(({ isSave }) => isSave) ? 0 : now - lastSaveEndedAt;
+}
+
+/** Counts an upload that does not go through correlatedFetch (XMLHttpRequest, for its progress). Call the answer when
+ *  it is over. */
+export function uploadSentOff(): () => void {
+  return sendOff("", { method: "PUT" });
+}
+
 /** True while a save is on its way or just answered, or an answer is still awaited that the page just left asked for. */
 export function stillTalkingToServer(now: number): boolean {
   if (now - lastSaveEndedAt < AFTER_A_SAVE_MS) return true;

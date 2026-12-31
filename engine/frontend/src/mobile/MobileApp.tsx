@@ -35,6 +35,7 @@ import { staffPageGroups, staffPageTitle, withStaffPages } from "./staffPages";
 import { computerAddress } from "./computerAddress";
 import { FullPageContext } from "./FullPageButton";
 import { useAddressScreens } from "./useAddressScreens";
+import { forgetKeptScreen, keptScreen, registerScreenKeeper } from "../lib/newVersion";
 import { MobileMenuSheet } from "./MobileMenuSheet";
 import { CONTS_EMBEDDED } from "../conts/embed";
 import { isContsHiddenPath } from "../conts/navOnly";
@@ -181,6 +182,17 @@ type Screen =
   | { t: "staff-page" }
   | { t: "not-found"; path: string }
   | { t: "stub"; title: string };
+
+type KeptPlace = { tab: Tab; screen: Screen };
+
+/* The screens whose whole place is `tab` and `screen`. The others keep more inside themselves (an open project or case,
+   a half-scanned delivery), so a new version waits there for another page or for Refresh now. */
+const COMES_BACK: ReadonlySet<Screen["t"]> = new Set([
+  "so-detail", "production-detail", "po-amendment-detail", "amendments", "po-amendments", "module", "module-detail",
+  "searched-record", "staff-page",
+]);
+const canComeBack = (screen: Screen, tab: Tab): boolean =>
+  screen.t === "tab" ? tab === "orders" || tab === "profile" : COMES_BACK.has(screen.t);
 
 /** Where a menu destination goes, as a PURE mapping. Shared by the menu tap
  *  (`openRoute`) and by the URL resolution at mount, so a path can never open
@@ -717,10 +729,11 @@ function MobileAppInner() {
     return first.t === "pms" && monitor ? { ...first, view: "monitor" } : first;
   };
   const address = useLocation();
-  const [tab, setTab] = useState<Tab>(() => tabFor(routeNow()));
+  const [tab, setTab] = useState<Tab>(() => keptScreen<KeptPlace>()?.tab ?? tabFor(routeNow()));
   const [menuOpen, setMenuOpen] = useState(false);
   const isOnComputerPage = useRef(false);
   const { screen, setScreen, leaveStaffPage, openFullPage } = useAddressScreens<Screen>({
+    kept: keptScreen<KeptPlace>()?.screen ?? null,
     screenHere: () => {
       const route = routeNow();
       const namesRecord = route.t === "record-detail" || route.t === "project" || route.t === "service-case";
@@ -733,6 +746,11 @@ function MobileAppInner() {
     },
   });
   isOnComputerPage.current = screen.t === "staff-page";
+  /* A new version loads by itself only from a screen it can bring back (lib/newVersion.ts). */
+  useEffect(() => {
+    forgetKeptScreen();
+    return registerScreenKeeper(() => (canComeBack(screen, tab) && !menuOpen ? { tab, screen } : null));
+  }, [screen, tab, menuOpen]);
   /* The computer menu's pages this person may open that the phone has no row of its own for. */
   const computerMenu = NAV_TABS.map(makeNavFilter({ user, can, pageAccess })).filter((t): t is NavTab => t !== null);
   const fullMenu = withStaffPages<MobileDestination>(menuGroups, staffPageGroups(computerMenu, allKnownDestinations));

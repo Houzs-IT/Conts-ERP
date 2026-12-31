@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MemoryRouter } from "react-router-dom";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const { useVersionCheck } = vi.hoisted(() => ({
@@ -79,6 +79,23 @@ describe("NewVersionBanner", () => {
     disposers.push((await mount({ updateReady: false })).dispose);
     dispatchPreloadError("Cannot read properties of undefined (reading 'jsPDF')");
     expect(screen.queryByRole("status")).toBeNull();
+  });
+});
+
+describe("NewVersionBanner's Later", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it("hides the bar for half an hour, not for good", async () => {
+    vi.useFakeTimers();
+    const { dispose } = await mount({ updateReady: true });
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    expect(screen.queryByRole("status")).toBeNull();
+    act(() => { vi.advanceTimersByTime(30 * 60_000); });
+    expect(screen.getByRole("status")).toBeTruthy();
+    dispose();
   });
 });
 

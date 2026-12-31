@@ -1,8 +1,10 @@
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLocation } from "react-router-dom";
 import { RefreshCw } from "lucide-react";
 import { useVersionCheck } from "../hooks/useVersionCheck";
 import { useNewVersionOnPageChange } from "../hooks/useNewVersionOnPageChange";
+import { useDialogOptional } from "../hooks/useDialog";
+import { keepScreen, REMIND_AFTER_MS, watchQuietMoments, wouldLoseWork } from "../lib/newVersion";
 import { chunkFailureSnapshot, subscribeChunkFailure } from "../lib/staleBuild";
 import { runBeforeManualReload } from "../lib/beforeManualReload";
 import { usePhoneShellShown } from "../mobile/useIsMobile";
@@ -27,11 +29,10 @@ import { usePhoneShellShown } from "../mobile/useIsMobile";
  * site. It stays OUTSIDE the public surfaces (survey, portal, reset) on purpose:
  * those are single-screen flows, and there is no reason to poll on them.
  *
- * This banner never reloads the page the operator is on — they click when they're
- * ready, so a deploy mid-data-entry can't wipe their work. Two reloads happen by
- * themselves, both only with no unsaved work on screen: a tab open for two hours
- * takes the new version as another page opens (hooks/useNewVersionOnPageChange.ts),
- * and a PRINT that failed on a missing file (lib/chunkActionRecovery.ts; when it
+ * A tab open for two hours takes a new version by itself, only when nothing would be
+ * lost: as another page opens (hooks/useNewVersionOnPageChange.ts), as the person
+ * comes back after two minutes away, or after ten quiet minutes (lib/newVersion.ts).
+ * And a PRINT that failed on a missing file (lib/chunkActionRecovery.ts; when it
  * declines, this banner is what the operator gets, and its button reopens that
  * print after the reload). Clicking enters a brief loading
  * state (spinning icon) so a double-click can't fire two reloads.
@@ -48,19 +49,52 @@ export function NewVersionBanner() {
   // Whether the tab bar is on screen, which after a fold or rotate is not what the width says.
   const phoneShell = usePhoneShellShown();
   const { pathname } = useLocation();
-  const { updateReady } = useVersionCheck({ routeKey: pathname });
-  useNewVersionOnPageChange({ updateReady, pathname });
+  const { updateReady, version } = useVersionCheck({ routeKey: pathname });
+  useNewVersionOnPageChange({ updateReady, version, pathname });
+  const newer = useRef(version);
+  const quiet = useRef<{ arrived: () => void } | null>(null);
+  useEffect(() => {
+    const watch = watchQuietMoments({
+      newer: () => newer.current,
+      ageMs: () => Date.now() - performance.timeOrigin,
+      reload: () => {
+        keepScreen();
+        window.location.reload();
+      },
+    });
+    quiet.current = watch;
+    return watch.stop;
+  }, []);
+  useEffect(() => {
+    newer.current = version;
+    if (version) quiet.current?.arrived();
+  }, [version]);
+  const dialog = useDialogOptional();
+  // "Later" hides it for a while, not for good: an old tab would otherwise stay old all day.
+  const [later, setLater] = useState(false);
+  useEffect(() => {
+    if (!later) return;
+    const t = window.setTimeout(() => setLater(false), REMIND_AFTER_MS);
+    return () => window.clearTimeout(t);
+  }, [later]);
   const chunkFailed = useSyncExternalStore(
     subscribeChunkFailure,
     chunkFailureSnapshot,
     chunkFailureSnapshot,
   );
   const [reloading, setReloading] = useState(false);
-  if (!updateReady && !chunkFailed) return null;
+  if ((!updateReady && !chunkFailed) || later) return null;
 
-  const reload = () => {
+  const reload = async () => {
+    if (wouldLoseWork() && dialog && !(await dialog.confirm({
+      title: "Refresh now?",
+      message: "What you have not saved will be lost.",
+      confirmLabel: "Refresh now",
+      cancelLabel: "Keep working",
+    }))) return;
     setReloading(true);
     if (chunkFailed) runBeforeManualReload();
+    keepScreen();
     window.location.reload();
   };
 
@@ -89,19 +123,26 @@ export function NewVersionBanner() {
         <span className="relative inline-flex h-2 w-2 rounded-full bg-primary" />
       </span>
       <span className="min-w-0 leading-snug">
-        {chunkFailed ? "This tab is on an older version" : "A newer version is ready"}
+        {chunkFailed ? "This tab is on an older version" : "A newer version is ready."}
         <span className="ml-1.5 text-ink-muted">
-          {chunkFailed ? "· refresh to finish that action" : "· refresh to update"}
+          {chunkFailed ? "· refresh to finish that action" : "It will load by itself when you are free."}
         </span>
       </span>
       <button
         type="button"
-        onClick={reload}
+        onClick={() => void reload()}
         disabled={reloading}
         className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-[11px] font-bold text-white hover:bg-primary-ink disabled:opacity-80"
       >
         <RefreshCw size={14} strokeWidth={2} className={reloading ? "animate-spin" : ""} />
         {reloading ? "Refreshing…" : "Refresh now"}
+      </button>
+      <button
+        type="button"
+        onClick={() => setLater(true)}
+        className="shrink-0 rounded-full px-1.5 py-1.5 text-[11px] text-ink-muted hover:text-white"
+      >
+        Later
       </button>
     </div>
   );
