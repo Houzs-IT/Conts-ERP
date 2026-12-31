@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 import type { SavedMaterialCalculation } from '../../../../vendor/shared/material-formula';
 import { withSavedCalculation } from '../../../../vendor/scm/lib/material-calculation-queries';
 import {
-  UNSAVED_PAINTING_KEY, coveredMaterials, describeConflict, describePicked, findMoving, findProblems, hasChanges, listSelections, nameOfSelection, openListed, openNewSelection,
-  openSelection, pickShownProblems, readDefault, readWaste, settingsToTry, toCalculation, toDraft, withMeasurements, withSubCategory, withWork, type SelectionDraft,
+  UNSAVED_PAINTING_KEY, canSaveDraft, coveredMaterials, describeConflict, describePicked, findMoving, findProblems, hasChanges, listSelections, nameOfSelection, openListed, openNewSelection,
+  openSelection, pickShownProblems, readDefault, readWaste, settingsToTry, othersOfWork, toCalculation, toDraft, toDraftCalculation, withMeasurements, withSubCategory, withWork, type SelectionDraft,
 } from './calculationDraft';
 import { answerPieces } from './pieceAnswer';
 
@@ -113,6 +113,22 @@ describe('several formulas for one work', () => {
     expect(coveredMaterials(saved.draft.formula, [single], materials).map(({ id }) => id)).toEqual(['white']);
     expect(findMoving(saved.draft.formula, [saved])).toEqual({ subCategories: ['NIPPON'], materialIds: ['white'] });
     expect(findMoving(saved.draft.formula, [single])).toEqual({ subCategories: [], materialIds: [] });
+  });
+});
+
+describe('drafts', () => {
+  const drafted = openSelection({ ...painting, id: 'd1', ...toDraftCalculation(draftOf()) });
+
+  test('only a formula that orders never used can be saved as a draft', () => {
+    expect(canSaveDraft(openNewSelection())).toBe(true);
+    expect(canSaveDraft(drafted)).toBe(true);
+    expect(canSaveDraft(openSelection(painting))).toBe(false);
+    expect(canSaveDraft(openSelection({ ...painting, id: null, version: 0 }))).toBe(false);
+  });
+
+  test('a draft holds no SKUs, and saving it in full clears the mark', () => {
+    expect(othersOfWork([drafted], openSelection(painting))).toEqual([]);
+    expect(toCalculation(drafted.draft).formulas[0]).not.toHaveProperty('isDraft');
   });
 });
 

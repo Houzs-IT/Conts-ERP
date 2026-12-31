@@ -13,7 +13,7 @@ export interface CalculationChoices { works: WorkChoice[]; materials: MaterialCh
 export interface MaterialCalculationList { calculations: SavedMaterialCalculation[]; canEdit: boolean }
 
 export function withSavedCalculation(list: MaterialCalculationList, saved: SavedMaterialCalculation): MaterialCalculationList {
-  const others = list.calculations.filter(({ id, workSkuId }) => id !== saved.id && (id !== null || workSkuId !== saved.workSkuId));
+  const others = list.calculations.filter(({ id, formulas }) => id !== saved.id && (id !== null || formulas.at(0)?.id !== saved.formulas.at(0)?.id));
   return { ...list, calculations: [...others, saved].sort((left, right) => left.name.localeCompare(right.name)) };
 }
 

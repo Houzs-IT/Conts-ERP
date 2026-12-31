@@ -24,7 +24,7 @@ export function SelectionList({ entries, choices, openKey, canEdit, isBusy, onOp
           onClick={() => onOpen(entry.selectionKey)}
         >
           <strong className="block text-[13px] font-semibold text-ink">{nameOfSelection(entry, choices.works)}</strong>
-          <span className="block text-[12px] text-ink-secondary">{describePicked(entry.draft.formula, choices)}</span>
+          <span className="block text-[12px] text-ink-secondary">{entry.isDraft && 'Draft, '}{describePicked(entry.draft.formula, choices)}</span>
         </button>
       ))}
       {canEdit && <Button type="button" variant="ghost" className={`!justify-start !px-2.5 ${BUTTON_CLASS}`} disabled={isBusy} onClick={onAdd}><Plus size={14} strokeWidth={1.75} /> Add work</Button>}

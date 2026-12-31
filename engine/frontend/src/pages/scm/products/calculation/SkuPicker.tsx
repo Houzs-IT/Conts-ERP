@@ -41,8 +41,11 @@ export function SkuPicker({ formula, others, choices, onChange, onClose }: {
   const skuCounts = useMemo(() => countBySubCategory(active), [active]);
   const words = searchText.trim().toLowerCase().split(/\s+/);
   const isMatch = (name: string): boolean => words.every((word) => name.toLowerCase().includes(word));
-  const groups = choices.subCategories.filter(({ code, label }) => skuCounts.has(code) && isMatch(label));
   const matching = searchText.trim() ? active.filter(({ name }) => isMatch(name)) : [];
+  const matchingCodes = new Set(matching.map(({ subCategory }) => subCategory));
+  const groups = choices.subCategories
+    .filter(({ code, label }) => skuCounts.has(code) && (isMatch(label) || matchingCodes.has(code)))
+    .sort((left, right) => (skuCounts.get(right.code) ?? 0) - (skuCounts.get(left.code) ?? 0));
   const tickedCodes = new Set(formula.subCategories);
   const tickedIds = new Set(formula.materialIds);
   const otherCodes = new Set(others.flatMap(({ draft }) => draft.formula.subCategories));

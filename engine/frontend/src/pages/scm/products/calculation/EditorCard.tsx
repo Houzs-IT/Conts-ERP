@@ -2,7 +2,7 @@ import { useEffect, useRef, type ReactElement } from 'react';
 import { Button } from '../../../../components/Button';
 import { useConfirm } from '../../../../vendor/scm/components/ConfirmDialog';
 import type { CalculationChoices } from '../../../../vendor/scm/lib/material-calculation-queries';
-import { DELETE_FORMULA_QUESTION } from './calculationDraft';
+import { DELETE_FORMULA_QUESTION, canSaveDraft } from './calculationDraft';
 import { BUTTON_CLASS, CARD_CLASS, ErrorText, HELP_CLASS } from './fields';
 import { SelectionEditor } from './SelectionEditor';
 import type { SelectionDraftState } from './useSelectionDraft';
@@ -35,7 +35,7 @@ export function EditorCard({ state, choices, canEdit, onCancel, onManageWorks, f
 }
 
 function SaveBar({ state, onCancel }: { state: SelectionDraftState; onCancel: () => void }): ReactElement {
-  const { opened, savedText, failureText, isSaving, saveChanges, deleteOpened } = state;
+  const { opened, savedText, failureText, isSaving, saveChanges, saveDraft, deleteOpened } = state;
   const askConfirm = useConfirm();
   const confirmDelete = async (): Promise<void> => {
     if (await askConfirm(DELETE_FORMULA_QUESTION)) await deleteOpened();
@@ -46,6 +46,7 @@ function SaveBar({ state, onCancel }: { state: SelectionDraftState; onCancel: ()
       <p role="status" className={`${HELP_CLASS} empty:hidden`}>{savedText}</p>
       {failureText && <div className="basis-full text-right"><ErrorText>{failureText}</ErrorText></div>}
       <Button type="button" variant="secondary" className={BUTTON_CLASS} disabled={isSaving} onClick={onCancel}>Cancel</Button>
+      {canSaveDraft(opened) && <Button type="button" variant="secondary" className={BUTTON_CLASS} disabled={isSaving} onClick={() => void saveDraft()}>Save draft</Button>}
       <Button type="button" className={BUTTON_CLASS} disabled={isSaving} onClick={() => void saveChanges()}>{isSaving ? 'Saving...' : 'Save changes'}</Button>
     </div>
   );

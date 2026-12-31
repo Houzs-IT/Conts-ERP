@@ -1,5 +1,5 @@
 import {
-  MAX_WASTE_PERCENT, SKU_COVERS_LABEL, formulaProblem, renameInFormula,
+  MAX_WASTE_PERCENT, SKU_COVERS_LABEL, formulaProblem, isDraftCalculation, renameInFormula,
   type CalculationSettings, type MaterialCalculation, type MaterialFormula, type Measurement, type SavedMaterialCalculation,
 } from '../../../../vendor/shared/material-formula';
 import type { CalculationChoices, MaterialChoice, WorkChoice } from '../../../../vendor/scm/lib/material-calculation-queries';
@@ -18,9 +18,9 @@ const KEY_ID_LENGTH = 8;
 const SAVE_ONLY_PREFIX = 'blank';
 
 export interface NumberDraft { key: string; label: string; nameInFormula: string; unit: string; startsText: string }
-export interface FormulaDraft extends Omit<MaterialFormula, 'wastePercent'> { wasteText: string | null }
+export interface FormulaDraft extends Omit<MaterialFormula, 'wastePercent' | 'isDraft'> { wasteText: string | null }
 export interface SelectionDraft { workSkuId: string | null; measurements: NumberDraft[]; formula: FormulaDraft }
-export interface SelectionEntry { selectionKey: string; savedName: string; draft: SelectionDraft }
+export interface SelectionEntry { selectionKey: string; savedName: string; isDraft: boolean; draft: SelectionDraft }
 export interface OpenedSelection extends SelectionEntry { saved: { id: string; version: number } | null; startedAs: SelectionDraft }
 export type Problems = Readonly<Record<string, string>>;
 type TypedReading = ReturnType<typeof parseTypedAmount>;
@@ -43,12 +43,12 @@ export function toDraft({ workSkuId, measurements, formulas }: Omit<SavedMateria
 
 export function openNewSelection(): OpenedSelection {
   const draft: SelectionDraft = { workSkuId: null, measurements: [], formula: newFormula('') };
-  return { selectionKey: newKey('s'), savedName: '', saved: null, draft, startedAs: draft };
+  return { selectionKey: newKey('s'), savedName: '', isDraft: false, saved: null, draft, startedAs: draft };
 }
 
 export function openSelection({ id, version, name, ...calculation }: SavedMaterialCalculation): OpenedSelection {
   const draft = toDraft(calculation);
-  return { selectionKey: id ?? UNSAVED_PAINTING_KEY, savedName: name, saved: id === null ? null : { id, version }, draft, startedAs: draft };
+  return { selectionKey: id ?? UNSAVED_PAINTING_KEY, savedName: name, isDraft: isDraftCalculation(calculation), saved: id === null ? null : { id, version }, draft, startedAs: draft };
 }
 
 export function listSelections(calculations: readonly SavedMaterialCalculation[], opened: SelectionEntry): SelectionEntry[] {
@@ -70,7 +70,7 @@ export const isStarted = ({ measurements, formula }: SelectionDraft): boolean =>
   measurements.length + formula.subCategories.length + formula.materialIds.length > 0 || formula.text.trim() !== '';
 
 export const othersOfWork = (entries: readonly SelectionEntry[], opened: SelectionEntry): SelectionEntry[] =>
-  entries.filter(({ selectionKey, draft }) => selectionKey !== opened.selectionKey && draft.workSkuId !== null && draft.workSkuId === opened.draft.workSkuId);
+  entries.filter(({ selectionKey, draft, isDraft }) => !isDraft && selectionKey !== opened.selectionKey && draft.workSkuId !== null && draft.workSkuId === opened.draft.workSkuId);
 
 export function withWork(draft: SelectionDraft, workSkuId: string, entries: readonly SelectionEntry[]): SelectionDraft {
   const sibling = isStarted(draft) ? undefined : entries.find((entry) => entry.draft.workSkuId === workSkuId)?.draft;
@@ -108,6 +108,8 @@ export function findMoving({ subCategories, materialIds }: FormulaDraft, others:
   const ownedIds = new Set(others.flatMap(({ draft }) => draft.formula.materialIds));
   return { subCategories: subCategories.filter((code) => ownedCodes.has(code)), materialIds: materialIds.filter((id) => ownedIds.has(id)) };
 }
+
+export const canSaveDraft = ({ isDraft, saved, selectionKey }: OpenedSelection): boolean => isDraft || (saved === null && selectionKey !== UNSAVED_PAINTING_KEY);
 
 export const hasChanges = ({ draft, startedAs }: OpenedSelection): boolean => JSON.stringify(draft) !== JSON.stringify(startedAs);
 
@@ -166,6 +168,11 @@ const toFormula = ({ id, text, subCategories, materialIds, wasteText }: FormulaD
 
 export function toCalculation({ workSkuId, measurements, formula }: SelectionDraft): MaterialCalculation {
   return { workSkuId: workSkuId ?? '', measurements: toMeasurements(measurements), formulas: [toFormula(formula)] };
+}
+
+export function toDraftCalculation(draft: SelectionDraft): MaterialCalculation {
+  const calculation = toCalculation(draft);
+  return { ...calculation, formulas: calculation.formulas.map((formula) => ({ ...formula, isDraft: true })) };
 }
 
 function findNumberProblems(measurements: readonly NumberDraft[]): Record<string, string> {

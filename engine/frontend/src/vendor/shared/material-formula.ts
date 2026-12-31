@@ -11,7 +11,7 @@ export type CoverageUnit = (typeof COVERAGE_UNITS)[number];
 export type FormulaSign = '+' | '-' | '*' | '/';
 export interface PieceCoverage { amount: number; unit: CoverageUnit }
 export interface Measurement { key: string; label: string; unit: string; startsAt: number | null }
-export interface MaterialFormula { id: string; text: string; subCategories: string[]; materialIds: string[]; wastePercent: number; measurements?: Measurement[] }
+export interface MaterialFormula { id: string; text: string; subCategories: string[]; materialIds: string[]; wastePercent: number; isDraft?: boolean; measurements?: Measurement[] }
 export interface CalculationSettings { measurements: Measurement[]; formulas: MaterialFormula[] }
 export interface MaterialCalculation extends CalculationSettings { workSkuId: string }
 export interface SavedMaterialCalculation extends CalculationSettings { id: string | null; version: number; workSkuId: string | null; name: string }
@@ -177,6 +177,8 @@ export function formulaProblem(text: string, measurements: readonly NamedNumber[
 
 export const usesSkuCovers = (text: string): boolean =>
   readTokens(text, []).some((token) => token.kind === 'name' && token.key === SKU_COVERS_KEY);
+
+export const isDraftCalculation = ({ formulas }: Pick<CalculationSettings, 'formulas'>): boolean => formulas.some(({ isDraft }) => isDraft === true);
 
 export function settingsForFormula(settings: CalculationSettings, formulaId: string | undefined): FormulaSettings {
   const formula = settings.formulas.find(({ id }) => id === formulaId) ?? settings.formulas[0];

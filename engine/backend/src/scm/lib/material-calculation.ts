@@ -1,5 +1,5 @@
 import {
-  MAX_WASTE_PERCENT, SKU_COVERS_KEY, SKU_COVERS_LABEL, formulaProblem, repeatedMaterial,
+  MAX_FORMULA_LENGTH, MAX_WASTE_PERCENT, SKU_COVERS_KEY, SKU_COVERS_LABEL, formulaProblem, repeatedMaterial,
   type CalculationSettings, type MaterialCalculation, type MaterialFormula, type Measurement,
 } from '../shared/material-formula';
 
@@ -101,10 +101,11 @@ function readFormulaText(input: unknown, measurements: readonly Measurement[]): 
   return problem ? reject(problem) : text;
 }
 
+const readWastePercent = (input: unknown): number =>
+  typeof input === 'number' && isWithin(input, MAX_WASTE_PERCENT) ? input : reject(`Type the waste as a number from 0 to ${MAX_WASTE_PERCENT}, with up to ${MAX_DECIMALS} decimal places.`);
+
 function readFormula(entry: Record<string, unknown>, measurements: readonly Measurement[]): MaterialFormula {
-  const { wastePercent } = entry;
-  if (typeof wastePercent !== 'number' || !isWithin(wastePercent, MAX_WASTE_PERCENT)) return reject(`Type the waste as a number from 0 to ${MAX_WASTE_PERCENT}, with up to ${MAX_DECIMALS} decimal places.`);
-  return { id: readKey(entry.id, 'formula'), text: readFormulaText(entry.text, measurements), subCategories: readSubCategories(entry.subCategories), materialIds: readMaterialIds(entry.materialIds), wastePercent };
+  return { id: readKey(entry.id, 'formula'), text: readFormulaText(entry.text, measurements), subCategories: readSubCategories(entry.subCategories), materialIds: readMaterialIds(entry.materialIds), wastePercent: readWastePercent(entry.wastePercent) };
 }
 
 function readFormulas(input: unknown, measurements: readonly Measurement[], nameOf: NameOfMaterial): MaterialFormula[] {
@@ -127,6 +128,29 @@ export function readMaterialCalculation(input: unknown, nameOf = unnamedMaterial
     if (formulas.length > 1) return reject('Send one formula. Add another calculation for a different one.');
     if (formulas.some(({ subCategories, materialIds }) => subCategories.length + materialIds.length === 0)) return reject('Pick at least one raw material.');
     return { workSkuId, measurements, formulas };
+  });
+}
+
+const readDraftText = (input: unknown, maxLength: number): string =>
+  typeof input === 'string' && input.length <= maxLength && !input.includes('\0') ? input.trim() : reject(`Keep each text within ${maxLength} characters.`);
+
+export function readDraftCalculation(input: unknown): Checked<MaterialCalculation> {
+  return checked(() => {
+    if (!isRecord(input)) return reject('The request is not valid.');
+    const { workSkuId } = input;
+    if (typeof workSkuId !== 'string' || !ID_PATTERN.test(workSkuId)) return reject('Pick a work SKU.');
+    const measurements = readRecords(input.measurements, 'the inputs').map((entry): Measurement => {
+      const label = readDraftText(entry.label, NAME_MAX_LENGTH);
+      return { key: readKey(entry.key, 'input'), label, unit: readDraftText(entry.unit, UNIT_MAX_LENGTH), startsAt: readStartsAt(entry.startsAt, label) };
+    });
+    const [entry, ...extra] = readRecords(input.formulas, 'the formulas');
+    if (!isRecord(entry) || extra.length > 0) return reject('Send one formula. Add another calculation for a different one.');
+    return {
+      workSkuId, measurements, formulas: [{
+        id: readKey(entry.id, 'formula'), text: readDraftText(entry.text, MAX_FORMULA_LENGTH), subCategories: readSubCategories(entry.subCategories),
+        materialIds: readMaterialIds(entry.materialIds), wastePercent: readWastePercent(entry.wastePercent), isDraft: true,
+      }],
+    };
   });
 }
 
@@ -179,6 +203,7 @@ export function upgradeFormulas(input: unknown, measurements: readonly Measureme
     return [{
       id, text: typeof text === 'string' ? text : textFromParts(Array.isArray(parts) ? parts : [], measurements),
       subCategories: textsOf(entry.subCategories), materialIds: textsOf(entry.materialIds), wastePercent: typeof entry.wastePercent === 'number' ? entry.wastePercent : 0,
+      ...(entry.isDraft === true ? { isDraft: true } : {}),
     }];
   });
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { formulaFinder, solveFormula, type MaterialCalculation } from '../shared/material-formula';
-import { defaultPainting, readCalculationSettings, readDraftQuery, readMaterialCalculation, upgradeFormulas, withoutClaimed } from './material-calculation';
+import { defaultPainting, readCalculationSettings, readDraftCalculation, readDraftQuery, readMaterialCalculation, upgradeFormulas, withoutClaimed } from './material-calculation';
 
 const settings = defaultPainting();
 const [PAINT_FORMULA] = settings.formulas;
@@ -73,6 +73,20 @@ describe('what is accepted', () => {
     expect(readDraftQuery(JSON.stringify(draft))).toEqual({ ok: true, value: draft });
     expect(readDraftQuery(undefined)).toEqual({ ok: true, value: null });
     expect(readDraftQuery('{oops')).toEqual({ ok: false, message: 'The unsaved settings could not be read.' });
+  });
+});
+
+describe('a draft', () => {
+  it('keeps an unfinished calculation and stays marked when read back', () => {
+    const unfinished = { workSkuId: 'mfg-hacking', measurements: [{ key: 'n_1', label: '', unit: '', startsAt: null }], formulas: [{ ...PAINT_FORMULA, text: '({Wall', subCategories: ['NIPPON'], isDraft: true }] };
+    expect(readDraftCalculation(unfinished)).toEqual({ ok: true, value: unfinished });
+    expect(upgradeFormulas(unfinished.formulas, [])[0].isDraft).toBe(true);
+    expect(readDraftCalculation({ ...unfinished, workSkuId: '' })).toEqual({ ok: false, message: 'Pick a work SKU.' });
+  });
+
+  it('is no longer marked once saved in full', () => {
+    const saved = readMaterialCalculation(withFormula({ isDraft: true }));
+    expect(saved.ok && saved.value.formulas[0]).toEqual(PAINT_FORMULA);
   });
 });
 

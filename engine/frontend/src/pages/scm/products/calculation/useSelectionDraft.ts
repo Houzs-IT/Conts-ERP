@@ -1,9 +1,9 @@
 import { useState } from 'react';
 import { userErrorText } from '../../../../lib/error-sentences';
-import type { SavedMaterialCalculation } from '../../../../vendor/shared/material-formula';
+import type { MaterialCalculation, SavedMaterialCalculation } from '../../../../vendor/shared/material-formula';
 import { useDeleteMaterialCalculation, useSaveMaterialCalculation } from '../../../../vendor/scm/lib/material-calculation-queries';
 import {
-  describeConflict, findProblems, listSelections, openListed, openSelection, pickShownProblems, toCalculation,
+  describeConflict, findProblems, listSelections, openListed, openSelection, pickShownProblems, toCalculation, toDraftCalculation,
   type OpenedSelection, type Problems, type SelectionDraft, type SelectionEntry,
 } from './calculationDraft';
 
@@ -19,6 +19,7 @@ export interface SelectionDraftState {
   show: (selection: OpenedSelection) => void;
   changeDraft: (draft: SelectionDraft) => void;
   saveChanges: () => Promise<void>;
+  saveDraft: () => Promise<void>;
   deleteOpened: () => Promise<void>;
 }
 
@@ -47,18 +48,26 @@ export function useSelectionDraft(calculations: readonly SavedMaterialCalculatio
     if (selection.selectionKey !== opened.selectionKey) setPanelKey(selection.selectionKey);
     replaceOpened(selection);
   };
-  const saveChanges = async (): Promise<void> => {
-    clearMessages();
-    if (hasProblems) return setFailedSaveCount(failedSaveCount + 1);
+  const store = async (calculation: MaterialCalculation, doneText: string): Promise<void> => {
     try {
-      const { calculation } = await save.mutateAsync({ ...toCalculation(opened.draft), ...opened.saved });
-      replaceOpened(openSelection(calculation));
-      setSavedText('Saved.');
+      const saved = await save.mutateAsync({ ...calculation, ...opened.saved });
+      replaceOpened(openSelection(saved.calculation));
+      setSavedText(doneText);
     } catch (failure) {
       setSaveError(userErrorText(failure, 'The calculation could not be saved. Try again.'));
     }
   };
-
+  const saveChanges = async (): Promise<void> => {
+    clearMessages();
+    if (hasProblems) return setFailedSaveCount(failedSaveCount + 1);
+    await store(toCalculation(opened.draft), 'Saved.');
+  };
+  const saveDraft = async (): Promise<void> => {
+    clearMessages();
+    setFailedSaveCount(0);
+    if (opened.draft.workSkuId === null) return setSaveError('Pick the work first.');
+    await store(toDraftCalculation(opened.draft), 'Draft saved. Orders do not use it yet.');
+  };
   const deleteOpened = async (): Promise<void> => {
     if (!opened.saved) return;
     const { id: deletedId } = opened.saved;
@@ -72,7 +81,7 @@ export function useSelectionDraft(calculations: readonly SavedMaterialCalculatio
   };
 
   return {
-    opened, entries, panelKey, failedSaveCount, savedText, show, saveChanges, deleteOpened, isSaving: save.isPending || remove.isPending,
+    opened, entries, panelKey, failedSaveCount, savedText, show, saveChanges, saveDraft, deleteOpened, isSaving: save.isPending || remove.isPending,
     shownProblems: pickShownProblems(problems, failedSaveCount > 0),
     failureText: describeConflict(opened.saved, calculations) || saveError || (failedSaveCount > 0 && hasProblems ? 'Not saved. Fix the red fields.' : ''),
     changeDraft: (draft) => {

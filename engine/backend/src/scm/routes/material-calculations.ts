@@ -3,14 +3,14 @@ import type { Db } from '../../services/renovation/load';
 import type { Env, Variables } from '../env';
 import { requireActiveCompanyId, scopeToCompanyId } from '../lib/companyScope';
 import { canWriteScmConfig } from '../lib/houzs-perms';
-import { DEFAULT_PAINTING_FORMULA_ID, defaultPainting, readMaterialCalculation, withoutClaimed } from '../lib/material-calculation';
+import { DEFAULT_PAINTING_FORMULA_ID, defaultPainting, readDraftCalculation, readMaterialCalculation, withoutClaimed } from '../lib/material-calculation';
 import {
   loadListedWorkIds, loadRawSkus, loadRawSubCategories, loadStoredCalculations, loadWorkSkus, toSavedCalculation, toStoredCalculation,
   type RawSku, type StoredCalculation, type WorkSku,
 } from '../lib/material-calculation-store';
 import { litresOfSize } from '../lib/paint-tins';
 import { supabaseAuth } from '../middleware/auth';
-import { PAINTING_SUB_CATEGORY, type MaterialCalculation, type SavedMaterialCalculation } from '../shared/material-formula';
+import { PAINTING_SUB_CATEGORY, isDraftCalculation, type MaterialCalculation, type SavedMaterialCalculation } from '../shared/material-formula';
 
 type RouteContext = Context<{ Bindings: Env; Variables: Variables }>;
 interface CompanyCalculations { works: WorkSku[]; rawSkus: RawSku[]; stored: StoredCalculation[]; calculations: SavedMaterialCalculation[] }
@@ -33,9 +33,10 @@ async function loadCompanyCalculations(c: RouteContext, companyId: number): Prom
   return { works, rawSkus, stored, calculations: stored.map((row) => toSavedCalculation(row, works)) };
 }
 
-async function unsavedPainting(c: RouteContext, companyId: number, { works, stored }: Pick<CompanyCalculations, 'works' | 'stored'>): Promise<SavedMaterialCalculation | null> {
+async function unsavedPainting(c: RouteContext, companyId: number, { works, stored, calculations }: CompanyCalculations): Promise<SavedMaterialCalculation | null> {
   const paintingWorks = works.filter(({ subCategory }) => subCategory === PAINTING_SUB_CATEGORY);
-  const isCovered = stored.some(({ workSkuId, subCategories }) => (workSkuId === null
+  const draftIds = new Set(calculations.filter(isDraftCalculation).map(({ id }) => id));
+  const isCovered = stored.filter(({ id }) => !draftIds.has(id)).some(({ workSkuId, subCategories }) => (workSkuId === null
     ? subCategories.includes(PAINTING_SUB_CATEGORY)
     : paintingWorks.some(({ id }) => id === workSkuId)));
   if (isCovered) return null;
@@ -91,7 +92,7 @@ async function readRequest(c: RouteContext, companyId: number, ownId: string | n
     const sku = company.rawSkus.find(({ materialId }) => materialId === id);
     return sku ? sku.modelName ?? sku.name : 'A raw material';
   };
-  const checkedInput = readMaterialCalculation(body, nameOf);
+  const checkedInput = isDraftCalculation({ formulas: Array.isArray(body?.formulas) ? body.formulas : [] }) ? readDraftCalculation(body) : readMaterialCalculation(body, nameOf);
   const invalid = (message: string) => ({ refusal: refuse(c, 400, 'invalid_calculation', message) });
   if (!body || !checkedInput.ok) return invalid(checkedInput.ok ? 'The request is not valid.' : checkedInput.message);
   const calculation = checkedInput.value;
@@ -101,6 +102,7 @@ async function readRequest(c: RouteContext, companyId: number, ownId: string | n
   if (own?.workSkuId !== work.id && !(await loadListedWorkIds(database(c), companyId, [work])).has(work.id)) {
     return invalid(`${work.name} is not an active in-house SKU.`);
   }
+  if (own && isDraftCalculation(calculation) && !isDraftCalculation(own)) return invalid('Orders already use this formula, so it cannot go back to a draft.');
   const problem = materialRefusal(calculation, own, company.rawSkus);
   if (problem) return invalid(problem);
   return { body, calculation, work, company };
@@ -115,7 +117,7 @@ const savedOf = (row: Record<string, unknown>, { works }: CompanyCalculations): 
 
 async function takeFromOthers(c: RouteContext, companyId: number, saved: SavedMaterialCalculation, others: readonly SavedMaterialCalculation[]): Promise<{ message: string } | null> {
   const [claimed] = saved.formulas;
-  const changes = others.filter(({ id, workSkuId }) => id !== saved.id && workSkuId === saved.workSkuId).flatMap(({ id, version, formulas }) => {
+  const changes = others.filter((other) => other.id !== saved.id && other.workSkuId === saved.workSkuId && !isDraftCalculation(other)).flatMap(({ id, version, formulas }) => {
     const kept = formulas.map((formula) => withoutClaimed(formula, claimed));
     return JSON.stringify(kept) === JSON.stringify(formulas) ? [] : [{ id, version, formulas: kept }];
   });
@@ -127,9 +129,22 @@ async function takeFromOthers(c: RouteContext, companyId: number, saved: SavedMa
 
 async function answerSaved(c: RouteContext, companyId: number, row: Record<string, unknown>, company: CompanyCalculations, status: 200 | 201) {
   const calculation = savedOf(row, company);
+  if (isDraftCalculation(calculation)) return c.json({ ok: true, calculation }, status);
   const failure = await takeFromOthers(c, companyId, calculation, company.calculations);
   if (failure) return c.json({ error: 'save_failed', message: 'Saved, but some SKUs are still in the other formula. Reload and save again.', detail: failure.message }, 500);
   return c.json({ ok: true, calculation }, status);
+}
+
+// The default painting formula lives only in code until something is saved, so a second formula has to store it as well.
+async function keepDefaultPainting(c: RouteContext, companyId: number, { calculation, work, company }: SaveRequest): Promise<{ message: string } | null> {
+  const [claimed] = calculation.formulas;
+  if (isDraftCalculation(calculation) || claimed.id === DEFAULT_PAINTING_FORMULA_ID) return null;
+  const unsaved = await unsavedPainting(c, companyId, company);
+  if (unsaved?.workSkuId !== work.id) return null;
+  const formulas = unsaved.formulas.map((formula) => withoutClaimed(formula, claimed));
+  const { error } = await c.get('supabase').from(TABLE)
+    .insert({ ...toColumns({ workSkuId: work.id, measurements: unsaved.measurements, formulas }, work), company_id: companyId, updated_by: c.get('houzsUser')?.id ?? null });
+  return error;
 }
 
 export const materialCalculations = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -169,14 +184,8 @@ materialCalculations.post('/', async (c) => {
   if ('refusal' in request) return request.refusal;
   const { calculation, work } = request;
   const byUser = { company_id: company.companyId, updated_by: c.get('houzsUser')?.id ?? null };
-  const unsaved = await unsavedPainting(c, company.companyId, request.company);
-  // The default painting formula lives only in code until something is saved, so a second formula has to store it as well.
-  if (unsaved?.workSkuId === work.id && calculation.formulas[0].id !== DEFAULT_PAINTING_FORMULA_ID) {
-    const { measurements, formulas } = unsaved;
-    const kept = await c.get('supabase').from(TABLE)
-      .insert({ ...toColumns({ workSkuId: work.id, measurements, formulas: formulas.map((formula) => withoutClaimed(formula, calculation.formulas[0])) }, work), ...byUser });
-    if (kept.error) return saveFailed(c, kept.error);
-  }
+  const failure = await keepDefaultPainting(c, company.companyId, request);
+  if (failure) return saveFailed(c, failure);
   const { data, error } = await c.get('supabase').from(TABLE).insert({ ...toColumns(calculation, work), ...byUser }).select('*').single();
   if (error) return saveFailed(c, error);
   return answerSaved(c, company.companyId, data as Record<string, unknown>, request.company, 201);
@@ -190,6 +199,8 @@ materialCalculations.put('/:id', async (c) => {
   if ('refusal' in request) return request.refusal;
   const version = Number(request.body.version);
   if (!Number.isInteger(version) || version < 1 || version >= VERSION_LIMIT) return refuse(c, 400, 'invalid_calculation', 'Send the version you opened.');
+  const failure = await keepDefaultPainting(c, company.companyId, request);
+  if (failure) return saveFailed(c, failure);
   const { data, error } = await scopeToCompanyId(
     c.get('supabase').from(TABLE)
       .update({ ...toColumns(request.calculation, request.work), version: version + 1, updated_at: new Date().toISOString(), updated_by: c.get('houzsUser')?.id ?? null })

@@ -1,7 +1,7 @@
 import { litresOfSize, readPaintSaveRequest, resolvePaintSave, splitLineTins, tinMaterials, type PaintCalculation, type PaintOption, type PaintTin, type PaintWorkCatalog, type PieceSku, type SavedPaintLine, type SavedPaintLines } from "../../scm/lib/paint-tins";
 import { defaultPainting, type Checked } from "../../scm/lib/material-calculation";
 import { loadRawSkus, loadStoredCalculations, loadWorkSkus, toSavedCalculation, type RawSku, type StoredCalculation } from "../../scm/lib/material-calculation-store";
-import { formulaFinder, formulaProblem, PAINTING_SUB_CATEGORY, type CalculationSettings, type SavedMaterialCalculation } from "../../scm/shared/material-formula";
+import { formulaFinder, formulaProblem, isDraftCalculation, PAINTING_SUB_CATEGORY, type CalculationSettings, type SavedMaterialCalculation } from "../../scm/shared/material-formula";
 import { lineVisible, type CategoryScope } from "../categoryAccess";
 import { materialsClosedBy, PROJECT_SO, readLineMaterials, readPlans } from "./betaLines";
 import { isMissingRelation, type Db } from "./load";
@@ -49,7 +49,7 @@ async function loadPaintBook(db: Db, companyId: number): Promise<PaintBook> {
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
     .filter(({ workSkuId, subCategories }) => (workSkuId === null ? subCategories.includes(PAINTING_SUB_CATEGORY) : paintingWorks.some(({ id }) => id === workSkuId)))
     .map((row) => toSavedCalculation(row, works))
-    .filter(isUsable);
+    .filter((calculation) => !isDraftCalculation(calculation) && isUsable(calculation));
   const calculationsOf = (wantedId: string | null): SavedMaterialCalculation[] => usable.filter(({ workSkuId }) => workSkuId === wantedId);
   const mainWorkId = paintingWorks.find(({ code }) => code === MAIN_PAINTING_CODE)?.id;
   const mainId = usable.some(({ workSkuId }) => workSkuId === mainWorkId) ? mainWorkId : usable.at(0)?.workSkuId;
