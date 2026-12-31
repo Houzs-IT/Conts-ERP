@@ -44,7 +44,7 @@ vi.mock("../../components/Layout", () => ({ PageHeader: () => null }));
 
 const { ProductionOrderNew } = await import("./ProductionOrderNew");
 
-const supplierBox = () => screen.getByPlaceholderText<HTMLInputElement>("Type a supplier code or name");
+const supplierBox = () => screen.getByRole<HTMLInputElement>("textbox", { name: "Done by" });
 const itemBox = () => screen.getByPlaceholderText<HTMLInputElement>(/Type or pick our internal SKU/);
 const pickSupplier = async (name: string) => {
   fireEvent.focus(supplierBox());
