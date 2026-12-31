@@ -1,6 +1,6 @@
 import { type Env, all, one, nowIso } from './db';
 import { channexConfigured, channexListWebhooks } from './channex';
-import { OVERDUE_TASKS_SQL, UNREADABLE_DUE_TASKS_SQL, mytDayOf } from './taskDue';
+import { OVERDUE_TASKS_SQL, SWEEP_MARKS_STATES, UNREADABLE_DUE_TASKS_SQL, mytDayOf } from './taskDue';
 import { dayInMalaysia } from './format';
 import { overdueCleans } from './cleanOverdue';
 import { hostplatformConfigured, hostplatformProperties } from './hostplatform';
@@ -89,7 +89,21 @@ export async function screenCrashes(env: Env): Promise<Check> {
            COALESCE(sum(count) FILTER (WHERE kind <> 'crash'), 0)::int AS other
     FROM client_errors WHERE happened_at >= ?`, ago(DAY));
   const crashes = s?.crashes ?? 0;
-  const detail = (s?.other ?? 0) > 0 ? `${plural(s!.other, 'other fault')} on screens (errors, failed or slow requests) also recorded.` : undefined;
+  // Which screen crashed and which address the server failed on, so IT has somewhere to start. Both are addresses with
+  // record ids already taken out (src/lib/errorText.ts cleanAddress).
+  const worst = await all<{ kind: string; at: string; n: number }>(env, `
+    SELECT kind, at, n FROM (
+      SELECT kind, at, sum(count)::int AS n, row_number() OVER (PARTITION BY kind ORDER BY sum(count) DESC, at) AS rank
+      FROM (SELECT kind, CASE WHEN kind = 'crash' THEN page ELSE api END AS at, count FROM client_errors
+            WHERE happened_at >= ? AND kind IN ('crash', '5xx')) x
+      WHERE at <> '' GROUP BY kind, at) y
+    WHERE rank <= 3 ORDER BY kind, rank`, ago(DAY));
+  const named = (kind: string) => worst.filter(w => w.kind === kind).map(w => `${w.at} (${w.n})`).join(', ');
+  const detail = [
+    named('crash') && `Crashed: ${named('crash')}.`,
+    named('5xx') && `Server errors: ${named('5xx')}.`,
+    (s?.other ?? 0) > 0 && `${plural(s!.other, 'other fault')} on screens (errors, failed or slow requests) also recorded.`,
+  ].filter(Boolean).join(' ') || undefined;
   if (!crashes) return card({ value: '0', status: 'ok', summary: 'No screen failed to show', detail });
   return card({
     value: String(crashes), status: s!.people >= 5 || crashes >= 20 ? 'critical' : 'warning',
@@ -285,13 +299,16 @@ export async function measureHealth(env: Env, origin: string) {
     return { value: '—', status: 'warning', summary: r?.status ? `HostPlatform answered ${r.status}` : 'HostPlatform could not be reached', detail: 'Checked again in a few minutes.' };
   });
 
-  // The background worker leaves no record of running, so it is judged by the work it should have done.
+  // The background worker leaves no record of running, so it is judged by the work it should have done: a job past
+  // due for an hour that the sweep marks, and that nobody has touched in that hour (one picked up again after being
+  // marked is Assigned until the next sweep, which is not a fault).
   const jobs = guarded('jobs', 'Background jobs', async () => {
     const hourAgo = ago(HOUR);
-    const other = await one<{ n: number }>(env, `SELECT count(*)::int AS n FROM tasks WHERE ${OVERDUE_TASKS_SQL}`, hourAgo, mytDayOf(hourAgo));
+    const other = await one<{ n: number }>(env, `SELECT count(*)::int AS n FROM tasks WHERE ${OVERDUE_TASKS_SQL}
+      AND state IN (SELECT jsonb_array_elements_text(?::text::jsonb)) AND updated_at < ?`, hourAgo, mytDayOf(hourAgo), JSON.stringify(SWEEP_MARKS_STATES), hourAgo);
     const unreadable = await one<{ n: number }>(env, `SELECT count(*)::int AS n FROM tasks WHERE ${UNREADABLE_DUE_TASKS_SQL}`);
     // A cleaning job falls due by the one overdue rule (src/lib/cleanOverdue.ts); an hour past it, the sweep should have marked it.
-    const cleans = (await overdueCleans(env, Date.now() - HOUR)).filter(t => ['open', 'assigned', 'in_progress'].includes(t.state)).length;
+    const cleans = (await overdueCleans(env, Date.now() - HOUR)).filter(t => SWEEP_MARKS_STATES.includes(t.state) && t.updated_at < hourAgo).length;
     const tasks = { n: (other?.n ?? 0) + cleans };
     const mail = await one<{ n: number }>(env, "SELECT count(*)::int AS n FROM notification_log WHERE state = 'queued' AND channel <> 'in_app' AND queued_at < ?", ago(DAY));
     const left = [

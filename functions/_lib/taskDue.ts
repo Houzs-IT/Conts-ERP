@@ -17,6 +17,11 @@ export const OPEN_TASK_STATES_SQL = `('open','assigned','in_progress','reopened'
 const ISO_TS = `~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'`;
 const DATE_ONLY = `~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'`;
 
+/** The states the sweep turns into Overdue, and so the only ones the health card can call unmarked. A job someone
+ *  has started is left "in progress": moving it put Start back on the cleaner's phone and hid Mark complete while
+ *  they were cleaning (31 Dec 2026). Every screen reads lateness from the deadline, so it still shows as overdue. */
+export const SWEEP_MARKS_STATES = ['open', 'assigned', 'reopened'];
+
 /** WHERE fragment; bind two parameters in this order: an ISO timestamp, then a Malaysia day (YYYY-MM-DD). */
 export const OVERDUE_TASKS_SQL = `state IN ${OPEN_TASK_STATES_SQL} AND kind NOT IN ${CLEAN_KINDS_SQL} AND due_at IS NOT NULL
       AND ((due_at ${ISO_TS} AND due_at::timestamptz < ?::timestamptz) OR (due_at ${DATE_ONLY} AND due_at::date < ?::date))`;

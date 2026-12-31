@@ -24,7 +24,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     WHERE t.state != 'resolved' AND t.kind IN ('turnover','deep_clean','light_clean')
       AND t.next_guest_at IS NOT NULL
       AND t.next_guest_at::timestamptz BETWEEN now() - interval '6 hours' AND now() + interval '24 hours'
-      AND (t.assignee_id IS NULL OR t.state = 'overdue')
+      AND (t.assignee_id IS NULL OR t.state = 'overdue' OR (t.state = 'in_progress' AND t.next_guest_at::timestamptz < now()))
     ORDER BY t.next_guest_at LIMIT 5`);
   for (const r of risky) {
     const mins = Math.round(Number(r.minutes_left));
