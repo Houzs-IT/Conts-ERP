@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   created: {} as Record<string, unknown>,
   refused: [] as Array<{ code: string; message: string; field: string }>,
   answer: {} as unknown,
+  projects: [] as unknown[],
   notify: vi.fn(async (_opts: { title: string; body?: unknown }): Promise<void> => undefined),
 }));
 const sent = h.sent as Sent[];
@@ -27,8 +28,9 @@ vi.mock("../../vendor/scm/lib/authed-fetch", async (orig) => ({
       h.sent.push({ path, method, body: JSON.parse(String(init?.body ?? "{}")) as unknown });
       h.events.push(`${method} ${path}`);
     }
-    if (path === "/renovation-so-info/lists") return Promise.resolve({ ready: h.isRenovation, renovationMode: h.isRenovation, propertyTypes: [{ label: "Condominium", active: true }], layouts: [{ label: "Studio", bedrooms: 0, bathrooms: 1, active: true }] });
+    if (path === "/renovation-so-info/lists") return Promise.resolve({ ready: h.isRenovation, renovationMode: h.isRenovation, propertyTypes: [{ label: "Condominium", active: true }], layouts: [{ id: 1, label: "Studio", bedrooms: 0, bathrooms: 1, active: true }] });
     if (path === "/renovation/brands") return Promise.resolve({ brands: [{ brandId: 1, name: "Brand one", active: true, hasProfile: true }, { brandId: 2, name: "Brand two", active: true, hasProfile: true }] });
+    if (path.startsWith("/renovation-so-info/projects?q=")) return Promise.resolve({ data: h.projects });
     if (path === "/renovation/terms") return Promise.resolve({ templates: [] });
     if (path === "/mfg-sales-orders/ir-quote/Q-ID") return Promise.resolve(h.answer);
     if (path === "/mfg-sales-orders/ir-quote/Q-ID/order") return Promise.resolve({ ok: true });
@@ -91,7 +93,7 @@ const press = (name: RegExp) => fireEvent.click(screen.getByRole("button", { nam
 const orders = () => sent.filter((s) => s.path === "/mfg-sales-orders");
 
 describe("New Sales Order from an IR CRM quotation", () => {
-  beforeEach(() => { h.sent.length = 0; h.events.length = 0; h.refused = []; h.created = {}; h.isRenovation = true; h.notify.mockClear(); h.answer = answer(); localStorage.clear(); });
+  beforeEach(() => { h.sent.length = 0; h.events.length = 0; h.refused = []; h.created = {}; h.isRenovation = true; h.notify.mockClear(); h.answer = answer(); h.projects = []; localStorage.clear(); });
   afterEach(cleanup);
 
   it("fills the customer and items, blocks Create until every item has a product, then raises one order at the quoted money", async () => {
@@ -114,6 +116,22 @@ describe("New Sales Order from an IR CRM quotation", () => {
     expect(items.map((i) => i.itemCode)).toEqual(["SOFA-1", "LAMP-9"]);
     expect(items.reduce((a, i) => a + Number(i.qty) * Number(i.unitPriceSen) - Number(i.discountSen), 0)).toBe(22_000);
     expect(sent.find((s) => s.path.endsWith("/ir-quote/Q-ID/order"))?.body).toEqual({ docNo: DOC });
+  });
+  it("fills the layout, and puts the order under the project the quotation names", async () => {
+    const named = answer();
+    h.answer = { ...named, quote: { ...named.quote, customer: { ...named.quote.customer, project: "Vista A-1", layout: "studio" } } };
+    h.projects = [{ id: 7, code: "PRJ-7", name: "Vista A-1", customerName: "", customerPhone: "", customerEmail: "", salespersonId: "", salespersonName: "", address1: "", address2: "", state: "", city: "", postcode: "", country: "", salesLocation: "", siteAddress: "",
+      building: "", unitNo: "", propertyType: "", layoutLabel: "", bedrooms: null, bathrooms: null, builtUpSqft: null, landAreaSqft: null, landSize: "", startDate: null, endDate: null }];
+    mount();
+    expect(await screen.findByText("PRJ-7")).toBeTruthy();
+    expect((screen.getByLabelText(/^Layout/) as HTMLSelectElement).selectedOptions[0]!.textContent).toBe("Studio");
+    expect(screen.getByDisplayValue("Lim Mei Hua")).toBeTruthy();
+  });
+  it("leaves the project to the person when none fits, the box already searching for it", async () => {
+    const named = answer();
+    h.answer = { ...named, quote: { ...named.quote, customer: { ...named.quote.customer, project: "Astrum" } } };
+    mount();
+    expect((await screen.findByPlaceholderText("Search project, building or customer") as HTMLInputElement).value).toBe("Astrum");
   });
   it("says so when the quotation is already an order", async () => {
     h.answer = answer("SO-1");

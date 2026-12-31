@@ -144,7 +144,7 @@ import { useStartingTerms } from '../../lib/renovation/paymentTerms';
 import { contractNotice, type ContractOutcome } from '../../conts/newContract';
 import { parseBedrooms } from '../../vendor/shared/renovation-property';
 import { IrQuoteNotice, NoSkuNote } from '../../conts/IrQuoteNotice';
-import { blockWith, irQuoteApi, keepQuotedPrice, seedFromIrQuote, unmatchedProblems } from '../../conts/irQuote';
+import { blockWith, irQuoteApi, keepQuotedPrice, projectOfQuote, projectSearchOf, seedFromIrQuote, unmatchedProblems } from '../../conts/irQuote';
 import { headerFromParty } from '../renovation/QuotationCustomerCard';
 import { QuotationCards, QuotationFormTotals, QuotationNotices } from './renovationQuotationChrome';
 import { QUOTE_DISCOUNT_CODE, blockFromQuote, discountIntoForm, discountLinesToHeader, grossSen, marksAfterRoomChange, newPageFor, packageIntoForm, partyFromBlock, sectionsFromForm, seedQuoteForm, soFieldsFromBlock, withoutPackageRows, type QuoteSources } from './renovationQuotationForm';
@@ -2162,14 +2162,21 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
   useEffect(() => {
     if (!irQuote.data || irSeeded.current || renoListsQ.isLoading) return;
     irSeeded.current = true;
-    const seed = seedFromIrQuote(irQuote.data.quote, newLine, (renoListsQ.data?.propertyTypes ?? []).map((t) => t.label));
-    applyBlock(blockWith(blockRef.current, seed.block));
+    const seed = seedFromIrQuote(irQuote.data.quote, newLine, (renoListsQ.data?.propertyTypes ?? []).map((t) => t.label), renoListsQ.data?.layouts);
+    blockRef.current = blockWith(blockRef.current, seed.block); // its project is laid over this, however soon it is found
+    applyBlock(blockRef.current);
     setLines(seed.lines);
     setRenoRooms(seed.rooms);
     setRenoLineRoom(seed.lineRoom);
     setIrUnmatched(seed.unmatched);
     setNote(seed.note);
-  }, [irQuote.data, renoListsQ.isLoading, renoListsQ.data, applyBlock]);
+    /* Its project, when exactly one fits; else the person picks it, the box already searching for it. */
+    const quote = irQuote.data.quote, search = projectSearchOf(quote);
+    if (!renoListsQ.data?.renovationMode || !search) return;
+    soInfoApi.projects(search)
+      .then((r) => { const p = projectOfQuote(quote, r.data); if (p && blockRef.current.projectId == null) pickRenoProject(p); })
+      .catch(() => undefined);
+  }, [irQuote.data, renoListsQ.isLoading, renoListsQ.data, applyBlock, pickRenoProject]);
   /* Opened from a project (?projectId=): everything prefilled from it. */
   const renoProjectParam = searchParams.get('projectId');
   useEffect(() => {
@@ -2815,6 +2822,7 @@ export const SalesOrderNew = ({ asQuotation = false }: { asQuotation?: boolean }
           lists={renoListsQ.data}
           project={renoProject}
           onPickProject={pickRenoProject}
+          projectSearch={irQuote.data ? projectSearchOf(irQuote.data.quote) : undefined}
           missing={renoMissing}
           isNew
           isProjectRequired={!asQuotation}

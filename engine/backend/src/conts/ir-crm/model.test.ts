@@ -41,6 +41,10 @@ describe("quotations in", () => {
     expect(parseHandoff(body()).ok).toBe(true);
     expect(parseHandoff(body({ totalSen: 19_501 }))).toMatchObject({ ok: false, error: expect.stringContaining("add up") });
   });
+  it("keeps the project and the layout the quotation names, blank when it names none", () => {
+    expect(parseHandoff(body({ customer: { name: "Lim", project: "Astrum", layout: "2 bed 2 bath" } }))).toMatchObject({ handoff: { customer: { project: "Astrum", layout: "2 bed 2 bath" } } });
+    expect(parseHandoff(body())).toMatchObject({ handoff: { customer: { project: "", layout: "" } } });
+  });
   it("refuses a missing customer, no items, a bad price and a bad quantity", () => {
     for (const over of [{ customer: {} }, { rooms: [] }, { quoteRef: "" },
       { rooms: [{ name: "A", lines: [{ name: "X", qty: 1, unitPriceSen: -1 }] }] }, { rooms: [{ name: "A", lines: [{ name: "X", qty: 0, unitPriceSen: 1 }] }] }])

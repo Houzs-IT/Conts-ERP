@@ -49,7 +49,7 @@ export interface HandoffLine { code: string; name: string; description: string; 
 export interface HandoffRoom { name: string; lines: HandoffLine[] }
 export interface Handoff {
   quoteRef: string; salesperson: string; quoteDate: string;
-  customer: { name: string; phone: string; email: string; building: string; unitNo: string; address: string; propertyType: string; builtUpSqft: string };
+  customer: { name: string; phone: string; email: string; building: string; unitNo: string; address: string; propertyType: string; builtUpSqft: string; project: string; layout: string };
   rooms: HandoffRoom[]; discountSen: number; totalSen: number; note: string;
 }
 
@@ -70,6 +70,7 @@ export function parseHandoff(body: unknown): { ok: true; handoff: Handoff } | { 
   const customer = {
     name: text(c.name, 200), phone: text(c.phone, 40), email: text(c.email, 200), building: text(c.building, 200), unitNo: text(c.unitNo, 80),
     address: text(c.address, 500), propertyType: text(c.propertyType, 80), builtUpSqft: text(c.builtUpSqft, 20),
+    project: text(c.project, 200), layout: text(c.layout, 80),
   };
   if (!customer.name) return no("The quotation has no customer name.");
   if (!Array.isArray(body.rooms) || body.rooms.length > MAX_ROOMS) return no("The quotation's rooms could not be read.");
