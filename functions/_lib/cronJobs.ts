@@ -1,7 +1,7 @@
 import { type Env, all, one, run, audit, nowIso, runAsImport } from './db';
 import { numericDate } from './format';
 import { ensureTurnovers, replanTurnover } from './cleaning';
-import { OVERDUE_TASKS_SQL, mytDayOf } from './taskDue';
+import { OVERDUE_TASKS_SQL, SWEEP_MARKS_STATES, mytDayOf } from './taskDue';
 import { overdueCleans } from './cleanOverdue';
 import { cleanDeadline } from '../../src/lib/cleanOverdue';
 import { hostplatformConfigured, hostplatformProperties, hostplatformReservationPage, type HpReservation } from './hostplatform';
@@ -323,7 +323,8 @@ export async function overdueSweep(env: Env, o: RunOptions = {}): Promise<JobRep
   const others = await all<{ id: string; due_at: string; kind: string; state: string }>(env, `
     SELECT id, due_at, kind, state FROM tasks
     WHERE ${OVERDUE_TASKS_SQL}`, now, mytDayOf(now));
-  const tasks = [...cleans.map(t => ({ id: t.id, kind: t.kind, state: t.state })), ...others];
+  // A started job is announced like the others but keeps its state (SWEEP_MARKS_STATES).
+  const tasks = [...cleans, ...others].filter(t => SWEEP_MARKS_STATES.includes(t.state)).map(t => ({ id: t.id, state: t.state }));
   const recentCleans = [
     ...cleans.filter(t => cleanDeadline(t.day, t.checkIn) >= weekAgo),
     ...others.filter(t => t.kind === 'inspection' && Date.parse(t.due_at) >= weekAgo),

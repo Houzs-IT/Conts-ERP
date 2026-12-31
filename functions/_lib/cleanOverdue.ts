@@ -21,18 +21,18 @@ export async function standardCheckIn(env: Env): Promise<string> {
   return rows.find(r => r.key === 'operations.checkIn')?.value ?? rows.find(r => r.key === 'ops.check_in')?.value ?? '15:00';
 }
 
-export interface OpenClean { id: string; state: string; kind: string; due_at: string | null; day: string; checkIn: string | null }
+export interface OpenClean { id: string; state: string; kind: string; due_at: string | null; updated_at: string; day: string; checkIn: string | null }
 
 /** Open cleaning jobs on or before `today` that are overdue at `now` by the one rule. With `ids`, only those jobs. */
 export async function overdueCleans(env: Env, now: number, opts: { ids?: string[] } = {}): Promise<OpenClean[]> {
   const today = new Date(now + 8 * 3600e3).toISOString().slice(0, 10);
   const std = await standardCheckIn(env);
-  const rows = await all<{ id: string; state: string; kind: string; due_at: string | null; day: string; next_guest_at: string | null; stay_time: string | null }>(env, `
-    SELECT t.id, t.state, t.kind, t.due_at, ${CLEAN_DAY_SQL('t')} AS day, t.next_guest_at, ${NEXT_STAY_TIME_SQL('t')} AS stay_time
+  const rows = await all<{ id: string; state: string; kind: string; due_at: string | null; updated_at: string; day: string; next_guest_at: string | null; stay_time: string | null }>(env, `
+    SELECT t.id, t.state, t.kind, t.due_at, t.updated_at, ${CLEAN_DAY_SQL('t')} AS day, t.next_guest_at, ${NEXT_STAY_TIME_SQL('t')} AS stay_time
     FROM tasks t
     WHERE t.kind IN ${CLEAN_KINDS_SQL} AND t.state != 'resolved' AND ${CLEAN_DAY_SQL('t')} <= ?
       ${opts.ids ? 'AND t.id IN (SELECT jsonb_array_elements_text(?::text::jsonb))' : ''}`, today, ...(opts.ids ? [JSON.stringify(opts.ids)] : []));
   return rows
-    .map(r => ({ id: r.id, state: r.state, kind: r.kind, due_at: r.due_at, day: r.day, checkIn: nextCheckIn({ day: r.day, reservationTime: r.stay_time, taskNextGuestAt: r.next_guest_at, standard: std }) }))
+    .map(r => ({ id: r.id, state: r.state, kind: r.kind, due_at: r.due_at, updated_at: r.updated_at, day: r.day, checkIn: nextCheckIn({ day: r.day, reservationTime: r.stay_time, taskNextGuestAt: r.next_guest_at, standard: std }) }))
     .filter(r => isCleanOverdue({ day: r.day, checkIn: r.checkIn, done: false }, now));
 }
