@@ -102,6 +102,9 @@ test('the server stores only what it can trust, and the health card counts it', 
   assert.ok(row.happened_at > '2000', 'a clock far off is replaced by the server time');
   let card = await screenCrashes(env);
   assert.deepEqual([card.value, card.status, card.summary], ['2', 'warning', '2 crashes on 1 screen for 1 person']);
+  assert.equal(card.detail, 'Crashed: /units/:id (2).');
+  await post('ZZTEST One', [{ kind: '5xx', page: '/units', api: '/units/123456789012', status: 500, message: 'answered 500', count: 3 }]);
+  assert.equal((await screenCrashes(env)).detail, 'Crashed: /units/:id (2). Server errors: /units/:id (3). 3 other faults on screens (errors, failed or slow requests) also recorded.');
   for (const n of ['Two', 'Three', 'Four', 'Five']) await post(`ZZTEST ${n}`, [{ ...crash, count: 1 }]);
   card = await screenCrashes(env);
   assert.deepEqual([card.value, card.status], ['6', 'critical']);
