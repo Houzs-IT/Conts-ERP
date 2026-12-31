@@ -3,9 +3,9 @@ import type { Db } from '../../services/renovation/load';
 import type { Env, Variables } from '../env';
 import { requireActiveCompanyId, scopeToCompanyId } from '../lib/companyScope';
 import { canWriteScmConfig } from '../lib/houzs-perms';
-import { defaultPainting, readMaterialCalculation } from '../lib/material-calculation';
+import { DEFAULT_PAINTING_FORMULA_ID, defaultPainting, readMaterialCalculation, withoutClaimed } from '../lib/material-calculation';
 import {
-  loadListedWorkIds, loadRawSkus, loadStoredCalculations, loadWorkSkus, toSavedCalculation, toStoredCalculation, upgradeMaterials,
+  loadListedWorkIds, loadRawSkus, loadRawSubCategories, loadStoredCalculations, loadWorkSkus, toSavedCalculation, toStoredCalculation,
   type RawSku, type StoredCalculation, type WorkSku,
 } from '../lib/material-calculation-store';
 import { litresOfSize } from '../lib/paint-tins';
@@ -19,13 +19,10 @@ const TABLE = 'material_calculations';
 const MAIN_PAINTING_CODE = 'RN-PAINTING';
 const UUID_PATTERN = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const VERSION_LIMIT = 2_147_483_647;
-const UNIQUE_VIOLATION = '23505';
 
 const refuse = (c: RouteContext, status: 400 | 403 | 404 | 409, error: string, message: string) => c.json({ error, message }, status);
-const workTaken = (c: RouteContext, workName: string) => refuse(c, 409, 'work_taken', `There is already a calculation for ${workName}.`);
-const saveFailed = (c: RouteContext, failure: { code?: string; message: string }, workName: string) => (failure.code === UNIQUE_VIOLATION
-  ? workTaken(c, workName)
-  : c.json({ error: 'save_failed', message: 'The calculation could not be saved. Try again.', detail: failure.message }, 500));
+const saveFailed = (c: RouteContext, failure: { message: string }) =>
+  c.json({ error: 'save_failed', message: 'The calculation could not be saved. Try again.', detail: failure.message }, 500);
 
 const database = (c: RouteContext): Db => c.env.DB as unknown as Db;
 const byName = (left: { name: string }, right: { name: string }): number => left.name.localeCompare(right.name);
@@ -33,10 +30,10 @@ const byName = (left: { name: string }, right: { name: string }): number => left
 async function loadCompanyCalculations(c: RouteContext, companyId: number): Promise<CompanyCalculations> {
   const db = database(c);
   const [works, rawSkus, stored] = await Promise.all([loadWorkSkus(db, companyId), loadRawSkus(db, companyId), loadStoredCalculations(db, companyId)]);
-  return { works, rawSkus, stored, calculations: stored.map((row) => toSavedCalculation(row, works, rawSkus)) };
+  return { works, rawSkus, stored, calculations: stored.map((row) => toSavedCalculation(row, works)) };
 }
 
-async function unsavedPainting(c: RouteContext, companyId: number, { works, rawSkus, stored }: CompanyCalculations): Promise<SavedMaterialCalculation | null> {
+async function unsavedPainting(c: RouteContext, companyId: number, { works, stored }: Pick<CompanyCalculations, 'works' | 'stored'>): Promise<SavedMaterialCalculation | null> {
   const paintingWorks = works.filter(({ subCategory }) => subCategory === PAINTING_SUB_CATEGORY);
   const isCovered = stored.some(({ workSkuId, subCategories }) => (workSkuId === null
     ? subCategories.includes(PAINTING_SUB_CATEGORY)
@@ -47,13 +44,13 @@ async function unsavedPainting(c: RouteContext, companyId: number, { works, rawS
     const listedIds = await loadListedWorkIds(database(c), companyId, paintingWorks);
     work = paintingWorks.find(({ id }) => listedIds.has(id));
   }
-  return work ? { id: null, version: 0, workSkuId: work.id, name: work.name, ...defaultPainting(upgradeMaterials(rawSkus)) } : null;
+  return work ? { id: null, version: 0, workSkuId: work.id, name: work.name, ...defaultPainting() } : null;
 }
 
 function materialChoice(materialId: string, skus: readonly RawSku[]) {
   const activeSkus = skus.filter(({ isActive }) => isActive);
   const shown = activeSkus.length > 0 ? activeSkus : skus;
-  const choice = { id: materialId, name: shown[0].modelName ?? shown[0].name, isActive: activeSkus.length > 0 };
+  const choice = { id: materialId, name: shown[0].modelName ?? shown[0].name, subCategory: shown[0].subCategory, isActive: activeSkus.length > 0 };
   const tins = shown.filter(({ sizeLabel }) => litresOfSize(sizeLabel) > 0);
   if (tins.length === 0) {
     const piece = shown.find(({ covers }) => covers !== null);
@@ -78,7 +75,7 @@ function materialChoices(rawSkus: readonly RawSku[], calculations: readonly Save
 }
 
 function materialRefusal(calculation: MaterialCalculation, own: SavedMaterialCalculation | undefined, rawSkus: readonly RawSku[]): string | null {
-  const allowedIds = new Set([...upgradeMaterials(rawSkus).map(({ id }) => id), ...(own?.formulas.flatMap(({ materialIds }) => materialIds) ?? [])]);
+  const allowedIds = new Set([...rawSkus.filter(({ isActive }) => isActive).map(({ materialId }) => materialId), ...(own?.formulas.flatMap(({ materialIds }) => materialIds) ?? [])]);
   const unknownId = calculation.formulas.flatMap(({ materialIds }) => materialIds).find((id) => !allowedIds.has(id));
   if (unknownId === undefined) return null;
   const sku = rawSkus.find(({ materialId }) => materialId === unknownId);
@@ -106,7 +103,6 @@ async function readRequest(c: RouteContext, companyId: number, ownId: string | n
   }
   const problem = materialRefusal(calculation, own, company.rawSkus);
   if (problem) return invalid(problem);
-  if (company.calculations.some(({ id, workSkuId }) => id !== ownId && workSkuId === work.id)) return { refusal: workTaken(c, work.name) };
   return { body, calculation, work, company };
 }
 
@@ -114,8 +110,27 @@ const toColumns = ({ measurements, formulas }: MaterialCalculation, work: WorkSk
   name: work.name, sub_categories: work.subCategory ? [work.subCategory] : [], work_sku_id: work.id, measurements, formulas,
 });
 
-const savedOf = (row: Record<string, unknown>, { works, rawSkus }: CompanyCalculations): SavedMaterialCalculation =>
-  toSavedCalculation(toStoredCalculation(row), works, rawSkus);
+const savedOf = (row: Record<string, unknown>, { works }: CompanyCalculations): SavedMaterialCalculation =>
+  toSavedCalculation(toStoredCalculation(row), works);
+
+async function takeFromOthers(c: RouteContext, companyId: number, saved: SavedMaterialCalculation, others: readonly SavedMaterialCalculation[]): Promise<{ message: string } | null> {
+  const [claimed] = saved.formulas;
+  const changes = others.filter(({ id, workSkuId }) => id !== saved.id && workSkuId === saved.workSkuId).flatMap(({ id, version, formulas }) => {
+    const kept = formulas.map((formula) => withoutClaimed(formula, claimed));
+    return JSON.stringify(kept) === JSON.stringify(formulas) ? [] : [{ id, version, formulas: kept }];
+  });
+  const results = await Promise.all(changes.map(({ id, version, formulas }) => scopeToCompanyId(
+    c.get('supabase').from(TABLE).update({ formulas, version: version + 1 }).eq('id', id).eq('version', version), companyId,
+  )));
+  return results.map(({ error }: { error: { message: string } | null }) => error).find((error) => error !== null) ?? null;
+}
+
+async function answerSaved(c: RouteContext, companyId: number, row: Record<string, unknown>, company: CompanyCalculations, status: 200 | 201) {
+  const calculation = savedOf(row, company);
+  const failure = await takeFromOthers(c, companyId, calculation, company.calculations);
+  if (failure) return c.json({ error: 'save_failed', message: 'Saved, but some SKUs are still in the other formula. Reload and save again.', detail: failure.message }, 500);
+  return c.json({ ok: true, calculation }, status);
+}
 
 export const materialCalculations = new Hono<{ Bindings: Env; Variables: Variables }>();
 materialCalculations.use('*', supabaseAuth);
@@ -140,11 +155,11 @@ materialCalculations.get('/choices', async (c) => {
   if (!company.ok) return c.json(company.refusal, 409);
   const db = database(c);
   const { works, rawSkus, stored, calculations } = await loadCompanyCalculations(c, company.companyId);
-  const listedIds = await loadListedWorkIds(db, company.companyId, works);
+  const [listedIds, subCategories] = await Promise.all([loadListedWorkIds(db, company.companyId, works), loadRawSubCategories(db)]);
   const usedIds = new Set(stored.map(({ workSkuId }) => workSkuId));
   const offered = works.filter(({ id }) => listedIds.has(id) || usedIds.has(id))
     .map(({ id, code, name }) => ({ id, code, name, isListed: listedIds.has(id) }));
-  return c.json({ works: offered.sort(byName), materials: materialChoices(rawSkus, calculations) });
+  return c.json({ works: offered.sort(byName), materials: materialChoices(rawSkus, calculations), subCategories });
 });
 
 materialCalculations.post('/', async (c) => {
@@ -152,10 +167,19 @@ materialCalculations.post('/', async (c) => {
   if (!company.ok) return c.json(company.refusal, 409);
   const request = await readRequest(c, company.companyId, null);
   if ('refusal' in request) return request.refusal;
-  const { data, error } = await c.get('supabase').from(TABLE)
-    .insert({ ...toColumns(request.calculation, request.work), company_id: company.companyId, updated_by: c.get('houzsUser')?.id ?? null }).select('*').single();
-  if (error) return saveFailed(c, error, request.work.name);
-  return c.json({ ok: true, calculation: savedOf(data as Record<string, unknown>, request.company) }, 201);
+  const { calculation, work } = request;
+  const byUser = { company_id: company.companyId, updated_by: c.get('houzsUser')?.id ?? null };
+  const unsaved = await unsavedPainting(c, company.companyId, request.company);
+  // The default painting formula lives only in code until something is saved, so a second formula has to store it as well.
+  if (unsaved?.workSkuId === work.id && calculation.formulas[0].id !== DEFAULT_PAINTING_FORMULA_ID) {
+    const { measurements, formulas } = unsaved;
+    const kept = await c.get('supabase').from(TABLE)
+      .insert({ ...toColumns({ workSkuId: work.id, measurements, formulas: formulas.map((formula) => withoutClaimed(formula, calculation.formulas[0])) }, work), ...byUser });
+    if (kept.error) return saveFailed(c, kept.error);
+  }
+  const { data, error } = await c.get('supabase').from(TABLE).insert({ ...toColumns(calculation, work), ...byUser }).select('*').single();
+  if (error) return saveFailed(c, error);
+  return answerSaved(c, company.companyId, data as Record<string, unknown>, request.company, 201);
 });
 
 materialCalculations.put('/:id', async (c) => {
@@ -172,9 +196,9 @@ materialCalculations.put('/:id', async (c) => {
       .eq('id', id).eq('version', version),
     company.companyId,
   ).select('*').maybeSingle();
-  if (error) return saveFailed(c, error, request.work.name);
+  if (error) return saveFailed(c, error);
   if (!data) return refuse(c, 409, 'changed_meanwhile', 'Someone else changed or deleted this calculation. Press Cancel to load the latest.');
-  return c.json({ ok: true, calculation: savedOf(data as Record<string, unknown>, request.company) });
+  return answerSaved(c, company.companyId, data as Record<string, unknown>, request.company, 200);
 });
 
 materialCalculations.delete('/:id', async (c) => {

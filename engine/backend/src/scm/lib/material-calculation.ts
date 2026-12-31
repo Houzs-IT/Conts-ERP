@@ -13,7 +13,6 @@ export const KEY_PATTERN = /^[a-z][a-z0-9_]{0,39}$/;
 // SKU ids are text ('mfg-...'), so a material or work id is not always a UUID.
 const ID_PATTERN = /^[^\s\0]{1,80}$/;
 
-export interface UpgradeMaterial { id: string; subCategory: string }
 export type NameOfMaterial = (materialId: string) => string;
 
 export type Checked<T> = { ok: true; value: T } | { ok: false; message: string };
@@ -90,6 +89,12 @@ function readMaterialIds(input: unknown): string[] {
   return input;
 }
 
+function readSubCategories(input: unknown): string[] {
+  if (!Array.isArray(input) || input.length > LIST_MAX_LENGTH || !input.every((code): code is string => typeof code === 'string' && ID_PATTERN.test(code))) return reject(`Send the sub-categories as a list of up to ${LIST_MAX_LENGTH}.`);
+  rejectRepeated(input, (code) => `The sub-category ${code} is picked twice.`);
+  return input;
+}
+
 function readFormulaText(input: unknown, measurements: readonly Measurement[]): string {
   const text = typeof input === 'string' ? input.trim() : '';
   const problem = formulaProblem(text, measurements);
@@ -99,7 +104,7 @@ function readFormulaText(input: unknown, measurements: readonly Measurement[]): 
 function readFormula(entry: Record<string, unknown>, measurements: readonly Measurement[]): MaterialFormula {
   const { wastePercent } = entry;
   if (typeof wastePercent !== 'number' || !isWithin(wastePercent, MAX_WASTE_PERCENT)) return reject(`Type the waste as a number from 0 to ${MAX_WASTE_PERCENT}, with up to ${MAX_DECIMALS} decimal places.`);
-  return { id: readKey(entry.id, 'formula'), text: readFormulaText(entry.text, measurements), materialIds: readMaterialIds(entry.materialIds), wastePercent };
+  return { id: readKey(entry.id, 'formula'), text: readFormulaText(entry.text, measurements), subCategories: readSubCategories(entry.subCategories), materialIds: readMaterialIds(entry.materialIds), wastePercent };
 }
 
 function readFormulas(input: unknown, measurements: readonly Measurement[], nameOf: NameOfMaterial): MaterialFormula[] {
@@ -119,7 +124,8 @@ export function readMaterialCalculation(input: unknown, nameOf = unnamedMaterial
     if (typeof workSkuId !== 'string' || !ID_PATTERN.test(workSkuId)) return reject('Pick a work SKU.');
     const measurements = readMeasurements(input.measurements);
     const formulas = readFormulas(input.formulas, measurements, nameOf);
-    if (formulas.some(({ materialIds }) => materialIds.length === 0)) return reject('Pick at least one raw material for every formula.');
+    if (formulas.length > 1) return reject('Send one formula. Add another calculation for a different one.');
+    if (formulas.some(({ subCategories, materialIds }) => subCategories.length + materialIds.length === 0)) return reject('Pick at least one raw material.');
     return { workSkuId, measurements, formulas };
   });
 }
@@ -165,37 +171,38 @@ function textFromParts(parts: readonly unknown[], measurements: readonly Measure
   return text;
 }
 
-export function upgradeFormulas(input: unknown, measurements: readonly Measurement[], materials: readonly UpgradeMaterial[]): MaterialFormula[] {
+export function upgradeFormulas(input: unknown, measurements: readonly Measurement[]): MaterialFormula[] {
   if (!Array.isArray(input)) return [];
-  const claimedIds = new Set<string>();
   return input.filter(isRecord).flatMap((entry): MaterialFormula[] => {
-    const { id, text, materialIds, parts, subCategories } = entry;
-    if (typeof id !== 'string') return [];
-    const wastePercent = typeof entry.wastePercent === 'number' ? entry.wastePercent : 0;
-    if (typeof text === 'string' && Array.isArray(materialIds)) return [{ id, text, materialIds: textsOf(materialIds), wastePercent }];
-    if (!Array.isArray(parts) || !Array.isArray(subCategories)) return [];
-    const codes = new Set(textsOf(subCategories));
-    const matching = new Set(materials.filter((material) => codes.has(material.subCategory) && !claimedIds.has(material.id)).map((material) => material.id));
-    for (const materialId of matching) claimedIds.add(materialId);
-    return [{ id, text: textFromParts(parts, measurements), materialIds: [...matching], wastePercent }];
+    const { id, text, parts } = entry;
+    if (typeof id !== 'string' || (typeof text !== 'string' && !Array.isArray(parts))) return [];
+    return [{
+      id, text: typeof text === 'string' ? text : textFromParts(Array.isArray(parts) ? parts : [], measurements),
+      subCategories: textsOf(entry.subCategories), materialIds: textsOf(entry.materialIds), wastePercent: typeof entry.wastePercent === 'number' ? entry.wastePercent : 0,
+    }];
   });
 }
 
-const PREVIOUS_DEFAULT_PAINTING = {
+export function withoutClaimed(formula: MaterialFormula, claimed: MaterialFormula): MaterialFormula {
+  const claimedCodes = new Set(claimed.subCategories);
+  const claimedIds = new Set(claimed.materialIds);
+  return {
+    ...formula,
+    subCategories: formula.subCategories.filter((code) => !claimedCodes.has(code)),
+    materialIds: formula.materialIds.filter((id) => !claimedIds.has(id)),
+  };
+}
+
+export const DEFAULT_PAINTING_FORMULA_ID = 'paint';
+
+export const defaultPainting = (): CalculationSettings => ({
   measurements: [
     { key: 'wall', label: 'Wall', unit: 'sqft', startsAt: null },
     { key: 'openings', label: 'Doors and windows', unit: 'sqft', startsAt: null },
     { key: 'coats', label: 'Coats', unit: '', startsAt: 2 },
   ],
   formulas: [{
-    id: 'paint',
-    subCategories: ['PAINT_SEALANT'],
-    parts: [{ sign: '+', key: 'wall' }, { sign: '-', key: 'openings' }, { sign: '*', key: 'coats' }, { sign: '/', key: SKU_COVERS_KEY }],
-    wastePercent: 0,
+    id: DEFAULT_PAINTING_FORMULA_ID, text: `({Wall} - {Doors and windows}) * {Coats} / {${SKU_COVERS_LABEL}}`,
+    subCategories: ['PAINT_SEALANT'], materialIds: [], wastePercent: 0,
   }],
-};
-
-export function defaultPainting(materials: readonly UpgradeMaterial[]): CalculationSettings {
-  const { measurements, formulas } = PREVIOUS_DEFAULT_PAINTING;
-  return { measurements, formulas: upgradeFormulas(formulas, measurements, materials) };
-}
+});

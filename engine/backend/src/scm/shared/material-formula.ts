@@ -11,7 +11,7 @@ export type CoverageUnit = (typeof COVERAGE_UNITS)[number];
 export type FormulaSign = '+' | '-' | '*' | '/';
 export interface PieceCoverage { amount: number; unit: CoverageUnit }
 export interface Measurement { key: string; label: string; unit: string; startsAt: number | null }
-export interface MaterialFormula { id: string; text: string; materialIds: string[]; wastePercent: number }
+export interface MaterialFormula { id: string; text: string; subCategories: string[]; materialIds: string[]; wastePercent: number; measurements?: Measurement[] }
 export interface CalculationSettings { measurements: Measurement[]; formulas: MaterialFormula[] }
 export interface MaterialCalculation extends CalculationSettings { workSkuId: string }
 export interface SavedMaterialCalculation extends CalculationSettings { id: string | null; version: number; workSkuId: string | null; name: string }
@@ -178,14 +178,22 @@ export function formulaProblem(text: string, measurements: readonly NamedNumber[
 export const usesSkuCovers = (text: string): boolean =>
   readTokens(text, []).some((token) => token.kind === 'name' && token.key === SKU_COVERS_KEY);
 
-export function settingsForFormula({ measurements, formulas }: CalculationSettings, formulaId: string | undefined): FormulaSettings {
-  const formula = formulas.find(({ id }) => id === formulaId) ?? formulas[0];
+export function settingsForFormula(settings: CalculationSettings, formulaId: string | undefined): FormulaSettings {
+  const formula = settings.formulas.find(({ id }) => id === formulaId) ?? settings.formulas[0];
+  const measurements = formula.measurements ?? settings.measurements;
   const usedKeys = new Set(readTokens(formula.text, measurements).map((token) => (token.kind === 'name' ? token.key : null)));
   return { measurements: measurements.filter(({ key }) => usedKeys.has(key)), formula };
 }
 
-export const formulaForMaterial = (formulas: readonly MaterialFormula[], materialId: string): MaterialFormula | undefined =>
-  formulas.find(({ materialIds }) => materialIds.includes(materialId));
+export function formulaFinder(formulas: readonly MaterialFormula[]): (materialId: string, subCategory: string) => MaterialFormula | undefined {
+  const byMaterial = new Map<string, MaterialFormula>();
+  const bySubCategory = new Map<string, MaterialFormula>();
+  for (const formula of formulas) {
+    for (const materialId of formula.materialIds) if (!byMaterial.has(materialId)) byMaterial.set(materialId, formula);
+    for (const code of formula.subCategories) if (!bySubCategory.has(code)) bySubCategory.set(code, formula);
+  }
+  return (materialId, subCategory) => byMaterial.get(materialId) ?? bySubCategory.get(subCategory);
+}
 
 export function repeatedMaterial(formulas: readonly Pick<MaterialFormula, 'materialIds'>[]): string | undefined {
   const earlierIds = new Set<string>();

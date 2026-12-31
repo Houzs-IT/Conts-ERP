@@ -1,7 +1,7 @@
 import type { Db } from '../../services/renovation/load';
 import type { Measurement, SavedMaterialCalculation } from '../shared/material-formula';
 import { resolveDefaultParty, type BindingForParty } from './default-supply-party';
-import { readStoredMeasurements, upgradeFormulas, type UpgradeMaterial } from './material-calculation';
+import { readStoredMeasurements, upgradeFormulas } from './material-calculation';
 
 const INHOUSE_SUPPLIER_CODE = 'INHOUSE';
 
@@ -10,8 +10,9 @@ export interface RawSku {
   sizeLabel: string | null; isActive: boolean; covers: number | null; coversUnit: string | null; priceSen: number | null;
 }
 export interface WorkSku { id: string; code: string; name: string; subCategory: string | null; isActive: boolean }
+export interface RawSubCategory { code: string; label: string }
 export interface StoredCalculation {
-  id: string; version: number; name: string; workSkuId: string | null; subCategories: string[]; measurements: Measurement[]; formulas: unknown;
+  id: string; version: number; name: string; workSkuId: string | null; subCategories: string[]; measurements: Measurement[]; formulas: unknown; updatedAt: string;
 }
 
 interface RawSkuRow {
@@ -45,6 +46,9 @@ export async function loadRawSkus(db: Db, companyId: number): Promise<RawSku[]> 
   }));
 }
 
+export const loadRawSubCategories = (db: Db): Promise<RawSubCategory[]> =>
+  rows<RawSubCategory>(db, `SELECT code, label FROM scm.product_sub_categories WHERE group_code = 'RAW' ORDER BY sort_order, label`);
+
 export async function loadWorkSkus(db: Db, companyId: number): Promise<WorkSku[]> {
   const skus = await rows<WorkSkuRow>(db,
     `SELECT id, code, name, sub_category, status::text = 'ACTIVE' AS is_active FROM scm.mfg_products
@@ -74,24 +78,21 @@ export function toStoredCalculation(row: Record<string, unknown>): StoredCalcula
     id: String(row.id), version: Number(row.version), name: String(row.name),
     workSkuId: typeof row.work_sku_id === 'string' ? row.work_sku_id : null,
     subCategories: Array.isArray(row.sub_categories) ? row.sub_categories.map(String) : [],
-    measurements: readStoredMeasurements(row.measurements), formulas: row.formulas,
+    measurements: readStoredMeasurements(row.measurements), formulas: row.formulas, updatedAt: new Date(String(row.updated_at)).toISOString(),
   };
 }
 
 // SELECT * so that a database without work_sku_id (migration 0587) still reads.
 export async function loadStoredCalculations(db: Db, companyId: number): Promise<StoredCalculation[]> {
-  const stored = await rows<Record<string, unknown>>(db, 'SELECT * FROM scm.material_calculations WHERE company_id = ? ORDER BY name', companyId);
+  const stored = await rows<Record<string, unknown>>(db, 'SELECT * FROM scm.material_calculations WHERE company_id = ? ORDER BY name, created_at, id', companyId);
   return stored.map(toStoredCalculation);
 }
 
-export const upgradeMaterials = (rawSkus: readonly RawSku[]): UpgradeMaterial[] =>
-  rawSkus.filter(({ isActive }) => isActive).map(({ materialId, subCategory }) => ({ id: materialId, subCategory }));
-
 export function toSavedCalculation(
-  { id, version, name, workSkuId, measurements, formulas }: StoredCalculation, works: readonly WorkSku[], rawSkus: readonly RawSku[],
+  { id, version, name, workSkuId, measurements, formulas }: StoredCalculation, works: readonly WorkSku[],
 ): SavedMaterialCalculation {
   return {
     id, version, workSkuId, name: works.find((work) => work.id === workSkuId)?.name ?? name,
-    measurements, formulas: upgradeFormulas(formulas, measurements, upgradeMaterials(rawSkus)),
+    measurements, formulas: upgradeFormulas(formulas, measurements),
   };
 }

@@ -1,14 +1,15 @@
 import {
-  MAX_WASTE_PERCENT, SKU_COVERS_LABEL, formulaProblem, renameInFormula, repeatedMaterial,
+  MAX_WASTE_PERCENT, SKU_COVERS_LABEL, formulaProblem, renameInFormula,
   type CalculationSettings, type MaterialCalculation, type MaterialFormula, type Measurement, type SavedMaterialCalculation,
 } from '../../../../vendor/shared/material-formula';
-import type { WorkChoice } from '../../../../vendor/scm/lib/material-calculation-queries';
+import type { CalculationChoices, MaterialChoice, WorkChoice } from '../../../../vendor/scm/lib/material-calculation-queries';
 import { parseTypedAmount } from './typedAmount';
 
 export const NAME_MAX_LENGTH = 60;
 export const UNIT_MAX_LENGTH = 12;
 export const UNSAVED_PAINTING_KEY = 'unsaved-painting';
 export const DISCARD_CHANGES_QUESTION = { title: 'Discard your changes?', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', danger: true };
+export const DELETE_FORMULA_QUESTION = { title: 'Delete this formula?', body: 'Its SKUs will have no formula. Saved orders keep their quantities.', confirmLabel: 'Delete', cancelLabel: 'Keep it', danger: true };
 
 export const USUAL_WASTE_TEXT = '5';
 const MAX_TYPED_NUMBER = 1_000_000;
@@ -18,7 +19,7 @@ const SAVE_ONLY_PREFIX = 'blank';
 
 export interface NumberDraft { key: string; label: string; nameInFormula: string; unit: string; startsText: string }
 export interface FormulaDraft extends Omit<MaterialFormula, 'wastePercent'> { wasteText: string | null }
-export interface SelectionDraft { workSkuId: string | null; measurements: NumberDraft[]; formulas: FormulaDraft[] }
+export interface SelectionDraft { workSkuId: string | null; measurements: NumberDraft[]; formula: FormulaDraft }
 export interface SelectionEntry { selectionKey: string; savedName: string; draft: SelectionDraft }
 export interface OpenedSelection extends SelectionEntry { saved: { id: string; version: number } | null; startedAs: SelectionDraft }
 export type Problems = Readonly<Record<string, string>>;
@@ -26,18 +27,22 @@ type TypedReading = ReturnType<typeof parseTypedAmount>;
 
 export const newKey = (prefix: 'n' | 'f' | 's'): string => `${prefix}_${crypto.randomUUID().slice(0, KEY_ID_LENGTH)}`;
 export const newNumber = (): NumberDraft => ({ key: newKey('n'), label: '', nameInFormula: '', unit: '', startsText: '' });
-export const newFormula = (text: string): FormulaDraft => ({ id: newKey('f'), text, materialIds: [], wasteText: null });
+export const newFormula = (text: string): FormulaDraft => ({ id: newKey('f'), text, subCategories: [], materialIds: [], wasteText: null });
 
 export function toDraft({ workSkuId, measurements, formulas }: Omit<SavedMaterialCalculation, 'id' | 'version' | 'name'>): SelectionDraft {
+  const formula = formulas.at(0);
   return {
     workSkuId,
     measurements: measurements.map(({ key, label, unit, startsAt }) => ({ key, label, nameInFormula: label, unit, startsText: startsAt === null ? '' : String(startsAt) })),
-    formulas: formulas.map(({ id, text, materialIds, wastePercent }) => ({ id, text, materialIds: [...materialIds], wasteText: wastePercent > 0 ? String(wastePercent) : null })),
+    formula: formula ? {
+      id: formula.id, text: formula.text, subCategories: [...formula.subCategories], materialIds: [...formula.materialIds],
+      wasteText: formula.wastePercent > 0 ? String(formula.wastePercent) : null,
+    } : newFormula(''),
   };
 }
 
 export function openNewSelection(): OpenedSelection {
-  const draft: SelectionDraft = { workSkuId: null, measurements: [], formulas: [newFormula('')] };
+  const draft: SelectionDraft = { workSkuId: null, measurements: [], formula: newFormula('') };
   return { selectionKey: newKey('s'), savedName: '', saved: null, draft, startedAs: draft };
 }
 
@@ -60,6 +65,49 @@ export function openListed(calculations: readonly SavedMaterialCalculation[], wa
 
 export const nameOfSelection = ({ draft, savedName }: SelectionEntry, works: readonly WorkChoice[]): string =>
   works.find(({ id }) => id === draft.workSkuId)?.name || savedName || 'New work';
+
+export const isStarted = ({ measurements, formula }: SelectionDraft): boolean =>
+  measurements.length + formula.subCategories.length + formula.materialIds.length > 0 || formula.text.trim() !== '';
+
+export const othersOfWork = (entries: readonly SelectionEntry[], opened: SelectionEntry): SelectionEntry[] =>
+  entries.filter(({ selectionKey, draft }) => selectionKey !== opened.selectionKey && draft.workSkuId !== null && draft.workSkuId === opened.draft.workSkuId);
+
+export function withWork(draft: SelectionDraft, workSkuId: string, entries: readonly SelectionEntry[]): SelectionDraft {
+  const sibling = isStarted(draft) ? undefined : entries.find((entry) => entry.draft.workSkuId === workSkuId)?.draft;
+  if (!sibling) return { ...draft, workSkuId };
+  return { workSkuId, measurements: sibling.measurements, formula: { ...draft.formula, text: sibling.formula.text, wasteText: sibling.formula.wasteText } };
+}
+
+export function withSubCategory(formula: FormulaDraft, code: string, isTicked: boolean, materials: readonly MaterialChoice[]): FormulaDraft {
+  if (!isTicked) return { ...formula, subCategories: formula.subCategories.filter((other) => other !== code) };
+  const insideIds = new Set(materials.filter(({ subCategory }) => subCategory === code).map(({ id }) => id));
+  return { ...formula, subCategories: [...formula.subCategories, code], materialIds: formula.materialIds.filter((id) => !insideIds.has(id)) };
+}
+
+export function coveredMaterials({ subCategories, materialIds }: FormulaDraft, others: readonly SelectionEntry[], materials: readonly MaterialChoice[]): MaterialChoice[] {
+  const pickedIds = new Set(materialIds);
+  const pickedCodes = new Set(subCategories);
+  const pickedElsewhere = new Set(others.flatMap(({ draft }) => draft.formula.materialIds));
+  return materials.filter(({ id, subCategory }) => pickedIds.has(id) || (pickedCodes.has(subCategory) && !pickedElsewhere.has(id)));
+}
+
+const MAX_NAMED_GROUPS = 2;
+export const countSkus = (skuCount: number): string => `${skuCount.toLocaleString('en-US')} ${skuCount === 1 ? 'SKU' : 'SKUs'}`;
+export const labelOfSubCategory = (code: string, { subCategories }: Pick<CalculationChoices, 'subCategories'>): string =>
+  subCategories.find((choice) => choice.code === code)?.label ?? code;
+
+export function describePicked({ subCategories, materialIds }: Pick<FormulaDraft, 'subCategories' | 'materialIds'>, choices: Pick<CalculationChoices, 'subCategories'>): string {
+  const groups = [...subCategories.map((code) => labelOfSubCategory(code, choices)), ...(materialIds.length > 0 ? [countSkus(materialIds.length)] : [])];
+  if (groups.length === 0) return 'No SKU yet';
+  const moreCount = groups.length - MAX_NAMED_GROUPS;
+  return moreCount > 0 ? `${groups.slice(0, MAX_NAMED_GROUPS).join(', ')} and ${moreCount} more` : groups.join(', ');
+}
+
+export function findMoving({ subCategories, materialIds }: FormulaDraft, others: readonly SelectionEntry[]): Pick<FormulaDraft, 'subCategories' | 'materialIds'> {
+  const ownedCodes = new Set(others.flatMap(({ draft }) => draft.formula.subCategories));
+  const ownedIds = new Set(others.flatMap(({ draft }) => draft.formula.materialIds));
+  return { subCategories: subCategories.filter((code) => ownedCodes.has(code)), materialIds: materialIds.filter((id) => ownedIds.has(id)) };
+}
 
 export const hasChanges = ({ draft, startedAs }: OpenedSelection): boolean => JSON.stringify(draft) !== JSON.stringify(startedAs);
 
@@ -85,7 +133,7 @@ export function withMeasurements(draft: SelectionDraft, typedMeasurements: Numbe
   return {
     ...draft,
     measurements: measurements.map((measurement) => ({ ...measurement, nameInFormula: newNames[measurement.key] ?? measurement.nameInFormula })),
-    formulas: draft.formulas.map((formula) => ({ ...formula, text: renameInFormula(formula.text, namesBefore, newNames) })),
+    formula: { ...draft.formula, text: renameInFormula(draft.formula.text, namesBefore, newNames) },
   };
 }
 
@@ -112,12 +160,12 @@ const toMeasurements = (measurements: readonly NumberDraft[]): Measurement[] => 
   key, label: tidyName(label), unit: unit.trim(), startsAt: readDefault(startsText).amount,
 }));
 
-const toFormula = ({ id, text, materialIds, wasteText }: FormulaDraft): MaterialFormula => (
-  { id, text: text.trim(), materialIds, wastePercent: readWaste(wasteText ?? '').amount ?? 0 }
+const toFormula = ({ id, text, subCategories, materialIds, wasteText }: FormulaDraft): MaterialFormula => (
+  { id, text: text.trim(), subCategories, materialIds, wastePercent: readWaste(wasteText ?? '').amount ?? 0 }
 );
 
-export function toCalculation({ workSkuId, measurements, formulas }: SelectionDraft): MaterialCalculation {
-  return { workSkuId: workSkuId ?? '', measurements: toMeasurements(measurements), formulas: formulas.map(toFormula) };
+export function toCalculation({ workSkuId, measurements, formula }: SelectionDraft): MaterialCalculation {
+  return { workSkuId: workSkuId ?? '', measurements: toMeasurements(measurements), formulas: [toFormula(formula)] };
 }
 
 function findNumberProblems(measurements: readonly NumberDraft[]): Record<string, string> {
@@ -135,27 +183,24 @@ function findNumberProblems(measurements: readonly NumberDraft[]): Record<string
   return problems;
 }
 
-function findFormulaProblems({ id, text, materialIds, wasteText }: FormulaDraft, measurements: readonly NumberDraft[]): Record<string, string> {
+function findFormulaProblems({ text, subCategories, materialIds, wasteText }: FormulaDraft, measurements: readonly NumberDraft[]): Record<string, string> {
   const problems: Record<string, string> = {};
-  if (!materialIds.length) problems[`blankMaterials:${id}`] = 'Pick at least one SKU.';
+  if (subCategories.length + materialIds.length === 0) problems.blankMaterials = 'Pick at least one SKU.';
   const textProblem = formulaProblem(text, namedNumbers(measurements));
-  if (textProblem) problems[text.trim() ? `text:${id}` : `blankText:${id}`] = textProblem;
+  if (textProblem) problems[text.trim() ? 'text' : 'blankText'] = textProblem;
   const { message: wasteProblem } = readWaste(wasteText ?? '');
-  if (wasteProblem) problems[`waste:${id}`] = wasteProblem;
-  if (wasteText !== null && !wasteText.trim()) problems[`blankWaste:${id}`] = 'Type the waste, or untick Add waste.';
+  if (wasteProblem) problems.waste = wasteProblem;
+  if (wasteText !== null && !wasteText.trim()) problems.blankWaste = 'Type the waste, or untick Add waste.';
   return problems;
 }
 
-export function findProblems(draft: SelectionDraft, takenWorkIds: readonly string[]): Problems {
-  const problems: Record<string, string> = {};
-  if (draft.workSkuId === null) problems.blankWork = 'Pick the work.';
-  else if (takenWorkIds.includes(draft.workSkuId)) problems.work = 'This work already has a calculation. Pick another one.';
-  if (!draft.measurements.length) problems.blankNumbers = 'Add at least one input.';
-  Object.assign(problems, findNumberProblems(draft.measurements), ...draft.formulas.map((formula) => findFormulaProblems(formula, draft.measurements)));
-  const repeatedId = repeatedMaterial(draft.formulas);
-  const repeater = draft.formulas.filter(({ materialIds }) => materialIds.some((materialId) => materialId === repeatedId)).at(-1);
-  if (repeater) problems[`materials:${repeater.id}`] = 'A SKU is in two formulas. Remove it from one.';
-  return problems;
+export function findProblems(draft: SelectionDraft): Problems {
+  return {
+    ...(draft.workSkuId === null ? { blankWork: 'Pick the work.' } : {}),
+    ...(draft.measurements.length === 0 ? { blankNumbers: 'Add at least one input.' } : {}),
+    ...findNumberProblems(draft.measurements),
+    ...findFormulaProblems(draft.formula, draft.measurements),
+  };
 }
 
 export function pickShownProblems(problems: Problems, hasTriedSave: boolean): Problems {
@@ -163,8 +208,8 @@ export function pickShownProblems(problems: Problems, hasTriedSave: boolean): Pr
   return Object.fromEntries(Object.entries(problems).filter(([problemId]) => !problemId.startsWith(SAVE_ONLY_PREFIX)));
 }
 
-export function settingsToTry({ measurements }: SelectionDraft, formula: FormulaDraft, materialId: string | undefined): CalculationSettings | null {
+export function settingsToTry({ measurements, formula }: SelectionDraft, materialId: string | undefined): CalculationSettings | null {
   if (materialId === undefined || Object.keys(findNumberProblems(measurements)).length > 0) return null;
   if (formulaProblem(formula.text, namedNumbers(measurements))) return null;
-  return { measurements: toMeasurements(measurements), formulas: [{ ...toFormula(formula), materialIds: [materialId] }] };
+  return { measurements: toMeasurements(measurements), formulas: [{ ...toFormula(formula), subCategories: [], materialIds: [materialId] }] };
 }

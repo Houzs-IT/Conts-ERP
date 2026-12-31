@@ -22,11 +22,12 @@ vi.mock('../../../vendor/scm/lib/material-calculation-queries', () => ({
     canEdit: true,
     calculations: [{
       id: 'p1', version: 1, workSkuId: 'w1', name: 'Works - Painting', measurements: [{ key: 'wall', label: 'Wall', unit: 'sqft', startsAt: null }],
-      formulas: [{ id: 'paint', text: '{Wall} / {SKU covers}', materialIds: [], wastePercent: 0 }],
+      formulas: [{ id: 'paint', text: '{Wall} / {SKU covers}', subCategories: [], materialIds: [], wastePercent: 0 }],
     }],
   } }),
-  useCalculationChoices: () => ({ data: { works: [{ id: 'w1', code: 'RN-PAINTING', name: 'Works - Painting', isListed: true }], materials: [] } }),
+  useCalculationChoices: () => ({ data: { works: [{ id: 'w1', code: 'RN-PAINTING', name: 'Works - Painting', isListed: true }], materials: [], subCategories: [] } }),
   useSaveMaterialCalculation: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useDeleteMaterialCalculation: () => ({ mutateAsync: vi.fn(), isPending: false }),
 }));
 
 import { Products } from '../Products';

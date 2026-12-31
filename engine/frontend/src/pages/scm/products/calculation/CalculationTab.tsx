@@ -91,7 +91,7 @@ function Workspace({ loaded, choices, onUnsavedChange, onManageWorks }: {
   return (
     <div className={styles.tab}>
       <div className={styles.grid}>
-        <SelectionList entries={entries} works={choices.works} openKey={opened.selectionKey} canEdit={canEdit} isBusy={state.isSaving} onOpen={openKey} onAdd={addWork} />
+        <SelectionList entries={entries} choices={choices} openKey={opened.selectionKey} canEdit={canEdit} isBusy={state.isSaving} onOpen={openKey} onAdd={addWork} />
         <EditorCard
           state={state} choices={choices} canEdit={canEdit} focusAfterRender={focusAfterRender} onManageWorks={onManageWorks}
           onCancel={() => show(openListed(calculations, opened.selectionKey))}

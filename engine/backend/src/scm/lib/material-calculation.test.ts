@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { solveFormula, type MaterialCalculation } from '../shared/material-formula';
-import { defaultPainting, readCalculationSettings, readDraftQuery, readMaterialCalculation, upgradeFormulas } from './material-calculation';
+import { formulaFinder, solveFormula, type MaterialCalculation } from '../shared/material-formula';
+import { defaultPainting, readCalculationSettings, readDraftQuery, readMaterialCalculation, upgradeFormulas, withoutClaimed } from './material-calculation';
 
-const materials = [{ id: 'easywash', subCategory: 'PAINT_SEALANT' }, { id: 'nippon', subCategory: 'NIPPON' }];
-const settings = defaultPainting(materials);
+const settings = defaultPainting();
 const [PAINT_FORMULA] = settings.formulas;
 const painting: MaterialCalculation = { workSkuId: 'mfg-rn-painting', ...settings };
 const withFormula = (changes: Record<string, unknown>) => ({ ...painting, formulas: [{ ...PAINT_FORMULA, ...changes }] });
@@ -19,7 +18,7 @@ const amountOf = (text: string, typed: Record<string, number>) => {
 describe('what is accepted', () => {
   it('takes the default painting settings unchanged', () => {
     expect(PAINT_FORMULA.text).toBe('({Wall} - {Doors and windows}) * {Coats} / {SKU covers}');
-    expect(PAINT_FORMULA.materialIds).toEqual(['easywash']);
+    expect(PAINT_FORMULA.subCategories).toEqual(['PAINT_SEALANT']);
     expect(readMaterialCalculation(painting)).toEqual({ ok: true, value: painting });
   });
 
@@ -27,7 +26,7 @@ describe('what is accepted', () => {
     expect(refusal({ ...painting, workSkuId: '' })).toBe('Pick a work SKU.');
     expect(refusal({ ...painting, measurements: [] })).toBe('Add at least one input.');
     expect(refusal({ ...painting, formulas: [] })).toBe('Add at least one formula.');
-    expect(refusal(withFormula({ materialIds: [] }))).toBe('Pick at least one raw material for every formula.');
+    expect(refusal(withFormula({ subCategories: [] }))).toBe('Pick at least one raw material.');
   });
 
   it('refuses bad formulas, waste, numbers and repeated names', () => {
@@ -40,6 +39,8 @@ describe('what is accepted', () => {
       withFormula({ text: '' }),
       withFormula({ text: '{SKU covers}' }),
       withFormula({ materialIds: ['has space'] }),
+      withFormula({ subCategories: ['NIPPON', 'NIPPON'] }),
+      { ...painting, formulas: [PAINT_FORMULA, { ...PAINT_FORMULA, id: 'other' }] },
       withFormula({ wastePercent: 101 }),
       withFormula({ wastePercent: -1 }),
       withFormula({ wastePercent: 5.12345 }),
@@ -60,14 +61,14 @@ describe('what is accepted', () => {
   });
 
   it('names a raw material picked twice', () => {
-    const twice = { ...painting, formulas: [PAINT_FORMULA, { ...PAINT_FORMULA, id: 'other' }] };
+    const twice = withFormula({ materialIds: ['easywash', 'easywash'] });
     const named = readMaterialCalculation(twice, () => 'Easywash');
     expect(named).toEqual({ ok: false, message: 'Easywash is picked twice. Keep it in one formula.' });
     expect(refusal(withFormula({ materialIds: ['easywash', 'easywash'] }))).toContain('picked twice');
   });
 
   it('lets an unsaved draft have no raw materials yet', () => {
-    const draft = { measurements: settings.measurements, formulas: [{ ...PAINT_FORMULA, materialIds: [] }] };
+    const draft = { measurements: settings.measurements, formulas: [{ ...PAINT_FORMULA, subCategories: [] }] };
     expect(readCalculationSettings(draft)).toEqual({ ok: true, value: draft });
     expect(readDraftQuery(JSON.stringify(draft))).toEqual({ ok: true, value: draft });
     expect(readDraftQuery(undefined)).toEqual({ ok: true, value: null });
@@ -93,15 +94,32 @@ describe('rows saved in the previous shape', () => {
   const previous = (parts: Array<[string, string]>) => [{ id: 'paint', subCategories: ['PAINT_SEALANT', 'NIPPON'], parts: parts.map(([sign, key]) => ({ sign, key })), wastePercent: 5 }];
 
   it('keeps the left to right number by adding brackets', () => {
-    const [upgraded] = upgradeFormulas(previous([['+', 'wall'], ['-', 'openings'], ['*', 'coats'], ['+', 'wall'], ['/', 'sku_covers']]), settings.measurements, materials);
+    const [upgraded] = upgradeFormulas(previous([['+', 'wall'], ['-', 'openings'], ['*', 'coats'], ['+', 'wall'], ['/', 'sku_covers']]), settings.measurements);
     expect(upgraded.text).toBe('(({Wall} - {Doors and windows}) * {Coats} + {Wall}) / {SKU covers}');
-    expect(upgraded.materialIds).toEqual(['easywash', 'nippon']);
+    expect(upgraded.subCategories).toEqual(['PAINT_SEALANT', 'NIPPON']);
     expect(amountOf(upgraded.text, { wall: 540, openings: 40, coats: 2 })).toBe((500 * 2 + 540) / 112);
   });
 
   it('keeps new rows and drops any other shape', () => {
-    expect(upgradeFormulas(settings.formulas, settings.measurements, [])).toEqual(settings.formulas);
-    expect(upgradeFormulas([{ id: 'board', basedOn: 'ceiling_sqft', formula: '{ceiling_sqft} / 24' }], [], materials)).toEqual([]);
-    expect(upgradeFormulas(null, [], materials)).toEqual([]);
+    expect(upgradeFormulas(settings.formulas, settings.measurements)).toEqual(settings.formulas);
+    expect(upgradeFormulas([{ id: 'board', basedOn: 'ceiling_sqft', formula: '{ceiling_sqft} / 24' }], [])).toEqual([]);
+    expect(upgradeFormulas(null, [])).toEqual([]);
+  });
+});
+
+describe('which formula a raw material uses', () => {
+  const brands = { ...PAINT_FORMULA, id: 'brands', subCategories: ['NIPPON', 'JOTUN'] };
+  const single = { ...PAINT_FORMULA, id: 'single', subCategories: [], materialIds: ['nippon-sealer'] };
+
+  it('takes a SKU picked by itself before its sub-category', () => {
+    const find = formulaFinder([brands, single]);
+    expect(find('nippon-white', 'NIPPON')?.id).toBe('brands');
+    expect(find('nippon-sealer', 'NIPPON')?.id).toBe('single');
+    expect(find('dulux-white', 'DULUX')).toBeUndefined();
+  });
+
+  it('takes what another formula claims out of this one', () => {
+    expect(withoutClaimed(brands, { ...single, subCategories: ['NIPPON'] }).subCategories).toEqual(['JOTUN']);
+    expect(withoutClaimed(single, single).materialIds).toEqual([]);
   });
 });

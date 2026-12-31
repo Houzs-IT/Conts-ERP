@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { userErrorText } from '../../../../lib/error-sentences';
 import type { SavedMaterialCalculation } from '../../../../vendor/shared/material-formula';
-import { useSaveMaterialCalculation } from '../../../../vendor/scm/lib/material-calculation-queries';
+import { useDeleteMaterialCalculation, useSaveMaterialCalculation } from '../../../../vendor/scm/lib/material-calculation-queries';
 import {
   describeConflict, findProblems, listSelections, openListed, openSelection, pickShownProblems, toCalculation,
   type OpenedSelection, type Problems, type SelectionDraft, type SelectionEntry,
@@ -12,7 +12,6 @@ export interface SelectionDraftState {
   entries: SelectionEntry[];
   shownProblems: Problems;
   panelKey: string;
-  takenWorkIds: string[];
   failedSaveCount: number;
   failureText: string;
   savedText: string;
@@ -20,6 +19,7 @@ export interface SelectionDraftState {
   show: (selection: OpenedSelection) => void;
   changeDraft: (draft: SelectionDraft) => void;
   saveChanges: () => Promise<void>;
+  deleteOpened: () => Promise<void>;
 }
 
 export function useSelectionDraft(calculations: readonly SavedMaterialCalculation[]): SelectionDraftState {
@@ -29,9 +29,9 @@ export function useSelectionDraft(calculations: readonly SavedMaterialCalculatio
   const [savedText, setSavedText] = useState('');
   const [panelKey, setPanelKey] = useState(opened.selectionKey);
   const save = useSaveMaterialCalculation();
+  const remove = useDeleteMaterialCalculation();
   const entries = listSelections(calculations, opened);
-  const takenWorkIds = entries.flatMap(({ selectionKey, draft }) => (selectionKey !== opened.selectionKey && draft.workSkuId !== null ? [draft.workSkuId] : []));
-  const problems = findProblems(opened.draft, takenWorkIds);
+  const problems = findProblems(opened.draft);
   const hasProblems = Object.keys(problems).length > 0;
 
   const clearMessages = (): void => {
@@ -59,8 +59,20 @@ export function useSelectionDraft(calculations: readonly SavedMaterialCalculatio
     }
   };
 
+  const deleteOpened = async (): Promise<void> => {
+    if (!opened.saved) return;
+    const { id: deletedId } = opened.saved;
+    clearMessages();
+    try {
+      await remove.mutateAsync(deletedId);
+      show(openListed(calculations.filter(({ id }) => id !== deletedId)));
+    } catch (failure) {
+      setSaveError(userErrorText(failure, 'The formula could not be deleted. Try again.'));
+    }
+  };
+
   return {
-    opened, entries, panelKey, takenWorkIds, failedSaveCount, savedText, show, saveChanges, isSaving: save.isPending,
+    opened, entries, panelKey, failedSaveCount, savedText, show, saveChanges, deleteOpened, isSaving: save.isPending || remove.isPending,
     shownProblems: pickShownProblems(problems, failedSaveCount > 0),
     failureText: describeConflict(opened.saved, calculations) || saveError || (failedSaveCount > 0 && hasProblems ? 'Not saved. Fix the red fields.' : ''),
     changeDraft: (draft) => {

@@ -3,7 +3,7 @@ import { fmtMoneySen } from '@2990s/shared';
 import { describeWorking, settingsForFormula, type FormulaSettings, type TypedNumbers } from '../../../../vendor/shared/material-formula';
 import type { MaterialChoice } from '../../../../vendor/scm/lib/material-calculation-queries';
 import { litreText } from '../../paint/paintText';
-import { namedNumbers, readTypedNumber, settingsToTry, type FormulaDraft, type NumberDraft, type SelectionDraft } from './calculationDraft';
+import { coveredMaterials, namedNumbers, readTypedNumber, settingsToTry, type NumberDraft, type SelectionDraft, type SelectionEntry } from './calculationDraft';
 import styles from './CalculationTab.module.css';
 import { ErrorText, Field, HELP_CLASS, INPUT_CLASS, SELECT_CLASS } from './fields';
 import { answerPieces } from './pieceAnswer';
@@ -12,7 +12,7 @@ import { useCheapestTins, useTryCatalog } from './useTryCatalog';
 const FIRST_EXAMPLE = '540';
 const OTHER_EXAMPLE = '40';
 
-function pickUsedNumbers({ measurements }: SelectionDraft, formula: FormulaDraft): NumberDraft[] {
+function pickUsedNumbers({ measurements, formula }: SelectionDraft): NumberDraft[] {
   const named = namedNumbers(measurements).map((number) => ({ ...number, unit: '', startsAt: null }));
   const used = settingsForFormula({ measurements: named, formulas: [{ ...formula, wastePercent: 0 }] }, formula.id).measurements;
   return measurements.filter(({ key }) => used.some((number) => number.key === key));
@@ -23,26 +23,23 @@ const SkuOptions = memo(({ choices }: { choices: readonly MaterialChoice[] }): R
 ));
 SkuOptions.displayName = 'SkuOptions';
 
-export function TryBox({ draft, formula, materials, triedTexts, onTry }: {
+export function TryBox({ draft, others, materials, triedTexts, onTry }: {
   draft: SelectionDraft;
-  formula: FormulaDraft;
+  others: readonly SelectionEntry[];
   materials: readonly MaterialChoice[];
   triedTexts: Readonly<Record<string, string>>;
   onTry: (key: string, typed: string) => void;
 }): ReactElement {
   const [pickedId, setPickedId] = useState('');
-  const { materialIds } = formula;
-  const choices = useMemo(() => {
-    const tickedIds = new Set(materialIds);
-    return materials.filter(({ id }) => tickedIds.has(id));
-  }, [materials, materialIds]);
+  const { formula } = draft;
+  const choices = useMemo(() => coveredMaterials(formula, others, materials), [formula, others, materials]);
   const material = choices.find(({ id }) => id === pickedId) ?? choices.find(({ covers }) => covers !== null) ?? choices.at(0);
-  const readings = pickUsedNumbers(draft, formula).map((number) => {
+  const readings = pickUsedNumbers(draft).map((number) => {
     const example = number.key === draft.measurements.at(0)?.key ? FIRST_EXAMPLE : OTHER_EXAMPLE;
     const typed = triedTexts[number.key] ?? (number.startsText || example);
     return { ...number, typed, ...readTypedNumber(typed) };
   });
-  const settings = settingsToTry(draft, formula, material?.id);
+  const settings = settingsToTry(draft, material?.id);
   const numbers = Object.fromEntries(readings.map(({ key, amount, startsText }) => [key, amount ?? readTypedNumber(startsText).amount ?? 0]));
   const isReady = settings !== null && material !== undefined && readings.every(({ message }) => message === '');
 

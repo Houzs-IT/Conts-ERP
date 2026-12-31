@@ -1,7 +1,7 @@
 import { litresOfSize, readPaintSaveRequest, resolvePaintSave, splitLineTins, tinMaterials, type PaintCalculation, type PaintOption, type PaintTin, type PaintWorkCatalog, type PieceSku, type SavedPaintLine, type SavedPaintLines } from "../../scm/lib/paint-tins";
 import { defaultPainting, type Checked } from "../../scm/lib/material-calculation";
-import { loadRawSkus, loadStoredCalculations, loadWorkSkus, toSavedCalculation, upgradeMaterials, type RawSku, type StoredCalculation } from "../../scm/lib/material-calculation-store";
-import { formulaProblem, PAINTING_SUB_CATEGORY, type CalculationSettings } from "../../scm/shared/material-formula";
+import { loadRawSkus, loadStoredCalculations, loadWorkSkus, toSavedCalculation, type RawSku, type StoredCalculation } from "../../scm/lib/material-calculation-store";
+import { formulaFinder, formulaProblem, PAINTING_SUB_CATEGORY, type CalculationSettings, type SavedMaterialCalculation } from "../../scm/shared/material-formula";
 import { lineVisible, type CategoryScope } from "../categoryAccess";
 import { materialsClosedBy, PROJECT_SO, readLineMaterials, readPlans } from "./betaLines";
 import { isMissingRelation, type Db } from "./load";
@@ -37,20 +37,27 @@ async function loadCalculationsIfReady(db: Db, companyId: number): Promise<Store
   }
 }
 
+const mergeCalculations = (calculations: readonly SavedMaterialCalculation[]): CalculationSettings => ({
+  measurements: calculations[0].measurements,
+  formulas: calculations.flatMap(({ id, measurements, formulas }) => formulas.map((formula) => ({ ...formula, id: `${id ?? ""}:${formula.id}`, measurements }))),
+});
+
 async function loadPaintBook(db: Db, companyId: number): Promise<PaintBook> {
   const [rawSkus, works, stored] = await Promise.all([loadRawSkus(db, companyId), loadWorkSkus(db, companyId), loadCalculationsIfReady(db, companyId)]);
   const paintingWorks = works.filter(({ subCategory }) => subCategory === PAINTING_SUB_CATEGORY);
-  const usable = stored
+  const usable = [...stored]
+    .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
     .filter(({ workSkuId, subCategories }) => (workSkuId === null ? subCategories.includes(PAINTING_SUB_CATEGORY) : paintingWorks.some(({ id }) => id === workSkuId)))
-    .map((row) => toSavedCalculation(row, works, rawSkus))
+    .map((row) => toSavedCalculation(row, works))
     .filter(isUsable);
+  const calculationsOf = (wantedId: string | null): SavedMaterialCalculation[] => usable.filter(({ workSkuId }) => workSkuId === wantedId);
   const mainWorkId = paintingWorks.find(({ code }) => code === MAIN_PAINTING_CODE)?.id;
-  const mainSaved = usable.find(({ workSkuId }) => workSkuId !== null && workSkuId === mainWorkId) ?? usable.at(0);
+  const mainId = usable.some(({ workSkuId }) => workSkuId === mainWorkId) ? mainWorkId : usable.at(0)?.workSkuId;
   const ownByCode = new Map(paintingWorks.flatMap(({ id, code }): Array<[string, CalculationSettings]> => {
-    const own = usable.find(({ workSkuId }) => workSkuId === id);
-    return own && own !== mainSaved ? [[code, { measurements: own.measurements, formulas: own.formulas }]] : [];
+    const own = calculationsOf(id);
+    return own.length > 0 && id !== mainId ? [[code, mergeCalculations(own)]] : [];
   }));
-  const main = mainSaved ? { measurements: mainSaved.measurements, formulas: mainSaved.formulas } : defaultPainting(upgradeMaterials(rawSkus));
+  const main = mainId === undefined ? defaultPainting() : mergeCalculations(calculationsOf(mainId));
   return { rawSkus, main, ownByCode };
 }
 
@@ -77,9 +84,9 @@ const sortedPaints = (paints: Iterable<PaintOption>): PaintOption[] => [...paint
 function choicesFor(rawSkus: readonly RawSku[], settings: CalculationSettings): PaintChoices {
   const paintsByKey = new Map<string, PaintOption>();
   const pieces: PieceSku[] = [];
-  const formulaIdByMaterial = new Map(settings.formulas.flatMap(({ id, materialIds }) => materialIds.map((materialId): [string, string] => [materialId, id])));
+  const findFormula = formulaFinder(settings.formulas);
   for (const sku of rawSkus) {
-    const formulaId = sku.isActive ? formulaIdByMaterial.get(sku.materialId) : undefined;
+    const formulaId = sku.isActive ? findFormula(sku.materialId, sku.subCategory)?.id : undefined;
     if (formulaId === undefined) continue;
     const litres = litresOfSize(sku.sizeLabel);
     if (litres > 0) addTin(paintsByKey, sku, litres, formulaId);

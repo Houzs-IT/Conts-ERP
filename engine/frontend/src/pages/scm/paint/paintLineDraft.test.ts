@@ -212,7 +212,7 @@ describe('paint line draft', () => {
   it('works with a formula of one number', () => {
     const single: FormulaSettings = {
       measurements: [{ key: 'area', label: 'Area', unit: 'sqft', startsAt: null }],
-      formula: { id: 'one', text: '{Area} / {SKU covers}', materialIds: [], wastePercent: 0 },
+      formula: { id: 'one', text: '{Area} / {SKU covers}', subCategories: [], materialIds: [], wastePercent: 0 },
     };
     const row = { ...newPaintRow(1, 'easywash', single), numbers: { area: '224' } };
     expect(rowProblem(row, true, easywash, single)).toBe('');
@@ -239,7 +239,7 @@ describe('paint line draft', () => {
   });
 
   it('takes the main number and defaults from a formula without Wall', () => {
-    const doorFormula: MaterialFormula = { id: 'door', text: '{Doors} * {Layers} / {SKU covers}', materialIds: [], wastePercent: 0 };
+    const doorFormula: MaterialFormula = { id: 'door', text: '{Doors} * {Layers} / {SKU covers}', subCategories: [], materialIds: [], wastePercent: 0 };
     const doorCatalog = {
       paints: [easywash, { ...easywash, key: 'varnish', formulaId: 'door' }],
       settings: {

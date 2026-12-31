@@ -5,10 +5,9 @@ import { ErrorText, HEADING_CLASS, HELP_CLASS, SELECT_CLASS, WARNING_CLASS } fro
 const HEADING_ID = 'calculation-work-heading';
 const ERROR_ID = 'calculation-work-error';
 
-export function WorkStep({ workSkuId, works, takenWorkIds, problem, onChange, onManageWorks }: {
+export function WorkStep({ workSkuId, works, problem, onChange, onManageWorks }: {
   workSkuId: string | null;
   works: readonly WorkChoice[];
-  takenWorkIds: readonly string[];
   problem?: string;
   onChange: (workSkuId: string) => void;
   onManageWorks: () => void;
@@ -23,7 +22,7 @@ export function WorkStep({ workSkuId, works, takenWorkIds, problem, onChange, on
       >
         {workSkuId === null && <option value="">Pick the work</option>}
         {works.filter(({ id, isListed }) => isListed || id === workSkuId).map(({ id, name }) => (
-          <option key={id} value={id} disabled={id !== workSkuId && takenWorkIds.includes(id)}>{name}</option>
+          <option key={id} value={id}>{name}</option>
         ))}
       </select>
       <ErrorText id={ERROR_ID}>{problem}</ErrorText>

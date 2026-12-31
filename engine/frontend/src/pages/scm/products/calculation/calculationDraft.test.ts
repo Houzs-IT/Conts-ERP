@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 import type { SavedMaterialCalculation } from '../../../../vendor/shared/material-formula';
 import { withSavedCalculation } from '../../../../vendor/scm/lib/material-calculation-queries';
 import {
-  UNSAVED_PAINTING_KEY, describeConflict, findProblems, hasChanges, listSelections, nameOfSelection, newFormula, openListed, openNewSelection,
-  openSelection, pickShownProblems, readDefault, readWaste, settingsToTry, toCalculation, toDraft, withMeasurements, type SelectionDraft,
+  UNSAVED_PAINTING_KEY, coveredMaterials, describeConflict, describePicked, findMoving, findProblems, hasChanges, listSelections, nameOfSelection, openListed, openNewSelection,
+  openSelection, pickShownProblems, readDefault, readWaste, settingsToTry, toCalculation, toDraft, withMeasurements, withSubCategory, withWork, type SelectionDraft,
 } from './calculationDraft';
 import { answerPieces } from './pieceAnswer';
 
@@ -15,7 +15,7 @@ const painting: SavedMaterialCalculation = {
     { key: 'openings', label: 'Doors and windows', unit: 'sqft', startsAt: null },
     { key: 'coats', label: 'Coats', unit: '', startsAt: 2 },
   ],
-  formulas: [{ id: 'paint', text: WALL_FORMULA, materialIds: ['white'], wastePercent: 0 }],
+  formulas: [{ id: 'paint', text: WALL_FORMULA, subCategories: ['NIPPON'], materialIds: ['white'], wastePercent: 0 }],
 };
 const draftOf = (changes: Partial<SelectionDraft> = {}): SelectionDraft => ({ ...toDraft(painting), ...changes });
 const relabel = (draft: SelectionDraft, labels: Record<string, string>): SelectionDraft => (
@@ -45,19 +45,19 @@ describe('opening', () => {
 
 describe('renaming an input', () => {
   test('changes its name in the formula', () => {
-    expect(relabel(draftOf(), { wall: 'Wall area' }).formulas[0].text).toBe('({Wall area} - {Doors and windows}) * {Coats} / {SKU covers}');
+    expect(relabel(draftOf(), { wall: 'Wall area' }).formula.text).toBe('({Wall area} - {Doors and windows}) * {Coats} / {SKU covers}');
   });
 
   test('keeps the last good name while the new one is blank or already used', () => {
-    expect(relabel(draftOf(), { wall: '' }).formulas[0].text).toBe(WALL_FORMULA);
+    expect(relabel(draftOf(), { wall: '' }).formula.text).toBe(WALL_FORMULA);
     const repeated = relabel(draftOf(), { wall: 'Coats' });
-    expect(repeated.formulas[0].text).toBe(WALL_FORMULA);
-    expect(relabel(repeated, { coats: 'Layers' }).formulas[0].text).toBe('({Coats} - {Doors and windows}) * {Layers} / {SKU covers}');
+    expect(repeated.formula.text).toBe(WALL_FORMULA);
+    expect(relabel(repeated, { coats: 'Layers' }).formula.text).toBe('({Coats} - {Doors and windows}) * {Layers} / {SKU covers}');
   });
 
   test('two inputs can swap names', () => {
     const halfway = relabel(draftOf(), { wall: 'Coats' });
-    expect(relabel(halfway, { coats: 'Wall' }).formulas[0].text).toBe('({Coats} - {Doors and windows}) * {Wall} / {SKU covers}');
+    expect(relabel(halfway, { coats: 'Wall' }).formula.text).toBe('({Coats} - {Doors and windows}) * {Wall} / {SKU covers}');
   });
 
   test('takes braces out of a name', () => {
@@ -67,23 +67,17 @@ describe('renaming an input', () => {
 
 describe('problems', () => {
   test('a complete calculation has none', () => {
-    expect(findProblems(draftOf(), [])).toEqual({});
+    expect(findProblems(draftOf())).toEqual({});
   });
 
   test('a removed input is named in the formula message', () => {
     const draft = withMeasurements(draftOf(), draftOf().measurements.slice(1));
-    expect(findProblems(draft, [])['text:paint']).toBe('{Wall} is not one of the inputs. Fix it or take it out.');
-    expect(settingsToTry(draft, draft.formulas[0], 'white')).toBeNull();
-  });
-
-  test('one work has one calculation, and a SKU is in one formula', () => {
-    expect(findProblems(draftOf(), ['work-painting']).work).toContain('already has a calculation');
-    const second = { ...newFormula(WALL_FORMULA), materialIds: ['white'] };
-    expect(findProblems(draftOf({ formulas: [...draftOf().formulas, second] }), [])[`materials:${second.id}`]).toContain('in two formulas');
+    expect(findProblems(draft).text).toBe('{Wall} is not one of the inputs. Fix it or take it out.');
+    expect(settingsToTry(draft, 'white')).toBeNull();
   });
 
   test('empty fields wait for Save before they show', () => {
-    const problems = findProblems(openNewSelection().draft, []);
+    const problems = findProblems(openNewSelection().draft);
     expect(pickShownProblems(problems, false)).toEqual({});
     expect(pickShownProblems(problems, true).blankWork).toBe('Pick the work.');
   });
@@ -91,6 +85,34 @@ describe('problems', () => {
   test('limits the default and the waste', () => {
     expect(readDefault('1000001').message).toBe('Default can be up to 1,000,000.');
     expect(readWaste('100.5').message).toBe('Type the waste from 0 to 100.');
+  });
+});
+
+describe('several formulas for one work', () => {
+  const nippon = (id: string) => ({ id, name: id, subCategory: 'NIPPON', covers: null, coversUnit: null, isPaint: true, isActive: true });
+  const materials = [nippon('white'), nippon('sealer'), { ...nippon('dulux'), subCategory: 'DULUX' }];
+  const labels = { subCategories: [{ code: 'NIPPON', label: 'Nippon Paint' }] };
+  const saved = openSelection(painting);
+
+  test('a second one for the same work starts with the same inputs and formula, and no SKU', () => {
+    const second = withWork(openNewSelection().draft, 'work-painting', [saved]);
+    expect(second.measurements).toEqual(saved.draft.measurements);
+    expect(second.formula).toMatchObject({ text: WALL_FORMULA, subCategories: [], materialIds: [] });
+    expect(second.formula.id).not.toBe('paint');
+    expect(withWork(saved.draft, 'work-door', [saved])).toEqual({ ...saved.draft, workSkuId: 'work-door' });
+  });
+
+  test('ticking a brand takes in its single SKUs', () => {
+    const ticked = withSubCategory({ ...saved.draft.formula, subCategories: [], materialIds: ['white', 'dulux'] }, 'NIPPON', true, materials);
+    expect(ticked).toMatchObject({ subCategories: ['NIPPON'], materialIds: ['dulux'] });
+    expect(describePicked(ticked, labels)).toBe('Nippon Paint, 1 SKU');
+  });
+
+  test('a SKU picked by itself elsewhere leaves the brand, and a picked brand is named as moving', () => {
+    const single = { ...saved, selectionKey: 'other', draft: draftOf({ formula: { ...saved.draft.formula, subCategories: [], materialIds: ['sealer'] } }) };
+    expect(coveredMaterials(saved.draft.formula, [single], materials).map(({ id }) => id)).toEqual(['white']);
+    expect(findMoving(saved.draft.formula, [saved])).toEqual({ subCategories: ['NIPPON'], materialIds: ['white'] });
+    expect(findMoving(saved.draft.formula, [single])).toEqual({ subCategories: [], materialIds: [] });
   });
 });
 

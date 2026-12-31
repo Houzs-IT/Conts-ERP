@@ -1,6 +1,8 @@
 import { useEffect, useRef, type ReactElement } from 'react';
 import { Button } from '../../../../components/Button';
+import { useConfirm } from '../../../../vendor/scm/components/ConfirmDialog';
 import type { CalculationChoices } from '../../../../vendor/scm/lib/material-calculation-queries';
+import { DELETE_FORMULA_QUESTION } from './calculationDraft';
 import { BUTTON_CLASS, CARD_CLASS, ErrorText, HELP_CLASS } from './fields';
 import { SelectionEditor } from './SelectionEditor';
 import type { SelectionDraftState } from './useSelectionDraft';
@@ -23,7 +25,7 @@ export function EditorCard({ state, choices, canEdit, onCancel, onManageWorks, f
       {!canEdit && <p className={HELP_CLASS}>View only. Editing needs product edit permission.</p>}
       <fieldset key={state.panelKey} className="min-w-0" disabled={!canEdit || state.isSaving}>
         <SelectionEditor
-          draft={state.opened.draft} choices={choices} takenWorkIds={state.takenWorkIds} problems={canEdit ? state.shownProblems : {}} canEdit={canEdit}
+          opened={state.opened} entries={state.entries} choices={choices} problems={canEdit ? state.shownProblems : {}} canEdit={canEdit}
           onChange={state.changeDraft} onManageWorks={onManageWorks} focusAfterRender={focusAfterRender}
         />
       </fieldset>
@@ -33,9 +35,14 @@ export function EditorCard({ state, choices, canEdit, onCancel, onManageWorks, f
 }
 
 function SaveBar({ state, onCancel }: { state: SelectionDraftState; onCancel: () => void }): ReactElement {
-  const { savedText, failureText, isSaving, saveChanges } = state;
+  const { opened, savedText, failureText, isSaving, saveChanges, deleteOpened } = state;
+  const askConfirm = useConfirm();
+  const confirmDelete = async (): Promise<void> => {
+    if (await askConfirm(DELETE_FORMULA_QUESTION)) await deleteOpened();
+  };
   return (
     <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border pt-3">
+      {opened.saved && <Button type="button" variant="secondary" className={`${BUTTON_CLASS} me-auto !text-err`} disabled={isSaving} onClick={() => void confirmDelete()}>Delete</Button>}
       <p role="status" className={`${HELP_CLASS} empty:hidden`}>{savedText}</p>
       {failureText && <div className="basis-full text-right"><ErrorText>{failureText}</ErrorText></div>}
       <Button type="button" variant="secondary" className={BUTTON_CLASS} disabled={isSaving} onClick={onCancel}>Cancel</Button>

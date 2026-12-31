@@ -5,7 +5,7 @@ import {
   withoutPaintPrices, type PaintMeasure, type PaintOption,
 } from './paint-tins';
 
-const settings = defaultPainting([{ id: 'easywash', subCategory: 'PAINT_SEALANT' }]);
+const settings = defaultPainting();
 const [paintFormula] = settings.formulas;
 const tin = (litres: number, priceSen: number | null) => ({ code: `PNT-${litres}L`, litres, isPriced: priceSen !== null, priceSen });
 const paint: PaintOption = { key: 'easywash', name: 'Easywash White', formulaId: 'paint', coveragePerLitre: 112, tins: [tin(1, 2600), tin(5, 11000), tin(18, 35200)] };
@@ -138,7 +138,7 @@ describe('paint tins', () => {
     ...settings,
     formulas: [
       { ...paintFormula, wastePercent: 5 },
-      { id: 'nippon', text: '{Doors and windows} / {Coats}', materialIds: ['nippon-one'], wastePercent: 10 },
+      { id: 'nippon', text: '{Doors and windows} / {Coats}', subCategories: [], materialIds: ['nippon-one'], wastePercent: 10 },
     ],
   };
   const nippon: PaintOption = { key: 'nippon-one', name: 'Nippon One', formulaId: 'nippon', coveragePerLitre: null, tins: [tin(1, 2600), tin(5, 11000), tin(18, 35200)].map((size) => ({ ...size, code: `NIP-${size.litres}L` })) };
