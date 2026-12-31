@@ -7,7 +7,9 @@ import { useToast } from '../components/Toast';
 import { useApi } from '../lib/useApi';
 import { api, notifyFailure } from '../lib/api';
 import { time, todayMyt } from '../lib/format';
+import { forgetScreen } from '../lib/inUse';
 import { usePortalText, usePortalDates } from '../lib/portalI18n';
+import { holdUnsavedWork } from '../lib/unsavedWork';
 import type { PunchView } from '../../functions/_lib/attendance';
 
 /* ------------------------------------------------------------------ *
@@ -60,6 +62,8 @@ export default function FieldClockPage() {
   async function punch(photo: File) {
     if (!action) return;
     setBusy(true);
+    // Held by the punch, not the page: it goes on waiting for the location if they open another tab.
+    const done = holdUnsavedWork();
     try {
       const form = new FormData();
       form.set('action', action);
@@ -76,6 +80,8 @@ export default function FieldClockPage() {
         body: action === 'out' ? t.clock.workedToday(hm(res.data.minutes)) : res.closedForgotten ? t.clock.forgotLast : t.clock.goodDay });
       if (!res.photoKept) toast({ tone: 'warning', title: t.clock.photoNotSaved, body: t.clock.photoNotSavedBody });
       if (!pos) toast({ tone: 'warning', title: t.clock.noLocation, body: t.clock.noLocationBody });
+      // Saved: nothing on this screen is left to lose. Not if they have left it, the flag is then another screen's.
+      if (camera.current) forgetScreen();
       reload();
     } catch (e) {
       notifyFailure(e);
@@ -83,6 +89,7 @@ export default function FieldClockPage() {
       reload();
     }
     finally {
+      done();
       setBusy(false);
       if (camera.current) camera.current.value = '';
     }

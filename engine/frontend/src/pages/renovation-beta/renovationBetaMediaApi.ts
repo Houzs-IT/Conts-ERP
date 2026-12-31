@@ -3,6 +3,7 @@
    services/renovation/betaMedia.ts. A video goes up with XMLHttpRequest and no deadline, so a slow phone network
    still finishes and the person sees it moving; a photo is shrunk on the phone first. */
 
+import { uploadSentOff } from "../../lib/requestCorrelation";
 import { humanApiError } from "../../vendor/scm/lib/authed-fetch";
 import { api } from "../../api/client";
 import { companyHeader } from "../../lib/activeCompany";
@@ -52,7 +53,8 @@ function xhrSend(method: "POST" | "PUT", path: string, body: Blob, mime: string,
   const token = readAuthToken();
   if (!token) return Promise.reject(new Error("Your session has expired. Please sign in again."));
   const pass = readAuthPass();
-  return new Promise((resolve, reject) => {
+  const arrived = uploadSentOff();
+  return new Promise<Record<string, unknown>>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open(method, `${baseUrl}${path}`);
     xhr.setRequestHeader("authorization", `Bearer ${token}`);
@@ -68,7 +70,16 @@ function xhrSend(method: "POST" | "PUT", path: string, body: Blob, mime: string,
     };
     xhr.onerror = () => reject(new Error("The upload did not reach the server. Check the connection and try again."));
     xhr.send(body);
-  });
+  }).then(
+    (answer) => {
+      arrived(true);
+      return answer;
+    },
+    (error: unknown) => {
+      arrived(false);
+      throw error;
+    },
+  );
 }
 
 async function xhrUpload(path: string, body: Blob, mime: string, onProgress?: (fraction: number) => void): Promise<{ key: string }> {

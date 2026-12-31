@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useUnsavedWork } from '../lib/unsavedWork';
 import { Switch as SharedSwitch } from '../components/Switch';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { Card } from '../components/Card';
@@ -217,6 +218,8 @@ export default function SettingsPage() {
     if (clearError) setErrors(e => (e[clearError] ? { ...e, [clearError]: '' } : e));
   }
   const dirty = (k: SectionKey) => !eq(draft[k], committed[k]);
+  // The categories share this page, so an edit in one survives moving to another: hold it for any of them.
+  useUnsavedWork((Object.keys(committed) as (keyof Settings)[]).some(k => !eq(draft[k], committed[k])));
   const discard = (k: SectionKey) => {
     setDraft(d => ({ ...d, [k]: committed[k] } as Settings));
     setErrors(e => Object.fromEntries(Object.entries(e).filter(([key]) => !key.startsWith(`${k}.`))));

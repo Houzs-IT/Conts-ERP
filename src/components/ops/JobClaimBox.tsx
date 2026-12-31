@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useUnsavedWork } from '../../lib/unsavedWork';
 import { Button } from '../Button';
 import { FileDropRow } from '../Attachments';
 import { MoneyInput } from '../inputs';
@@ -45,6 +46,7 @@ export function JobClaimBox({ jobId, route, t, touch, onDone }: {
   const [bank, setBank] = useSavedBank(payBack === 'finance');
   const [wrong, setWrong] = useState<keyof ClaimBank | null>(null);
   const [busy, setBusy] = useState(false);
+  useUnsavedWork(picked !== null);
   const setField = (k: keyof ClaimBank, v: string) => { setBank(b => ({ ...b, [k]: v })); if (wrong === k) setWrong(null); };
 
   function pick(list: FileList) {

@@ -6,6 +6,7 @@ import { MoneyText } from '../../components/MoneyText';
 import { useToast } from '../../components/Toast';
 import { useApi } from '../../lib/useApi';
 import { useSeedOnce } from '../../lib/useSeedOnce';
+import { useUnsavedWork } from '../../lib/unsavedWork';
 import { api, ApiFailure, errorMessage } from '../../lib/api';
 import { date, monthLabel, rm, todayMyt } from '../../lib/format';
 import { cx } from '../../lib/design-tokens';
@@ -86,6 +87,7 @@ export default function ContractTab({ unitId, canEdit, onSaved, footer }: { unit
   // A contract with no saved type is read from its terms; saving would lock that guess in, so the type is chosen first.
   const typeUnset = !!current?.id && current.typeStored === false && mode === 'update';
   const dirty = (!!d && !!original && JSON.stringify(d) !== JSON.stringify(original)) || (typeUnset && picked);
+  useUnsavedWork(dirty);
   const options = useMemo(() => (d ? optionsOfType(types, d.contractCode, d.revenueModel) : null), [types, d]);
   const originalOptions = useMemo(() => (original ? optionsOfType(types, original.contractCode, original.revenueModel) : null), [types, original]);
   const local: Record<string, string> = { ...(d && options ? problems(d, options) : {}), ...(typeUnset && !picked ? { contractCode: 'Choose the contract type first.' } : {}) };

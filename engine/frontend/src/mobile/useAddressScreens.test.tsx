@@ -56,3 +56,13 @@ describe("useAddressScreens", () => {
     expect(result.current.screen).toEqual({ t: "page", path: "/a" });
   });
 });
+
+describe("useAddressScreens after a new version", () => {
+  it("opens on the screen that was kept, not the address's own", () => {
+    const { result } = renderHook(
+      () => useAddressScreens<S>({ kept: { t: "kept" }, screenHere: () => ({ t: "page" }), home: { t: "home" }, onArrive: vi.fn() }),
+      { wrapper: ({ children }: { children: ReactNode }) => createElement(MemoryRouter, null, children) },
+    );
+    expect(result.current.screen).toEqual({ t: "kept" });
+  });
+});

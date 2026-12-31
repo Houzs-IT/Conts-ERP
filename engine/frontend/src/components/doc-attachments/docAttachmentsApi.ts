@@ -2,6 +2,7 @@
    server side is engine/backend/src/scm/routes/doc-attachments.ts: each document answers on its own prefix, so the
    document's own access rules decide who may look and who may add or remove. */
 
+import { uploadSentOff } from "../../lib/requestCorrelation";
 import { humanApiError } from '../../vendor/scm/lib/authed-fetch';
 import { fmtDateTime } from '@2990s/shared';
 import { authedFetch, API_URL } from '../../vendor/scm/lib/authed-fetch';
@@ -181,6 +182,7 @@ export async function uploadDocFile(
   const token = readAuthToken();
   if (!token) throw new Error('Your session has expired. Please sign in again.');
   const pass = readAuthPass();
+  const arrived = uploadSentOff();
   return new Promise<UploadResult>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('PUT', `${API_URL}${base(type, id)}?${q.toString()}`);
@@ -197,7 +199,16 @@ export async function uploadDocFile(
     };
     xhr.onerror = () => reject(new Error('The upload did not reach the server. Check the connection and try again.'));
     xhr.send(body);
-  });
+  }).then(
+    (answer) => {
+      arrived(true);
+      return answer;
+    },
+    (error: unknown) => {
+      arrived(false);
+      throw error;
+    },
+  );
 }
 
 export function formatSize(bytes: number): string {

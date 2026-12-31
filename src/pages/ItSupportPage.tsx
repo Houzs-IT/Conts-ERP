@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useUnsavedWork } from '../lib/unsavedWork';
 import { useStepParams } from '../lib/useStepParams';
 import PageHeader from '../components/PageHeader';
 import { Card } from '../components/Card';
@@ -155,6 +156,7 @@ function NewRequest({ from, onSent, onCancel }: { from: string; onSent: (code: s
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  useUnsavedWork(!!title.trim() || !!description.trim() || files.length > 0);
 
   async function send(e: FormEvent) {
     e.preventDefault();
@@ -229,6 +231,7 @@ function OneRequest({ code }: { code: string }) {
   const [editing, setEditing] = useState(false);
   const [editTitle, setEditTitle] = useState('');
   const [editDetails, setEditDetails] = useState('');
+  useUnsavedWork(!!reply.trim() || files.length > 0 || (editing && (editTitle !== data?.ticket.title || editDetails !== data?.ticket.description)));
 
   // Opening a request marks it read at IT's end, so the menu's count has just changed.
   useEffect(() => { if (data) refreshItUnread(); }, [data]);

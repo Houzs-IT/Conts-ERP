@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { useUnsavedWork } from '../lib/unsavedWork';
 import { createPortal } from 'react-dom';
 import Icon from './Icon';
 import { cx } from '../lib/design-tokens';
@@ -184,6 +185,8 @@ export function MediaGallery({ items, upload, onDone, addLabel = 'Add photo', ca
   const failed = pending.filter(p => p.state === 'failed');
   const active = pending.filter(p => p.state === 'queued' || p.state === 'uploading').length;
   const total = pending.filter(p => p.state !== 'failed').length;
+  // Photos waiting their turn are only in memory (a cleaner's job sheet, a repair).
+  useUnsavedWork(active > 0);
 
   if (!upload && !items.length) return emptyText ? <span className="text-copy text-muted-ink">{emptyText}</span> : null;
 

@@ -11,7 +11,7 @@ async function openTab(updateReady = true) {
   const { holdUnsavedWork } = await import("../lib/unsavedWork");
   const reload = vi.fn();
   window.history.replaceState(null, "", "/scm/purchase-invoices");
-  const { rerender } = renderHook((p: { pathname: string; updateReady: boolean }) => { useNewVersionOnPageChange({ ...p, reload }); }, {
+  const { rerender } = renderHook((p: { pathname: string; updateReady: boolean }) => { useNewVersionOnPageChange({ ...p, version: "v2", reload }); }, {
     initialProps: { pathname: "/scm/purchase-invoices", updateReady: false },
   });
   const go = (pathname: string) => {
@@ -25,7 +25,9 @@ async function openTab(updateReady = true) {
 describe("a tab left open takes the new version as another page opens", () => {
   beforeEach(() => {
     clock = 3 * HOUR;
+    sessionStorage.clear();
     vi.spyOn(performance, "now").mockImplementation(() => clock);
+    vi.spyOn(Date, "now").mockImplementation(() => performance.timeOrigin + clock);
   });
   afterEach(() => {
     vi.restoreAllMocks();
@@ -38,6 +40,13 @@ describe("a tab left open takes the new version as another page opens", () => {
     expect(reload).not.toHaveBeenCalled();
     go("/scm/grns");
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("not again for a version this tab has already tried", async () => {
+    sessionStorage.setItem("conts-engine-version-tried", "v2");
+    const { go, reload } = await openTab();
+    go("/scm/grns");
+    expect(reload).not.toHaveBeenCalled();
   });
 
   it("not when there is no newer version, nor in a tab opened less than two hours ago", async () => {
@@ -102,5 +111,22 @@ describe("a tab left open takes the new version as another page opens", () => {
     clock += 1_500;
     go("/scm/grns");
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("stores no phone screen on the way: the new address already names the screen", async () => {
+    vi.resetModules();
+    const { useNewVersionOnPageChange } = await import("./useNewVersionOnPageChange");
+    const { registerScreenKeeper } = await import("../lib/newVersion");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const drop = registerScreenKeeper(() => ({ tab: "orders", screen: { t: "so-detail", docNo: "SO-1" } }));
+    window.history.replaceState(null, "", "/scm/sales-orders/SO-1");
+    const { rerender } = renderHook((pathname: string) => { useNewVersionOnPageChange({ updateReady: true, version: "v2", pathname }); }, {
+      initialProps: "/scm/sales-orders/SO-1",
+    });
+    window.history.replaceState(null, "", "/scm/purchase-orders");
+    rerender("/scm/purchase-orders");
+    expect(sessionStorage.getItem("conts-engine-version-tried")).toBe("v2");
+    expect(sessionStorage.getItem("conts-engine-kept-screen")).toBeNull();
+    drop();
   });
 });

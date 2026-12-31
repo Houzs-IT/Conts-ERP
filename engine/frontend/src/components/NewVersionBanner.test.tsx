@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MemoryRouter } from "react-router-dom";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const { useVersionCheck } = vi.hoisted(() => ({
@@ -82,6 +82,35 @@ describe("NewVersionBanner", () => {
   });
 });
 
+describe("NewVersionBanner's Later", () => {
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it("hides the bar for half an hour, not for good", async () => {
+    vi.useFakeTimers();
+    const { dispose } = await mount({ updateReady: true });
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    expect(screen.queryByRole("status")).toBeNull();
+    act(() => { vi.advanceTimersByTime(30 * 60_000); });
+    expect(screen.getByRole("status")).toBeTruthy();
+    dispose();
+  });
+});
+
+describe("NewVersionBanner's Later and a failed action", () => {
+  afterEach(cleanup);
+
+  it("does not hide the message that comes afterwards", async () => {
+    const { dispose } = await mount({ updateReady: true });
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    dispatchPreloadError(CHUNK_GONE);
+    expect(screen.getByText(/refresh to finish that action/)).toBeTruthy();
+    dispose();
+  });
+});
+
 describe("NewVersionBanner and the phone shell", () => {
   afterEach(cleanup);
 
@@ -125,37 +154,38 @@ describe("NewVersionBanner is mounted where BOTH surfaces see it", () => {
   });
 });
 
-describe("the mobile tab bar cannot be covered by the banner", () => {
-  /** The pill is position:fixed at z-100 and the mobile tab bar sits at z-30, so
-   *  an overlap is the pill sitting ON the tabs. The three numbers that decide
-   *  it live in two files; read them back rather than trusting a comment. */
-  function px(source: string, pattern: RegExp): number {
-    const m = source.match(pattern);
-    expect(m, `no match for ${pattern}`).toBeTruthy();
-    return Number(m![1]);
-  }
-
-  it("clears the tab bar's real height at the breakpoint useIsMobile uses", () => {
-    const css = src("mobile/mobile.css");
-    const tabBarHeight = px(css, /\.hz-m \.tabbar \{[^}]*height: (\d+)px/);
-    const navWrapPadding = px(
-      css,
-      /\.hz-m \.navwrap \{[^}]*padding: 0 \d+px calc\(env\(safe-area-inset-bottom\) \+ (\d+)px\)/,
-    );
-    const bannerOffset = px(
-      src("components/NewVersionBanner.tsx"),
-      /bottom-\[calc\(env\(safe-area-inset-bottom\)\+(\d+)px\)\]/,
-    );
-
-    expect(bannerOffset).toBeGreaterThan(tabBarHeight + navWrapPadding);
-
-    // `lg` must stay the breakpoint useIsMobile flips at, or the desktop offset
-    // would apply on a viewport that is still rendering the mobile shell.
-    // Tailwind's stock `lg` is 1024px; the config must not have redefined it.
-    expect(src("components/NewVersionBanner.tsx")).toContain("lg:bottom-6");
-    expect(src("mobile/useIsMobile.ts")).toContain("BREAKPOINT = 1024");
-    expect(readFileSync(join(process.cwd(), "tailwind.config.js"), "utf8")).not.toMatch(
-      /\bscreens\b/,
-    );
+describe("NewVersionBanner on a phone covers no button", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
   });
+
+  it("is part of the page, at the top, and floats only on a wide window", async () => {
+    disposers(await mount({ updateReady: true }));
+    const classes = screen.getByRole("status").className.split(" ");
+    expect(classes).not.toContain("fixed");
+    expect(classes).toContain("lg:fixed");
+    expect(classes).toContain("pt-[calc(env(safe-area-inset-top)+10px)]");
+    const css = src("index.css");
+    expect(css).toMatch(/#root > \[data-new-version\] \{[^}]*order: -1;/);
+    expect(css).toMatch(/\.hz-m:not\(\[role="dialog"\]\)[^{]*\{[^}]*top: var\(--update-bar-h/);
+  });
+
+  it("is written in light text on its dark ground", async () => {
+    disposers(await mount({ updateReady: true }));
+    expect(screen.getByRole("status").innerHTML).not.toContain("text-ink-muted");
+  });
+
+  it("tells Property OS around it that a bar is showing, so only one is drawn", async () => {
+    const postMessage = vi.fn();
+    vi.stubGlobal("parent", { postMessage });
+    disposers(await mount({ updateReady: true }));
+    expect(postMessage).toHaveBeenCalledWith({ type: "conts:update-bar", shown: true }, "*");
+    fireEvent.click(screen.getByRole("button", { name: "Later" }));
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "conts:update-bar", shown: false }, "*");
+  });
+
+  function disposers({ dispose }: { dispose: () => void }) {
+    dispose();
+  }
 });

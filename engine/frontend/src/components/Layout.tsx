@@ -57,7 +57,7 @@ export function Layout({ children }: Props) {
   const writesDisabled = false;
 
   return (
-    <div className="flex h-dvh min-h-dvh w-screen overflow-hidden">
+    <div data-app-shell="" className="flex h-dvh min-h-dvh w-screen overflow-hidden">
       {/* Conts: inside Property OS its menu is the menu, so this app's own is not drawn. */}
       {!CONTS_EMBEDDED && (
         <Sidebar

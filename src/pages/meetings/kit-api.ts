@@ -2,6 +2,7 @@
 // MeetingsApiError with the status and the raw body: a 409 carries the hub's conflict, which the page draws a dialog
 // from. The Conts' own envelope ({ error: { code, message } }) and the hub's ({ error: "..." }) both read here.
 import { friendlyMessage, wrote } from "../../lib/api";
+import { sentOff } from "../../lib/onTheWay";
 
 export class MeetingsApiError extends Error {
   readonly status: number;
@@ -31,7 +32,8 @@ function messageOf(status: number, raw: string): string {
 async function call<T>(method: string, path: string, body?: unknown, form?: FormData): Promise<T> {
   const write = method !== "GET";
   if (write) wrote();
-  let res: Response;
+  const arrived = sentOff(write);
+  let res: Response | undefined;
   try {
     res = await fetch(path, {
       method,
@@ -43,6 +45,7 @@ async function call<T>(method: string, path: string, body?: unknown, form?: Form
     throw new MeetingsApiError(write ? "No answer came back from the server, so this may still have been saved. Refresh and check before trying again." : "Could not reach the server. Check your internet connection and try again.", 0, "");
   } finally {
     if (write) wrote();
+    arrived(res?.ok === true);
   }
   const raw = await res.text();
   if (!res.ok) throw new MeetingsApiError(messageOf(res.status, raw), res.status, raw);

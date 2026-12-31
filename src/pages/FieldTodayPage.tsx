@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { forgetScreen } from '../lib/inUse';
+import { useKept } from '../lib/keptScreen';
 import { Button } from '../components/Button';
 import Icon from '../components/Icon';
 import { StaleBanner } from '../components/DataState';
@@ -89,7 +91,7 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
   const t = usePortalText();
   const { weekday, short } = usePortalDates();
   // 'today', 'tomorrow', or the day of a job opened from a notice.
-  const [pick, setPick] = useState('today');
+  const [pick, setPick] = useKept<string>('jobs-day', 'today');
   const [noticeDay, setNoticeDay] = useState<string | null>(null);
   const isOtherDay = pick !== 'today' && pick !== 'tomorrow';
   const date = pick === 'today' ? mytDay(0) : pick === 'tomorrow' ? mytDay(1) : pick;
@@ -105,7 +107,7 @@ export default function FieldTodayPage({ linkTask, onLinked }: { linkTask?: stri
     return () => { window.clearInterval(t); document.removeEventListener('visibilitychange', tick); };
   }, [date]); // eslint-disable-line react-hooks/exhaustive-deps
   const [open, setOpen] = useState<string | null>(null);
-  const [tab, setTab] = useState<ListTab>('all');
+  const [tab, setTab] = useKept<ListTab>('jobs-tab', 'all');
   const [building, setBuilding] = useState('');
   const [cleanType, setCleanType] = useState('');
   const [unitSearch, setUnitSearch] = useState('');
@@ -363,6 +365,8 @@ function TaskCard({ job: j, now, fresh, active, offer, showBuilding, onOpen }: {
 /** One job in full, in a sheet over the list, laid out like the Cleaning page's job sheet: a black header, the type, the
  *  guests, the Before and After photos, door access and the office's notes, with the next step pinned at the bottom. */
 function TaskDetail({ job: j, now, offered, onClose, onChanged, onTaken }: { job: Job; now: number; offered: boolean; onClose: () => void; onChanged: () => void; onTaken: () => void }) {
+  // Closing the sheet leaves nothing of what was done in it.
+  useEffect(() => forgetScreen, []);
   const toast = useToast();
   const t = usePortalText();
   const { weekday } = usePortalDates();

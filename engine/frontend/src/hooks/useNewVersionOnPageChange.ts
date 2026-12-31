@@ -1,30 +1,32 @@
 import { useEffect, useRef } from "react";
+import { claimVersion, TAB_OLD_AFTER_MS } from "../lib/newVersion";
 import { stillTalkingToServer } from "../lib/requestCorrelation";
 import { hasUnsavedWork } from "../lib/unsavedWork";
-
-/** Releases come many times a day: a tab takes a new one at most this often by itself. */
-export const TAB_OLD_AFTER_MS = 2 * 60 * 60_000;
 
 /** Nothing typed, moved, being saved or being fetched for the person would be lost by loading the page again. */
 export function canTakeNewVersion(tabAgeMs: number): boolean {
   return tabAgeMs >= TAB_OLD_AFTER_MS
     && !document.hidden
     && !hasUnsavedWork(window.location)
-    && !stillTalkingToServer(tabAgeMs);
+    && !stillTalkingToServer(performance.now());
 }
 
+/* No phone screen is stored here (lib/newVersion.ts keepScreen): the new address already names the screen, and the one
+   on show is still the last. */
 /** A tab left open all day kept the program of that morning, with every bug fixed since. The new one is taken as the person opens another page. */
 export function useNewVersionOnPageChange(
-  { updateReady, pathname, reload = () => { window.location.reload(); } }: { updateReady: boolean; pathname: string; reload?: () => void },
+  { updateReady, version, pathname, reload = () => { window.location.reload(); } }:
+    { updateReady: boolean; version: string | null; pathname: string; reload?: () => void },
 ): void {
-  const latest = useRef({ updateReady, reload });
+  const latest = useRef({ updateReady, version, reload });
   const shown = useRef(pathname);
   useEffect(() => {
-    latest.current = { updateReady, reload };
+    latest.current = { updateReady, version, reload };
   });
   useEffect(() => {
     if (shown.current === pathname) return;
     shown.current = pathname;
-    if (latest.current.updateReady && canTakeNewVersion(performance.now())) latest.current.reload();
+    const { updateReady: ready, version: newer } = latest.current;
+    if (ready && newer !== null && canTakeNewVersion(Date.now() - performance.timeOrigin) && claimVersion(newer)) latest.current.reload();
   }, [pathname]);
 }

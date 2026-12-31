@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useUnsavedWork } from '../lib/unsavedWork';
 import { Link } from 'react-router-dom';
 import { cx, TONE } from '../lib/design-tokens';
 import { Card } from '../components/Card';
@@ -127,6 +128,7 @@ export default function InboxPage() {
 
   /* ---- replying ---- */
   const [draft, setDraft] = useState('');
+  useUnsavedWork(!!draft.trim());
   const [pending, setPending] = useState<Record<string, Message[]>>({});
   const [retrying, setRetrying] = useState<string | null>(null);
   const saved = useSavedReplies();

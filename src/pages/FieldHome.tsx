@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
+import { useKept } from '../lib/keptScreen';
 import { lazyPage } from '../lib/lazyPage';
 import { useSearchParams } from 'react-router-dom';
 import { useSession } from '../lib/session';
@@ -16,7 +17,7 @@ const FieldRepairsPage = lazyPage(() => import('./FieldRepairsPage'));
 export default function FieldHome() {
   const { user } = useSession();
   const tech = user!.role === 'technician';
-  const [view, setView] = useState<'cleaning' | 'repairs'>(tech ? 'repairs' : 'cleaning');
+  const [view, setView] = useKept<'cleaning' | 'repairs'>('field-home', tech ? 'repairs' : 'cleaning');
   const [params, setParams] = useSearchParams();
   const linkTask = params.get('task');
   const linkRepair = params.get('repair');
