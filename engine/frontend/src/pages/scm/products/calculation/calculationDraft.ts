@@ -1,5 +1,5 @@
 import {
-  MAX_WASTE_PERCENT, SKU_COVERS_LABEL, formulaProblem, isDraftCalculation, renameInFormula,
+  MAX_WASTE_PERCENT, SKU_COVERS_LABEL, formulaProblem, isDraftCalculation, readTokens, renameInFormula, usesSkuCovers,
   type CalculationSettings, type MaterialCalculation, type MaterialFormula, type Measurement, type SavedMaterialCalculation,
 } from '../../../../vendor/shared/material-formula';
 import type { CalculationChoices, MaterialChoice, WorkChoice } from '../../../../vendor/scm/lib/material-calculation-queries';
@@ -10,6 +10,7 @@ export const UNIT_MAX_LENGTH = 12;
 export const UNSAVED_PAINTING_KEY = 'unsaved-painting';
 export const DISCARD_CHANGES_QUESTION = { title: 'Discard your changes?', confirmLabel: 'Discard changes', cancelLabel: 'Keep editing', danger: true };
 export const DELETE_FORMULA_QUESTION = { title: 'Delete this formula?', body: 'Its SKUs will have no formula. Saved orders keep their quantities.', confirmLabel: 'Delete', cancelLabel: 'Keep it', danger: true };
+export const REPLACE_INPUTS_QUESTION = { title: 'Replace the inputs and formula?', body: 'The work and SKUs stay the same.', confirmLabel: 'Replace', cancelLabel: 'Keep mine' };
 
 export const USUAL_WASTE_TEXT = '5';
 const MAX_TYPED_NUMBER = 1_000_000;
@@ -22,6 +23,7 @@ export interface FormulaDraft extends Omit<MaterialFormula, 'wastePercent' | 'is
 export interface SelectionDraft { workSkuId: string | null; measurements: NumberDraft[]; formula: FormulaDraft }
 export interface SelectionEntry { selectionKey: string; savedName: string; isDraft: boolean; draft: SelectionDraft }
 export interface OpenedSelection extends SelectionEntry { saved: { id: string; version: number } | null; startedAs: SelectionDraft }
+export interface FormulaTemplate { templateKey: string; name: string; measurements: NumberDraft[]; text: string; wasteText: string | null }
 export type Problems = Readonly<Record<string, string>>;
 type TypedReading = ReturnType<typeof parseTypedAmount>;
 
@@ -78,6 +80,34 @@ export function withWork(draft: SelectionDraft, workSkuId: string, entries: read
   return { workSkuId, measurements: sibling.measurements, formula: { ...draft.formula, text: sibling.formula.text, wasteText: sibling.formula.wasteText } };
 }
 
+const COVERAGE_LABEL = 'Coverage';
+const PAINT_TEMPLATE: FormulaTemplate = {
+  templateKey: 'paint',
+  name: 'Paint',
+  // The same keys as the built-in Painting formula, so numbers typed on earlier orders still match.
+  measurements: [
+    { key: 'wall', label: 'Wall', nameInFormula: 'Wall', unit: 'sqft', startsText: '' },
+    { key: 'openings', label: 'Doors and windows', nameInFormula: 'Doors and windows', unit: 'sqft', startsText: '' },
+    { key: 'coats', label: 'Coats', nameInFormula: 'Coats', unit: '', startsText: '2' },
+    { key: 'coverage', label: COVERAGE_LABEL, nameInFormula: COVERAGE_LABEL, unit: 'sqft/L', startsText: '90' },
+  ],
+  text: `({Wall} - {Doors and windows}) * {Coats} / {${COVERAGE_LABEL}}`,
+  wasteText: null,
+};
+
+export function listTemplates(entries: readonly SelectionEntry[], opened: SelectionEntry, choices: Pick<CalculationChoices, 'works' | 'subCategories'>): FormulaTemplate[] {
+  const saved = entries.filter(({ selectionKey, isDraft, draft }) => selectionKey !== opened.selectionKey && !isDraft && draft.formula.text.trim() !== '');
+  return [PAINT_TEMPLATE, ...saved.map((entry): FormulaTemplate => ({
+    templateKey: entry.selectionKey,
+    name: `${nameOfSelection(entry, choices.works)}, ${describePicked(entry.draft.formula, choices)}`,
+    measurements: entry.draft.measurements, text: entry.draft.formula.text, wasteText: entry.draft.formula.wasteText,
+  }))];
+}
+
+export const withTemplate = (draft: SelectionDraft, { measurements, text, wasteText }: FormulaTemplate): SelectionDraft => (
+  { ...draft, measurements, formula: { ...draft.formula, text, wasteText } }
+);
+
 export function withSubCategory(formula: FormulaDraft, code: string, isTicked: boolean, materials: readonly MaterialChoice[]): FormulaDraft {
   if (!isTicked) return { ...formula, subCategories: formula.subCategories.filter((other) => other !== code) };
   const insideIds = new Set(materials.filter(({ subCategory }) => subCategory === code).map(({ id }) => id));
@@ -118,6 +148,19 @@ const comparableName = (name: string): string => tidyName(name).toLowerCase();
 
 export const namedNumbers = (measurements: readonly NumberDraft[]): Array<Pick<Measurement, 'key' | 'label'>> =>
   measurements.map(({ key, nameInFormula }) => ({ key, label: nameInFormula }));
+
+const findCoverageInput = (measurements: readonly NumberDraft[]): NumberDraft | undefined =>
+  measurements.find(({ nameInFormula }) => comparableName(nameInFormula) === comparableName(COVERAGE_LABEL));
+
+export const hasCoverageInput = (measurements: readonly NumberDraft[]): boolean => findCoverageInput(measurements) !== undefined;
+
+export function findCoverageHint(text: string, measurements: readonly NumberDraft[]): string {
+  const coverage = findCoverageInput(measurements);
+  if (!coverage) return usesSkuCovers(text) ? '' : `Add ${COVERAGE_LABEL} in 3. Inputs, then / {${COVERAGE_LABEL}} at the end.`;
+  const isUsed = readTokens(text, namedNumbers(measurements)).some((token) => token.kind === 'name' && token.key === coverage.key);
+  if (isUsed) return '';
+  return usesSkuCovers(text) ? `Change {${SKU_COVERS_LABEL}} to {${coverage.nameInFormula}}.` : `Add / {${coverage.nameInFormula}} at the end.`;
+}
 
 function findUsableNames(measurements: readonly NumberDraft[]): Record<string, string> {
   const typedNames = measurements.map(({ label }) => comparableName(label));

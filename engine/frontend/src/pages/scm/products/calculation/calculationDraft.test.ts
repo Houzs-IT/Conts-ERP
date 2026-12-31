@@ -2,8 +2,8 @@ import { describe, expect, test } from 'vitest';
 import type { SavedMaterialCalculation } from '../../../../vendor/shared/material-formula';
 import { withSavedCalculation } from '../../../../vendor/scm/lib/material-calculation-queries';
 import {
-  UNSAVED_PAINTING_KEY, canSaveDraft, coveredMaterials, describeConflict, describePicked, findMoving, findProblems, hasChanges, listSelections, nameOfSelection, openListed, openNewSelection,
-  openSelection, pickShownProblems, readDefault, readWaste, settingsToTry, othersOfWork, toCalculation, toDraft, toDraftCalculation, withMeasurements, withSubCategory, withWork, type SelectionDraft,
+  UNSAVED_PAINTING_KEY, canSaveDraft, coveredMaterials, describeConflict, describePicked, findCoverageHint, findMoving, findProblems, hasChanges, listSelections, listTemplates, nameOfSelection, openListed, openNewSelection,
+  openSelection, pickShownProblems, readDefault, readWaste, settingsToTry, othersOfWork, toCalculation, toDraft, toDraftCalculation, withMeasurements, withSubCategory, withTemplate, withWork, type SelectionDraft,
 } from './calculationDraft';
 import { answerPieces } from './pieceAnswer';
 
@@ -40,6 +40,28 @@ describe('opening', () => {
     expect(opened.draft).toMatchObject({ workSkuId: null, measurements: [] });
     expect(nameOfSelection(opened, [])).toBe('New work');
     expect(listSelections([painting], opened).map(({ selectionKey }) => selectionKey)).toEqual(['p1', opened.selectionKey]);
+  });
+});
+
+describe('copying a template', () => {
+  const noChoices = { works: [], subCategories: [] };
+  const [paint, ...saved] = listTemplates([painting].map(openSelection), openNewSelection(), noChoices);
+
+  test('Paint fills the inputs and formula, and keeps the work and SKUs', () => {
+    const copied = withTemplate(draftOf(), paint);
+    expect(copied).toMatchObject({ workSkuId: 'work-painting', formula: { id: 'paint', subCategories: ['NIPPON'], materialIds: ['white'] } });
+    expect(findProblems(copied)).toEqual({});
+    expect(findCoverageHint(copied.formula.text, copied.measurements)).toBe('');
+  });
+
+  test('other saved formulas are offered, but not the open one', () => {
+    expect(saved.map(({ text }) => text)).toEqual([WALL_FORMULA]);
+    expect(listTemplates([openSelection(painting)], openSelection(painting), noChoices)).toHaveLength(1);
+  });
+
+  test('a Coverage input that the formula does not use yet gets a hint', () => {
+    expect(findCoverageHint(WALL_FORMULA, paint.measurements)).toBe('Change {SKU covers} to {Coverage}.');
+    expect(findCoverageHint('{Wall} * {Coats}', draftOf().measurements)).toContain('3. Inputs');
   });
 });
 

@@ -131,7 +131,7 @@ describe('paint line draft', () => {
     const measured = rowWith({ wall: '540' });
     const problemOf = (row: PaintRowDraft, paint = easywash) => rowProblem(row, true, paint, settings);
     expect(problemOf(blankRow())).toBe('type the tins or the sqft for Easywash, or remove it.');
-    expect(problemOf(measured, { ...easywash, coveragePerLitre: null })).toContain('no cover number');
+    expect(problemOf(measured, { ...easywash, coveragePerLitre: null })).toContain('no coverage');
     expect(problemOf(measured, { ...easywash, tins: [] })).toContain('no supplier price');
     expect(problemOf(rowWith({ wall: '100,000' }))).toContain('over 1,000 litres');
     expect(problemOf(rowWith({ wall: '40', openings: '40' }))).toContain('0 or less');

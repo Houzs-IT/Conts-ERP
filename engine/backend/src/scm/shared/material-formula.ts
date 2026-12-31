@@ -207,7 +207,7 @@ export function repeatedMaterial(formulas: readonly Pick<MaterialFormula, 'mater
 }
 
 function amountOf(key: string, measurements: readonly Measurement[], typed: TypedNumbers, skuCovers: number | null): number {
-  if (key === SKU_COVERS_KEY) return skuCovers !== null && skuCovers > 0 ? skuCovers : refuse('This SKU has no cover number yet. Add it in SKU master.');
+  if (key === SKU_COVERS_KEY) return skuCovers !== null && skuCovers > 0 ? skuCovers : refuse('This SKU has no coverage. In Calculation, add Coverage under 3. Inputs.');
   return typed[key] ?? measurements.find((measurement) => measurement.key === key)?.startsAt ?? 0;
 }
 

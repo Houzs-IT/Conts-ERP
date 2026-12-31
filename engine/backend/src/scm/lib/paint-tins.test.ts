@@ -107,7 +107,7 @@ describe('paint tins', () => {
     };
     expect(refusal({ numbers: { openings: 40 } }, paint)).toBe('Easywash White: Type the numbers, or type the tins.');
     expect(refusal({ unit: 'L', litres: null }, paint)).toBe('Easywash White: Type the litres, or type the tins.');
-    expect(refusal({}, { ...paint, coveragePerLitre: null })).toContain('no cover number');
+    expect(refusal({}, { ...paint, coveragePerLitre: null })).toContain('no coverage');
     expect(refusal({}, { ...paint, tins: [tin(5, null)] })).toContain('no tin has a supplier price');
     expect(refusal({ tins: [{ code: 'OTHER', count: 1 }] }, paint)).toContain('not sold');
   });

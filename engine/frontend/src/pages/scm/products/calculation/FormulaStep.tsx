@@ -1,7 +1,7 @@
 import { useState, type ReactElement } from 'react';
-import { SKU_COVERS_LABEL, usesSkuCovers } from '../../../../vendor/shared/material-formula';
+import { usesSkuCovers } from '../../../../vendor/shared/material-formula';
 import type { MaterialChoice } from '../../../../vendor/scm/lib/material-calculation-queries';
-import { USUAL_WASTE_TEXT, namedNumbers, type FormulaDraft, type NumberDraft, type Problems, type SelectionDraft, type SelectionEntry } from './calculationDraft';
+import { USUAL_WASTE_TEXT, findCoverageHint, namedNumbers, type FormulaDraft, type NumberDraft, type Problems, type SelectionDraft, type SelectionEntry } from './calculationDraft';
 import { ErrorText, HEADING_CLASS, HELP_CLASS, INPUT_CLASS } from './fields';
 import { FormulaField } from './FormulaField';
 import { TryBox } from './TryBox';
@@ -25,7 +25,7 @@ export function FormulaStep({ draft, others, materials, problems, canEdit, onCha
           <TryBox draft={draft} others={others} materials={materials} triedTexts={triedTexts} onTry={(key, typed) => setTriedTexts({ ...triedTexts, [key]: typed })} />
         )}
       </div>
-      <p className={HELP_CLASS}>SKU covers: One piece covers, set in SKU master.</p>
+      {usesSkuCovers(formula.text) && <p className={HELP_CLASS}>SKU covers: One piece covers, set in SKU master.</p>}
     </section>
   );
 }
@@ -33,8 +33,7 @@ export function FormulaStep({ draft, others, materials, problems, canEdit, onCha
 function findHint(formula: FormulaDraft, measurements: readonly NumberDraft[]): string {
   if (measurements.length === 0) return 'Add an input first.';
   if (!formula.text.trim()) return 'Tap a name to start.';
-  if (!usesSkuCovers(formula.text)) return `${SKU_COVERS_LABEL} is not used yet. Add / {${SKU_COVERS_LABEL}} at the end.`;
-  return 'Brackets go first, then * and /, then + and -';
+  return findCoverageHint(formula.text, measurements) || 'Brackets go first, then * and /, then + and -';
 }
 
 function FormulaEditor({ formula, measurements, problems, canEdit, onChange }: {
