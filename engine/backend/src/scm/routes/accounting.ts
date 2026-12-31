@@ -63,7 +63,7 @@ import { splitByItemGroup } from '../../acc/item-group-split';
 import { classifyJournal } from '../../acc/journal-class';
 import { isReversalPair } from '../../acc/reversal-pairs';
 import { resolveJournalRefs } from '../../acc/journal-refs';
-import { ledgerReport } from './accounting-ledger';
+import { BAD_TAG, ledgerReport, tagLabels, tagQuery } from './accounting-ledger';
 import {
   settlementSetup, settlementSetupSave, settlementUpload, settlementBatches,
   settlementBatchDetail, settlementConfirmRow, settlementConfirmGroup, settlementConfirmMatched, settlementRowUnconfirm,
@@ -821,24 +821,46 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
   const pageSizeRaw = Number(c.req.query('pageSize'));
   const pageSize = Number.isFinite(pageSizeRaw) && pageSizeRaw > 0 ? Math.min(100, Math.trunc(pageSizeRaw)) : 50;
   const searchTerm = escapeForOr(String(c.req.query('q') ?? ''));
+  const tag = tagQuery(c);
+  if (!tag) return c.json(BAD_TAG, 400);
 
-  let q = sb.from('journal_entries')
-    .select('id, je_no, entry_date, source_type, source_doc_no, narration, total_debit_sen, total_credit_sen, posted, posted_at, reversed, created_at', paginate ? { count: 'exact' } : undefined)
-    .order('entry_date', { ascending: false })
-    .order('je_no', { ascending: false });
+  const entries = (counted: boolean) => {
+    let q = sb.from('journal_entries')
+      .select('id, je_no, entry_date, source_type, source_doc_no, narration, total_debit_sen, total_credit_sen, posted, posted_at, reversed, created_at', counted ? { count: 'exact' } : undefined);
+    if (sourceType)  q = q.eq('source_type', sourceType);
+    if (sourceDocNo) q = q.eq('source_doc_no', sourceDocNo);
+    if (from)        q = q.gte('entry_date', from);
+    if (to)          q = q.lte('entry_date', to);
+    if (posted === 'true')  q = q.eq('posted', true);
+    if (posted === 'false') q = q.eq('posted', false);
+    if (paginate && searchTerm) {
+      q = q.or(['je_no', 'source_type', 'source_doc_no', 'narration'].map((column) => `${column}.ilike.%${searchTerm}%`).join(','));
+    }
+    return scopeToCompany(q, c) // multi-company: isolate JEs to the active company
+      .order('entry_date', { ascending: false })
+      .order('je_no', { ascending: false });
+  };
+  const start = paginate ? pageIndex * pageSize : 0;
+  const size = paginate ? pageSize : 500;
 
-  if (sourceType)  q = q.eq('source_type', sourceType);
-  if (sourceDocNo) q = q.eq('source_doc_no', sourceDocNo);
-  if (from)        q = q.gte('entry_date', from);
-  if (to)          q = q.lte('entry_date', to);
-  if (posted === 'true')  q = q.eq('posted', true);
-  if (posted === 'false') q = q.eq('posted', false);
-  if (paginate && searchTerm) {
-    q = q.or(['je_no', 'source_type', 'source_doc_no', 'narration'].map((column) => `${column}.ilike.%${searchTerm}%`).join(','));
-  }
-  q = scopeToCompany(q, c); // multi-company: isolate JEs to the active company
-
-  const { data, error, count } = await (paginate ? q.range(pageIndex * pageSize, pageIndex * pageSize + pageSize - 1) : q.limit(500));
+  /* Conts (finance, 30 Dec 2026): ?unit= / ?project= keep the entries with a line for it, the General ledger's own
+     filter. The unit is on the line, so its lines are read first, then their entries, and the page is cut here. */
+  const readTagged = async (): Promise<{ data: Array<Record<string, unknown>>; error: { message: string } | null; count: number }> => {
+    const tagged = await paginateAll<{ journal_entry_id: string }>((f, t) => {
+      let q = scopeToCompany(sb.from('journal_entry_lines').select('id, journal_entry_id'), c);
+      if (tag.unitId) q = q.eq('unit_id', tag.unitId);
+      if (tag.projectId != null) q = q.eq('project_id', tag.projectId);
+      return q.order('id').range(f, t);
+    });
+    if (tagged.error) return { data: [], error: tagged.error, count: 0 };
+    const ids = [...new Set((tagged.data ?? []).map((l) => String(l.journal_entry_id)))];
+    const found = await chunkIn<Record<string, unknown>>(ids, (batch, f, t) => entries(false).in('id', batch).range(f, t));
+    if (found.error) return { data: [], error: found.error, count: 0 };
+    const newestFirst = found.data.sort((a, b) => String(b.entry_date).localeCompare(String(a.entry_date)) || String(b.je_no).localeCompare(String(a.je_no)));
+    return { data: newestFirst.slice(start, start + size), error: null, count: newestFirst.length };
+  };
+  const { data, error, count } = await (tag.unitId || tag.projectId != null ? readTagged()
+    : paginate ? entries(true).range(start, start + size - 1) : entries(false).limit(size));
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
   /* THE FIVE JOURNALS (GL redesign item 7) — each entry labelled the
@@ -853,7 +875,7 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
      (Ref. 1 / Ref. 2 / who — acc/journal-refs, the GL page's own) so the page
      prints an entry the way the ledger prints its lines. */
   const withLines = ['1', 'true'].includes(String(c.req.query('withLines') ?? ''));
-  type LineOut = { line_no: number; account_code: string; debit_sen: number; credit_sen: number; party_name: string | null; notes: string | null };
+  type LineOut = { line_no: number; account_code: string; debit_sen: number; credit_sen: number; party_name: string | null; notes: string | null; unit_id: string | null; project_id: number | null };
   const codesByJe = new Map<unknown, string[]>();
   const linesByJe = new Map<unknown, LineOut[]>();
   if (jeIds.length > 0) {
@@ -861,7 +883,7 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
        thousand lines while one read stops at 1,000 — entries past it lost their lines and their journal label. */
     const { data: lineRows, error: lnErr } = await chunkIn(jeIds as string[], (batch, from, to) => sb
       .from('journal_entry_lines')
-      .select(withLines ? 'id, journal_entry_id, line_no, account_code, debit_sen, credit_sen, party_name, notes' : 'id, journal_entry_id, account_code')
+      .select(withLines ? 'id, journal_entry_id, line_no, account_code, debit_sen, credit_sen, party_name, notes, unit_id, project_id' : 'id, journal_entry_id, account_code')
       .in('journal_entry_id', batch)
       .order('id')
       .range(from, to));
@@ -872,7 +894,7 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
       codesByJe.set(l.journal_entry_id, list);
       if (withLines) {
         const full = linesByJe.get(l.journal_entry_id) ?? [];
-        full.push({ line_no: Number(l.line_no ?? 0), account_code: l.account_code, debit_sen: Number(l.debit_sen ?? 0), credit_sen: Number(l.credit_sen ?? 0), party_name: l.party_name ?? null, notes: l.notes ?? null });
+        full.push({ line_no: Number(l.line_no ?? 0), account_code: l.account_code, debit_sen: Number(l.debit_sen ?? 0), credit_sen: Number(l.credit_sen ?? 0), party_name: l.party_name ?? null, notes: l.notes ?? null, unit_id: l.unit_id ?? null, project_id: l.project_id == null ? null : Number(l.project_id) });
         linesByJe.set(l.journal_entry_id, full);
       }
     }
@@ -893,10 +915,18 @@ export const journalEntriesList = async (c: any): Promise<Response> => {
     return { jeNo: String(r.je_no), sourceType: r.source_type == null ? null : String(r.source_type), sourceDocNo: r.source_doc_no == null ? null : String(r.source_doc_no), partyName: ls.map((l) => l.party_name).find((p) => p != null && p !== '') ?? null, notes: r.narration == null ? null : String(r.narration) };
   }));
   if (!refs.ok) return c.json({ error: 'load_failed', reason: refs.reason }, 500);
+  /* Each line's unit and project by name, as the General ledger shows them. */
+  const tags = await tagLabels(sb, companyId, page.flatMap((r) => linesByJe.get(r.id) ?? []));
+  if (!tags.ok) return c.json({ error: 'load_failed', reason: tags.reason }, 500);
+  const named = (l: LineOut) => ({
+    ...l,
+    unit: l.unit_id ? tags.value.unit.get(l.unit_id) ?? l.unit_id : null,
+    project: l.project_id != null ? tags.value.project.get(String(l.project_id)) ?? `Project ${l.project_id}` : null,
+  });
   return c.json({
     journalEntries: page.map((r) => {
       const ref = refs.refs.get(String(r.je_no));
-      return { ...r, lines: (linesByJe.get(r.id) ?? []).sort((a, b) => a.line_no - b.line_no), doc: ref?.doc ?? r.source_doc_no ?? null, doc2: ref?.doc2 ?? null, who: ref?.who ?? null, reference: ref?.reference ?? null };
+      return { ...r, lines: (linesByJe.get(r.id) ?? []).sort((a, b) => a.line_no - b.line_no).map(named), doc: ref?.doc ?? r.source_doc_no ?? null, doc2: ref?.doc2 ?? null, who: ref?.who ?? null, reference: ref?.reference ?? null };
     }),
     ...pagedMeta,
   });

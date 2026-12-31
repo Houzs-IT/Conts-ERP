@@ -12,7 +12,7 @@
 // the journal keeps the record (docs/bugs/0923); the GL page leaves them out.
 //
 // The filters live in the URL (/scm/accounting?tab=je&from=…&to=…&source=…
-// &journal=…) so a period can be handed on as a link; the search box filters
+// &journal=…&unit=…&project=…) so a period can be handed on as a link; the search box filters
 // what is loaded.
 // ----------------------------------------------------------------------------
 
@@ -21,9 +21,10 @@ import { isString, useListMemory } from '../../hooks/useListMemory';
 import { useSearchParams } from 'react-router-dom';
 import { Button } from '@2990s/design-system';
 import { Download } from 'lucide-react';
+import { ProjectPicker, UnitPicker } from '../../conts/Pickers';
 import { DateField } from '../../vendor/scm/components/DateField';
 import { useAccounts } from '../../vendor/scm/lib/accounting-queries';
-import { fetchAllJournalEntriesGrouped, useJournalEntriesGrouped, useJournalEntriesGroupedPaged, type JournalEntryGrouped, type JournalGroupedFilters } from './accounting-phase1-queries';
+import { fetchAllJournalEntriesGrouped, useJournalEntriesGrouped, useJournalEntriesGroupedPaged, type JournalEntryGrouped, type JournalGroupedFilters, type JournalLineLite } from './accounting-phase1-queries';
 import { fmtLedger, fmtSide, journalLabel, type LedgerJournal } from '../../vendor/scm/lib/ledger-queries';
 import { triggerDownload } from '../../vendor/scm/lib/fabric-csv';
 import { fmtDate } from '../../vendor/shared/format';
@@ -80,16 +81,32 @@ export const journalParamsFromSearch = (params: URLSearchParams): JournalPagePar
     to: DATE.test(to) ? to : myt(),
     sourceType: params.get('source') ?? '',
     journal: isJournal(journal) ? journal : '',
+    unit: params.get('unit') ?? '',
+    project: /^\d+$/.test(params.get('project') ?? '') ? Number(params.get('project')) : null,
   };
 };
 
 /** A contra — the entry that undid another — is named by its source type. */
 export const isContra = (r: Pick<JournalEntryGrouped, 'source_type'>): boolean => /_REVERSAL$/.test(r.source_type);
 
+/** A line's unit and project, by name; empty when it has neither. */
+export const unitProject = (l: JournalLineLite): string => [l.unit, l.project].filter(Boolean).join(' · ');
+
+/** With a unit or a project picked, only its lines of an entry are listed: a month's entry has a line for every unit.
+    `hiddenLines`: how many are not. */
+export type ShownEntry = JournalEntryGrouped & { hiddenLines?: number };
+export const onlyTheLinesOf = (rows: JournalEntryGrouped[], unit: string | undefined, project: number | null | undefined): ShownEntry[] => {
+  if (!unit && project == null) return rows;
+  return rows.flatMap((r) => {
+    const lines = r.lines.filter((l) => (!unit || l.unit_id === unit) && (project == null || l.project_id === project));
+    return lines.length > 0 ? [{ ...r, lines, hiddenLines: r.lines.length - lines.length }] : [];
+  });
+};
+
 /** What the search box reads of an entry: its head, its references, its accounts. */
 const haystack = (r: JournalEntryGrouped, nameOf: (code: string) => string): string =>
   [r.je_no, r.entry_date, r.source_type, r.doc ?? '', r.doc2 ?? '', r.narration ?? '', r.who ?? '', journalWord(r.journal_class), jeStatus(r),
-    ...r.lines.flatMap((l) => [l.account_code, nameOf(l.account_code), l.party_name ?? '', l.notes ?? ''])]
+    ...r.lines.flatMap((l) => [l.account_code, nameOf(l.account_code), l.party_name ?? '', l.notes ?? '', unitProject(l)])]
     .join(' ').toLowerCase();
 
 export const filterEntries = (rows: JournalEntryGrouped[], journal: string, search: string, nameOf: (code: string) => string): JournalEntryGrouped[] => {
@@ -98,24 +115,24 @@ export const filterEntries = (rows: JournalEntryGrouped[], journal: string, sear
   return term ? inJournal.filter((r) => haystack(r, nameOf).includes(term)) : inJournal;
 };
 
-/** The page's columns — ONE home for the screen and the CSV. */
-export const JOURNAL_COLUMNS = ['Date', 'Entry', 'Journal', 'Ref. 1', 'Ref. 2', 'Description', 'Debit', 'Credit', 'Status'] as const;
+/** The page's columns — ONE home for the screen and the CSV, where the unit and the project go with the line's cells. */
+export const JOURNAL_COLUMNS = ['Date', 'Entry', 'Journal', 'Ref. 1', 'Ref. 2', 'Description', 'Unit / project', 'Debit', 'Credit', 'Status'] as const;
 
 const csvCell = (s: string): string => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
 
 /** The journal as a flat CSV: one row per line, the entry's head repeated in
     front of it, the line's account, party and note behind. */
 export function journalCsv(rows: JournalEntryGrouped[], nameOf: (code: string) => string): string {
-  const out: string[][] = [[...JOURNAL_COLUMNS, 'Account', 'Account name', 'Party', 'Note', 'Line debit', 'Line credit']];
+  const out: string[][] = [[...JOURNAL_COLUMNS.filter((c) => c !== 'Unit / project'), 'Account', 'Account name', 'Party', 'Note', 'Unit', 'Project', 'Line debit', 'Line credit']];
   for (const r of rows) {
     const headCells = [fmtDate(r.entry_date), r.je_no, journalWord(r.journal_class), r.doc ?? '', r.doc2 ?? '', r.narration ?? '', fmtLedger(r.total_debit_sen), fmtLedger(r.total_credit_sen), isContra(r) ? `${jeStatus(r)} contra` : jeStatus(r)];
-    if (r.lines.length === 0) { out.push([...headCells, '', '', '', '', '', '']); continue; }
-    for (const l of r.lines) out.push([...headCells, l.account_code, nameOf(l.account_code), l.party_name ?? '', l.notes ?? '', fmtSide(l.debit_sen), fmtSide(l.credit_sen)]);
+    if (r.lines.length === 0) { out.push([...headCells, '', '', '', '', '', '', '', '']); continue; }
+    for (const l of r.lines) out.push([...headCells, l.account_code, nameOf(l.account_code), l.party_name ?? '', l.notes ?? '', l.unit ?? '', l.project ?? '', fmtSide(l.debit_sen), fmtSide(l.credit_sen)]);
   }
   return out.map((row) => row.map(csvCell).join(',')).join('\n');
 }
 
-const Group = ({ r, nameOf, onOpen }: { r: JournalEntryGrouped; nameOf: (code: string) => string; onOpen: () => void }) => (
+const Group = ({ r, nameOf, onOpen }: { r: ShownEntry; nameOf: (code: string) => string; onOpen: () => void }) => (
   <tbody data-je={r.je_no} data-reversal={r.reversed ? 'reversed' : isContra(r) ? 'contra' : undefined}
     style={r.reversed || isContra(r) ? { color: 'var(--text-soft, #8a8578)' } : undefined}>
     <tr onClick={onOpen} role="button" aria-label={`Open ${r.je_no}`}>
@@ -128,6 +145,7 @@ const Group = ({ r, nameOf, onOpen }: { r: JournalEntryGrouped; nameOf: (code: s
         {r.narration ?? r.who ?? '—'}
         {r.who && r.narration && r.who !== r.narration && <span style={soft}> · {r.who}</span>}
       </td>
+      <td style={head} />
       <td style={{ ...head, ...num }}>{fmtLedger(r.total_debit_sen)}</td>
       <td style={{ ...head, ...num }}>{fmtLedger(r.total_credit_sen)}</td>
       <td style={head}>
@@ -141,11 +159,20 @@ const Group = ({ r, nameOf, onOpen }: { r: JournalEntryGrouped; nameOf: (code: s
         <td style={td} colSpan={2}><AccountCell code={l.account_code} name={nameOf(l.account_code)} /></td>
         <td style={td} colSpan={2}>{l.party_name ?? ''}</td>
         <td style={td}>{l.notes ?? ''}</td>
+        <td style={td} data-col="unit-project">{unitProject(l) || '—'}</td>
         <td style={num}>{fmtSide(l.debit_sen)}</td>
         <td style={num}>{fmtSide(l.credit_sen)}</td>
         <td style={td} />
       </tr>
     ))}
+    {(r.hiddenLines ?? 0) > 0 && (
+      <tr>
+        <td style={td} />
+        <td style={{ ...td, ...soft }} colSpan={JOURNAL_COLUMNS.length - 1}>
+          {r.hiddenLines} other line{r.hiddenLines === 1 ? '' : 's'} not shown. Click the entry to see all of it.
+        </td>
+      </tr>
+    )}
   </tbody>
 );
 
@@ -169,6 +196,8 @@ export const JournalTab = () => {
     q.set('to', next.to);
     if (next.sourceType) q.set('source', next.sourceType); else q.delete('source');
     if (next.journal) q.set('journal', next.journal); else q.delete('journal');
+    if (next.unit) q.set('unit', next.unit); else q.delete('unit');
+    if (next.project != null) q.set('project', String(next.project)); else q.delete('project');
     setParams(q, { replace: true });
   };
 
@@ -183,10 +212,11 @@ export const JournalTab = () => {
   /* The journal class is derived from each entry's lines (cash vs bank leg), so a journal chip cannot be a query:
      with one picked the page reads the period whole, as before, and filters it here. */
   const isServerPaged = p.journal === '';
-  const pagedQuery = useJournalEntriesGroupedPaged({ from: p.from, to: p.to, sourceType: p.sourceType, page: pageIndex, pageSize, q: requestTerm }, rangeOk && isServerPaged);
-  const wholeQuery = useJournalEntriesGrouped({ from: p.from, to: p.to, sourceType: p.sourceType }, rangeOk && !isServerPaged);
+  const filters: JournalGroupedFilters = { from: p.from, to: p.to, sourceType: p.sourceType, unit: p.unit, project: p.project };
+  const pagedQuery = useJournalEntriesGroupedPaged({ ...filters, page: pageIndex, pageSize, q: requestTerm }, rangeOk && isServerPaged);
+  const wholeQuery = useJournalEntriesGrouped(filters, rangeOk && !isServerPaged);
   const q = isServerPaged ? pagedQuery : wholeQuery;
-  const rows = useMemo(() => q.data?.journalEntries ?? [], [q.data]);
+  const rows = useMemo(() => onlyTheLinesOf(q.data?.journalEntries ?? [], p.unit, p.project), [q.data, p.unit, p.project]);
   const visible = useMemo(() => (isServerPaged ? rows : filterEntries(rows, p.journal, search, nameOf)), [isServerPaged, rows, p.journal, search, nameOf]);
   const totalEntries = pagedQuery.data?.total ?? 0;
   const [isExporting, setIsExporting] = useState(false);
@@ -195,8 +225,8 @@ export const JournalTab = () => {
     if (!isServerPaged) { triggerDownload(fileName, '﻿' + journalCsv(visible, nameOf)); return; }
     setIsExporting(true);
     try {
-      const everyEntry = await fetchAllJournalEntriesGrouped({ from: p.from, to: p.to, sourceType: p.sourceType, q: requestTerm });
-      triggerDownload(fileName, '﻿' + journalCsv(everyEntry, nameOf));
+      const everyEntry = await fetchAllJournalEntriesGrouped({ ...filters, q: requestTerm });
+      triggerDownload(fileName, '﻿' + journalCsv(onlyTheLinesOf(everyEntry, p.unit, p.project), nameOf));
     } finally {
       setIsExporting(false);
     }
@@ -247,6 +277,8 @@ export const JournalTab = () => {
           <option value="">All sources</option>
           {SOURCES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
         </select>
+        <span style={{ minWidth: 200 }}><UnitPicker value={p.unit || null} onChange={(id) => update({ unit: id ?? '' })} ariaLabel="Journal unit" placeholder="All units" inputClass={styles.searchInput} /></span>
+        <span style={{ minWidth: 220 }}><ProjectPicker value={p.project ?? null} onChange={(id) => update({ project: id })} ariaLabel="Journal project" placeholder="All projects" inputClass={styles.searchInput} /></span>
         <span style={{ display: 'inline-flex', flexDirection: 'column', gap: 2 }}>
           <input value={search} onChange={(e) => { setSearch(e.target.value); setPageIndex(0); }} className={styles.searchInput} style={{ maxWidth: 260 }}
             placeholder={isServerPaged ? 'Search entry, source, doc, description…' : 'Filter loaded entries…'} aria-label="Search entries" />

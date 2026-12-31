@@ -176,6 +176,15 @@ const byDateThenEntry = (a: GlLine, b: GlLine): number =>
 /** Conts (finance, 16 Dec 2026: "add a filter for project / unit"): one unit's or one project's lines, the way the
     department narrows the ledger, so the balance brought forward is that unit's or project's too. */
 const UNIT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+export const BAD_TAG = { error: 'bad_tag', message: 'unit is a unit id and project a project number.' };
+/** ?unit= and ?project= of a request, each null when not asked for; false when either is not an id. */
+export const tagQuery = (c: any): { unitId: string | null; projectId: number | null } | false => {
+  const unitId = String(c.req.query('unit') ?? '').trim() || null;
+  const projectRaw = String(c.req.query('project') ?? '').trim();
+  const projectId = projectRaw ? Number(projectRaw) : null;
+  if ((unitId && !UNIT_ID.test(unitId)) || (projectId != null && (!Number.isInteger(projectId) || projectId <= 0))) return false;
+  return { unitId, projectId };
+};
 
 /* ── GET /accounting/gl/ledger?from&to&accounts=a,b&fromAccount&toAccount&showReversed=1&department&unit&project ── */
 export const ledgerReport = async (c: any): Promise<Response> => {
@@ -193,12 +202,9 @@ export const ledgerReport = async (c: any): Promise<Response> => {
   const showReversed = ['1', 'true'].includes(String(c.req.query('showReversed') ?? ''));
   const department = departmentQuery(c.req.query('department'));
   if (department === false) return c.json(BAD_DEPARTMENT, 400);
-  const unitId = String(c.req.query('unit') ?? '').trim() || null;
-  const projectRaw = String(c.req.query('project') ?? '').trim();
-  const projectId = projectRaw ? Number(projectRaw) : null;
-  if ((unitId && !UNIT_ID.test(unitId)) || (projectId != null && (!Number.isInteger(projectId) || projectId <= 0))) {
-    return c.json({ error: 'bad_tag', message: 'unit is a unit id and project a project number.' }, 400);
-  }
+  const tag = tagQuery(c);
+  if (!tag) return c.json(BAD_TAG, 400);
+  const { unitId, projectId } = tag;
   const tagged = unitId != null || projectId != null;
   const sb = c.get('supabase');
 
