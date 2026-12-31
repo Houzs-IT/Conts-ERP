@@ -36,9 +36,17 @@ export function SkuStep({ formula, others, choices, problem, canEdit, onChange, 
   };
 
   return (
-    <section aria-label="SKUs" className="relative flex min-w-0 flex-col gap-3">
+    <section aria-label="SKUs" className="flex min-w-0 flex-col gap-3">
       <h2 className={HEADING_CLASS}>2. SKUs</h2>
-      <div className="flex flex-wrap items-center gap-2">
+      {canEdit && (
+        <div className="relative">
+          <Button type="button" id={ADD_SKU_ID} variant="secondary" className={BUTTON_CLASS} data-sku-picker-button aria-expanded={isOpen} aria-describedby={ERROR_ID} data-invalid={Boolean(problem)} onClick={() => setIsOpen(!isOpen)}>
+            <Plus size={14} strokeWidth={1.75} /> Add SKU
+          </Button>
+          {isOpen && <SkuPicker formula={formula} others={others} choices={choices} onChange={onChange} onClose={closePicker} />}
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2 empty:hidden">
         {subCategories.map((code) => (
           <Chip
             key={code} name={labelOfSubCategory(code, choices)} note={countSkus(covered.filter(({ subCategory }) => subCategory === code).length)}
@@ -59,13 +67,7 @@ export function SkuStep({ formula, others, choices, problem, canEdit, onChange, 
             {isExpanded ? 'Show fewer' : `Show all ${materialIds.length.toLocaleString('en-US')}`}
           </button>
         )}
-        {canEdit && (
-          <Button type="button" id={ADD_SKU_ID} variant="secondary" className={BUTTON_CLASS} data-sku-picker-button aria-expanded={isOpen} aria-describedby={ERROR_ID} data-invalid={Boolean(problem)} onClick={() => setIsOpen(!isOpen)}>
-            <Plus size={14} strokeWidth={1.75} /> Add SKU
-          </Button>
-        )}
       </div>
-      {isOpen && <SkuPicker formula={formula} others={others} choices={choices} onChange={onChange} onClose={closePicker} />}
       {moving.subCategories.length + moving.materialIds.length > 0 && (
         <p role="status" className={HELP_CLASS}>Save moves {describePicked(moving, choices)} here from the other formula.</p>
       )}
