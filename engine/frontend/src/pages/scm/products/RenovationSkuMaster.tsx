@@ -234,7 +234,8 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
 
   const catChanged = group !== storedGroup || (sub ?? null) !== (row.sub_category ?? null);
   const sideChanged = side !== (row.companySide ?? null);
-  const dirty = name.trim() !== row.name || catChanged || uom !== (row.uom ?? 'UNIT') || sideChanged;
+  const isRenamed = name.trim() !== row.name;
+  const dirty = isRenamed || catChanged || uom !== (row.uom ?? 'UNIT') || sideChanged;
 
   const run = (patch: MfgProductCatalogPatch & { id: string }, done: string) => {
     setError(null);
@@ -246,10 +247,12 @@ export function RenovationSkuDrawer({ row, onClose, onOpenSuppliers }: { row: Mf
   const saveDetails = () => {
     if (!name.trim()) return setError('Name is required.');
     if (!sub && group !== 'SERVICE' && catalog.pickable(group).length > 0) return setError(group === 'WORKS' ? 'Choose the trade.' : 'Choose the sub-category.');
+    const capitalName = name.trim().toUpperCase();
+    if (isRenamed) setName(capitalName);
     run(
       {
         id: row.id,
-        ...(name.trim() !== row.name ? { name: name.trim() } : {}),
+        ...(isRenamed ? { name: capitalName } : {}),
         // A legacy category moves to the group code only when the user changes the pick.
         ...(catChanged ? { category: group as MfgCategory, subCategory: sub } : {}),
         ...(uom !== (row.uom ?? 'UNIT') ? { uom } : {}),

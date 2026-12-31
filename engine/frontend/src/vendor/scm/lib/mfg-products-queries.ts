@@ -725,9 +725,9 @@ export function useUpdateMfgProductPrices() {
       if (body.costPriceSen !== undefined) expect.cost_price_sen = body.costPriceSen;
       if (body.barcode      !== undefined) expect.barcode        = body.barcode;
       // SKU Master edits the code and description too; read those back as well
-      // (the server stores them trimmed).
+      // (the server stores them trimmed, the name in capitals).
       if (body.code         !== undefined) expect.code           = body.code.trim();
-      if (body.name         !== undefined) expect.name           = body.name.trim();
+      if (body.name         !== undefined) expect.name           = body.name.trim().toUpperCase();
 
       const result = await verifiedSave<{ product: Record<string, unknown> }>({
         endpoint: `/mfg-products/${id}`,
