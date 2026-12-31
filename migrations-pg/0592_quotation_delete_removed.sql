@@ -2,8 +2,8 @@
 -- revisions and files, then the DELETED status and deleted_at go. Its audit row says it came from Draft, the only status
 -- it could be deleted from, so Restore puts it back there, and names who deleted it as the reason.
 --
--- The engine live before this change reads deleted_at only on a deleted quotation, and none is left, so this can run
--- before the new engine is out. In between, Delete is refused with an error and changes nothing.
+-- This can run before the new engine is out. In between, Delete and the daily removal of deleted quotations fail with
+-- an error and change nothing.
 -- RE-RUN: safe. With no deleted quotation it only drops the column.
 --
 -- REVERSAL: run the body of 0591_quotation_deleted.sql again, then, for the quotations this moved:
