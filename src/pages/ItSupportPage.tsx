@@ -12,7 +12,7 @@ import { StaleBanner, TableSkeleton } from '../components/DataState';
 import { DataTable, type Column } from '../components/DataTable';
 import { Segmented } from '../components/Metric';
 import { ToolbarSearch } from '../components/ListToolbar';
-import { FileDropRow } from '../components/Attachments';
+import { FileDropRow, MediaGallery } from '../components/Attachments';
 import Icon from '../components/Icon';
 import { useToast } from '../components/Toast';
 import { useApi } from '../lib/useApi';
@@ -221,6 +221,30 @@ function stepLine(s: Step): string {
   return 'replied';
 }
 
+const isPicture = (file: FileRef) => /^image\//.test(file.mime);
+
+function SentFiles({ files }: { files: FileRef[] }) {
+  const pictures = files.filter(isPicture);
+  const documents = files.filter(file => !isPicture(file));
+  return (
+    <>
+      <MediaGallery items={pictures.map(picture => ({
+        id: String(picture.id), kind: 'image', url: `/api/it-support/attachments/${picture.id}`, fileName: picture.filename, mimeType: picture.mime,
+      }))} />
+      {documents.length > 0 && (
+        <div className="flex gap-2 flex-wrap">
+          {documents.map(file => (
+            <a key={file.id} href={`/api/it-support/attachments/${file.id}`} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer"
+              className="inline-flex items-center gap-1.5 text-meta text-ink border border-solid border-line rounded-control px-2 py-1 no-underline hover:bg-muted">
+              <Icon name="Paperclip" size="sm" /> {file.filename}
+            </a>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 function OneRequest({ code }: { code: string }) {
   const toast = useToast();
   const { data, loading, error, reload, poll } = useApi<Detail>(`/it-support/tickets/${encodeURIComponent(code)}`);
@@ -355,16 +379,7 @@ function OneRequest({ code }: { code: string }) {
               {s.body && (
                 <p className={`m-0 text-copy leading-[1.55] whitespace-pre-wrap [overflow-wrap:anywhere] rounded-control px-3 py-2.5 ${s.author_kind === 'reporter' ? 'bg-muted' : 'bg-info-bg'}`}>{s.body}</p>
               )}
-              {s.attachments.length > 0 && (
-                <div className="flex gap-2 flex-wrap">
-                  {s.attachments.map(a => (
-                    <a key={a.id} href={`/api/it-support/attachments/${a.id}`} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 text-meta text-ink border border-solid border-line rounded-control px-2 py-1 no-underline hover:bg-muted">
-                      <Icon name="Paperclip" size="sm" /> {a.filename}
-                    </a>
-                  ))}
-                </div>
-              )}
+              <SentFiles files={s.attachments} />
             </div>
           ))}
         </div>
