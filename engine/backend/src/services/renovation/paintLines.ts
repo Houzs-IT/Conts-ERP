@@ -68,7 +68,7 @@ function addTin(paintsByKey: Map<string, PaintOption>, sku: RawSku, litres: numb
   paint.tins.push({ code: sku.code, litres, isPriced: sku.priceSen !== null, priceSen: sku.priceSen });
 }
 
-const pieceOf = ({ code, name, covers, coversUnit, priceSen }: RawSku): PieceSku => ({ code, name, covers, coversUnit, priceSen });
+const pieceOf = ({ code, name, priceSen }: RawSku): PieceSku => ({ code, name, priceSen });
 
 const sortedPaints = (paints: Iterable<PaintOption>): PaintOption[] => [...paints]
   .map((paint) => ({

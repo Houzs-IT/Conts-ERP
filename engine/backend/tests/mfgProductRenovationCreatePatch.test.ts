@@ -339,31 +339,3 @@ describe('Edit SKUs power', () => {
     expect((await send('POST', '/mfg-products', { code: 'GLS-6', name: 'x', category: 'WORKS', subCategory: 'ELECTRICAL' })).status).toBe(403);
   });
 });
-
-describe('one piece covers', () => {
-  test('a create writes both columns', async () => {
-    const { send, sku } = harness();
-    const created = await send('POST', '/mfg-products', { code: 'PLY-2', name: 'Plywood 18mm', category: 'RAW', subCategory: 'TIMBER', pieceCoverage: { amount: 24, unit: 'sqft' } });
-    expect(created.status).toBe(201);
-    expect(sku('PLY-2')).toMatchObject({ piece_covers: 24, piece_covers_unit: 'sqft' });
-  });
-
-  test('a PATCH with null clears both columns', async () => {
-    const { send, sku } = harness();
-    Object.assign(sku('PLY-1'), { piece_covers: 24, piece_covers_unit: 'sqft' });
-    expect((await send('PATCH', '/mfg-products/p-ply', { pieceCoverage: null })).status).toBe(200);
-    expect(sku('PLY-1')).toMatchObject({ piece_covers: null, piece_covers_unit: null });
-  });
-
-  test('a zero amount, or a SKU that is not a raw material, is refused', async () => {
-    const { send, sku } = harness();
-    const zeroAmount = await send('PATCH', '/mfg-products/p-ply', { pieceCoverage: { amount: 0, unit: 'sqft' } });
-    expect(zeroAmount.status).toBe(400);
-    expect(zeroAmount.body.error).toBe('invalid_piece_coverage');
-    const notRaw = await send('PATCH', '/mfg-products/p-hack', { pieceCoverage: { amount: 24, unit: 'sqft' } });
-    expect(notRaw.status).toBe(400);
-    expect(notRaw.body.error).toBe('piece_coverage_not_raw');
-    expect(sku('PLY-1')).not.toHaveProperty('piece_covers');
-    expect(sku('HK-1')).not.toHaveProperty('piece_covers');
-  });
-});

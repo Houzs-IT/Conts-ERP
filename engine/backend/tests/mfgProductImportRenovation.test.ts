@@ -237,37 +237,12 @@ describe('POST /mfg-products/batch-import — preview (dryRun) and unchanged row
 });
 
 describe('POST /mfg-products/batch-import: one piece covers', () => {
-  test('the preview lists the change, apply writes both columns, and the same value again is unchanged', async () => {
+  test('the old column is ignored, and a saved number stays when the category changes', async () => {
     const { run, sku } = harness();
-    const rows = [{ code: 'PLY-1', one_piece_covers: '24 sqft' }];
-    const preview = await run(rows, { dryRun: true });
-    expect(preview.plan![0].changes).toEqual([
-      { field: 'piece_covers', from: null, to: 24 },
-      { field: 'piece_covers_unit', from: null, to: 'sqft' },
-    ]);
-    expect(sku('PLY-1')).not.toHaveProperty('piece_covers');
-    expect(await run(rows)).toMatchObject({ upserted: 1, failures: [] });
-    expect(sku('PLY-1')).toMatchObject({ piece_covers: 24, piece_covers_unit: 'sqft' });
-    expect(await run(rows)).toMatchObject({ upserted: 0, unchanged: 1, failures: [] });
-  });
-
-  test('a blank cell leaves both columns alone', async () => {
-    const { run, sku } = harness();
-    await run([{ code: 'PLY-1', one_piece_covers: '24 sqft' }]);
-    expect(await run([{ code: 'PLY-1', one_piece_covers: '' }])).toMatchObject({ upserted: 0, unchanged: 1, failures: [] });
-    expect(sku('PLY-1')).toMatchObject({ piece_covers: 24, piece_covers_unit: 'sqft' });
-  });
-
-  test('a number with no unit, or the cell on a SKU that is not a raw material, is reported and nothing is written', async () => {
-    const { run, tables } = harness();
-    const before = JSON.stringify(tables.mfg_products);
-    const out = await run([{ code: 'PLY-1', one_piece_covers: '24' }, { code: 'HK-1', one_piece_covers: '24 sqft' }]);
-    expect(out.upserted).toBe(0);
-    expect(out.failures.map((failure) => failure.reason)).toEqual([
-      expect.stringMatching(/not how much one piece covers/i),
-      expect.stringMatching(/raw materials only/i),
-    ]);
-    expect(JSON.stringify(tables.mfg_products)).toBe(before);
+    Object.assign(sku('PLY-1'), { piece_covers: 24, piece_covers_unit: 'sqft' });
+    expect(await run([{ code: 'PLY-1', one_piece_covers: '30 sqft' }])).toMatchObject({ upserted: 0, unchanged: 1, failures: [] });
+    expect(await run([{ code: 'PLY-1', category: 'WORKS', sub_category: 'Painting' }])).toMatchObject({ upserted: 1, failures: [] });
+    expect(sku('PLY-1')).toMatchObject({ category: 'WORKS', piece_covers: 24, piece_covers_unit: 'sqft' });
   });
 });
 
@@ -281,12 +256,12 @@ describe('POST /mfg-products/batch-import: a model move reaches its other rows',
     return world;
   };
   const moveRow = { code: 'BRD-A', category: 'WORKS', sub_category: 'Painting' };
-  const coverageRow = { code: 'BRD-B', one_piece_covers: '24 sqft' };
+  const rawRow = { code: 'BRD-B', sub_category: 'TIMBER' };
 
   test('a row after the move is refused by the preview as apply refuses it', async () => {
-    const preview = await rawModelHarness().run([moveRow, coverageRow], { dryRun: true });
-    const applied = await rawModelHarness().run([moveRow, coverageRow]);
-    expect(applied.failures).toEqual([{ code: 'BRD-B', reason: expect.stringMatching(/raw materials only/i) }]);
+    const preview = await rawModelHarness().run([moveRow, rawRow], { dryRun: true });
+    const applied = await rawModelHarness().run([moveRow, rawRow]);
+    expect(applied.failures).toEqual([{ code: 'BRD-B', reason: expect.stringMatching(/does not belong to/i) }]);
     expect(preview.failures).toEqual(applied.failures);
   });
 
@@ -300,8 +275,8 @@ describe('POST /mfg-products/batch-import: a model move reaches its other rows',
   });
 
   test('a row before the move passes the preview and apply', async () => {
-    const preview = await rawModelHarness().run([coverageRow, moveRow], { dryRun: true });
-    const applied = await rawModelHarness().run([coverageRow, moveRow]);
+    const preview = await rawModelHarness().run([rawRow, moveRow], { dryRun: true });
+    const applied = await rawModelHarness().run([rawRow, moveRow]);
     expect(applied.failures).toEqual([]);
     expect(preview.failures).toEqual([]);
   });

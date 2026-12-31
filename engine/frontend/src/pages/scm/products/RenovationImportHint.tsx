@@ -17,7 +17,6 @@ export function RenovationImportHint() {
         <li><code>status</code>: Active or Inactive.</li>
         <li><code>base_model</code>: the item code shared by the sizes of one paint.</li>
         <li><code>size_label</code>: the tin size in litres. 5 and 5L both save as 5L.</li>
-        <li><code>one_piece_covers</code>: how much one piece of a raw material covers, with its unit: 24 sqft, 8 ft or 2.4 m.</li>
       </ul>
       <p>
         A blank cell leaves that field as it is. A new SKU needs at least code, name and category.

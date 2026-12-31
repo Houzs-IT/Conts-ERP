@@ -11,14 +11,13 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { scopeToCompanyId } from './companyScope';
 import { pgrestIn } from './pgrest-in-list';
 import { mfgCategoryLabel, parseMfgCategory } from '../shared/product-categories';
-import { toCoverageColumns } from './piece-coverage';
 
 export type ModelCategoryMove =
   | { ok: true; model: { id: string; model_code: string | null; name: string | null }; skuCodes: string[] }
   | { ok: false; error: 'model_not_found' | 'model_category_update_failed' | 'sku_category_update_failed' | 'target_category_taken'; reason: string };
 
 export function modelMoveSkuPatch(category: string, subCategory?: string | null): Record<string, unknown> {
-  return { category, ...(subCategory ? { sub_category: subCategory } : {}), ...(category === 'RAW' ? {} : toCoverageColumns(null)) };
+  return { category, ...(subCategory ? { sub_category: subCategory } : {}) };
 }
 
 export async function moveModelCategory(

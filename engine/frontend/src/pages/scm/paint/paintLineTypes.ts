@@ -3,7 +3,7 @@ import type { CalculationSettings } from '../../../vendor/shared/material-formul
 export type PaintUnit = 'sqft' | 'L';
 export interface PaintTin { code: string; litres: number; isPriced: boolean; priceSen: number | null }
 export interface PaintOption { key: string; name: string; formulaId: string; tins: PaintTin[] }
-export interface PieceSku { code: string; name: string; covers: number | null; coversUnit: string | null; priceSen: number | null }
+export interface PieceSku { code: string; name: string; priceSen: number | null }
 export interface PaintWorkCatalog { itemCodes: string[]; paints: PaintOption[]; pieces: PieceSku[]; settings: CalculationSettings }
 export interface PaintCatalogs { catalogs: PaintWorkCatalog[]; canSeeCosts: boolean; paintingCodes: string[] }
 export interface PaintCatalog {

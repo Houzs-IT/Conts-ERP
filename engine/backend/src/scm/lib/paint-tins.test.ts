@@ -163,7 +163,7 @@ describe('paint tins', () => {
   });
 
   it('gives no prices to someone who cannot see costs', () => {
-    const hidden = withoutPaintPrices({ paints: [paint], pieces: [{ code: 'ROLL', name: 'Roll', covers: 50, coversUnit: 'sqft', priceSen: 6500 }] });
+    const hidden = withoutPaintPrices({ paints: [paint], pieces: [{ code: 'ROLL', name: 'Roll', priceSen: 6500 }] });
     expect(hidden.paints[0].tins.map(({ priceSen }) => priceSen)).toEqual([null, null, null]);
     expect(hidden.pieces[0].priceSen).toBeNull();
   });

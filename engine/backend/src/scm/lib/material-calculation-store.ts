@@ -7,7 +7,7 @@ const INHOUSE_SUPPLIER_CODE = 'INHOUSE';
 
 export interface RawSku {
   materialId: string; code: string; name: string; modelId: string | null; modelName: string | null; subCategory: string;
-  sizeLabel: string | null; isActive: boolean; covers: number | null; coversUnit: string | null; priceSen: number | null;
+  sizeLabel: string | null; isActive: boolean; priceSen: number | null;
 }
 export interface WorkSku { id: string; code: string; name: string; subCategory: string | null; isActive: boolean }
 export interface RawSubCategory { code: string; label: string }
@@ -17,7 +17,7 @@ export interface StoredCalculation {
 
 interface RawSkuRow {
   id: string; code: string; name: string | null; model_id: string | null; model_name: string | null; sub_category: string | null;
-  size_label: string | null; is_active: boolean; covers: number | string | null; covers_unit: string | null; price_sen: number | string | null;
+  size_label: string | null; is_active: boolean; price_sen: number | string | null;
 }
 interface WorkSkuRow { id: string; code: string; name: string | null; sub_category: string | null; is_active: boolean }
 
@@ -31,7 +31,7 @@ const numberOrNull = (amount: number | string | null): number | null => (amount 
 export async function loadRawSkus(db: Db, companyId: number): Promise<RawSku[]> {
   const skus = await rows<RawSkuRow>(db,
     `SELECT p.id, p.code, p.name, p.model_id::text AS model_id, pm.name AS model_name, p.sub_category, p.size_label,
-            p.status::text = 'ACTIVE' AS is_active, p.piece_covers::float8 AS covers, p.piece_covers_unit AS covers_unit,
+            p.status::text = 'ACTIVE' AS is_active,
             (SELECT b.unit_price_sen FROM scm.supplier_material_bindings b
               WHERE b.material_kind = 'mfg_product' AND b.company_id = p.company_id AND b.item_code = p.code AND b.unit_price_sen > 0 AND b.currency::text = 'MYR'
               ORDER BY b.is_main_supplier DESC NULLS LAST, b.unit_price_sen LIMIT 1) AS price_sen
@@ -42,7 +42,7 @@ export async function loadRawSkus(db: Db, companyId: number): Promise<RawSku[]> 
   return skus.map((sku) => ({
     materialId: sku.model_id ?? sku.id, code: sku.code, name: sku.name ?? sku.code, modelId: sku.model_id, modelName: sku.model_name,
     subCategory: sku.sub_category ?? '', sizeLabel: sku.size_label, isActive: sku.is_active,
-    covers: numberOrNull(sku.covers), coversUnit: sku.covers_unit, priceSen: numberOrNull(sku.price_sen),
+    priceSen: numberOrNull(sku.price_sen),
   }));
 }
 

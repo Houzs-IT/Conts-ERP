@@ -23,7 +23,6 @@ import { chunkIn, paginateAll, type PageResult } from '../lib/paginate-all';
 import { pgrestIn } from '../lib/pgrest-in-list';
 import { inArm } from '../lib/so-ref-search';
 import { itemOfSku, loadSkuItemPage, normaliseTinSize, rowsByItem } from '../lib/sku-items';
-import { parsePieceCoverage, readPieceCoverage, toCoverageColumns } from '../lib/piece-coverage';
 import { findSkuUsage, usageCheckFailedBody } from '../lib/sku-usage';
 import { SKU_NEVER_DELETED, skusAreNeverDeleted } from '../lib/sku-never-deleted';
 import { callerCompanySide, parseCompanySide, parseBrandingFilter, writeCompanySide, writeCompanySides } from '../lib/sku-company-side';
@@ -262,7 +261,7 @@ export const listMfgProductsHandler = async (c: AppContext) => {
         'id, code, name, category, description, base_model, size_code, size_label, base_price_sen, price1_sen, sell_price_sen, pwp_price_sen, ' +
           'unit_m3_milli, status, pos_active, one_shot, source_doc_no, included_addons, sku_code, model_id, ' +
           'branding, barcode, sub_assemblies, pieces, seat_height_prices, default_variants, updated_at, ' +
-          'category_group, sub_category, uom, company_side, piece_covers, piece_covers_unit, ' +
+          'category_group, sub_category, uom, company_side, ' +
           // Commander 2026-05-29 — surface the Model's allowed_options so the SO
           // line editor can hide variant choices the SKU doesn't allow, which
           // heads off SOME variant_not_allowed refusals on save. NOT all of
@@ -626,12 +625,6 @@ export const createMfgProductHandler = async (c: AppContext) => {
   };
   if (subCategory) row.sub_category = subCategory;
   if (uom) row.uom = uom;
-  if (body.pieceCoverage !== undefined) {
-    const coverage = readPieceCoverage(body.pieceCoverage);
-    if (coverage === 'invalid') return c.json(INVALID_COVERAGE, 400);
-    if (coverage && category !== RAW_CATEGORY) return c.json(COVERAGE_NOT_RAW, 400);
-    Object.assign(row, toCoverageColumns(coverage));
-  }
   if (body.companySide !== undefined) {
     const side = parseCompanySide(body.companySide);
     if (side === 'invalid') return c.json({ error: 'invalid_branding', reason: 'Branding must be The Conts, Dream Crafter or left open to everyone.' }, 400);
@@ -677,8 +670,6 @@ mfgProducts.post('/', createMfgProductHandler);
 /* Exported so the import's field rules (what an existing SKU takes from a
    sheet) can be driven by a test. */
 const RAW_CATEGORY = 'RAW';
-const INVALID_COVERAGE = { error: 'invalid_piece_coverage', reason: 'One piece covers needs a number above 0, in sqft, ft or m.' };
-const COVERAGE_NOT_RAW = { error: 'piece_coverage_not_raw', reason: 'One piece covers is for raw materials only.' };
 export const batchImportMfgProductsHandler = async (c: AppContext) => {
   const isConfigWriter = canWriteScmConfig(c);
   if (!canEditSku(c)) return c.json({ error: 'forbidden', reason: 'missing_scm_config_write' }, 403);
@@ -764,7 +755,7 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
      *
      * The existence read moved UP for this; the write branch below reuses it. */
     const { data: stored } = await supabase.from('mfg_products')
-      .select('id, name, description, base_model, size_label, branding, base_price_sen, price1_sen, unit_m3_milli, seat_height_prices, category, sub_category, uom, status, piece_covers, piece_covers_unit, model_id').eq('code', code).eq('company_id', activeCompanyId(c)).maybeSingle();
+      .select('id, name, description, base_model, size_label, branding, base_price_sen, price1_sen, unit_m3_milli, seat_height_prices, category, sub_category, uom, status, model_id').eq('code', code).eq('company_id', activeCompanyId(c)).maybeSingle();
     /* The same code again in one file: apply writes the earlier row first and
        reads it back here, so the dry run judges this row against that planned
        state too (a code new to the system is "new" once, then "changed"). */
@@ -836,16 +827,6 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
         continue;
       }
     }
-    const coverageCell = String(r.one_piece_covers ?? '').trim();
-    const coverage = coverageCell ? parsePieceCoverage(coverageCell) : null;
-    if (coverage === 'invalid') {
-      failures.push({ code, reason: `"${coverageCell}" is not how much one piece covers. Write a number and sqft, ft or m, like 24 sqft.` });
-      continue;
-    }
-    if (coverage && finalCategory !== RAW_CATEGORY) {
-      failures.push({ code, reason: COVERAGE_NOT_RAW.reason });
-      continue;
-    }
     const row: Record<string, unknown> = { code };
     /* Present-and-non-empty only, exactly like every other column. On a create
        the guard above has already proved both are there. */
@@ -861,7 +842,6 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
     if (hasVal(r.base_model))  row.base_model = String(r.base_model);
     if (hasVal(r.size_label))  row.size_label = finalCategory === RAW_CATEGORY ? normaliseTinSize(String(r.size_label)) : String(r.size_label);
     if (hasVal(r.size_label) && finalCategory === RAW_CATEGORY) row.size_code = row.size_label;
-    if (coverage || (categoryChanged && prev?.category === RAW_CATEGORY)) Object.assign(row, toCoverageColumns(coverage));
     if (hasVal(r.branding))    row.branding = String(r.branding);
 
     // Numeric (sen / milli) fields — include only when present. No ?? 0
@@ -1256,7 +1236,6 @@ export const patchMfgProductHandler = async (c: AppContext) => {
         its unit. A new group needs a sub-category; null clears it on a legacy SKU. */
     subCategory?: string | null;
     uom?: string;
-    pieceCoverage?: unknown;
   };
   try {
     body = (await c.req.json()) as typeof body;
@@ -1365,14 +1344,6 @@ export const patchMfgProductHandler = async (c: AppContext) => {
       const pickable = (await loadUoms(supabase)).filter((u) => u.active !== false || u.code === current.uom);
       if (!isUom(uom, pickable)) return c.json({ error: 'invalid_uom' }, 400);
       updates.uom = uom;
-    }
-    if (body.pieceCoverage !== undefined) {
-      const coverage = readPieceCoverage(body.pieceCoverage);
-      if (coverage === 'invalid') return c.json(INVALID_COVERAGE, 400);
-      if (coverage && finalCategory !== RAW_CATEGORY) return c.json(COVERAGE_NOT_RAW, 400);
-      Object.assign(updates, toCoverageColumns(coverage));
-    } else if (categoryChanged && current.category === RAW_CATEGORY) {
-      Object.assign(updates, toCoverageColumns(null));
     }
   }
   // D5 — selling-only POS catalog visibility. Independent of status (cost/PO).

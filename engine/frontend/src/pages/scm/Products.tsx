@@ -4769,7 +4769,6 @@ const ImportSkusDialog = ({ sofaSizes, onClose, renovation = false }: { sofaSize
         // Renovation catalog columns ("sub category", "uom"); read as typed server-side.
         if (has(first.sub_category)) out.sub_category = first.sub_category;
         if (has(first.uom))          out.uom = first.uom;
-        if (has(first.one_piece_covers)) out.one_piece_covers = first.one_piece_covers;
 
         // Money is read in RINGGIT (new export, e.g. 1535.00 → 153500 sen). A
         // legacy `_sen` column is still honoured as a fallback so any file from

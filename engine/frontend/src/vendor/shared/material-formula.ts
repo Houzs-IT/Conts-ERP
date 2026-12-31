@@ -1,13 +1,10 @@
-export const COVERAGE_UNITS = ['sqft', 'ft', 'm'] as const;
 export const MAX_FORMULA_LENGTH = 300;
 export const MAX_WASTE_PERCENT = 100;
 export const PAINTING_SUB_CATEGORY = 'PAINTING';
 
 const MAX_SHOWN_DECIMALS = 4;
 
-export type CoverageUnit = (typeof COVERAGE_UNITS)[number];
 export type FormulaSign = '+' | '-' | '*' | '/';
-export interface PieceCoverage { amount: number; unit: CoverageUnit }
 export interface Measurement { key: string; label: string; unit: string; startsAt: number | null }
 export interface MaterialFormula { id: string; text: string; subCategories: string[]; materialIds: string[]; wastePercent: number; isDraft?: boolean; measurements?: Measurement[] }
 export interface CalculationSettings { measurements: Measurement[]; formulas: MaterialFormula[] }

@@ -7,7 +7,6 @@
 // type is reduced to the one field the picker reads (`supplierCategories`);
 // extend it as later pages need more.
 
-import type { CoverageUnit, PieceCoverage } from '../../shared/material-formula';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { authedFetch } from './authed-fetch';
 import { writeFailed } from './mutation-error';
@@ -179,8 +178,6 @@ export type MfgProductRow = {
   parentName?: string | null;
   size_code?: string | null;
   size_label?: string | null;
-  piece_covers?: number | null;
-  piece_covers_unit?: CoverageUnit | null;
   // HOUZS VENDOR — Products wave. These four are REQUIRED in the source row and
   // the SKU Master grid treats them as non-optional (price math + status badge),
   // so they match the source shape. The /mfg-products endpoint always returns
@@ -440,7 +437,6 @@ export function useRenovationSkus(opts: { group?: string | null; sub?: string | 
 /* Catalog fields of one SKU: group / sub-category / unit / status / name.
    A refusal's message rides the thrown error. */
 export type MfgProductCatalogPatch = {
-  pieceCoverage?: PieceCoverage | null;
   category?: MfgCategory;
   subCategory?: string | null;
   uom?: string;
@@ -955,7 +951,6 @@ export type NewMfgProductInput = {
   /** Renovation catalog: required for a new group (WORKS, BUILTIN, ...). */
   subCategory?: string;
   uom?: string;
-  pieceCoverage?: PieceCoverage;
 };
 
 /** Groups and sub-categories with at least one SKU the caller is offered; limited=false means show them all. */
@@ -1008,7 +1003,6 @@ export type BatchImportRow = {
   /** Renovation catalog columns ("sub category", "uom"), read as typed. */
   sub_category?: string;
   uom?: string;
-  one_piece_covers?: string;
 };
 
 export type BatchImportResult = {
