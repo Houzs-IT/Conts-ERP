@@ -27,6 +27,13 @@ export function forgetScreen(): void {
   filesAt = null;
 }
 
+/** The update bar is about to ask a question: what is pressed to answer it is not doing something on the screen. Call
+ *  the returned function once it is answered. */
+export function beforeQuestion(): () => void {
+  const was = acted;
+  return () => { acted = was; };
+}
+
 export function watchFields(doc: Document): () => void {
   const note = (e: Event) => {
     acted = true;
@@ -36,7 +43,7 @@ export function watchFields(doc: Document): () => void {
     else touched.add(el);
   };
   const press = (e: Event) => {
-    if (!(e.target as Element | null)?.closest?.('a[href]')) acted = true;
+    if (!(e.target as Element | null)?.closest?.('a[href], [data-new-version]')) acted = true;
   };
   const key = (e: Event) => {
     if ((e.target as Element | null)?.matches?.(FIELD)) acted = true;

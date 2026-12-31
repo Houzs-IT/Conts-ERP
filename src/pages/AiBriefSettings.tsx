@@ -77,9 +77,9 @@ export function AiBriefSettings() {
   const allowed = !!data?.allowed;
   useEffect(() => { if (fromNotice && allowed) void showBrief(); }, [fromNotice, allowed, showBrief]);
 
-  if (error) return <section className="rounded-card border border-solid border-line bg-card p-4 sm:p-5 text-copy text-muted-ink">Morning brief: {error}</section>;
   const dirty = !!draft && !!data && (['briefEnabled', 'briefTime', 'briefDays', 'alertsEnabled'] as const).some(k => draft[k] !== data.subscription[k]);
   useUnsavedWork(dirty);
+  if (error) return <section className="rounded-card border border-solid border-line bg-card p-4 sm:p-5 text-copy text-muted-ink">Morning brief: {error}</section>;
   if (!data || !data.allowed) return null;
 
   const sub = draft ?? data.subscription;

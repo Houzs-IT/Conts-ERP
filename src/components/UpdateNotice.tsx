@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useConfirm } from './ConfirmDialog';
 import { BUILD_ID } from '../lib/buildId';
-import { forgetScreen, hasFilledBox, watchFields } from '../lib/inUse';
+import { beforeQuestion, forgetScreen, hasFilledBox, watchFields } from '../lib/inUse';
 import { BEFORE_NEW_VERSION } from '../lib/keptScreen';
 import { claimVersion, couldLose, isBusyHere, REMIND_AFTER_MS, watchNewVersion } from '../lib/newVersion';
 import { canTakeNewVersion, savingNow, sinceSave, stillTalkingToServer } from '../lib/onTheWay';
@@ -91,7 +91,7 @@ export default function UpdateNotice() {
   useEffect(() => {
     if (!stale || !role || !FIELD_ROLES.includes(role)) { setWords(ENGLISH); return; }
     let live = true;
-    quietly(() => import('../lib/portalI18n'), null)
+    quietly(() => import('../lib/portalI18n'), null, address())
       .then(m => { if (live) setWords(m.STRINGS[m.portalLang()].update); })
       .catch(() => { /* English stays */ });
     return () => { live = false; };
@@ -105,14 +105,19 @@ export default function UpdateNotice() {
   }, [dismissed]);
 
   async function refreshNow() {
-    if (couldLose(document, address()) && await ask({ title: words.ask, body: words.askBody, confirmLabel: words.refresh, cancelLabel: words.stay }) === null) return;
+    if (couldLose(document, address())) {
+      const answered = beforeQuestion();
+      const answer = await ask({ title: words.ask, body: words.askBody, confirmLabel: words.refresh, cancelLabel: words.stay });
+      answered();
+      if (answer === null) return;
+    }
     takeNewVersion();
   }
 
   if (!stale || dismissed) return null;
   return (
     <>
-      <div role="status" aria-live="polite"
+      <div role="status" aria-live="polite" data-new-version
         className="fixed left-1/2 -translate-x-1/2 bottom-5 z-[90] flex items-center gap-3 w-[min(560px,calc(100vw-24px))] py-2.5 pl-4 pr-2.5 rounded-card bg-toast text-on-toast shadow-[var(--shadow-overlay)] text-[13.5px] max-md:left-3 max-md:right-3 max-md:w-auto max-md:translate-x-0 max-md:bottom-[calc(76px+env(safe-area-inset-bottom))] [body:has([data-action-bar])_&]:bottom-[calc(104px+env(safe-area-inset-bottom))]">
         <span className="flex-1 min-w-0 leading-snug">{saveFirst ? words.saveFirst : words.ready}</span>
         <button type="button" onClick={() => void refreshNow()}

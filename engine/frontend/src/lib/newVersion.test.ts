@@ -177,6 +177,18 @@ describe("a new version taken while the person stays on the page", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  it("a press on the update bar, or on its question, is not doing something on the screen", async () => {
+    const tab = await start();
+    const bar = add("div");
+    bar.setAttribute("data-new-version", "");
+    bar.appendChild(add("button")).click();
+    const answered = tab.lib.beforeQuestion();
+    add("button").click();
+    answered();
+    await tab.away(10 * 60_000);
+    expect(tab.reload).toHaveBeenCalledTimes(1);
+  });
+
   it("scrolling and following a link hold nothing", async () => {
     const { away, reload, lib } = await start();
     const link = add("a");

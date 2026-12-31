@@ -4,7 +4,7 @@ import { RefreshCw } from "lucide-react";
 import { useVersionCheck } from "../hooks/useVersionCheck";
 import { useNewVersionOnPageChange } from "../hooks/useNewVersionOnPageChange";
 import { useDialogOptional } from "../hooks/useDialog";
-import { forgetScreenActions, keepScreen, REMIND_AFTER_MS, watchQuietMoments, wouldLoseWork } from "../lib/newVersion";
+import { beforeQuestion, forgetScreenActions, keepScreen, REMIND_AFTER_MS, watchQuietMoments, wouldLoseWork } from "../lib/newVersion";
 import { chunkFailureSnapshot, subscribeChunkFailure } from "../lib/staleBuild";
 import { runBeforeManualReload } from "../lib/beforeManualReload";
 import { usePhoneShellShown } from "../mobile/useIsMobile";
@@ -91,12 +91,17 @@ export function NewVersionBanner() {
   if ((!updateReady && !chunkFailed) || later) return null;
 
   const reload = async () => {
-    if (wouldLoseWork() && dialog && !(await dialog.confirm({
-      title: "Refresh now?",
-      message: "What you have not saved will be lost.",
-      confirmLabel: "Refresh now",
-      cancelLabel: "Keep working",
-    }))) return;
+    if (wouldLoseWork() && dialog) {
+      const answered = beforeQuestion();
+      const yes = await dialog.confirm({
+        title: "Refresh now?",
+        message: "What you have not saved will be lost.",
+        confirmLabel: "Refresh now",
+        cancelLabel: "Keep working",
+      });
+      answered();
+      if (!yes) return;
+    }
     setReloading(true);
     if (chunkFailed) runBeforeManualReload();
     keepScreen();
@@ -121,6 +126,7 @@ export function NewVersionBanner() {
       className={`fixed bottom-[calc(env(safe-area-inset-bottom)+90px)] left-1/2 z-[100] flex w-[calc(100vw-1.5rem)] max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-3 rounded-2xl bg-ink px-4 py-2.5 text-[12.5px] text-white shadow-slab sm:w-auto sm:rounded-full sm:pl-[18px] sm:pr-3 ${phoneShell ? "" : "lg:bottom-6"}`}
       role="status"
       aria-live="polite"
+      data-new-version=""
     >
       {/* breathing petrol dot */}
       <span className="relative flex h-2 w-2 shrink-0">

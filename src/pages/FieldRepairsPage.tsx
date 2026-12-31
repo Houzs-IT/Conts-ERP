@@ -1,4 +1,5 @@
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { forgetScreen } from '../lib/inUse';
 import { useKept } from '../lib/keptScreen';
 import { useUnsavedWork } from '../lib/unsavedWork';
 import { Button } from '../components/Button';
@@ -396,6 +397,8 @@ function RepairCard({ r, offer, fresh, groupedBy, onOpen }: { r: Repair; offer?:
 /* ---------- one job, full screen ---------- */
 
 function RepairSheet({ id, onClose, onChanged, onPicked, onDropped }: { id: string; onClose: () => void; onChanged: () => void; onPicked: () => void; onDropped: () => void }) {
+  // Closing the sheet leaves nothing of what was done in it.
+  useEffect(() => forgetScreen, []);
   const toast = useToast();
   const t = usePortalText();
   const tr = t.repairs;

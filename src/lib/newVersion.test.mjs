@@ -7,7 +7,7 @@ register('data:text/javascript,' + encodeURIComponent(`export async function res
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
 const { watchNewVersion, isBusyHere, couldLose, claimVersion, BACK_AFTER_MS, IDLE_AFTER_MS, CHECK_EVERY_MS } = await import('./newVersion.ts');
-const { watchFields, hasFilledBox, forgetScreen } = await import('./inUse.ts');
+const { watchFields, hasFilledBox, forgetScreen, hasActed, beforeQuestion } = await import('./inUse.ts');
 const { sentOff, sinceSave, savingNow, savedSince, TAB_OLD_AFTER_MS } = await import('./onTheWay.ts');
 const { holdUnsavedWork } = await import('./unsavedWork.ts');
 const { keepForNewVersion, readKept, dropKept, dropAllKept } = await import('./keptScreen.ts');
@@ -253,13 +253,28 @@ test('signing out drops what was kept', () => {
   assert.deepEqual([...m.keys()], ['other']);
 });
 
-test('a missing file fetched by a menu hover leaves the page alone, until that screen is opened', async () => {
+test('a missing file fetched by a menu hover leaves the page alone, until another screen is opened', async () => {
   const { quietly, fetchingQuietly } = await import('./quietImport.ts');
   let fail;
-  const load = quietly(() => new Promise((_, no) => { fail = no; }), '/owners').catch(() => {});
+  const load = quietly(() => new Promise((_, no) => { fail = no; }), '/owners', '/inbox').catch(() => {});
   assert.equal(fetchingQuietly('/inbox'), true);
   assert.equal(fetchingQuietly('/owners'), false);
+  // A screen that was not hovered has been asked for too.
+  assert.equal(fetchingQuietly('/units'), false);
   fail(new Error('gone'));
   await load;
   assert.equal(fetchingQuietly('/inbox'), false);
+});
+
+test('a press on the update bar, or on its question, is not doing something on the screen', () => {
+  const doc = fakeDoc();
+  const stop = watchFields(doc);
+  const inBar = { closest: sel => (sel.includes('[data-new-version]') ? {} : null), matches: () => false };
+  doc.send('click', inBar);
+  assert.equal(hasActed(), false);
+  const answered = beforeQuestion();
+  doc.send('click', { closest: () => null, matches: () => false });
+  answered();
+  assert.equal(hasActed(), false);
+  stop();
 });

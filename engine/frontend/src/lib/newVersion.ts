@@ -88,6 +88,13 @@ export function forgetScreenActions(): void {
   filesAt = null;
 }
 
+/** The update bar is about to ask a question: what is pressed to answer it is not doing something on the screen. Call
+ *  the returned function once it is answered. */
+export function beforeQuestion(): () => void {
+  const was = acted;
+  return () => { acted = was; };
+}
+
 function watchActions(): () => void {
   const isField = (t: EventTarget | null) =>
     t instanceof Element && t.matches("input, textarea, select, [contenteditable]:not([contenteditable='false'])");
@@ -97,7 +104,7 @@ function watchActions(): () => void {
     if (data?.files.length || (e.type === "change" && (e.target as HTMLInputElement | null)?.type === "file")) filesAt = performance.now();
   };
   const press = (e: Event) => {
-    if (!(e.target instanceof Element && e.target.closest("a[href]"))) acted = true;
+    if (!(e.target instanceof Element && e.target.closest("a[href], [data-new-version]"))) acted = true;
   };
   const key = (e: Event) => {
     if (isField(e.target)) acted = true;

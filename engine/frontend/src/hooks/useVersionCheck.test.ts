@@ -120,6 +120,23 @@ describe("useVersionCheck detection window", () => {
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
+  it("goes on checking after finding one, so a later build is learned too", async () => {
+    let version: string | null = null;
+    function Watching() {
+      version = useVersionCheck({ routeKey: "/a" }).version;
+      return null;
+    }
+    fetchMock.mockResolvedValue({ ok: true, text: async () => versionFile("newbuild2") });
+    render(createElement(Watching));
+    await flush();
+    expect(version).toBe("newbuild2");
+
+    fetchMock.mockResolvedValue({ ok: true, text: async () => versionFile("newbuild3") });
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    await flush();
+    expect(version).toBe("newbuild3");
+  });
+
   it("flags updateReady when a newer build is live, from the small file and not the page", async () => {
     fetchMock.mockResolvedValue({ ok: true, text: async () => versionFile("newbuild9") });
     render(createElement(Harness, { routeKey: "/scm/sales-orders" }));

@@ -98,7 +98,7 @@ export function useVersionCheck(
     let stopped = false;
 
     const check = async () => {
-      if (stopped || document.hidden || updateReady) return;
+      if (stopped || document.hidden) return;
       try {
         const res = await fetch(`/version.json?_=${Date.now()}`, { cache: "no-store" });
         if (!res.ok) return; // transient / offline — try again next tick
@@ -106,7 +106,6 @@ export function useVersionCheck(
         if (latest && latest !== boot) {
           setVersion(latest);
           setUpdateReady(true);
-          stopped = true;
         }
       } catch {
         /* network blip — ignore */
@@ -131,7 +130,7 @@ export function useVersionCheck(
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [intervalMs, updateReady]);
+  }, [intervalMs]);
 
   // Check on every navigation, NOT only on the 60s tick.
   //

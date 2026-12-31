@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { forgetScreen } from '../lib/inUse';
 import { useKept } from '../lib/keptScreen';
 import { Button } from '../components/Button';
 import Icon from '../components/Icon';
@@ -364,6 +365,8 @@ function TaskCard({ job: j, now, fresh, active, offer, showBuilding, onOpen }: {
 /** One job in full, in a sheet over the list, laid out like the Cleaning page's job sheet: a black header, the type, the
  *  guests, the Before and After photos, door access and the office's notes, with the next step pinned at the bottom. */
 function TaskDetail({ job: j, now, offered, onClose, onChanged, onTaken }: { job: Job; now: number; offered: boolean; onClose: () => void; onChanged: () => void; onTaken: () => void }) {
+  // Closing the sheet leaves nothing of what was done in it.
+  useEffect(() => forgetScreen, []);
   const toast = useToast();
   const t = usePortalText();
   const { weekday } = usePortalDates();
