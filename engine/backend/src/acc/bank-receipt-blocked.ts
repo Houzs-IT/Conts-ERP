@@ -137,7 +137,7 @@ async function confirmedNotInBooks(sb: Db, companyId: number, accountCode: strin
   const { data: jes, error: jErr } = await chunkIn(formal.map((f) => f.paymentId), (batch, lo, hi) =>
     sb.from('journal_entries').select('id, source_doc_no, reversed').eq('company_id', companyId).in('source_type', ['SOPAY', 'SIPAY']).in('source_doc_no', batch).order('id').range(lo, hi));
   if (jErr) throw new Error(jErr.message);
-  const booked = new Set(((jes ?? []) as Row[]).filter((j) => j.reversed !== true).map((j) => text(j.source_doc_no)));
+  const booked = new Set(jes.filter((j) => j.reversed !== true).map((j) => text(j.source_doc_no)));
   return formal.filter((f) => !booked.has(f.paymentId));
 }
 
@@ -181,7 +181,7 @@ export async function explainReceipts(
       const { data, error } = await chunkIn<Row, number>(ids, (batch, lo, hi) =>
         sb.from('acc_official_receipts').select('id, payment_source, payment_id').eq('company_id', p.companyId).in('id', batch).order('id').range(lo, hi));
       if (error) throw new Error(error.message);
-      for (const r of (data ?? []) as Row[]) {
+      for (const r of data) {
         const block = await blockOf(sb, p.companyId, { source: r.payment_source === 'SIPAY' ? 'SIPAY' : 'SOPAY', paymentId: text(r.payment_id) }, false);
         if (block) waitingBlockOf.set(Number(r.id), block);
       }
