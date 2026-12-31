@@ -89,7 +89,21 @@ export async function screenCrashes(env: Env): Promise<Check> {
            COALESCE(sum(count) FILTER (WHERE kind <> 'crash'), 0)::int AS other
     FROM client_errors WHERE happened_at >= ?`, ago(DAY));
   const crashes = s?.crashes ?? 0;
-  const detail = (s?.other ?? 0) > 0 ? `${plural(s!.other, 'other fault')} on screens (errors, failed or slow requests) also recorded.` : undefined;
+  // Which screen crashed and which address the server failed on, so IT has somewhere to start. Both are addresses with
+  // record ids already taken out (src/lib/errorText.ts cleanAddress).
+  const worst = await all<{ kind: string; at: string; n: number }>(env, `
+    SELECT kind, at, n FROM (
+      SELECT kind, at, sum(count)::int AS n, row_number() OVER (PARTITION BY kind ORDER BY sum(count) DESC, at) AS rank
+      FROM (SELECT kind, CASE WHEN kind = 'crash' THEN page ELSE api END AS at, count FROM client_errors
+            WHERE happened_at >= ? AND kind IN ('crash', '5xx')) x
+      WHERE at <> '' GROUP BY kind, at) y
+    WHERE rank <= 3 ORDER BY kind, rank`, ago(DAY));
+  const named = (kind: string) => worst.filter(w => w.kind === kind).map(w => `${w.at} (${w.n})`).join(', ');
+  const detail = [
+    named('crash') && `Crashed: ${named('crash')}.`,
+    named('5xx') && `Server errors: ${named('5xx')}.`,
+    (s?.other ?? 0) > 0 && `${plural(s!.other, 'other fault')} on screens (errors, failed or slow requests) also recorded.`,
+  ].filter(Boolean).join(' ') || undefined;
   if (!crashes) return card({ value: '0', status: 'ok', summary: 'No screen failed to show', detail });
   return card({
     value: String(crashes), status: s!.people >= 5 || crashes >= 20 ? 'critical' : 'warning',
