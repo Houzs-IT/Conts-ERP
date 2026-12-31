@@ -61,6 +61,7 @@ import { addableRequest, afterBillSavedBestEffort, billableRequest, linkBillToRe
 import { copyPapers, toBill } from '../../conts/copy-papers';
 import { requestOfParts } from '../../conts/request-bills';
 import { formalInvoiceBookedBestEffort } from '../../conts/formal-invoice';
+import { billOfEntry, isChangeEntry } from '../../conts/ap-invoice-change';
 import { formalInvoicePapersHandler } from '../../conts/formal-invoice-files';
 import { flagBillsNotInLedger } from '../../conts/bills-not-in-ledger';
 import { ownUseOf } from '../../conts/own-use';
@@ -72,8 +73,8 @@ type Row = Record<string, any>;
 
 const NO_PERM = (what: string) => ({ error: `You don't have permission to ${what}.` });
 
-const HEADER = 'id, company_id, invoice_number, supplier_id, supplier_invoice_ref, invoice_date, due_date, currency, exchange_rate, total_sen, paid_sen, status, notes, created_at, created_by, posted_at, posted_by, cancelled_at, cancelled_by, payment_request_id, provisional, owner_month, owner_kind';
-const LINE = 'id, line_no, description, debit_account_code, amount_sen, department, project_id, sub_department_id, unit_id, source_request_line_id, item_group';
+export const HEADER = 'id, company_id, invoice_number, supplier_id, supplier_invoice_ref, invoice_date, due_date, currency, exchange_rate, total_sen, paid_sen, status, notes, created_at, created_by, posted_at, posted_by, cancelled_at, cancelled_by, payment_request_id, provisional, owner_month, owner_kind';
+export const LINE = 'id, line_no, description, debit_account_code, amount_sen, department, project_id, sub_department_id, unit_id, source_request_line_id, item_group';
 
 /* Conts: each line's department (finance phase 1, spec 3.5); none is Supply chain. The unit, and the payment request line
    it came from (chew, 15 Nov 2026: a request becomes an AP invoice; spec 2026-11-15-request-to-ap-invoice-design.md). */
@@ -140,6 +141,24 @@ async function keepBill(c: any, day: string, lines: CleanLine[]): Promise<void> 
   lines.forEach((l, i) => { l.code = from[i]!; });
 }
 
+/** Conts: lines a revised quotation or invoice adds to a bill (conts/request-revision-finance.ts), checked as a bill's own:
+    a leaf account, a project of this company that fits the team, and the account the unit's contract gives (set on the
+    line). Null = all good; else the refusal. */
+export async function checkAddedLines(c: Context, companyId: number, day: string, added: Array<{ description: string | null; debit_account_code: string; amount_sen: number; department: string | null; project_id: number | null; sub_department_id: string | null; unit_id: string | null }>): Promise<Response | null> {
+  if (added.length === 0) return null;
+  const lines: CleanLine[] = added.map((l) => ({ description: l.description, code: l.debit_account_code, amountSen: l.amount_sen, department: isDepartment(l.department) ? l.department : DEFAULT_DEPARTMENT,
+    projectId: l.project_id, subDepartmentId: l.sub_department_id, unitId: l.unit_id, sourceRequestLineId: null, itemGroup: null }));
+  const bad = await subRefusal(c, companyId, lines, added.map((l) => ({ subDepartmentId: l.sub_department_id })), added.map((l) => l.sub_department_id)) ?? await projectRefusal(c, companyId, lines);
+  if (bad) return bad;
+  await keepBill(c, day, lines);
+  for (const code of [...new Set(lines.map((l) => l.code))]) {
+    const leafErr = await requireLeafAccount(c, companyId, code);
+    if (leafErr) return leafErr;
+  }
+  added.forEach((l, i) => { l.debit_account_code = lines[i]!.code; l.department = lines[i]!.department; l.sub_department_id = lines[i]!.subDepartmentId; });
+  return null;
+}
+
 /** Every project the lines name must be one of the company's (public.projects): a cost must never sit on a project
     that does not exist. Null = all good; else the refusal. */
 async function projectRefusal(c: any, companyId: number, lines: CleanLine[]): Promise<Response | null> {
@@ -152,7 +171,7 @@ async function projectRefusal(c: any, companyId: number, lines: CleanLine[]): Pr
   return strangerAt < 0 ? null : c.json({ error: 'bad_line', message: `Line ${strangerAt + 1}: that project is not one of this company's. Pick the project again.` }, 400);
 }
 
-async function loadInvoice(c: any, id: string): Promise<{ inv: Row } | { resp: Response }> {
+export async function loadInvoice(c: any, id: string): Promise<{ inv: Row } | { resp: Response }> {
   const sb = c.get('supabase');
   const { data, error } = await scopeToCompany(sb.from('ap_invoices').select(HEADER).eq('id', id), c).maybeSingle();
   if (error) return { resp: c.json({ error: 'load_failed', reason: error.message }, 500) };
@@ -166,13 +185,27 @@ const followsUnitReport = (c: { json: (body: object, status: 409) => Response },
   error: 'follows_unit_report', message: `${inv.invoice_number} follows the Unit report of ${inv.owner_month}. Correct the owner's statement there and make it final again: this bill changes with it.`,
 }, 409));
 
-async function loadSupplier(c: any, supplierId: string): Promise<{ supplier: { id: string; code: string | null; name: string | null } } | { resp: Response }> {
+export async function loadSupplier(c: any, supplierId: string): Promise<{ supplier: { id: string; code: string | null; name: string | null } } | { resp: Response }> {
   const sb = c.get('supabase');
   const { data, error } = await scopeToCompany(sb.from('suppliers').select('id, code, name, control_account').eq('id', supplierId), c).maybeSingle();
   if (error) return { resp: c.json({ error: 'load_failed', reason: error.message }, 500) };
   if (!data) return { resp: c.json({ error: 'supplier_unknown', message: 'That supplier is not in the company you are working in.' }, 400) };
   return { supplier: data as { id: string; code: string | null; name: string | null } };
 }
+
+/** Conts: the changes booked beside a bill's own entry by its revised documents (conts/ap-invoice-change.ts), still standing. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the PostgREST client, untyped as every read in this file
+async function standingChanges(sb: any, companyId: number, invoiceNumber: string): Promise<string[] | { error: string }> {
+  const { data, error } = await sb.from('journal_entries').select('source_doc_no, reversed').eq('company_id', companyId).eq('source_type', 'API').like('source_doc_no', `${invoiceNumber}-C%`);
+  if (error) return { error: error.message };
+  return ((data ?? []) as Array<{ source_doc_no: string; reversed: boolean | null }>).filter((d) => !d.reversed).map((d) => d.source_doc_no).filter((d) => isChangeEntry(d) && billOfEntry(d) === invoiceNumber);
+}
+/** Whether the lines saved again are the ones booked: nothing for the ledger to do. */
+const sameLines = (was: readonly BillLine[], is: readonly CleanLine[]): boolean => was.length === is.length && was.every((w, i) => {
+  const l = is[i]!;
+  return w.debit_account_code === l.code && Number(w.amount_sen) === l.amountSen && (w.description ?? null) === l.description && (w.department ?? DEFAULT_DEPARTMENT) === l.department
+    && (w.project_id ?? null) === l.projectId && (w.unit_id ?? null) === l.unitId && (w.sub_department_id ?? null) === l.subDepartmentId;
+});
 
 /** A saved bill's lines, as its entry is made from them. */
 type BillLine = { description: string | null; debit_account_code: string; amount_sen: number; department?: string | null; project_id?: number | null; unit_id?: string | null; sub_department_id?: string | null };
@@ -814,6 +847,17 @@ export const updateApInvoice = async (c: Parameters<typeof updateApInvoiceHandle
     const newTotal = rebuilt ? rebuilt.total : Number(inv.total_sen ?? 0);
     patch.status = newTotal <= paid ? 'PAID' : paid > 0 ? 'PARTIALLY_PAID' : 'POSTED';
   }
+  /* Conts: a bill a revised document changed has those changes booked on their own day. An edit that moves no money leaves
+     them; one that does books the whole bill again, as any edit, and takes them back. */
+  const changes = posted && side === 'after' ? await standingChanges(sb, co.companyId, String(inv.invoice_number)) : [];
+  if ('error' in changes) return c.json({ error: 'load_failed', reason: changes.error }, 500);
+  let untouched = false;
+  if (changes.length > 0) {
+    const { data: wasLines, error: wErr } = await sb.from('ap_invoice_lines').select(LINE).eq('company_id', co.companyId).eq('invoice_id', inv.id).order('line_no');
+    if (wErr) return c.json({ error: 'load_failed', reason: wErr.message }, 500);
+    untouched = (!rebuilt || sameLines((wasLines ?? []) as BillLine[], rebuilt.lines)) && String(patch.supplier_id ?? oldSupplierId) === oldSupplierId
+      && String(patch.invoice_date ?? oldDate).slice(0, 10) === oldDate.slice(0, 10);
+  }
   /* D4 (#1126): the lines, the header and the ledger re-post commit together or not at all. Before, the old lines
      were deleted and the new ones inserted, then the header, then contra and re-post, each on its own: a failure
      part-way left a bill whose lines, total and journal disagreed, and nothing put it right. */
@@ -846,7 +890,7 @@ export const updateApInvoice = async (c: Parameters<typeof updateApInvoiceHandle
       deferScmAfterCommit(c, () => formalInvoiceBookedBestEffort(sb, inv.id, by));
     }
     if (!posted) return c.json({ ok: true, invoice: data });
-    if (side === 'before') return c.json({ ok: true, invoice: data, reposted: false });
+    if (side === 'before' || untouched) return c.json({ ok: true, invoice: data, reposted: false });
 
     /* The re-post: contra the entry the old bill wrote, then book the bill as
        it now reads — through the one gate, so numbering and the one-active-
@@ -860,6 +904,10 @@ export const updateApInvoice = async (c: Parameters<typeof updateApInvoiceHandle
       entryDate: oldDate,
     });
     if (!rev.ok) return c.json({ error: 'reverse_failed', status: rev.status, reason: (rev as { reason?: string }).reason ?? rev.status }, 500);
+    for (const docNo of changes) {
+      const back = await reverseJournal(tx, { sourceType: 'API', sourceDocNo: docNo, companyId: co.companyId, narration: (orig) => `Reversal of ${orig.je_no} — AP invoice ${inv.invoice_number} edited`, onOriginalDate: true });
+      if (!back.ok) return c.json({ error: 'reverse_failed', status: back.status, reason: back.reason ?? back.status }, 500);
+    }
     const sup = await loadSupplier(c, String(after.supplier_id));
     if ('resp' in sup) return sup.resp;
     const { data: lineRows, error: lErr } = await scopeToCompany(tx.from('ap_invoice_lines').select(LINE).eq('invoice_id', inv.id), c).order('line_no');
@@ -953,6 +1001,13 @@ export const cancelApInvoiceHandler = async (c: any): Promise<Response> => {
     });
     if (!rev.ok) return c.json({ error: 'reverse_failed', status: rev.status, reason: (rev as { reason?: string }).reason ?? rev.status }, 500);
     if (rev.status === 'reversed') reversal = rev.jeNo;
+    /* Conts: and what its revised documents booked beside it. */
+    const changes = await standingChanges(sb, co.companyId, String(inv.invoice_number));
+    if ('error' in changes) return c.json({ error: 'load_failed', reason: changes.error }, 500);
+    for (const docNo of changes) {
+      const back = await reverseJournal(sb, { sourceType: 'API', sourceDocNo: docNo, companyId: co.companyId, narration: (orig) => `Reversal of ${orig.je_no} — AP invoice ${inv.invoice_number} cancelled`, entryDate: todayMyt() });
+      if (!back.ok) return c.json({ error: 'reverse_failed', status: back.status, reason: back.reason ?? back.status }, 500);
+    }
   }
   const { error: upErr } = await sb.from('ap_invoices').update({
     status: 'CANCELLED', cancelled_at: new Date().toISOString(), cancelled_by: String(c.get('houzsUser')?.name ?? c.get('user')?.id ?? ''), updated_at: new Date().toISOString(),

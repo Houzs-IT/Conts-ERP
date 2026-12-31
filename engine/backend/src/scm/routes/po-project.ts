@@ -19,6 +19,7 @@ import type { Env, Variables } from '../env';
 import { noteWithClaims, savePoWithClaims, type PoSave } from '../../conts/claims-follow-po';
 import { listProjectsHandler } from '../../conts/project-limit-routes';
 import { supabaseAuth } from '../middleware/auth';
+import { poRevisedDocumentsHandler } from '../../conts/request-revision-pos';
 import { NOT_THIS_COMPANY, requireActiveCompanyId, scopeToCompanyId } from '../lib/companyScope';
 import { assertAuditWritable, auditUnavailableBody, recordEntityAudit } from '../lib/entity-audit';
 import { movePoToProject, projectChange, projectOfPoLines, projectsById, readNamedProject, readPoLineProjects, type PoProject } from '../lib/po-project';
@@ -26,6 +27,8 @@ import { movePoToProject, projectChange, projectOfPoLines, projectsById, readNam
 type Ctx = Context<{ Bindings: Env; Variables: Variables }>;
 export const poProject = new Hono<{ Bindings: Env; Variables: Variables }>();
 poProject.use('*', supabaseAuth);
+/* A supplier's revised quotation or invoice on a PO (conts/request-revision-pos.ts), before any /:id. */
+poProject.get('/revised-documents', poRevisedDocumentsHandler);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type PoRow = { id: string; po_number: string; status: string; project_id: number | null };

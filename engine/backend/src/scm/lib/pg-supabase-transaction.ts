@@ -61,7 +61,7 @@ const selectList = (raw = '*'): string => {
 };
 
 const JSON_COLUMNS = new Set([
-  'addons', 'allowed_options', 'auto_actions', 'cart', 'config',
+  'accepted_result', 'addons', 'allowed_options', 'asked_lines', 'auto_actions', 'cart', 'config',
   'custom_specials', 'default_free_gifts', 'default_variants', 'eligible',
   'eligible_reward_model_ids', 'field_changes', 'gifts', 'heights_sub_assemblies',
   'included_addons', 'lines', 'meta', 'modules', 'new_variants', 'old_snapshot',

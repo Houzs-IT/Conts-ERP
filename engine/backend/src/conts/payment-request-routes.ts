@@ -41,6 +41,7 @@ import { needsRenoReview } from './sub-departments';
 import type { Staff } from './staff-identity';
 import { balanceRequestHandler, billRefusal, liveBillOf, makeRequestApInvoiceHandler } from './request-ap-invoice';
 import { splitBillsOf } from './request-bills';
+import { revisionRoutes, revisionView, revisionsOf } from './request-revisions';
 import { makeCombinedVoucher } from './combined-voucher';
 import { requestPayments, type PvRef } from './request-vouchers';
 import { billDraftVouchers } from './finance-waiting';
@@ -79,11 +80,11 @@ export async function views(sb: any, companyId: number, rows: ReqRow[]) {
   const parentIds = [...new Set(rows.map(r => r.parent_request_id).filter((x): x is string => !!x))];
   /* A request split into two AP invoices: both, in order (request-bills.ts). */
   const readSplits = splitBillsOf(sb, rows.filter(r => r.ap_invoice_id).map(r => r.id));
-  const [splits, lines, files, pvs, names, bills, kids, parents, recovers, pos, billDrafts] = await Promise.all([
+  const [splits, lines, files, pvs, names, bills, kids, parents, recovers, pos, billDrafts, revisions] = await Promise.all([
     readSplits,
     inChunks<ReqLine>(ids, (part, f, t) => sb.from('payment_request_lines').select('*').in('request_id', part).order('id').range(f, t)),
     /* A file sent later as the formal invoice is flagged (0499). */
-    inChunks<{ id: string; request_id: string; file_name: string; mime: string; official_doc?: boolean | null }>(ids, (part, f, t) => sb.from('payment_request_files').select('id, request_id, file_name, mime, official_doc').in('request_id', part).order('id').range(f, t)),
+    inChunks<{ id: string; request_id: string; file_name: string; mime: string; official_doc?: boolean | null; revision_id?: string | null }>(ids, (part, f, t) => sb.from('payment_request_files').select('id, request_id, file_name, mime, official_doc, revision_id').in('request_id', part).order('id').range(f, t)),
     /* Its vouchers: one for it alone, or one paying several that names it on a line (0330). */
     requestPayments(sb, ids).then(p => p.vouchers),
     staffNames(sb),
@@ -98,6 +99,8 @@ export async function views(sb: any, companyId: number, rows: ReqRow[]) {
     poNumbersOf(sb, rows.map(r => r.purchase_order_id)),
     /* The unposted vouchers paying each bill (Make voucher on a balance request; finance, 10 Dec 2026). */
     readSplits.then(s => billDraftVouchers(sb, [...new Set([...billIds, ...[...s.values()].flat().map(b => b.id)])])),
+    /* A supplier's revised quotations and invoices on it (request-revisions.ts). */
+    revisionsOf(sb, ids),
   ]);
   const billOf = new Map(bills.filter(b => b.status !== 'CANCELLED').map(b => [b.id, b]));
   const parentNo = new Map(parents.map(p => [p.id, p.request_no]));
@@ -133,7 +136,8 @@ export async function views(sb: any, companyId: number, rows: ReqRow[]) {
       /* Its id: the account finance chooses for it on Make voucher / Make AP invoice is keyed by it. */
       id: l.id, department: l.department, subDepartmentId: l.sub_department_id ?? null, unitId: l.unit_id, maintenanceIssueId: l.maintenance_issue_id, projectId: l.project_id, accountCode: l.account_code,
       amountSen: Number(l.amount_sen), description: l.description })),
-    files: files.filter(f => f.request_id === r.id).map(f => ({ id: f.id, fileName: f.file_name, mime: f.mime, officialDoc: f.official_doc === true })),
+    files: files.filter(f => f.request_id === r.id).map(f => ({ id: f.id, fileName: f.file_name, mime: f.mime, officialDoc: f.official_doc === true, revisionId: f.revision_id ?? null })),
+    revisions: (revisions.get(r.id) ?? []).map(revisionView),
     vouchers: (pvs.get(r.id) ?? []).map(p => ({ id: p.id, pvNumber: p.pv_number, status: p.status })),
     recoveries: recovers.get(r.id) ?? [],
   }));
@@ -506,6 +510,7 @@ export function myRequestRoutes(r: { get: (p: string, h: (c: Ctx) => Promise<Res
   r.post('/requests/:id/withdraw', withdrawRequestHandler);
   r.post('/requests/:id/resubmit', resubmitRequestHandler);
   r.post('/requests/:id/balance', balanceRequestHandler);
+  revisionRoutes(r);
 }
 
 async function loadRequest(c: Ctx, companyId: number): Promise<ReqRow | null> {

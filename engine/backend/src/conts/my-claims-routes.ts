@@ -59,6 +59,7 @@ import { readRecoveries, recoveriesOf, saveRecoveries } from './owner-recovery';
 import { RENO_KIND_OF, loadSubDepartments, projectRenoKind, projectSide, subForStaffDepartment } from './sub-departments';
 import { myRequestRoutes } from './payment-request-routes';
 import { renoReviewRoutes } from './reno-review-routes';
+import { revisionReviewRoutes } from './request-revision-review';
 import { utilityBillRoutes } from './utility-bill-routes';
 import { myFormalInvoicesHandler, sendReceiptFormalInvoiceHandler, sendRequestFormalInvoiceHandler } from './formal-invoice-routes';
 
@@ -531,7 +532,7 @@ export const productionOrdersHandler = async (c: Ctx): Promise<Response> => {
  *  invoice made) is no longer pending for it (chew, 20 Nov 2026); the person who asked still sees it waiting. Only a
  *  count leaves here, never a row; field staff get 0. */
 export const financeWaitingHandler = async (c: Ctx): Promise<Response> => {
-  if (staffOf(c).field) return c.json({ count: 0, requests: 0, claims: 0 });
+  if (staffOf(c).field) return c.json({ count: 0, requests: 0, claims: 0, revised: 0 });
   const co = requireActiveCompanyId(c);
   if (!co.ok) return c.json(co.refusal, 409);
   const sb = c.get('supabase');
@@ -543,7 +544,11 @@ export const financeWaitingHandler = async (c: Ctx): Promise<Response> => {
     if (cl.error) throw new Error(cl.error.message);
     const requests = (await stillWaiting(sb, rows)).length;
     const claims = Number(cl.count ?? 0);
-    return c.json({ count: requests + claims, requests, claims });
+    /* A supplier's revised quotation or invoice waiting for finance to check (request-revisions.ts). */
+    const rv = await sb.from('payment_request_revisions').select('id', { count: 'exact', head: true }).eq('company_id', co.companyId).eq('status', 'FINANCE');
+    if (rv.error) throw new Error(rv.error.message);
+    const revised = Number(rv.count ?? 0);
+    return c.json({ count: requests + claims + revised, requests, claims, revised });
   } catch {
     return c.json({ error: 'count_failed', message: 'The waiting count could not be read.' }, 500);
   }
@@ -593,6 +598,7 @@ export function myClaimsRouter(source: 'session' | 'forward') {
   myRequestRoutes(r);
   utilityBillRoutes(r);
   if (source === 'forward') renoReviewRoutes(r);
+  if (source === 'forward') revisionReviewRoutes(r);
   if (source === 'forward') cleaningBillingRoutes(r);
   if (source === 'forward') airbnbJournalRoutes(r);
   if (source === 'forward') ownerLedgerRoutes(r);

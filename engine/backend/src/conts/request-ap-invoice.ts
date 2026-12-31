@@ -18,6 +18,7 @@ import { decodeFiles, removeFiles, storeFiles } from './claims-files';
 import { settleRequest, settleRequestsOfBillBestEffort } from './claims-voucher-hooks';
 import { spreadSen } from './payment-requests';
 import { splitBillsOf } from './request-bills';
+import { waitingRevision } from './request-revisions';
 import { requestPayments } from './request-vouchers';
 import { copyPapers, toBill } from './copy-papers';
 import type { Staff } from './staff-identity';
@@ -339,6 +340,8 @@ export const balanceRequestHandler = async (c: Ctx): Promise<Response> => {
   if (dep.type !== 'DEPOSIT' || !(dep.status === 'PAID' || dep.status === 'PART_PAID')) {
     return c.json({ error: 'not_paid_deposit', message: 'The balance is asked for on a deposit that has been paid.' }, 409);
   }
+  /* The balance is asked for on the total finance accepts (request-revisions.ts). */
+  if (await waitingRevision(sb, dep.id)) return c.json({ error: 'revision_waiting', message: 'A revised quotation or invoice is being checked on this request. Ask for the balance after finance accepts it.' }, 409);
   const bill = await liveBillOf(sb, dep.id);
   const quoteSen = quoteTotalOfNote(dep.note);
   /* No bill: a deposit paid by its own voucher (finance, 7 Dec 2026: PRQ-2611-258) still asks for the rest of the total

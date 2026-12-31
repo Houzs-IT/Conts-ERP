@@ -86,6 +86,7 @@ async function getClaims(env: Env, s: Session, path: string[], query: URLSearchP
   }
   if (head === 'formal-invoices') return answer({ requests: [], receipts: [] });
   if (head === 'reno-review') return id ? missing() : answer({ requests: [] });
+  if (head === 'revisions') return id ? missing() : answer({ revisions: [] });
   if (head === 'accounts') return answer({ accounts: [] });
   if (head === 'projects') return answer({ projects: [] });
   if (head === 'payees') return answer({ payees: [] });

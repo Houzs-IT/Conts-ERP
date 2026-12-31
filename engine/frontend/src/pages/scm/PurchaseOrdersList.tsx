@@ -31,6 +31,7 @@ import {
   Receipt,
 } from "lucide-react";
 import { CONTS_EMBEDDED, openInPropertyOs } from "../../conts/embed";
+import { RevisedMark } from "../../conts/PoRevisedDocument";
 import { fetchAllListIds, fetchPoExportRows } from "../../vendor/scm/lib/po-list-export";
 import { PO_LINE_LABELS, poStatusWord, senToRinggit, type PoListLine } from "../../vendor/scm/lib/po-line-export-columns";
 import { poLineColumns, type PoColumn, type PoGridRow } from "./po-list-line-columns";
@@ -1273,6 +1274,7 @@ export function PurchaseOrdersList() {
           )}
         >
           {docNoOf(r)}
+          <RevisedMark poId={r.id} />
         </span>
       ),
     },

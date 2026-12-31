@@ -37,6 +37,7 @@ import { useEffect, useMemo, useState } from 'react';
 // react-router v6 (the version Houzs ships); 2990 used v7 where they're on the
 // unified 'react-router'. Only the import specifier changed.
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { PoRevisedDocument } from '../../conts/PoRevisedDocument';
 import {
   ArrowLeft, FileText, Pencil, Plus, Trash2, Printer, Save, Ban, ArrowRightLeft,
   ChevronDown, RotateCcw, History, Check, Download, Send,
@@ -1307,6 +1308,8 @@ export const PurchaseOrderEdit = () => {
           Cancel or delete the downstream GRN to edit this PO again.
         </div>
       )}
+
+      <PoRevisedDocument poId={po.id} received={hasChildren} version={po.updated_at} />
 
       {/* ── Supplier / dates / currency / notes ─────────────────── */}
       {/* In View the card renders read-only text; in Edit it shows inputs bound

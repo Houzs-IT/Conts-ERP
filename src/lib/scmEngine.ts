@@ -154,13 +154,15 @@ export function menuPathFor(enginePath: string, current?: string | null): string
 }
 
 const CLAIM_FOR_POS = /^\/supply\/my-claims\?(?:po|pro)=[0-9a-f-]{36}(,[0-9a-f-]{36}){0,49}$/;
+/** The review of a supplier's revised quotation or invoice, from the banner on its purchase order (finance, 31 Dec 2026). */
+const REVISION_REVIEW = /^\/supply\/my-claims\?review=[0-9a-f-]{36}$/;
 /** A Property OS page the engine's frame may open with { type: 'conts:open', path } (engine conts/embed.ts
  *  openInPropertyOs): a maintenance job, by its id, from Maintenance spend's Job column (chew, 4 Dec 2026: the job
  *  opens from the list), or My claims on the POs ticked on the purchase order list (chew, 16 Dec 2026) or the production orders ticked on theirs. Anything else is
  *  null and nothing opens, so a page inside the frame cannot send someone elsewhere. */
 export function openablePath(path: unknown): string | null {
   if (typeof path !== 'string') return null;
-  if (CLAIM_FOR_POS.test(path)) return path;
+  if (CLAIM_FOR_POS.test(path) || REVISION_REVIEW.test(path)) return path;
   const job = /^\/operations\/maintenance\?id=([A-Za-z0-9_-]{1,80})$/.exec(path);
   return job ? `/operations/maintenance?id=${job[1]}` : null;
 }
