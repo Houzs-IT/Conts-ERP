@@ -81,6 +81,12 @@ describe('the phone quotation screen, cancelled', () => {
     expect(screen.queryByRole('button', { name: 'Restore quotation' })).toBeNull();
   });
 
+  it('offers Delete in place of Cancel on a draft with no project', async () => {
+    show(viewOf('DRAFT'));
+    expect(await screen.findByRole('button', { name: 'Delete' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Cancel quotation' })).toBeNull();
+  });
+
   it('offers Restore, asks first, and sends the restore', async () => {
     show(viewOf('CANCELLED'));
     fireEvent.click(await screen.findByRole('button', { name: 'Restore quotation' }));

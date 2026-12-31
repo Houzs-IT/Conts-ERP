@@ -25,7 +25,8 @@ export interface RenoActor {
 
 export type QuotationStatus = 'DRAFT' | 'SENT' | 'ACCEPTED' | 'REJECTED' | 'EXPIRED' | 'CANCELLED';
 
-/* Quotations are never deleted (owner, 26 Dec 2026): rejected, revised, or cancelled while draft or sent. A cancelled
+/* Only a draft with no project can be deleted (deleteQuotation). Any other quotation is kept (owner, 26 Dec 2026):
+   rejected, revised, or cancelled while draft or sent. A cancelled
    one can be restored (owner, 27 Dec 2026, in place of his 26 Dec ruling that cancel was the end): it goes back to
    Draft or Sent, the only two it can be cancelled from, and nothing else moves it until then. */
 const NEXT_STATUS: Record<QuotationStatus, QuotationStatus[]> = {
@@ -433,6 +434,24 @@ export async function restoreQuotation(
   const before = (await readCancelRow(db, id))?.fromStatus ?? null;
   const to = before && quotationTransitionAllowed('CANCELLED', before) ? before : 'DRAFT';
   return setQuotationStatus(db, actor, id, to, version);
+}
+
+/** Its revisions, sections, lines and instalments go by ON DELETE CASCADE. Attachments have no foreign key, so they are
+ *  hidden here as removing one by hand does. */
+export async function deleteQuotation(db: RenoDb, actor: RenoActor, id: string, version: number): Promise<{ deleted: true; quoteNo: string }> {
+  const q = await lockQuotation(db, id, actor.companyId);
+  if (q.version !== version) throw refuse(409, 'stale_version', 'Someone else saved this quotation first. Reload to see their changes.', { version: q.version });
+  if (q.lockedAt || q.convertedSoDocNo) throw refuse(409, 'quotation_locked', 'This quotation has been converted to a sales order and is locked.');
+  if (q.status !== 'DRAFT') throw refuse(409, 'not_deletable', 'Only a draft quotation can be deleted.');
+  if (q.projectId !== null) throw refuse(409, 'quotation_has_project', `Quotation ${q.quoteNo} is linked to a project, so it cannot be deleted. Cancel it instead.`);
+  await db.q(
+    `update scm.doc_attachments set deleted_at = now(), deleted_by = $3, deleted_by_name = $4
+      where company_id = $1 and doc_type = 'quotation' and doc_id = $2 and deleted_at is null`,
+    [actor.companyId, id, actor.userId ?? null, actor.name],
+  );
+  await db.q(`delete from scm.reno_quotations where id = $1 and company_id = $2`, [id, actor.companyId]);
+  await auditEntity(db, { companyId: actor.companyId, entityType: 'reno_quotation', entityId: id, docNo: q.quoteNo, action: 'DELETE', actorName: actor.name });
+  return { deleted: true, quoteNo: q.quoteNo };
 }
 
 /** The most quotations one list answers. Rows are heads only, so this is far above a year's; the screen says so when a

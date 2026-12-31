@@ -1,11 +1,11 @@
-/* Quotations are never deleted (owner, 26 Dec 2026): they are rejected, revised, or cancelled. Cancel takes a draft or a
+/* Only a draft with no project can be deleted; any other quotation is rejected, revised, or cancelled. Cancel takes a draft or a
  * sent quotation only, never an accepted one or one made into a sales order; it keeps the number and is audited like
  * every status change (with the reason as its note). A cancelled quotation can be restored (owner, 27 Dec 2026), back
  * to the status its cancel moved it away from. On a scripted database; scripts/api-checks/renovation-sales.mjs runs
  * the same flow on Postgres with every migration. */
 import { describe, expect, it } from 'vitest';
 import {
-  newRevision, quotationTransitionAllowed, readCancellation, restoreQuotation, setQuotationStatus, type QuotationStatus, type RenoActor,
+  deleteQuotation, newRevision, quotationTransitionAllowed, readCancellation, restoreQuotation, setQuotationStatus, type QuotationStatus, type RenoActor,
 } from './renovation-quotation';
 import { RenoError, type RenoDb } from './renovation-db';
 
@@ -14,14 +14,14 @@ const actor: RenoActor = { name: 'Jin', staffId: '00000000-0000-4000-8000-000000
 class ScriptedDb implements RenoDb {
   readonly calls: Array<{ text: string; params: readonly unknown[] }> = [];
   constructor(
-    private readonly head: { status: QuotationStatus; lockedAt?: string | null; convertedSoDocNo?: string | null; cancelledFrom?: QuotationStatus | null },
+    private readonly head: { status: QuotationStatus; lockedAt?: string | null; convertedSoDocNo?: string | null; cancelledFrom?: QuotationStatus | null; projectId?: number },
     private readonly updateError?: unknown,
   ) {}
   async q<T>(text: string, params: readonly unknown[] = []): Promise<T[]> {
     this.calls.push({ text, params });
     if (text.includes('from scm.reno_quotations q where q.id = $1 and q.company_id = $2 for update')) {
       return [{
-        id: 'q-1', quote_no: 'QT-2612-005', project_id: null, brand_id: null, status: this.head.status, current_rev: 1,
+        id: 'q-1', quote_no: 'QT-2612-005', project_id: this.head.projectId ?? null, brand_id: null, status: this.head.status, current_rev: 1,
         accepted_rev: this.head.status === 'ACCEPTED' ? 1 : null, converted_so_doc_no: this.head.convertedSoDocNo ?? null,
         locked_at: this.head.lockedAt ?? null, template_id: null, version: 3, created_at: '2026-12-20',
       }] as T[];
@@ -111,6 +111,30 @@ describe('cancelling a quotation', () => {
     const refused = await refusalOf(newRevision(db, actor, 'q-1', 3));
     expect([refused.status, refused.code]).toEqual([409, 'quotation_cancelled']);
     expect(db.call('insert into scm.reno_quotation_revisions')).toBeUndefined();
+  });
+});
+
+describe('deleting a quotation', () => {
+  it('a draft with no project is deleted, its files hidden and the delete audited', async () => {
+    const db = new ScriptedDb({ status: 'DRAFT' });
+    await expect(deleteQuotation(db, actor, 'q-1', 3)).resolves.toEqual({ deleted: true, quoteNo: 'QT-2612-005' });
+    expect(db.call('delete from scm.reno_quotations')?.params).toEqual(['q-1', 1]);
+    expect(db.call('update scm.doc_attachments')?.params).toEqual([1, 'q-1', 11, 'Jin']);
+    expect(db.call('insert into scm.entity_audit_log')?.params.slice(0, 6)).toEqual([1, 'reno_quotation', 'q-1', 'QT-2612-005', 'DELETE', 'Jin']);
+  });
+
+  it('any other quotation is refused and nothing is written', async () => {
+    const refusals = [
+      { head: { status: 'DRAFT', projectId: 7 }, version: 3, code: 'quotation_has_project' },
+      { head: { status: 'DRAFT', lockedAt: '2026-12-21' }, version: 3, code: 'quotation_locked' },
+      { head: { status: 'DRAFT' }, version: 2, code: 'stale_version' },
+      ...(['SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED'] as const).map((status) => ({ head: { status }, version: 3, code: 'not_deletable' })),
+    ] as const;
+    for (const { head, version, code } of refusals) {
+      const db = new ScriptedDb(head);
+      expect((await refusalOf(deleteQuotation(db, actor, 'q-1', version))).code).toBe(code);
+      expect(db.calls).toHaveLength(1);
+    }
   });
 });
 

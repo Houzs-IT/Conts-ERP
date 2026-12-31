@@ -78,6 +78,8 @@ export function SearchableSelect({
   const [search, setSearch] = useState("");
   const [hasTypedSearch, setHasTypedSearch] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(closeTimerRef.current), []);
   // Pin the portalled menu to the input, tracking scroll/resize, and FLIP it
   // above when the room below cannot hold it. Portalling alone only escapes the
   // card's clip — measured on prod's New Sales Order, the City menu still ran
@@ -191,7 +193,8 @@ export function SearchableSelect({
         aria-activedescendant={open && hasHighlight ? optionId(highlighted) : undefined}
         onBlur={() => {
           if (clearable && open && !onSearchChange && value && !search.trim()) onChange("");
-          setTimeout(() => setOpen(false), 150);
+          clearTimeout(closeTimerRef.current);
+          closeTimerRef.current = setTimeout(() => setOpen(false), 150);
         }}
         onChange={(e) => {
           // Typing after a pick or Esc, with the label showing, searches for what was typed, not the label plus it.

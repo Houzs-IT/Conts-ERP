@@ -1,4 +1,5 @@
-/* Quotations are never deleted (owner, 26 Dec 2026): a draft or sent one is cancelled instead, and keeps its number.
+/* A draft with no project is deleted, never cancelled. Any other draft or sent quotation is cancelled, and keeps its number
+   (owner, 26 Dec 2026).
    A cancelled one can be restored (owner, 27 Dec 2026), back to the status it had before the cancel.
    The words are the same on the quotation page, its quick view and the phone. */
 import type { ConfirmOpts } from '../../vendor/scm/lib/dialog-service';
@@ -6,13 +7,26 @@ import type { PromptOpts } from '../../vendor/scm/components/PromptDialog';
 import type { QuotationCancellation, QuotationStatus } from '../../lib/renovation/api';
 import { fmtDate } from '../../vendor/shared/format';
 
+type QuotationState = { status: QuotationStatus; lockedAt: string | null; projectId: number | null };
+
+export const isDeletable = (quotation: QuotationState): boolean =>
+  !quotation.lockedAt && quotation.status === 'DRAFT' && quotation.projectId === null;
+
 /** Only a draft or sent quotation can be cancelled, never an accepted one or one made into a sales order. */
-export const isCancellable = (status: QuotationStatus, lockedAt: string | null): boolean =>
-  !lockedAt && (status === 'DRAFT' || status === 'SENT');
+export const isCancellable = (quotation: QuotationState): boolean =>
+  !quotation.lockedAt && (quotation.status === 'DRAFT' || quotation.status === 'SENT') && !isDeletable(quotation);
 
 /** Restore is offered on a cancelled quotation, wherever Cancel is offered on a draft or sent one. */
 export const isRestorable = (status: QuotationStatus, lockedAt: string | null): boolean =>
   !lockedAt && status === 'CANCELLED';
+
+export const deleteConfirm = (quoteNo: string): ConfirmOpts => ({
+  title: `Delete quotation ${quoteNo}?`,
+  body: 'It is deleted with its lines, revisions and files. This cannot be undone.',
+  confirmLabel: 'Delete quotation',
+  cancelLabel: 'Go back',
+  danger: true,
+});
 
 /** The question before cancelling; the optional reason is kept on the status change's audit row. */
 export const cancelPrompt = (quoteNo: string): PromptOpts => ({

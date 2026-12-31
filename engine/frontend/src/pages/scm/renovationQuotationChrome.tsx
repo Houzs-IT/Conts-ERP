@@ -2,18 +2,19 @@
    print, and the print details and payment terms under the lines (owner, 6 Nov 2026). */
 
 import { useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Copy, FileCheck2, FileDown, Pencil, Printer, Send } from 'lucide-react';
+import { Copy, FileCheck2, FileDown, Pencil, Printer, Send, Trash2 } from 'lucide-react';
 import { Button } from '../../components/Button';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
 import { useToast } from '../../hooks/useToast';
 import {
-  contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, useBrands, useRenoMutation, useTerms,
+  contractPostingWarning, forgetQuotation, instalmentsForSave, refusalOf, renoSend, sectionsForSave, useBrands, useRenoMutation, useTerms,
   type ContractPosting, type DocHeader, type DocSection, type Instalment, type QuotationView,
 } from '../../lib/renovation/api';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { usePrompt } from '../../vendor/scm/components/PromptDialog';
-import { cancelledNotice, cancelPrompt, isCancellable, isRestorable, restoreConfirm } from '../renovation/renovationQuotationCancel';
+import { cancelledNotice, cancelPrompt, deleteConfirm, isCancellable, isDeletable, isRestorable, restoreConfirm } from '../renovation/renovationQuotationCancel';
 import { useConvertAskingCustomer } from '../renovation/useCustomerForSo';
 import { HeaderForm, InstalmentEditor, totalsOfSections, TotalsCard } from '../renovation/DocParts';
 import { discountLinesToHeader } from './renovationQuotationForm';
@@ -49,6 +50,7 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
 }) {
   const { quotation, revision, revisions } = view;
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const toast = useToast();
   const brands = useBrands();
   const convertAskingCustomer = useConvertAskingCustomer();
@@ -60,7 +62,7 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
   const run = useRenoMutation(async (fn: () => Promise<unknown>) => fn());
   const busy = run.isPending;
   const current = canQuote && !quotation.lockedAt && revision.revNo === quotation.currentRev;
-  const cancellable = current && isCancellable(quotation.status, quotation.lockedAt);
+  const cancellable = current && isCancellable(quotation);
   const restorable = current && isRestorable(quotation.status, quotation.lockedAt);
 
   const act = async (fn: (version: number) => Promise<unknown>) => {
@@ -87,6 +89,13 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
   const restoreQuotation = async () => {
     if (!(await serviceConfirm(restoreConfirm(quotation.quoteNo)))) return;
     await act((version) => renoSend(`/quotations/${quotation.id}/restore`, 'POST', { version }));
+  };
+  const deleteQuotation = async () => {
+    if (!(await serviceConfirm(deleteConfirm(quotation.quoteNo)))) return;
+    if (!(await act((version) => renoSend(`/quotations/${quotation.id}`, 'DELETE', { version })))) return;
+    toast.success(`${quotation.quoteNo} deleted.`);
+    navigate('/scm/renovation/quotations', { replace: true });
+    forgetQuotation(queryClient, quotation.id);
   };
   const convert = async () => {
     if (!(await serviceConfirm({ title: 'Convert to the sales order?', body: `Every line of ${revision.docNo} becomes the contract of this project, and the quotation locks.`, confirmLabel: 'Convert' }))) return;
@@ -137,6 +146,7 @@ export function QuotationActions({ view, canQuote, editable, sections, header, i
       {current && quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && quotation.status !== 'CANCELLED' && <Button variant="secondary" disabled={busy} onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
       {current && quotation.status === 'ACCEPTED' && <Button disabled={busy} onClick={convert}>Convert to sales order</Button>}
       {cancellable && <Button variant="ghost" disabled={busy} onClick={cancelQuotation}>Cancel quotation</Button>}
+      {current && isDeletable(quotation) && <Button variant="danger" icon={<Trash2 size={15} />} disabled={busy} onClick={deleteQuotation}>Delete</Button>}
       {restorable && <Button variant="secondary" disabled={busy} onClick={restoreQuotation}>Restore quotation</Button>}
       {editable && <Button icon={<Pencil size={15} />} disabled={busy} onClick={onEdit}>Edit</Button>}
       {error && <div className="basis-full"><ErrorBanner error={error} onClose={() => setError(null)} /></div>}

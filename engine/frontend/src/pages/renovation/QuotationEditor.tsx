@@ -5,17 +5,17 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { FileCheck2, FileDown, Printer, Save, Send } from 'lucide-react';
+import { FileCheck2, FileDown, Printer, Save, Send, Trash2 } from 'lucide-react';
 import { QuotationSoPrint } from '../scm/renovationQuotationPrint';
 import { PageHeader } from '../../components/Layout';
 import { Button } from '../../components/Button';
 import { useAuth } from '../../auth/AuthContext';
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { usePrompt } from '../../vendor/scm/components/PromptDialog';
-import { cancelledNotice, cancelPrompt, isCancellable, isRestorable, restoreConfirm } from './renovationQuotationCancel';
+import { cancelledNotice, cancelPrompt, deleteConfirm, isCancellable, isDeletable, isRestorable, restoreConfirm } from './renovationQuotationCancel';
 import { useToast } from '../../hooks/useToast';
 import {
-  contractPostingWarning, instalmentsForSave, refusalOf, renoSend, sectionsForSave, sectionsWithRemarkInItem, useBrands, useQuotation, useQuotationNumberInAddress, useRenoMutation, useTerms,
+  contractPostingWarning, forgetQuotation, instalmentsForSave, refusalOf, renoSend, sectionsForSave, sectionsWithRemarkInItem, useBrands, useQuotation, useQuotationNumberInAddress, useRenoMutation, useTerms,
   type ContractPosting, type DocHeader, type DocSection, type Instalment,
 } from '../../lib/renovation/api';
 import { DocEditor, type RoomLayout } from './DocEditor';
@@ -23,7 +23,7 @@ import { PackageConfirmDialog, SaveAsPackageDialog, type PackageAdd } from './re
 import { withPackageAdd } from './renovationPackageAdd';
 import type { PackageKind } from '../../lib/renovation/renovationPackagesApi';
 import { DocAttachments } from '../../components/doc-attachments/DocAttachments';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { soInfoApi, useSoInfoLists } from '../projects/renovation/customerPropertyApi';
 import { HeaderForm, InstalmentEditor, totalsOfSections, TotalsCard } from './DocParts';
 import { useConvertAskingCustomer } from './useCustomerForSo';
@@ -41,6 +41,7 @@ export function QuotationEditor() {
   const brands = useBrands();
   const terms = useTerms();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const toast = useToast();
   const prompt = usePrompt();
   const { can } = useAuth();
@@ -151,6 +152,14 @@ export function QuotationEditor() {
     if (!(await serviceConfirm(restoreConfirm(quotation.quoteNo)))) return;
     await act(() => renoSend(`/quotations/${quotation.id}/restore`, 'POST', { version })).catch(() => undefined);
   };
+  const deleteQuotation = async () => {
+    if (!(await serviceConfirm(deleteConfirm(quotation.quoteNo)))) return;
+    try { await act(() => renoSend(`/quotations/${quotation.id}`, 'DELETE', { version })); } catch { return; }
+    draft.clear();
+    toast.success(`${quotation.quoteNo} deleted.`);
+    navigate('/scm/renovation/quotations', { replace: true });
+    forgetQuotation(queryClient, quotation.id);
+  };
   const convert = async () => {
     if (!(await serviceConfirm({ title: 'Convert to the sales order?', body: `Every line of ${revision.docNo} becomes the contract of this project, and the quotation locks.`, confirmLabel: 'Convert' }))) return;
     setError(null);
@@ -207,7 +216,8 @@ export function QuotationEditor() {
           {quotation.status === 'ACCEPTED' && <Button variant="ghost" onClick={() => status('SENT')}>Undo accept</Button>}
           {quotation.status !== 'ACCEPTED' && quotation.status !== 'DRAFT' && quotation.status !== 'CANCELLED' && <Button variant="secondary" onClick={newRevision}>New revision R{quotation.currentRev + 1}</Button>}
           {quotation.status === 'ACCEPTED' && <Button onClick={convert}>Convert to sales order</Button>}
-          {isCancellable(quotation.status, quotation.lockedAt) && <Button variant="ghost" disabled={run.isPending} onClick={cancelQuotation}>Cancel quotation</Button>}
+          {isCancellable(quotation) && <Button variant="ghost" disabled={run.isPending} onClick={cancelQuotation}>Cancel quotation</Button>}
+          {isDeletable(quotation) && <Button variant="danger" icon={<Trash2 size={15} />} disabled={run.isPending} onClick={deleteQuotation}>Delete</Button>}
           {isRestorable(quotation.status, quotation.lockedAt) && <Button variant="secondary" disabled={run.isPending} onClick={restoreQuotation}>Restore quotation</Button>}
           <Button variant="ghost" icon={<FileDown size={15} />} onClick={() => setIsSavingPackage(true)}>Save as package</Button>
         </div>

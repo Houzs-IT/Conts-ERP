@@ -267,7 +267,9 @@ export function QuotationsList() {
   const { can } = useAuth();
   const canQuote = can('scm.renovation.quote');
   const all = list.data?.quotations ?? [];
-  const rows = status ? all.filter((r) => r.status === status) : all;
+  const notCancelled = all.filter((r) => r.status !== 'CANCELLED');
+  const rows = status ? all.filter((r) => r.status === status) : notCancelled;
+  const emptyLabel = q || status || all.length > 0 ? 'No quotations match.' : 'No quotations yet.';
   const of = (s: string) => all.filter((r) => r.status === s);
   const [view, setView] = useState<ListView>(readView);
   const changeView = (v: ListView) => {
@@ -290,7 +292,7 @@ export function QuotationsList() {
       />
 
       <div className="mb-3 flex flex-wrap gap-2">
-        <StatCard compact pending={pending} {...failed} label="Total Quotations" value={all.length.toLocaleString('en-MY')} subtitle="All matching quotations" active />
+        <StatCard compact pending={pending} {...failed} label="Total Quotations" value={notCancelled.length.toLocaleString('en-MY')} subtitle="Excluding cancelled" active />
         <StatCard compact pending={pending} {...failed} label="Open Value" value={rm(sumSen([...of('DRAFT'), ...of('SENT')]))} subtitle={`${of('DRAFT').length + of('SENT').length} draft or sent`} />
         <StatCard compact pending={pending} {...failed} label="Accepted" value={rm(sumSen(of('ACCEPTED')))} subtitle={`${of('ACCEPTED').length} quotations`} tone="success" />
         <StatCard compact pending={pending} {...failed} label="Rejected / Expired" value={rm(sumSen([...of('REJECTED'), ...of('EXPIRED')]))} subtitle={`${of('REJECTED').length + of('EXPIRED').length} quotations`} tone="error" />
@@ -304,7 +306,7 @@ export function QuotationsList() {
 
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <FilterPills
-          options={FILTERS.map((f) => ({ ...f, count: pending ? undefined : f.value ? of(f.value).length : all.length }))}
+          options={FILTERS.map((f) => ({ ...f, count: pending ? undefined : f.value ? of(f.value).length : notCancelled.length }))}
           value={status}
           onChange={setStatus}
         />
@@ -315,7 +317,7 @@ export function QuotationsList() {
 
       {view === 'cards' ? (
         rows.length === 0
-          ? <div className="rounded-lg border border-dashed border-border bg-surface px-6 py-16 text-center text-[13px] font-semibold text-ink shadow-stone">{q || status ? 'No quotations match.' : 'No quotations yet.'}</div>
+          ? <div className="rounded-lg border border-dashed border-border bg-surface px-6 py-16 text-center text-[13px] font-semibold text-ink shadow-stone">{emptyLabel}</div>
           : <QuotationCards rows={rows} onOpen={setSelected} />
       ) : (
       <DataTable<QuotationListRow>
@@ -331,7 +333,7 @@ export function QuotationsList() {
         onRowDoubleClick={(r) => navigate(`/scm/renovation/quotations/${r.id}`)}
         expandable={{ render: (r) => <QuotationLinesExpansion id={r.id} /> }}
         mobileCard={{ primary: 'docNo', sub: 'customer', state: 'status', cells: ['unit', 'date', 'total'] }}
-        emptyLabel={q || status ? 'No quotations match.' : 'No quotations yet.'}
+        emptyLabel={emptyLabel}
         search={{
           value: q,
           onChange: setQ,
