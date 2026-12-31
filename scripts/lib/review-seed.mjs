@@ -194,7 +194,7 @@ async function bookFigures(tx) {
   await tx.unsafe(`create or replace function review.owners_owed(p_month text)
     returns table (kind text, invoice_no text, statement_id text, unit_id text, amount_sen bigint, voucher_no text, paid_on date, posted boolean) language sql stable as $f$
     select 'PS'::text, 'SAMPLE-INV-' || n, null::text, 'rv-unit-' || n, (n * 41500)::bigint, case when n = 1 then 'SAMPLE-PV-1' end, case when n = 1 then current_date end, n = 1
-      from generate_series(1, 3) n where p_month < to_char(current_date, 'YYYY-MM') $f$`);
+      from generate_series(1, 3) n where p_month < to_char(now() at time zone 'Asia/Kuala_Lumpur', 'YYYY-MM') $f$`);
   await tx.unsafe(`create or replace function review.ledger_unit_rent(p_from date, p_to date)
     returns table (unit_id text, entry_date date, doc_no text, amount_sen bigint) language sql stable as $f$
     select 'rv-unit-' || n, m::date, 'SAMPLE-RENT-' || n, (180000 + n * 1000)::bigint
