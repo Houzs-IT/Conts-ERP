@@ -19,7 +19,6 @@ const TONE: Record<string, string> = {
   REJECTED: 'bg-err-bg text-err border-err/20',
   EXPIRED: 'bg-expired-bg text-expired-text border-expired-text/20',
   CANCELLED: 'bg-err-bg text-err border-err/20',
-  DELETED: 'bg-err-bg text-err border-err/20',
   RENO_CONFIRMED: 'bg-primary-soft text-primary-ink border-primary/20',
   RENO_IN_PROGRESS: 'bg-warning-bg text-warning-text border-warning-text/20',
   RENO_COMPLETED: 'bg-synced-bg text-synced border-synced/20',

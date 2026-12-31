@@ -731,3 +731,27 @@ export function stockTakeRowMenu<R extends StatusRow>(h: {
     [h.canCancel(r) && dangerItem("Cancel Stock Take", () => h.cancel(r))],
   );
 }
+
+export function quotationRowMenu<R extends StatusRow>(h: {
+  open: (r: R) => void;
+  edit: (r: R) => void;
+  reject: (r: R) => void;
+  cancel: (r: R) => void;
+  restore: (r: R) => void;
+  canEdit: (r: R) => boolean;
+  canReject: (r: R) => boolean;
+  canCancel: (r: R) => boolean;
+  canRestore: (r: R) => boolean;
+}): (r: R) => RowMenuItem[] {
+  return (r) => buildRowMenu(
+    [
+      { label: "Open", onClick: () => h.open(r) },
+      h.canEdit(r) && { label: "Edit", onClick: () => h.edit(r) },
+      h.canRestore(r) && { label: "Restore quotation", onClick: () => h.restore(r) },
+    ],
+    [
+      h.canReject(r) && dangerItem("Mark rejected", () => h.reject(r)),
+      h.canCancel(r) && dangerItem("Cancel quotation", () => h.cancel(r)),
+    ],
+  );
+}

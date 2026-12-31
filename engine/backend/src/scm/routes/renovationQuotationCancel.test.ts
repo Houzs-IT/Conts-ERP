@@ -1,5 +1,5 @@
 /* The status route takes Cancelled and an optional reason (owner, 26 Dec 2026: a quotation is cancelled, not
- * deleted, unless it is a draft with no project), and a restore route brings a cancelled one back (owner, 27 Dec 2026). The real routes run; what they
+ * deleted), and a restore route brings a cancelled one back (owner, 27 Dec 2026). The real routes run; what they
  * hand the quotation library is captured, and the library's own rules are pinned in
  * lib/renovation-quotation-cancel.test.ts. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ import type { User } from '@supabase/supabase-js';
 import { fakeSb } from '../lib/fake-postgrest';
 import type { Env, Variables } from '../env';
 
-const h = vi.hoisted(() => ({ calls: [] as unknown[][], restores: [] as unknown[][], deletes: [] as unknown[][] }));
+const h = vi.hoisted(() => ({ calls: [] as unknown[][], restores: [] as unknown[][] }));
 
 vi.mock('../../db/supabase', () => ({ getSupabaseService: () => fakeSb({}) }));
 vi.mock('../lib/renovation-db', async (importOriginal) => ({
@@ -22,10 +22,6 @@ vi.mock('../lib/renovation-quotation', async (importOriginal) => ({
   setQuotationStatus: (...args: unknown[]) => {
     h.calls.push(args.slice(2));
     return Promise.resolve({ status: args[3], version: 4 });
-  },
-  deleteQuotation: (...args: unknown[]) => {
-    h.deletes.push(args.slice(2));
-    return Promise.resolve({ deleted: true, quoteNo: 'QT-2612-005' });
   },
   restoreQuotation: (...args: unknown[]) => {
     h.restores.push(args.slice(2));
@@ -50,9 +46,8 @@ function send(perms: string[], method: 'POST' | 'DELETE', path: '' | '/status' |
 
 const as = (perms: string[]) => send(perms, 'POST', '/status');
 const restoring = (perms: string[]) => send(perms, 'POST', '/restore');
-const deleting = (perms: string[]) => send(perms, 'DELETE', '');
 
-beforeEach(() => { h.calls.length = 0; h.restores.length = 0; h.deletes.length = 0; });
+beforeEach(() => { h.calls.length = 0; h.restores.length = 0; });
 
 describe('POST /quotations/:id/status with Cancelled', () => {
   it('hands the library the cancel, the version and the reason, trimmed', async () => {
@@ -79,7 +74,7 @@ describe('POST /quotations/:id/status with Cancelled', () => {
   });
 
   it('a word that is not a quotation status is still refused; the other moves pass no reason', async () => {
-    const res = await as(['*'])({ status: 'DELETED', version: 3 });
+    const res = await as(['*'])({ status: 'VOID', version: 3 });
     expect(await res.json()).toMatchObject({ error: 'invalid_status' });
     await as(['*'])({ status: 'SENT', version: 3 });
     expect(h.calls).toEqual([['QT-2612-005', 'SENT', 3, null]]);
@@ -115,15 +110,8 @@ describe('POST /quotations/:id/restore', () => {
 });
 
 describe('DELETE /quotations/:id', () => {
-  it('hands the library the quotation and the version', async () => {
-    const res = await deleting(['*'])({ version: 3 });
-    expect(res.status, await res.clone().text()).toBe(200);
-    expect(h.deletes).toEqual([['QT-2612-005', 3]]);
-  });
-
-  it('needs the quotation permission and a version', async () => {
-    expect((await deleting(['scm.access'])({ version: 3 })).status).toBe(403);
-    expect((await deleting(['*'])({})).status).toBe(400);
-    expect(h.deletes).toEqual([]);
+  it('is gone: a quotation is never deleted', async () => {
+    const res = await send(['*'], 'DELETE', '')({ version: 3 });
+    expect(res.status).toBe(404);
   });
 });

@@ -26,7 +26,7 @@ import type { Env, Variables } from '../env';
 import { isConnFailure, type RetryingSql } from '../../db/retryingSql';
 import { inRenoTx, qtyCapRefusalOf, renoDbOf, RenoError, sqlFor, type RenoDb } from '../lib/renovation-db';
 import {
-  createQuotation, createTemplate, deleteQuotation, getQuotation, getTemplate, listQuotations, listTemplates, newRevision, QUOTATION_LIST_MAX, restoreQuotation, saveRevision,
+  createQuotation, createTemplate, getQuotation, getTemplate, listQuotations, listTemplates, newRevision, QUOTATION_LIST_MAX, restoreQuotation, saveRevision,
   saveTemplate, setQuotationStatus, type QuotationStatus, type RenoActor,
 } from '../lib/renovation-quotation';
 import { convertQuotationToSo, patchContract, readContract, setContractStatus, type RenoSoStatus } from '../lib/renovation-so';
@@ -241,12 +241,6 @@ renovation.post('/quotations/:id/restore', handle(PERM.quote, async (c, { tx }) 
   await refuseQuotationOutOfScope(c, param(c, 'id'));
   const b = await json(c);
   return c.json(await tx((db) => restoreQuotation(db, actorOf(c), param(c, 'id'), intParam(b.version, 'version'))));
-}));
-
-renovation.delete('/quotations/:id', handle(PERM.quote, async (c, { tx }) => {
-  await refuseQuotationOutOfScope(c, param(c, 'id'));
-  const b = await json(c);
-  return c.json(await tx((db) => deleteQuotation(db, actorOf(c), param(c, 'id'), intParam(b.version, 'version'))));
 }));
 
 renovation.post('/quotations/:id/convert', handle(PERM.quote, async (c, { tx, sqlRead }) => {

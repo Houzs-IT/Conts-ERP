@@ -1,7 +1,4 @@
-/* The phone's quotation screen shows the same banner on a cancelled quotation as the page and the quick view: who
- * cancelled it, on which day and why, from its audit row, and offers Restore where a draft or sent one offers Cancel
- * (owner, 27 Dec 2026). The editor's heavy parts are stubbed; the banner and the buttons are real. */
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -81,10 +78,32 @@ describe('the phone quotation screen, cancelled', () => {
     expect(screen.queryByRole('button', { name: 'Restore quotation' })).toBeNull();
   });
 
-  it('offers Delete in place of Cancel on a draft with no project', async () => {
+  it('offers Cancel and Mark rejected, and no Delete, on a draft with no project', async () => {
     show(viewOf('DRAFT'));
-    expect(await screen.findByRole('button', { name: 'Delete' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Cancel quotation' })).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Cancel quotation' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Mark rejected' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull();
+  });
+
+  it('rejects only with a reason', async () => {
+    show(viewOf('SENT'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark rejected' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reject quotation QT-2612-005?' });
+    const confirm = () => fireEvent.click(within(dialog).getByRole('button', { name: 'Mark rejected' }));
+    confirm();
+    expect(within(dialog).getByRole('alert').textContent).toBe('Enter a reason.');
+    expect(h.sent).toHaveLength(0);
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Price too high' } });
+    confirm();
+    await waitFor(() => expect(h.sent).toEqual([
+      { path: '/quotations/q-1/status', method: 'POST', body: { status: 'REJECTED', version: 3, reason: 'Price too high' } },
+    ]));
+  });
+
+  it('shows the rejected notice with its reason in place of the generic line', async () => {
+    show({ ...viewOf('REJECTED'), rejection: { by: 'Lee Wei Siang', on: '2026-12-26', reason: 'price too high' } });
+    expect(await screen.findByText('Rejected by Lee Wei Siang on 26/12/2026: price too high. Start a new revision to change it.')).toBeTruthy();
+    expect(screen.queryByText(/This revision is/)).toBeNull();
   });
 
   it('offers Restore, asks first, and sends the restore', async () => {

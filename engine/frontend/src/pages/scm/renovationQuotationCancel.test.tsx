@@ -1,7 +1,3 @@
-/* A draft with no project is deleted; every other quotation is rejected, revised, or cancelled. Cancel is offered on a
- * project-linked draft or a sent quotation only, asks first in plain words with an optional reason, and a cancelled quotation shows
- * when it was cancelled and that it can be restored. Restore is offered on a cancelled one, asks first, and brings it
- * back (owner, 27 Dec 2026). The list finds a cancelled quotation under Cancelled and leaves it out of the open value. */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -36,7 +32,7 @@ vi.mock('../renovation/renovationPackagePick', async (importOriginal) => ({
 import { PromptProvider } from '../../vendor/scm/components/PromptDialog';
 import { QuotationActions, QuotationNotices } from './renovationQuotationChrome';
 import { QuotationDrawer, QuotationsList } from '../renovation/QuotationsList';
-import { cancelledNotice } from '../renovation/renovationQuotationCancel';
+import { cancelledNotice, rejectedNotice } from '../renovation/renovationQuotationCancel';
 
 const header: DocHeader = {
   printFormat: 'AMOUNT', attention: '', customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', preparedBy: '', docDate: '2026-12-20',
@@ -65,6 +61,70 @@ const actions = (view: QuotationView) => wrap(
 );
 
 afterEach(() => { cleanup(); sessionStorage.clear(); h.sent.length = 0; h.rows = []; h.view = undefined; h.asked.length = 0; h.answer = true; });
+
+describe('a quotation is never removed', () => {
+  it('offers no Delete on any status, and a draft with no project shows Cancel and Mark rejected', () => {
+    for (const status of ['DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED'] as const) {
+      actions(viewOf(status));
+      expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull();
+      cleanup();
+    }
+    actions(viewOf('DRAFT'));
+    expect(screen.getByRole('button', { name: 'Cancel quotation' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Mark rejected' })).toBeTruthy();
+  });
+});
+
+describe('Mark rejected', () => {
+  const open = async (view: QuotationView) => {
+    actions(view);
+    fireEvent.click(screen.getByRole('button', { name: 'Mark rejected' }));
+    return screen.findByRole('dialog', { name: 'Reject quotation QT-2612-005?' });
+  };
+
+  it('is offered on a draft or sent quotation only', () => {
+    actions(viewOf('SENT'));
+    expect(screen.getByRole('button', { name: 'Mark rejected' })).toBeTruthy();
+    for (const view of [
+      viewOf('ACCEPTED'), viewOf('SENT', { lockedAt: '2026-12-21T00:00:00Z', convertedSoDocNo: 'TC-SO-2612-001' }), viewOf('REJECTED'), viewOf('CANCELLED'),
+    ]) {
+      cleanup();
+      actions(view);
+      expect(screen.queryByRole('button', { name: 'Mark rejected' })).toBeNull();
+    }
+  });
+
+  it('needs a reason of 500 characters or fewer, and sends it trimmed', async () => {
+    const dialog = await open(viewOf('DRAFT'));
+    const confirm = () => fireEvent.click(within(dialog).getByRole('button', { name: 'Mark rejected' }));
+    const type = (value: string) => fireEvent.change(within(dialog).getByRole('textbox'), { target: { value } });
+    type('   ');
+    confirm();
+    expect(within(dialog).getByRole('alert').textContent).toBe('Enter a reason.');
+    type('x'.repeat(501));
+    confirm();
+    expect(within(dialog).getByRole('alert').textContent).toBe('Keep the reason to 500 characters or fewer.');
+    expect(h.sent).toHaveLength(0);
+    type('  Price too high ');
+    confirm();
+    await waitFor(() => expect(h.sent).toEqual([
+      { path: '/quotations/q-1/status', method: 'POST', body: { status: 'REJECTED', version: 3, reason: 'Price too high' } },
+    ]));
+  });
+
+  it('shows who rejected it, when and why, in place of the generic line', () => {
+    wrap(<QuotationNotices view={{ ...viewOf('REJECTED'), rejection: BY_LEE }} editable={false} />);
+    expect(screen.getByText('Rejected by Lee Wei Siang on 26/12/2026: made by mistake. Start a new revision to change it.')).toBeTruthy();
+    expect(screen.queryByText(/This revision is/)).toBeNull();
+  });
+
+  it('shows the reason on the quick view from the list', () => {
+    const view: QuotationView = { ...viewOf('REJECTED'), rejection: BY_LEE };
+    h.view = view;
+    wrap(<QuotationDrawer row={listRowOf(view)} onClose={vi.fn()} />);
+    expect(screen.getByText(rejectedNotice(BY_LEE))).toBeTruthy();
+  });
+});
 
 describe('Cancel quotation', () => {
   it('is offered on a project-linked draft and on a sent quotation', () => {
@@ -124,7 +184,7 @@ describe('Cancel quotation', () => {
 });
 
 describe('Restore quotation', () => {
-  it('is offered on a cancelled or deleted quotation only', () => {
+  it('is offered on a cancelled quotation only', () => {
     actions(viewOf('CANCELLED'));
     expect(screen.getByRole('button', { name: 'Restore quotation' })).toBeTruthy();
     cleanup();
@@ -133,14 +193,6 @@ describe('Restore quotation', () => {
       expect(screen.queryByRole('button', { name: 'Restore quotation' })).toBeNull();
       cleanup();
     }
-  });
-
-  it('on a deleted quotation is the only move offered, and says it goes back to Draft', async () => {
-    actions(viewOf('DELETED'));
-    for (const name of ['Delete', 'Cancel quotation', 'Mark sent', 'Edit', /New revision/]) expect(screen.queryByRole('button', { name })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Restore quotation' }));
-    await waitFor(() => expect(h.sent).toEqual([{ path: '/quotations/q-1/restore', method: 'POST', body: { version: 3 } }]));
-    expect(h.asked[0]?.body).toBe('It goes back to Draft, with its lines, revisions and files.');
   });
 
   it('is not offered on one made into a sales order', () => {
@@ -176,41 +228,6 @@ const AFTER = 'It keeps its number, and Restore quotation puts it back as it was
 const listRowOf = (view: QuotationView): QuotationListRow => ({
   ...view.quotation, docNo: view.revision.docNo, customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', docDate: '2026-12-20',
   printFormat: 'AMOUNT', totalSen: 0, projectCode: null, brandName: null,
-});
-
-describe('Delete quotation', () => {
-  const button = () => screen.queryByRole('button', { name: 'Delete' });
-
-  it('is offered only on a draft with no project, in place of Cancel', () => {
-    actions(viewOf('DRAFT'));
-    expect(button()).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Cancel quotation' })).toBeNull();
-    for (const view of [viewOf('DRAFT', { projectId: 7 }), viewOf('SENT'), viewOf('ACCEPTED'), viewOf('REJECTED'), viewOf('CANCELLED')]) {
-      cleanup();
-      actions(view);
-      expect(button()).toBeNull();
-    }
-  });
-
-  it('asks first, then deletes; saying no sends nothing', async () => {
-    h.answer = false;
-    actions(viewOf('DRAFT'));
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(h.asked).toHaveLength(1));
-    expect(h.asked[0]?.title).toBe('Delete quotation QT-2612-005?');
-    expect(h.sent).toHaveLength(0);
-    h.answer = true;
-    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    await waitFor(() => expect(h.sent).toEqual([{ path: '/quotations/q-1', method: 'DELETE', body: { version: 3 } }]));
-  });
-});
-
-describe('the banner on a deleted quotation', () => {
-  it('says who deleted it, when, and until when it can be restored', () => {
-    wrap(<QuotationNotices view={{ ...viewOf('DELETED'), deletion: { by: 'Lee Wei Siang', on: '2026-12-31', restorableUntil: '2027-01-07' } }} editable={false} />);
-    expect(screen.getByText('Deleted by Lee Wei Siang on 31/12/2026. It can be restored until 07/01/2027, then it is permanently deleted.')).toBeTruthy();
-    expect(screen.queryByText(/start a new revision/)).toBeNull();
-  });
 });
 
 describe('the banner on a cancelled quotation says who cancelled it, when and why', () => {
@@ -271,14 +288,29 @@ describe('the quotation list', () => {
     expect(screen.getByText('Total Quotations').closest('div')?.parentElement?.textContent).toContain('2');
   });
 
-  it('shows a deleted quotation only under Deleted', () => {
-    h.rows = [row('QT-1', 'DRAFT', 10_000), row('QT-4', 'DELETED', 40_000)];
+  const tableRowOf = (docNo: string): HTMLElement => screen.getAllByText(docNo).map((cell) => cell.closest('tr')).find((tr) => tr !== null)!;
+
+  it('offers Mark rejected on the right-click menu of a draft or sent quotation only', () => {
+    h.rows = [row('QT-1', 'DRAFT', 10_000), row('QT-2', 'SENT', 20_000), row('QT-5', 'ACCEPTED', 30_000), row('QT-6', 'REJECTED', 40_000)];
     wrap(<QuotationsList />);
-    expect(screen.queryByText('QT-4')).toBeNull();
-    expect(screen.getByRole('button', { name: /^All/ }).textContent).toContain('1');
-    fireEvent.click(screen.getByRole('button', { name: /^Deleted/ }));
-    expect(screen.queryByText('QT-1')).toBeNull();
-    expect(screen.getAllByText('QT-4').length).toBeGreaterThan(0);
+    for (const [docNo, offered] of [['QT-1', true], ['QT-2', true], ['QT-5', false], ['QT-6', false]] as const) {
+      fireEvent.contextMenu(tableRowOf(docNo));
+      expect(screen.queryByRole('button', { name: 'Mark rejected' }) !== null).toBe(offered);
+      fireEvent.keyDown(document, { key: 'Escape' });
+    }
+  });
+
+  it('rejects from the right-click menu with the row\'s version and the reason typed', async () => {
+    h.rows = [row('QT-1', 'SENT', 10_000)];
+    wrap(<QuotationsList />);
+    fireEvent.contextMenu(tableRowOf('QT-1'));
+    fireEvent.click(screen.getByRole('button', { name: 'Mark rejected' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Reject quotation QT-1?' });
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'Price too high' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Mark rejected' }));
+    await waitFor(() => expect(h.sent).toEqual([
+      { path: '/quotations/QT-1/status', method: 'POST', body: { status: 'REJECTED', version: 3, reason: 'Price too high' } },
+    ]));
   });
 
   it('says so when older quotations are left out, and only then', () => {

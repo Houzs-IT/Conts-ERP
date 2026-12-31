@@ -55,7 +55,6 @@ export const SCHEDULED_JOB_NAMES: Record<string, string> = {
   meetingsDirectory: 'Meeting staff list',
   dailyDigest: 'Daily summary notice',
   mcpQuestionRetention: 'AI question clean-up',
-  deletedQuotationCleanup: 'Deleted quotation clean-up',
 };
 
 const spaced = (dotted: string): string => dotted.replace(/[._]/g, ' ');

@@ -1,11 +1,11 @@
-/* Only a draft with no project can be deleted; any other quotation is rejected, revised, or cancelled. Cancel takes a draft or a
+/* A quotation is never deleted: it is rejected with a reason, revised, or cancelled. Cancel takes a draft or a
  * sent quotation only, never an accepted one or one made into a sales order; it keeps the number and is audited like
  * every status change (with the reason as its note). A cancelled quotation can be restored (owner, 27 Dec 2026), back
  * to the status its cancel moved it away from. On a scripted database; scripts/api-checks/renovation-sales.mjs runs
  * the same flow on Postgres with every migration. */
 import { describe, expect, it } from 'vitest';
 import {
-  deleteQuotation, newRevision, quotationTransitionAllowed, readCancellation, restoreQuotation, setQuotationStatus, type QuotationStatus, type RenoActor,
+  newRevision, quotationTransitionAllowed, readStatusChange, restoreQuotation, setQuotationStatus, type QuotationStatus, type RenoActor,
 } from './renovation-quotation';
 import { RenoError, type RenoDb } from './renovation-db';
 
@@ -14,14 +14,14 @@ const actor: RenoActor = { name: 'Jin', staffId: '00000000-0000-4000-8000-000000
 class ScriptedDb implements RenoDb {
   readonly calls: Array<{ text: string; params: readonly unknown[] }> = [];
   constructor(
-    private readonly head: { status: QuotationStatus; lockedAt?: string | null; convertedSoDocNo?: string | null; cancelledFrom?: QuotationStatus | null; projectId?: number },
+    private readonly head: { status: QuotationStatus; lockedAt?: string | null; convertedSoDocNo?: string | null; cancelledFrom?: QuotationStatus | null },
     private readonly updateError?: unknown,
   ) {}
   async q<T>(text: string, params: readonly unknown[] = []): Promise<T[]> {
     this.calls.push({ text, params });
     if (text.includes('from scm.reno_quotations q where q.id = $1 and q.company_id = $2 for update')) {
       return [{
-        id: 'q-1', quote_no: 'QT-2612-005', project_id: this.head.projectId ?? null, brand_id: null, status: this.head.status, current_rev: 1,
+        id: 'q-1', quote_no: 'QT-2612-005', project_id: null, brand_id: null, status: this.head.status, current_rev: 1,
         accepted_rev: this.head.status === 'ACCEPTED' ? 1 : null, converted_so_doc_no: this.head.convertedSoDocNo ?? null,
         locked_at: this.head.lockedAt ?? null, template_id: null, version: 3, created_at: '2026-12-20',
       }] as T[];
@@ -114,45 +114,24 @@ describe('cancelling a quotation', () => {
   });
 });
 
-describe('deleting a quotation', () => {
-  it('a draft with no project is marked deleted, its files kept and the delete audited', async () => {
-    const db = new ScriptedDb({ status: 'DRAFT' });
-    await expect(deleteQuotation(db, actor, 'q-1', 3)).resolves.toEqual({ deleted: true, quoteNo: 'QT-2612-005' });
-    expect(db.call("set status = 'DELETED', deleted_at = now()")?.params).toEqual(['q-1', 1]);
-    expect(db.call('delete from')).toBeUndefined();
-    expect(db.call('scm.doc_attachments')).toBeUndefined();
-    expect(db.call('insert into scm.entity_audit_log')?.params.slice(0, 6)).toEqual([1, 'reno_quotation', 'q-1', 'QT-2612-005', 'DELETE', 'Jin']);
-  });
-
-  it('any other quotation is refused and nothing is written', async () => {
-    const refusals = [
-      { head: { status: 'DRAFT', projectId: 7 }, version: 3, code: 'quotation_has_project' },
-      { head: { status: 'DRAFT', lockedAt: '2026-12-21' }, version: 3, code: 'quotation_locked' },
-      { head: { status: 'DRAFT' }, version: 2, code: 'stale_version' },
-      ...(['SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED', 'DELETED'] as const).map((status) => ({ head: { status }, version: 3, code: 'not_deletable' })),
-    ] as const;
-    for (const { head, version, code } of refusals) {
-      const db = new ScriptedDb(head);
-      expect((await refusalOf(deleteQuotation(db, actor, 'q-1', version))).code).toBe(code);
+describe('rejecting a quotation', () => {
+  it('with no reason, or a blank one, is refused and nothing is written', async () => {
+    for (const reason of [null, '', '   ']) {
+      const db = new ScriptedDb({ status: 'SENT' });
+      const refused = await refusalOf(setQuotationStatus(db, actor, 'q-1', 'REJECTED', 3, reason));
+      expect([refused.status, refused.code, refused.message]).toEqual([400, 'reason_required', 'Enter a reason for rejecting this quotation.']);
       expect(db.calls).toHaveLength(1);
     }
   });
-});
 
-describe('restoring a deleted quotation', () => {
-  it('comes back as a draft, audited as a status change from Deleted', async () => {
-    const db = new ScriptedDb({ status: 'DELETED' });
-    await expect(restoreQuotation(db, actor, 'q-1', 3)).resolves.toEqual({ status: 'DRAFT', version: 4 });
-    expect(db.call("set status = 'DRAFT', deleted_at = null")?.params).toEqual(['q-1']);
-    expect(db.call('insert into scm.entity_audit_log')?.params[6]).toBe(JSON.stringify([{ field: 'status', from: 'DELETED', to: 'DRAFT' }]));
-  });
-
-  it('nothing else moves it, and a stale restore is refused', async () => {
-    for (const to of ['DRAFT', 'SENT', 'CANCELLED'] as const) expect(quotationTransitionAllowed('DELETED', to)).toBe(false);
-    const db = new ScriptedDb({ status: 'DELETED' });
-    expect((await refusalOf(newRevision(db, actor, 'q-1', 3))).code).toBe('quotation_deleted');
-    expect((await refusalOf(restoreQuotation(db, actor, 'q-1', 2))).code).toBe('stale_version');
-    expect(db.call('update scm.reno_quotations')).toBeUndefined();
+  it('a draft and a sent quotation are rejected, with the reason kept as the audit note', async () => {
+    for (const status of ['DRAFT', 'SENT'] as const) {
+      const db = new ScriptedDb({ status });
+      await expect(setQuotationStatus(db, actor, 'q-1', 'REJECTED', 3, 'Price too high')).resolves.toEqual({ status: 'REJECTED', version: 4 });
+      expect(db.call('insert into scm.entity_audit_log')?.params.slice(6)).toEqual([
+        JSON.stringify([{ field: 'status', from: status, to: 'REJECTED' }]), 'Price too high',
+      ]);
+    }
   });
 });
 
@@ -181,7 +160,7 @@ describe('restoring a cancelled quotation', () => {
     for (const status of ['DRAFT', 'SENT', 'ACCEPTED', 'REJECTED', 'EXPIRED'] as const) {
       const db = new ScriptedDb({ status });
       const refused = await refusalOf(restoreQuotation(db, actor, 'q-1', 3));
-      expect([refused.status, refused.code, refused.message]).toEqual([409, 'not_restorable', 'Only a cancelled or deleted quotation can be restored.']);
+      expect([refused.status, refused.code, refused.message]).toEqual([409, 'not_restorable', 'Only a cancelled quotation can be restored.']);
       expect(db.call('update scm.reno_quotations')).toBeUndefined();
     }
   });
@@ -199,7 +178,7 @@ describe('restoring a cancelled quotation', () => {
   });
 });
 
-describe('who cancelled it, on which day and why (the banner on a cancelled quotation)', () => {
+describe('who cancelled or rejected it, on which day and why (the banner)', () => {
   class AuditDb implements RenoDb {
     readonly calls: Array<{ text: string; params: readonly unknown[] }> = [];
     constructor(private readonly rows: unknown[]) {}
@@ -211,7 +190,7 @@ describe('who cancelled it, on which day and why (the banner on a cancelled quot
 
   it('reads the latest status change to Cancelled of that quotation, on the Malaysian calendar day', async () => {
     const db = new AuditDb([{ actor_name: 'Lee Wei Siang', on_date: '2026-12-26', reason: ' made by mistake ' }]);
-    await expect(readCancellation(db, 'q-1')).resolves.toEqual({ by: 'Lee Wei Siang', on: '2026-12-26', reason: 'made by mistake' });
+    await expect(readStatusChange(db, 'q-1', 'CANCELLED')).resolves.toEqual({ by: 'Lee Wei Siang', on: '2026-12-26', reason: 'made by mistake' });
     const read = db.calls.at(0);
     const sql = read?.text.replace(/\s+/g, ' ') ?? '';
     expect(sql).toContain("where entity_type = 'reno_quotation' and entity_id = $1 and action = 'STATUS'");
@@ -224,11 +203,17 @@ describe('who cancelled it, on which day and why (the banner on a cancelled quot
     expect(read?.params).toEqual(['q-1']);
   });
 
+  it('a rejection reads the latest status change to Rejected', async () => {
+    const db = new AuditDb([{ actor_name: 'Jin', on_date: '2026-12-27', reason: 'Price too high' }]);
+    await expect(readStatusChange(db, 'q-1', 'REJECTED')).resolves.toEqual({ by: 'Jin', on: '2026-12-27', reason: 'Price too high' });
+    expect(db.calls.at(0)?.text).toContain(`field_changes @> '[{"field": "status", "to": "REJECTED"}]'::jsonb`);
+  });
+
   it('no reason, or a blank one, reads as none; no name reads as none; no row reads as nothing to say', async () => {
-    await expect(readCancellation(new AuditDb([{ actor_name: 'Jin', on_date: '2026-12-27', reason: null }]), 'q-1'))
+    await expect(readStatusChange(new AuditDb([{ actor_name: 'Jin', on_date: '2026-12-27', reason: null }]), 'q-1', 'CANCELLED'))
       .resolves.toEqual({ by: 'Jin', on: '2026-12-27', reason: null });
-    await expect(readCancellation(new AuditDb([{ actor_name: ' ', on_date: '2026-12-27', reason: '  ' }]), 'q-1'))
+    await expect(readStatusChange(new AuditDb([{ actor_name: ' ', on_date: '2026-12-27', reason: '  ' }]), 'q-1', 'CANCELLED'))
       .resolves.toEqual({ by: null, on: '2026-12-27', reason: null });
-    await expect(readCancellation(new AuditDb([]), 'q-1')).resolves.toBeNull();
+    await expect(readStatusChange(new AuditDb([]), 'q-1', 'CANCELLED')).resolves.toBeNull();
   });
 });
