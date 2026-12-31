@@ -178,7 +178,7 @@ const byDateThenEntry = (a: GlLine, b: GlLine): number =>
 const UNIT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const BAD_TAG = { error: 'bad_tag', message: 'unit is a unit id and project a project number.' };
 /** ?unit= and ?project= of a request, each null when not asked for; false when either is not an id. */
-export const tagQuery = (c: any): { unitId: string | null; projectId: number | null } | false => {
+export const tagQuery = (c: { req: { query: (name: string) => string | undefined } }): { unitId: string | null; projectId: number | null } | false => {
   const unitId = String(c.req.query('unit') ?? '').trim() || null;
   const projectRaw = String(c.req.query('project') ?? '').trim();
   const projectId = projectRaw ? Number(projectRaw) : null;
