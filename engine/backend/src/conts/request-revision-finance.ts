@@ -242,6 +242,16 @@ export const acceptRevisionHandler = step(async (c, x) => {
   const a = await affectedBy(sb, bill as RevisionBill, rev.request_id);
   const stop = draftProblem(a, newTotal > oldTotal);
   if (stop) return c.json({ error: 'voucher_drafted', message: stop }, 409);
+  /* An earlier one below what was paid left a credit note beside this bill: the difference from here would count it twice. */
+  const { data: earlier, error: eErr } = await sb.from('payment_request_revisions').select('accepted_result').eq('ap_invoice_id', billId).eq('status', 'ACCEPTED');
+  if (eErr) throw new Error(eErr.message);
+  const noteNos = ((earlier ?? []) as Array<{ accepted_result: { creditNoteNo?: string | null } | null }>).flatMap((r) => r.accepted_result?.creditNoteNo ?? []);
+  if (noteNos.length > 0) {
+    const { data: notes, error: nErr } = await sb.from('acc_credit_notes').select('note_number, status').eq('company_id', companyId).in('note_number', noteNos);
+    if (nErr) throw new Error(nErr.message);
+    const live = ((notes ?? []) as Array<{ note_number: string; status: string }>).filter((n) => n.status !== 'CANCELLED').map((n) => n.note_number);
+    if (live.length > 0) return c.json({ error: 'credit_note', message: `${live.join(', ')} was made when an earlier revised document came below what was paid on ${billNo}. Cancel that credit note first, so it is not counted twice.` }, 409);
+  }
   const sup = await loadSupplier(c, String(bill.supplier_id));
   if ('resp' in sup) return sup.resp;
   const ref = isInvoice ? String(b.invoiceNumber ?? '').trim().toUpperCase().slice(0, 80) || null : null;

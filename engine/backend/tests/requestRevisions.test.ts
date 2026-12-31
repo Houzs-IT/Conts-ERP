@@ -196,6 +196,12 @@ describe('finance accepts', () => {
     expect(legs(w.t, 'API-2611-010-C1')).toEqual([['610-0001', -500_000], ['400-0000', 500_000]]);
     const supplier = w.t.journal_entry_lines.filter((l) => l.party_type === 'SUPPLIER').reduce((n, l) => n + l.credit_sen - l.debit_sen, 0);
     expect(supplier - 500_000).toBe(-100_000);
+    /* The next one on the same bill waits until that credit note is cancelled, or it would count twice. */
+    const id = (await w.send({ newTotalSen: 600_000, files: [PNG('third')], note: 'Sink added' })).body.id as string;
+    const again = () => w.call(`/rev/${id}/accept`, { newTotalSen: 600_000, lines: [{ description: 'Kitchen cabinet', oldSen: 500_000, newSen: 600_000, accountCode: '610-0001' }] });
+    expect((await again()).body).toMatchObject({ error: 'credit_note', message: expect.stringContaining(r.body.result.creditNoteNo) });
+    for (const n of w.t.acc_credit_notes!) n.status = 'CANCELLED';
+    expect((await again()).body.result).toMatchObject({ billTotalSen: 600_000, creditSen: 0 });
   });
   test('an invoice in place of a quotation is the formal invoice', async () => {
     const w = await atFinance({}, { kind: 'INVOICE' });
