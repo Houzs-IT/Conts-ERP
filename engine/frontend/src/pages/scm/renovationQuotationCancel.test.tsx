@@ -219,6 +219,15 @@ describe('the quotation list', () => {
     expect(screen.getAllByText('QT-3').length).toBeGreaterThan(0);
   });
 
+  it('leaves a cancelled quotation out of All, its count and the total', () => {
+    h.rows = [row('QT-1', 'DRAFT', 10_000), row('QT-2', 'SENT', 20_000), row('QT-3', 'CANCELLED', 40_000)];
+    wrap(<QuotationsList />);
+    expect(screen.getAllByText('QT-1').length).toBeGreaterThan(0);
+    expect(screen.queryByText('QT-3')).toBeNull();
+    expect(screen.getByRole('button', { name: /^All/ }).textContent).toContain('2');
+    expect(screen.getByText('Total Quotations').closest('div')?.parentElement?.textContent).toContain('2');
+  });
+
   it('says so when older quotations are left out, and only then', () => {
     h.rows = [row('QT-1', 'DRAFT', 10_000)];
     wrap(<QuotationsList />);
