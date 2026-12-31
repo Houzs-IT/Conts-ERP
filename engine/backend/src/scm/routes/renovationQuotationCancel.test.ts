@@ -1,5 +1,5 @@
-/* The status route takes Cancelled and an optional reason (owner, 26 Dec 2026: quotations are never deleted, they are
- * cancelled), and a restore route brings a cancelled one back (owner, 27 Dec 2026). The real routes run; what they
+/* The status route takes Cancelled and an optional reason (owner, 26 Dec 2026: a quotation is cancelled, not
+ * deleted, unless it is a draft with no project), and a restore route brings a cancelled one back (owner, 27 Dec 2026). The real routes run; what they
  * hand the quotation library is captured, and the library's own rules are pinned in
  * lib/renovation-quotation-cancel.test.ts. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,7 +9,7 @@ import type { User } from '@supabase/supabase-js';
 import { fakeSb } from '../lib/fake-postgrest';
 import type { Env, Variables } from '../env';
 
-const h = vi.hoisted(() => ({ calls: [] as unknown[][], restores: [] as unknown[][] }));
+const h = vi.hoisted(() => ({ calls: [] as unknown[][], restores: [] as unknown[][], deletes: [] as unknown[][] }));
 
 vi.mock('../../db/supabase', () => ({ getSupabaseService: () => fakeSb({}) }));
 vi.mock('../lib/renovation-db', async (importOriginal) => ({
@@ -23,6 +23,10 @@ vi.mock('../lib/renovation-quotation', async (importOriginal) => ({
     h.calls.push(args.slice(2));
     return Promise.resolve({ status: args[3], version: 4 });
   },
+  deleteQuotation: (...args: unknown[]) => {
+    h.deletes.push(args.slice(2));
+    return Promise.resolve({ deleted: true, quoteNo: 'QT-2612-005' });
+  },
   restoreQuotation: (...args: unknown[]) => {
     h.restores.push(args.slice(2));
     return Promise.resolve({ status: 'SENT', version: 4 });
@@ -31,7 +35,7 @@ vi.mock('../lib/renovation-quotation', async (importOriginal) => ({
 
 const { renovation } = await import('./renovation');
 
-function post(perms: string[], path: 'status' | 'restore') {
+function send(perms: string[], method: 'POST' | 'DELETE', path: '' | '/status' | '/restore') {
   const app = new Hono<{ Bindings: Env; Variables: Variables }>();
   app.use('*', async (c, next) => {
     c.set('companyId', 1);
@@ -39,15 +43,16 @@ function post(perms: string[], path: 'status' | 'restore') {
     await next();
   });
   app.route('/renovation', renovation);
-  return (json: unknown) => app.request(`/renovation/quotations/QT-2612-005/${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(json),
+  return (json: unknown) => app.request(`/renovation/quotations/QT-2612-005${path}`, {
+    method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(json),
   }, { DB: {} } as unknown as Env);
 }
 
-const as = (perms: string[]) => post(perms, 'status');
-const restoring = (perms: string[]) => post(perms, 'restore');
+const as = (perms: string[]) => send(perms, 'POST', '/status');
+const restoring = (perms: string[]) => send(perms, 'POST', '/restore');
+const deleting = (perms: string[]) => send(perms, 'DELETE', '');
 
-beforeEach(() => { h.calls.length = 0; h.restores.length = 0; });
+beforeEach(() => { h.calls.length = 0; h.restores.length = 0; h.deletes.length = 0; });
 
 describe('POST /quotations/:id/status with Cancelled', () => {
   it('hands the library the cancel, the version and the reason, trimmed', async () => {
@@ -106,5 +111,19 @@ describe('POST /quotations/:id/restore', () => {
     const res = await restoring(['scm.access'])({ version: 3 });
     expect(res.status).toBe(403);
     expect(h.restores).toEqual([]);
+  });
+});
+
+describe('DELETE /quotations/:id', () => {
+  it('hands the library the quotation and the version', async () => {
+    const res = await deleting(['*'])({ version: 3 });
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(h.deletes).toEqual([['QT-2612-005', 3]]);
+  });
+
+  it('needs the quotation permission and a version', async () => {
+    expect((await deleting(['scm.access'])({ version: 3 })).status).toBe(403);
+    expect((await deleting(['*'])({})).status).toBe(400);
+    expect(h.deletes).toEqual([]);
   });
 });

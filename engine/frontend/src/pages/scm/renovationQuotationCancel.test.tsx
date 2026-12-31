@@ -1,5 +1,5 @@
-/* Quotations are never deleted (owner, 26 Dec 2026): they are rejected, revised, or cancelled. Cancel is offered on a
- * draft or sent quotation only, asks first in plain words with an optional reason, and a cancelled quotation shows
+/* A draft with no project is deleted; every other quotation is rejected, revised, or cancelled. Cancel is offered on a
+ * project-linked draft or a sent quotation only, asks first in plain words with an optional reason, and a cancelled quotation shows
  * when it was cancelled and that it can be restored. Restore is offered on a cancelled one, asks first, and brings it
  * back (owner, 27 Dec 2026). The list finds a cancelled quotation under Cancelled and leaves it out of the open value. */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -64,11 +64,11 @@ const actions = (view: QuotationView) => wrap(
   <QuotationActions view={view} canQuote editable={view.editable} sections={[]} header={view.revision.header} instalments={[]} brandId={null} onEdit={vi.fn()} />,
 );
 
-afterEach(() => { cleanup(); h.sent.length = 0; h.rows = []; h.view = undefined; h.asked.length = 0; h.answer = true; });
+afterEach(() => { cleanup(); sessionStorage.clear(); h.sent.length = 0; h.rows = []; h.view = undefined; h.asked.length = 0; h.answer = true; });
 
 describe('Cancel quotation', () => {
-  it('is offered on a draft and on a sent quotation', () => {
-    actions(viewOf('DRAFT'));
+  it('is offered on a project-linked draft and on a sent quotation', () => {
+    actions(viewOf('DRAFT', { projectId: 7 }));
     expect(screen.getByRole('button', { name: 'Cancel quotation' })).toBeTruthy();
     cleanup();
     actions(viewOf('SENT'));
@@ -100,7 +100,7 @@ describe('Cancel quotation', () => {
   });
 
   it('the reason may be left blank; Go back sends nothing', async () => {
-    actions(viewOf('DRAFT'));
+    actions(viewOf('DRAFT', { projectId: 7 }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel quotation' }));
     let dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Go back' }));
@@ -168,6 +168,33 @@ const AFTER = 'It keeps its number, and Restore quotation puts it back as it was
 const listRowOf = (view: QuotationView): QuotationListRow => ({
   ...view.quotation, docNo: view.revision.docNo, customerName: 'Mr Tan', building: 'Ava', unitNo: 'A-1', docDate: '2026-12-20',
   printFormat: 'AMOUNT', totalSen: 0, projectCode: null, brandName: null,
+});
+
+describe('Delete quotation', () => {
+  const button = () => screen.queryByRole('button', { name: 'Delete' });
+
+  it('is offered only on a draft with no project, in place of Cancel', () => {
+    actions(viewOf('DRAFT'));
+    expect(button()).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Cancel quotation' })).toBeNull();
+    for (const view of [viewOf('DRAFT', { projectId: 7 }), viewOf('SENT'), viewOf('ACCEPTED'), viewOf('REJECTED'), viewOf('CANCELLED')]) {
+      cleanup();
+      actions(view);
+      expect(button()).toBeNull();
+    }
+  });
+
+  it('asks first, then deletes; saying no sends nothing', async () => {
+    h.answer = false;
+    actions(viewOf('DRAFT'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(h.asked).toHaveLength(1));
+    expect(h.asked[0]?.title).toBe('Delete quotation QT-2612-005?');
+    expect(h.sent).toHaveLength(0);
+    h.answer = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(h.sent).toEqual([{ path: '/quotations/q-1', method: 'DELETE', body: { version: 3 } }]));
+  });
 });
 
 describe('the banner on a cancelled quotation says who cancelled it, when and why', () => {

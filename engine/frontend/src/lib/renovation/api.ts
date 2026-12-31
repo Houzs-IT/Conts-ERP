@@ -346,6 +346,10 @@ export function prefetchQuotation(client: QueryClient, id: string): Promise<void
   return client.prefetchQuery({ queryKey: spec.detailKey(id), queryFn: () => spec.fetchDetail(id), staleTime: 30_000 });
 }
 
+export function forgetQuotation(client: QueryClient, id: string): void {
+  client.removeQueries({ queryKey: ['reno', 'quotation', id] });
+}
+
 export function useQuotationNumberInAddress(ref: string | undefined, rev: number | undefined, view: QuotationView | undefined): void {
   const spec = useMemo(() => quotationRef(rev), [rev]);
   useDocNumberInAddress(spec, ref, view);
