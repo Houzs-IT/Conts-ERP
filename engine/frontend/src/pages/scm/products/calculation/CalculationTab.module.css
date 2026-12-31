@@ -12,7 +12,8 @@
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .formulaText { color: transparent; pointer-events: none; }
-.formulaInput { position: absolute; inset: 0; height: 100%; overflow: hidden; resize: none; background: transparent; color: var(--input-fg); border-color: rgb(var(--eng-border)); }
+/* The night skin fills every field from --input-bg, which would cover the marks behind this one. */
+.formulaInput { --input-bg: transparent; --input-bg-locked: transparent; position: absolute; inset: 0; height: 100%; overflow: hidden; resize: none; background: transparent; color: var(--input-fg); border-color: rgb(var(--eng-border)); }
 .formulaInput:focus-visible { border-color: rgb(var(--eng-border-strong)); outline: 2px solid rgb(var(--eng-primary-ink)); outline-offset: 1px; }
 .formulaInput[aria-invalid='true'] { border-color: var(--c-error); }
 .formulaInput:disabled { opacity: 0.6; }
