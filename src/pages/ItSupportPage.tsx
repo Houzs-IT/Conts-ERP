@@ -235,7 +235,7 @@ function SentFiles({ files }: { files: FileRef[] }) {
         <div className="flex gap-2 flex-wrap">
           {documents.map(file => (
             <a key={file.id} href={`/api/it-support/attachments/${file.id}`} download={window.Capacitor ? '' : undefined} target="_blank" rel="noreferrer"
-              className="inline-flex items-center gap-1.5 text-meta text-ink border border-solid border-line rounded-control px-2 py-1 no-underline hover:bg-muted">
+              className="inline-flex items-center gap-1.5 box-border pointer-coarse:min-h-11 text-meta text-ink border border-solid border-line rounded-control px-2 py-1 no-underline hover:bg-muted">
               <Icon name="Paperclip" size="sm" /> {file.filename}
             </a>
           ))}
