@@ -323,7 +323,8 @@ export function parseBankStatement(cfg: BankParseConfig, text: string): BankPars
        opening row, which is kept for its figure. Counted, so the screen can say
        how many were left out rather than quietly dropping them. */
     const dateCell = iValue >= 0 ? (cells[iValue] || cells[iDate]) : cells[iDate];
-    const bookedOn = toIsoDate(dateCell ?? '', hint);
+    /* Hong Leong's transaction statement prints the time after the day ("01/11/2026 08:31:56"). */
+    const bookedOn = toIsoDate((dateCell ?? '').replace(/\s+\d{1,2}:\d{2}(?::\d{2})?$/, ''), hint);
     if (!bookedOn) {
       if (openingExplicit == null) {
         const v = openingIn(cells);
