@@ -103,7 +103,7 @@ describe('POST /mfg-products — renovation categories', () => {
     const r = await send('POST', '/mfg-products', { code: 'EL-PT', name: 'Lighting point', category: 'WORKS', subCategory: 'electrical', uom: 'point' });
     expect(r.status).toBe(201);
     expect(r.body.status).toBe('ACTIVE');
-    expect(sku('EL-PT')).toMatchObject({ category: 'WORKS', sub_category: 'ELECTRICAL', uom: 'POINT', status: 'ACTIVE' });
+    expect(sku('EL-PT')).toMatchObject({ name: 'LIGHTING POINT', category: 'WORKS', sub_category: 'ELECTRICAL', uom: 'POINT', status: 'ACTIVE' });
   });
 
   test('a Built-in SKU with no photo is created ACTIVE', async () => {
@@ -291,7 +291,7 @@ describe('Edit SKUs power', () => {
     const { send, sku } = harness({ perms: ['scm.products.edit_sku'] });
     const changed = await send('PATCH', '/mfg-products/p-hack', { name: 'Hacking wall (brick)', uom: 'FT' });
     expect(changed.status).toBe(200);
-    expect(sku('HK-1')).toMatchObject({ name: 'Hacking wall (brick)', uom: 'FT' });
+    expect(sku('HK-1')).toMatchObject({ name: 'HACKING WALL (BRICK)', uom: 'FT' });
   });
 
   test('the power cannot change prices, cost, add-ons or free gifts', async () => {
@@ -334,7 +334,7 @@ describe('Edit SKUs power', () => {
   test('a Property OS sign-on with Procurement at view and Edit SKUs ticked gets past the area guard to edit', async () => {
     const { send, sku } = harness({ contsBoxes: { scProcurement: 'view', skuEdit: 'edit' } });
     expect((await send('PATCH', '/mfg-products/p-hack', { name: 'renamed' })).status).toBe(200);
-    expect(sku('HK-1').name).toBe('renamed');
+    expect(sku('HK-1').name).toBe('RENAMED');
     expect((await send('POST', '/mfg-products', { code: 'GLS-6', name: 'x', category: 'WORKS', subCategory: 'ELECTRICAL' })).status).toBe(403);
   });
 });

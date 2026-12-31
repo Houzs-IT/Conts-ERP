@@ -52,7 +52,7 @@ export function buildOneShotMints(
     rows.push({
       id:             idGen(),
       code,
-      name:           buildOneShotName(req.baseName, req.remarkText),
+      name:           buildOneShotName(req.baseName, req.remarkText).toUpperCase(),
       category:       req.category,
       base_model:     req.modelCode || null,
       model_id:       req.modelId,

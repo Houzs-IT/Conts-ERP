@@ -44,8 +44,8 @@ function harness() {
     product_sub_categories: SUB_ROWS(),
     product_uoms: UOM_ROWS(),
     mfg_products: [
-      { id: 'p-hk', company_id: 1, code: 'HK-1', name: 'Hacking', category: 'WORKS', sub_category: 'HACKING', uom: 'LOT', status: 'ACTIVE', model_id: null },
-      { id: 'p-wr', company_id: 1, code: 'WR-1', name: 'Wardrobe', category: 'BUILTIN', sub_category: 'WARDROBE', uom: 'UNIT', status: 'INACTIVE', model_id: null },
+      { id: 'p-hk', company_id: 1, code: 'HK-1', name: 'HACKING', category: 'WORKS', sub_category: 'HACKING', uom: 'LOT', status: 'ACTIVE', model_id: null },
+      { id: 'p-wr', company_id: 1, code: 'WR-1', name: 'WARDROBE', category: 'BUILTIN', sub_category: 'WARDROBE', uom: 'UNIT', status: 'INACTIVE', model_id: null },
       { id: 'p-m1', company_id: 1, code: 'SV-A', name: 'Service A', category: 'SERVICE', sub_category: null, uom: 'UNIT', status: 'ACTIVE', model_id: 'm-1' },
       { id: 'p-m2', company_id: 1, code: 'SV-B', name: 'Service B', category: 'SERVICE', sub_category: null, uom: 'UNIT', status: 'ACTIVE', model_id: 'm-1' },
     ],
@@ -134,7 +134,7 @@ describe('POST /mfg-products/batch-import — renovation columns', () => {
     const { run, sku } = harness();
     const out = await run([{ code: 'HK-1', sub_category: 'Plumbing' }, { code: 'WR-1', uom: 'set' }]);
     expect(out.failures).toEqual([]);
-    expect(sku('HK-1')).toMatchObject({ sub_category: 'PLUMBING', uom: 'LOT', name: 'Hacking' });
+    expect(sku('HK-1')).toMatchObject({ sub_category: 'PLUMBING', uom: 'LOT', name: 'HACKING' });
     expect(sku('WR-1')).toMatchObject({ uom: 'SET', sub_category: 'WARDROBE' });
   });
 
@@ -222,7 +222,7 @@ describe('POST /mfg-products/batch-import — preview (dryRun) and unchanged row
     const applied = harness();
     const done = await applied.run(rows);
     expect(done).toMatchObject({ upserted: 2, unchanged: 1, failures: [] });
-    expect(applied.sku('EL-7')).toMatchObject({ uom: 'UNIT', name: 'Lighting point' });
+    expect(applied.sku('EL-7')).toMatchObject({ uom: 'UNIT', name: 'LIGHTING POINT' });
   });
 
   test('a blank cell is never a change, and an unchanged row is not written', async () => {
@@ -231,6 +231,6 @@ describe('POST /mfg-products/batch-import — preview (dryRun) and unchanged row
     expect(out.failures).toEqual([]);
     expect(out.upserted).toBe(0);
     expect(out.unchanged).toBe(1);
-    expect(sku('HK-1')).toMatchObject({ name: 'Hacking', category: 'WORKS', sub_category: 'HACKING', uom: 'LOT' });
+    expect(sku('HK-1')).toMatchObject({ name: 'HACKING', category: 'WORKS', sub_category: 'HACKING', uom: 'LOT' });
   });
 });

@@ -552,7 +552,7 @@ export const createMfgProductHandler = async (c: AppContext) => {
   }
 
   const code = String(body.code ?? '').trim();
-  const name = String(body.name ?? '').trim();
+  const name = String(body.name ?? '').trim().toUpperCase();
   const category = String(body.category ?? '').trim();
   if (!code)  return c.json({ error: 'code_required' }, 400);
   if (!name)  return c.json({ error: 'name_required' }, 400);
@@ -710,7 +710,7 @@ export const batchImportMfgProductsHandler = async (c: AppContext) => {
   const hasVal = (v: unknown): boolean => v != null && v !== '';
   for (const r of list) {
     const code = String(r.code ?? '').trim();
-    const name = String(r.name ?? '').trim();
+    const name = String(r.name ?? '').trim().toUpperCase();
     const categoryCell = String(r.category ?? '').trim();
     /* Read as a person types it (any case, or the label "Sofa Accessory").
        A filled cell that is not a category is REPORTED: it used to be dropped
@@ -1325,7 +1325,7 @@ export const patchMfgProductHandler = async (c: AppContext) => {
     updates.code = trimmed;
   }
   if (body.name !== undefined) {
-    const trimmed = typeof body.name === 'string' ? body.name.trim() : '';
+    const trimmed = typeof body.name === 'string' ? body.name.trim().toUpperCase() : '';
     if (!trimmed) return c.json({ error: 'name_required' }, 400);
     updates.name = trimmed;
   }
