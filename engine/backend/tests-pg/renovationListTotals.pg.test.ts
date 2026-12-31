@@ -25,7 +25,7 @@ describePg('a quotation total added up by the database', () => {
       create table scm.reno_doc_lines (id uuid primary key default gen_random_uuid(), section_id uuid, parent_line_id uuid, kind text default 'ITEM', sort_order int default 0, room text default '',
         item_code text, description text default '', qty int default 1, measure numeric(12,3), measure_uom text, uom text, unit_price_sen int default 0, list_price_sen int, discount_bp int default 0,
         amount_override_sen int, is_foc boolean default false, supply_by_owner boolean default false, highlight text default 'NONE', supplier_id uuid, unit_cost_sen int default 0, stage_code text,
-        processing_after_days int, delivery_after_days int, from_package_id uuid, remark text default '', photo_urls text[] default '{}', variants jsonb default '{}', page_break_before boolean default false,
+        processing_after_days int, delivery_after_days int, from_package_id uuid, remark text default '', photo_urls text[] default '{}', variants jsonb default '{}', paint jsonb, page_break_before boolean default false,
         so_item_id uuid, vo_id uuid, vo_change text, omit_target_line_id uuid, omit_qty int, omitted_by_vo_id uuid, created_at timestamptz default now());
       insert into scm.mfg_sales_order_items values ('${rev(8)}', true, 1), ('${rev(9)}', false, 2);
     `);
