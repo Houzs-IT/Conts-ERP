@@ -30,6 +30,7 @@ import {
 } from "./claimsQueries";
 import { FormalInvoiceControl, fiDay, formalInvoiceLine } from "./FormalInvoiceControl";
 import { FormalCheckButtons, FormalReadCell, quotationOf, useFormalReads } from "./FormalInvoiceCheck";
+import { RevisedDocuments, useRevisions } from "./RevisedDocuments";
 import { FileButtons, Money, useChooseBank, usePettyOptions } from "./ClaimsParts";
 import { recoveryOpen, recoveryUnits } from "./ownerRecovery";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
@@ -94,6 +95,8 @@ const poOf = (r: Row) => (r.kind === "request" ? r.q.poNumber : r.c.poNumber ?? 
 const askedOn = (r: Row) => (r.kind === "request" ? r.q.createdAt.slice(0, 10) : r.c.spendDate);
 /** The asking day in Malaysia, as every screen writes a date (W5-14: the staff side read 25/12/2026, this list 2026-12-25). */
 const askedOnText = (r: Row) => fmtDate(r.kind === "request" ? r.q.createdAt : r.c.spendDate);
+/** The supplier's revised quotation or invoice on it is still with the reviewer or finance. */
+const revisionWaiting = (q: PaymentRequest) => (q.revisions ?? []).some((r) => r.status === "REVIEW" || r.status === "FINANCE");
 const by = (r: Row) => (r.kind === "request" ? r.q.requesterName : r.c.submitterName);
 const payTo = (c: Receipt) => c.payTo ?? c.submitterName;
 /** Beside an account that is not the person's own: whose saved one it is, or that it is nobody's, so finance looks twice. */
@@ -107,7 +110,7 @@ const amount = (r: Row) => (r.kind === "request" ? topUpNow(r) ?? r.q.amountSen 
 const isTopUp = (r: Row) => r.kind === "request" && !!r.q.topUp;
 /** The page's tabs: payment requests, staff claims, utility bills (requests made from bills), and the formal invoices
  *  still owed or sent (any status, petty cash receipts too). */
-const TABS = ["requests", "claims", "utilities", "formal"] as const;
+const TABS = ["requests", "claims", "utilities", "formal", "revised"] as const;
 type Tab = (typeof TABS)[number];
 const fiOf = (r: Row) => (r.kind === "request" ? r.q.formalInvoice : r.c.formalInvoice) ?? null;
 /** The formal invoice sent first, so the list's one button opens it. */
@@ -183,6 +186,9 @@ export function PaymentRequests() {
   const q = usePaymentRequests(serverStatus(status));
   const claimsQ = useFinanceReceipts("");
   const fiQ = useFormalInvoices();
+  /* Suppliers' revised quotations and invoices (finance, 31 Dec 2026), counted while finance is to check them. */
+  const revisedQ = useRevisions();
+  const revisedWaiting = (revisedQ.data?.revisions ?? []).filter((r) => r.status === "FINANCE").length;
   /* Each line's sub-department (SOP 1.1), "No unit" on a team's line without one. */
   const deptLabel = useLineDepartmentLabel();
   const lineSummary = (ls: Line[]) => ls.map((l) => [deptLabel(l), l.accountCode, l.description].filter(Boolean).join(" · ")).join("; ");
@@ -419,6 +425,8 @@ export function PaymentRequests() {
             </span>
           );
           if (open.length === 0 && !second) return heldText || null;
+          /* Not paid on the old total while a revised document waits. */
+          if (revisionWaiting(x)) return <span>{heldText}<span className="block text-xs text-ink-muted" style={{ whiteSpace: "normal", maxWidth: 260 }}>A revised document is waiting. Finish it before paying.</span></span>;
           const canPay = full && !!x.supplierId;
           const posted = canPay ? open.filter((b) => b.status === "POSTED" || b.status === "PARTIALLY_PAID") : [];
           const draft = canPay ? open.find((b) => !posted.includes(b)) : undefined;
@@ -515,7 +523,7 @@ export function PaymentRequests() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       <PageHeader eyebrow="Finance" title="Payment requests" description="What staff ask finance to pay: a supplier or a deposit (Payment requests), or their own spending paid back (Claims). Make the voucher, then check and approve it as usual." />
-      {tab !== "formal" && <label className={styles.field} style={{ maxWidth: 220 }}>
+      {tab !== "formal" && tab !== "revised" && <label className={styles.field} style={{ maxWidth: 220 }}>
         <span className={styles.fieldLabel}>Show</span>
         <select className={styles.fieldInput} value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="SUBMITTED">Waiting for payment</option>
@@ -536,6 +544,7 @@ export function PaymentRequests() {
           { value: "claims", label: "Claims", count: countOn("claims") },
           { value: "utilities", label: "Utility bills", count: countOn("utilities") },
           { value: "formal", label: "Formal invoices", count: formalRows?.length || undefined },
+          { value: "revised", label: "Revised documents", count: revisedWaiting || undefined },
         ]}
       />
       {tab === "utilities" && (
@@ -565,7 +574,7 @@ export function PaymentRequests() {
           {topUpWithOthers && <span className="text-xs text-err">Pay the petty cash top-up on its own.</span>}
         </div>
       )}
-      {tab === "formal" ? (
+      {tab === "revised" ? <RevisedDocuments edit={edit} /> : tab === "formal" ? (
         <DataTable<Row>
           tableId="conts-formal-invoices"
           columns={formalColumns}

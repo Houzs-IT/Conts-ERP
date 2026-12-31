@@ -31,7 +31,7 @@ const world = () => publicTablesOnly(fakeSb(withPoLineProjects<Record<string, Ro
   petty_cash_floats: [{ id: 'F1', company_id: CO, department_id: 'maint', keeper_user_id: 'u-keeper', float_sen: 100000, warn_pct: 20, active: true, topup_requested_at: null }],
   petty_cash_overrides: [], petty_cash_events: [{ id: 'E1', float_id: 'F1', kind: 'PAID_IN', amount_sen: 100000, event_date: '2026-11-01' }],
   staff_receipts: [], staff_receipt_lines: [], staff_receipt_files: [], staff_bank_details: [], conts_employee_bank: [],
-  payment_requests: [], payment_request_lines: [], payment_request_files: [], payment_vouchers: [], payment_voucher_lines: [],
+  payment_requests: [], payment_request_lines: [], payment_request_files: [], payment_request_revisions: [], payment_vouchers: [], payment_voucher_lines: [],
   conts_maintenance_jobs: [
     { id: 'M1', unit_id: 'UNIT-A01', title: 'Tap', assignee_user_id: 'u-tech', state: 'in_progress' },
     { id: 'M2', unit_id: 'UNIT-B02', title: 'Door', assignee_user_id: 'u-other', state: 'open' },
@@ -927,8 +927,8 @@ describe('the waiting count on the Payment requests menu', () => {
       { id: 'C1', company_id: CO, float_id: null, status: 'HANDED_IN' }, { id: 'C2', company_id: CO, float_id: null, status: 'CHECKED' },
       { id: 'C3', company_id: CO, float_id: null, status: 'PAID_BACK' }, { id: 'C4', company_id: CO, float_id: 'F1', status: 'HANDED_IN' },
     );
-    expect(await (await get(appFor(sb, OPS), '/finance-waiting')).json()).toEqual({ count: 4, requests: 2, claims: 2 });
-    expect(await (await get(appFor(sb, TECH), '/finance-waiting')).json()).toEqual({ count: 0, requests: 0, claims: 0 });
+    expect(await (await get(appFor(sb, OPS), '/finance-waiting')).json()).toEqual({ count: 4, requests: 2, claims: 2, revised: 0 });
+    expect(await (await get(appFor(sb, TECH), '/finance-waiting')).json()).toEqual({ count: 0, requests: 0, claims: 0, revised: 0 });
     /* Finance started on it (chew, 20 Nov 2026): a voucher on R1, an AP invoice on R3, a voucher paying C2 back. A
        cancelled voucher or AP invoice leaves it pending. */
     sb.tables.payment_vouchers = [{ id: 'PV1', company_id: CO, pv_number: 'PV-1', status: 'DRAFT', payment_request_id: 'R1' }];
@@ -936,18 +936,18 @@ describe('the waiting count on the Payment requests menu', () => {
     sb.tables.ap_invoices = [{ id: 'AP1', company_id: CO, invoice_number: 'AP-1', status: 'OPEN' }];
     sb.tables.payment_requests.find((r: any) => r.id === 'R3')!.ap_invoice_id = 'AP1';
     sb.tables.staff_receipts.find((r: any) => r.id === 'C2')!.payback_pv_id = 'PV2';
-    expect(await (await get(appFor(sb, OPS), '/finance-waiting')).json()).toEqual({ count: 1, requests: 0, claims: 1 });
+    expect(await (await get(appFor(sb, OPS), '/finance-waiting')).json()).toEqual({ count: 1, requests: 0, claims: 1, revised: 0 });
     sb.tables.payment_vouchers[0].status = 'CANCELLED';
     sb.tables.ap_invoices[0].status = 'CANCELLED';
-    expect(await (await get(appFor(sb, OPS), '/finance-waiting')).json()).toEqual({ count: 3, requests: 2, claims: 1 });
+    expect(await (await get(appFor(sb, OPS), '/finance-waiting')).json()).toEqual({ count: 3, requests: 2, claims: 1, revised: 0 });
     /* A balance request is born on its deposit's bill (finance, 10 Dec 2026): it still waits until a voucher pays it. */
     sb.tables.ap_invoices[0].status = 'OPEN';
     sb.tables.payment_requests.find((r: any) => r.id === 'R3')!.parent_request_id = 'R2';
-    expect(await (await get(appFor(sb, OPS), '/finance-waiting')).json()).toEqual({ count: 3, requests: 2, claims: 1 });
+    expect(await (await get(appFor(sb, OPS), '/finance-waiting')).json()).toEqual({ count: 3, requests: 2, claims: 1, revised: 0 });
     /* Make voucher on it opens an AP Payment against the bill: that unposted voucher is finance starting on it. */
     sb.tables.payment_vouchers.push({ id: 'PV3', company_id: CO, pv_number: 'PV-3', status: 'DRAFT', payment_request_id: null });
     sb.tables.pv_allocations = [{ pv_id: 'PV3', ap_invoice_id: 'AP1', amount_sen: 100, from_advance: false }];
-    expect(await (await get(appFor(sb, OPS), '/finance-waiting')).json()).toEqual({ count: 2, requests: 1, claims: 1 });
+    expect(await (await get(appFor(sb, OPS), '/finance-waiting')).json()).toEqual({ count: 2, requests: 1, claims: 1, revised: 0 });
   });
 });
 

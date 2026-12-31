@@ -8,6 +8,7 @@ import { api } from './api';
 import { buildingName, todayMyt } from './format';
 import { requestBillFill, type RequestBillRead } from './requestBill';
 import { bankProblem, type ClaimBank } from './claimBank';
+import type { Revision } from './revisedDocument';
 import type { StatusTone } from './status';
 
 export type LineDepartment = 'rental' | 'supply' | 'shared';
@@ -18,7 +19,9 @@ export interface ClaimLine {
   targetLabel?: string | null; subDepartmentId?: string | null;
 }
 /** A paper handed in; `officialDoc` marks one sent later as the formal invoice finance asked for. */
-export interface ClaimFile { id: string; fileName: string; mime: string; officialDoc?: boolean }
+export interface ClaimFile { id: string; fileName: string; mime: string; officialDoc?: boolean;
+  /** Sent with a revised quotation or invoice (its id in `revisions`). */
+  revisionId?: string | null }
 /**
  * A formal invoice owed on a request or a receipt (chew, 18 Dec 2026; engine conts/formal-invoice.ts): OWED finance asked
  * for it, saying what is wanted (`note`), or it was paid on a quotation (`auto`); RECEIVED the person sent it and finance
@@ -54,6 +57,10 @@ export interface PaymentRequest {
   /** The AP invoice it is paid through (chew, 15 Nov 2026; lib/requestApInvoice.ts): a quotation until the formal invoice
    *  comes; a balance's deposit and a deposit's balance requests; what was first asked, once the invoice changed it. */
   apInvoice?: { id: string; invoiceNumber: string; status: string; provisional: boolean; totalSen: number; paidSen: number } | null;
+  /** The request booked as two AP invoices, in order. */
+  splitInvoices?: { id: string; invoiceNumber: string; status: string; provisional: boolean; totalSen: number; paidSen: number }[];
+  /** The supplier's revised quotations and invoices, oldest first (lib/revisedDocument.ts). */
+  revisions?: Revision[];
   parentRequestNo?: string | null;
   balanceRequests?: { id: string; requestNo: string; status: string }[];
   askedLines?: Array<{ amountSen: number; description: string | null }> | null;
@@ -144,7 +151,7 @@ export async function myBank(): Promise<ClaimBank | null> {
 }
 
 /** Hands a receipt in (or asks finance to pay, or sends a changed request again): the fields as JSON beside the files. */
-export function postWithFiles<T>(path: '/claims/receipts' | '/claims/requests' | `/claims/requests/${string}/resubmit` | `/claims/requests/${string}/balance` | `/claims/reno-review/${string}/send`
+export function postWithFiles<T>(path: '/claims/receipts' | '/claims/requests' | `/claims/requests/${string}/resubmit` | `/claims/requests/${string}/balance` | `/claims/requests/${string}/revision` | `/claims/reno-review/${string}/send`
   | `/claims/${'requests' | 'receipts'}/${string}/formal-invoice`, data: Record<string, unknown>, files: File[]): Promise<T> {
   const form = new FormData();
   form.set('data', JSON.stringify(data));

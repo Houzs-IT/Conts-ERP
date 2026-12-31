@@ -37,6 +37,7 @@
 //       its header names.
 // ----------------------------------------------------------------------------
 
+import { billOfEntry } from './ap-invoice-change';
 import { chunkIn, paginateAll } from '../scm/lib/paginate-all';
 import { unconfirmedCustomerMoney } from './customer-money';
 import { toMyrSen } from '../scm/lib/fx';
@@ -488,7 +489,7 @@ export async function loadApAging(sb: Db, companyId: number, codes: readonly str
 
   const [pisByNo, apisByNo, pvs, scns, sups, openingPis, openingPvs] = await Promise.all([
     byValues(sb, companyId, 'purchase_invoices', 'id, invoice_number, due_date, exchange_rate', 'invoice_number', docsOf('PI')),
-    byValues(sb, companyId, 'ap_invoices', 'id, invoice_number, due_date', 'invoice_number', docsOf('API')),
+    byValues(sb, companyId, 'ap_invoices', 'id, invoice_number, due_date', 'invoice_number', uniq(docsOf('API').map(billOfEntry))),
     byValues(sb, companyId, 'payment_vouchers', 'id, pv_number, voucher_date', 'pv_number', docsOf('PV')),
     byValues(sb, companyId, 'acc_credit_notes', 'id, note_number, purchase_invoice_id, ap_invoice_id', 'note_number', docsOf('SCN')),
     allRows(sb, companyId, 'suppliers', 'id, code, name, control_account'),
@@ -577,8 +578,10 @@ export async function loadApAging(sb: Db, companyId: number, codes: readonly str
     const doc = l.source_doc_no ?? '';
     const base = { party, docNo: doc || l.je_no, date: l.entry_date, dueDate: null as string | null, amountSen };
     if (l.source_type === 'PI' || l.source_type === 'API') {
-      const inv = l.source_type === 'PI' ? piByNo.get(doc) : apiByNo.get(doc);
-      entries.push({ ...base, group: `${l.source_type}:${doc}`, kind: l.source_type === 'PI' ? 'Purchase invoice' : 'AP invoice', dueDate: inv?.due_date ? day(inv.due_date) : null });
+      /* A change a revised document booked belongs to its bill (ap-invoice-change.ts). */
+      const bill = l.source_type === 'API' ? billOfEntry(doc) : doc;
+      const inv = l.source_type === 'PI' ? piByNo.get(bill) : apiByNo.get(bill);
+      entries.push({ ...base, group: `${l.source_type}:${bill}`, kind: l.source_type === 'PI' ? 'Purchase invoice' : 'AP invoice', dueDate: inv?.due_date ? day(inv.due_date) : null });
       continue;
     }
     if (l.source_type === 'PV' && pvByNo.has(doc)) {

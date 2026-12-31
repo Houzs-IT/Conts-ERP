@@ -42,6 +42,8 @@ import { addReceipts, removeReceipt } from '../lib/claimReceipts';
 import { smallerPhotos } from '../lib/smallerPhoto';
 import { LinesEditor, blankLine, toLines, type LineDraft } from './claims/ClaimLines';
 import { ClaimPos, useClaimPos, useOnePo } from './claims/ClaimPos';
+import { RevisedDocumentDialog, RevisionHistory, RevisionsToReview, WaitingNote } from './claims/RevisedDocument';
+import { canRevise, kindWord, waitingOf } from '../lib/revisedDocument';
 import { PaidBackTo, usePaidBackTo } from './claims/PaidBackTo';
 import { fixSentence, scrollToFirstMissing } from '../lib/formMissing';
 import { ClaimSection, FORM_FOOTER, GridRow, TWO_COLUMN_GRID, RowHelp } from './claims/FormLayout';
@@ -89,6 +91,10 @@ export default function MyClaimsPage() {
   const tickedPro = params.get('pro');
   const ticked = tickedPro ?? params.get('po');
   useEffect(() => { if (ticked) { setEditing(null); setReviewing(null); setHandInKind('claim'); setTab('handin'); } }, [ticked]);
+  /* ?review=<id>: back from the Purchase orders page to the revised document being reviewed (finance, 31 Dec 2026). */
+  const reviewId = params.get('review');
+  useEffect(() => { if (reviewId) { setEditing(null); setReviewing(null); setTab('review'); } }, [reviewId]);
+  const openRevision = (id: string | null) => setParams(id ? { review: id } : {}, { replace: true });
   const startHandIn = (kind: Kind) => { setEditing(null); setHandInKind(kind); setTab('handin'); };
   const startEdit = (q: PaymentRequest) => { setEditing(q); setTab('handin'); };
   const showMine = (month: string) => { if (ticked) setParams({}, { replace: true }); setEditing(null); setMineMonth(month); setTab('mine'); };
@@ -112,7 +118,7 @@ export default function MyClaimsPage() {
       {tab === 'review' && canReview && (reviewing && me.data
         ? <HandInForm key={reviewing.id} me={me.data} initialKind="direct" onDone={showMine}
           reviewing={{ request: reviewing, onBack: () => setReviewing(null), onDone: () => setReviewing(null) }} />
-        : <RenoReview onOpen={setReviewing} />)}
+        : <><RevisionsToReview openId={reviewId} onOpen={openRevision} /><RenoReview onOpen={setReviewing} /></>)}
     </div>
   );
 }
@@ -715,7 +721,8 @@ function ReceiptDetail({ receipt, onClose, onDelete }: { receipt: Receipt; onClo
 /** One request to finance in full; while finance has not started paying it, it can be withdrawn from here. Once withdrawn
  *  or rejected it can be changed and sent again under its own number (chew, 13 Nov 2026); one made from utility bills is
  *  fixed on Utility bills. */
-function RequestDetail({ request, onClose, onWithdraw, onEdit, onBalance }: { request: PaymentRequest; onClose: () => void; onWithdraw: () => void; onEdit: () => void; onBalance: () => void }) {
+function RequestDetail({ request, onClose, onWithdraw, onEdit, onBalance, onRevise, onTakeBack }: { request: PaymentRequest; onClose: () => void; onWithdraw: () => void; onEdit: () => void; onBalance: () => void; onRevise: () => void; onTakeBack: () => void }) {
+  const waits = waitingOf(request);
   const vouchers = request.vouchers.filter(v => v.status !== 'CANCELLED').map(v => v.pvNumber).join(', ');
   const bill = billLabel(request);
   return (
@@ -724,7 +731,9 @@ function RequestDetail({ request, onClose, onWithdraw, onEdit, onBalance }: { re
         {canEditWaiting(request) && <Button variant="primary" icon={<Icon name="Pencil" size="sm" />} onClick={onEdit}>Edit</Button>}
         {canWithdraw(request) && <Button variant="tertiary" className="mr-auto" icon={<Icon name="Undo2" size="sm" />} onClick={onWithdraw}>Withdraw</Button>}
         {canResubmit(request) && <Button variant="primary" className="mr-auto" icon={<Icon name="Pencil" size="sm" />} onClick={onEdit}>Edit and resubmit</Button>}
-        {canAskBalance(request) && <Button variant="primary" className="mr-auto" icon={<Icon name="Send" size="sm" />} onClick={onBalance}>Ask for the balance</Button>}
+        {canAskBalance(request) && <Button variant="primary" className="mr-auto" icon={<Icon name="Send" size="sm" />} disabled={!!waits} title={waits ? 'The revised document is being checked first' : undefined} onClick={onBalance}>Ask for the balance</Button>}
+        {canRevise(request) && <Button variant="secondary" icon={<Icon name="Upload" size="sm" />} onClick={onRevise}>Upload revised document</Button>}
+        {waits?.status === 'REVIEW' && <Button variant="tertiary" icon={<Icon name="Undo2" size="sm" />} onClick={onTakeBack}>Take back the revised {kindWord(waits.kind)}</Button>}
         <Button variant="secondary" onClick={onClose}>Close</Button>
       </>}>
       <KeyFacts cols={2} items={[
@@ -754,7 +763,8 @@ function RequestDetail({ request, onClose, onWithdraw, onEdit, onBalance }: { re
         </details>
       )}
       {request.note && <NoteBlock text={request.note} />}
-      <Papers files={request.files} hrefOf={fileId => requestFileHref(request.id, fileId)} />
+      <RevisionHistory request={request} />
+      <Papers files={request.files.filter(f => !f.revisionId)} hrefOf={fileId => requestFileHref(request.id, fileId)} />
       {hasPaymentProof(request) && <PaidPapers requestId={request.id} />}
       {request.status === 'RENO_REVIEW' && <p className="m-0 text-meta text-muted-ink">Waiting for the renovation reviewer before finance sees it.</p>}
       {canWithdraw(request) && <p className="m-0 text-meta text-muted-ink">Finance has not started paying it, so you can still change it (Edit) or withdraw it.</p>}
@@ -762,7 +772,7 @@ function RequestDetail({ request, onClose, onWithdraw, onEdit, onBalance }: { re
       {fixOnUtilityBills(request) && <p className="m-0 text-meta text-muted-ink">{paidAlready(request)
         ? 'Made from utility bills. Finance says it is paid already, so there is nothing to send again.'
         : 'Made from utility bills: fix the bills on Utility bills, then use Send again there.'}</p>}
-      {canAskBalance(request) && <p className="m-0 text-meta text-muted-ink">The deposit is paid. Ask for the balance ({rm(balanceSen(request))}) when the work is done: nothing to fill in again.</p>}
+      {canAskBalance(request) && !waits && <p className="m-0 text-meta text-muted-ink">The deposit is paid. Ask for the balance ({rm(balanceSen(request))}) when the work is done: nothing to fill in again.</p>}
     </Modal>
   );
 }
@@ -820,6 +830,8 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
   const [withdraw, setWithdraw] = useState<PaymentRequest | null>(null);
   const [receiptToDelete, setReceiptToDelete] = useState<Receipt | null>(null);
   const [balance, setBalance] = useState<PaymentRequest | null>(null);
+  const [revise, setRevise] = useState<PaymentRequest | null>(null);
+  const [takeBack, setTakeBack] = useState<PaymentRequest | null>(null);
   const [openReceipt, setOpenReceipt] = useState<Receipt | null>(null);
   const [openRequest, setOpenRequest] = useState<PaymentRequest | null>(null);
   const rCols: Column<Receipt>[] = [
@@ -839,14 +851,15 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
     { key: 'on', label: 'Asked on', type: 'date', value: q => q.createdAt, phone: 'meta' },
     { key: 'no', label: 'Request', value: q => q.requestNo, sub: q => q.poNumber ?? null },
     { key: 'pay', label: 'Paid to', value: q => q.payeeName, sub: q => (q.type === 'DEPOSIT' ? 'Deposit' : null), phone: 'title' },
-    { key: 'amount', label: 'Amount', type: 'money', value: q => q.amountSen },
+    { key: 'amount', label: 'Amount', type: 'money', value: q => q.amountSen,
+      sub: q => (q.type === 'DEPOSIT' && q.askedAmountSen != null && q.askedAmountSen !== q.amountSen && (q.revisions ?? []).some(r => r.status === 'ACCEPTED') ? `Was ${rm(q.askedAmountSen)}` : null) },
     { key: 'status', label: 'Status', type: 'status', status: requestStatus, width: REASON_COLUMN_WIDTH_PX, alert: requestReasonAlert, sub: q => {
       // The reason now while rejected; once sent again, its vouchers, else "Rejected before" (review, 13 Nov 2026).
       const note = reasonNote(q), pvs = q.vouchers.filter(v => v.status !== 'CANCELLED').map(v => v.pvNumber).join(', ');
       return note?.now ? null : pvs || billLabel(q) || note?.text || '';
     } },
     {
-      key: 'act', label: '', value: () => '', phone: 'action', noExport: true, align: 'right', width: 190,
+      key: 'act', label: '', value: () => '', phone: 'action', noExport: true, align: 'right', width: 210,
       render: q => (canWithdraw(q) ? (
         <span className="inline-flex gap-1">
           {canEditWaiting(q) && <Button variant="secondary" size="sm" icon={<Icon name="Pencil" size="sm" />} onClick={e => { e.stopPropagation(); onEdit(q); }}>Edit</Button>}
@@ -854,9 +867,13 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
         </span>
       ) : canResubmit(q) ? (
         <Button variant="secondary" size="sm" icon={<Icon name="Pencil" size="sm" />} onClick={e => { e.stopPropagation(); onEdit(q); }}>Edit and resubmit</Button>
-      ) : canAskBalance(q) ? (
-        <Button variant="secondary" size="sm" icon={<Icon name="Send" size="sm" />} onClick={e => { e.stopPropagation(); setBalance(q); }}>Ask for the balance</Button>
-      ) : null),
+      ) : (
+        <span className="inline-flex flex-col items-end gap-1">
+          {canAskBalance(q) && <Button variant="secondary" size="sm" icon={<Icon name="Send" size="sm" />} disabled={!!waitingOf(q)} title={waitingOf(q) ? 'The revised document is being checked first' : undefined} onClick={e => { e.stopPropagation(); setBalance(q); }}>Ask for the balance</Button>}
+          {canRevise(q) && <Button variant="tertiary" size="sm" icon={<Icon name="Upload" size="sm" />} onClick={e => { e.stopPropagation(); setRevise(q); }}>Upload revised document</Button>}
+          <WaitingNote request={q} />
+        </span>
+      )),
     },
   ];
   return (
@@ -868,7 +885,26 @@ function Mine({ month, onMonthChange, onHandIn, onEdit }: { month: string; onMon
       {openReceipt && <ReceiptDetail receipt={openReceipt} onClose={() => setOpenReceipt(null)} onDelete={() => setReceiptToDelete(openReceipt)} />}
       {openRequest && <RequestDetail request={openRequest} onClose={() => setOpenRequest(null)}
         onWithdraw={() => setWithdraw(openRequest)} onEdit={() => { const q = openRequest; setOpenRequest(null); onEdit(q); }}
-        onBalance={() => setBalance(openRequest)} />}
+        onBalance={() => setBalance(openRequest)} onRevise={() => setRevise(openRequest)} onTakeBack={() => setTakeBack(openRequest)} />}
+      {revise && <RevisedDocumentDialog request={revise} onClose={() => setRevise(null)}
+        onSent={() => { setRevise(null); setOpenRequest(null); requests.reload(); }} />}
+      <ConfirmDialog onClose={() => setTakeBack(null)} spec={takeBack && {
+        title: `Take back the revised ${kindWord(waitingOf(takeBack)?.kind ?? 'QUOTATION')} of ${takeBack.requestNo}?`,
+        body: 'The reviewer no longer sees it, and nothing changes. You can send another one.',
+        confirmLabel: 'Take it back', busyLabel: 'Taking it back',
+        onConfirm: async () => {
+          try {
+            await api.post(`/claims/requests/${takeBack.id}/revision/withdraw`, {});
+            toast({ tone: 'success', title: 'Taken back. Nothing changed.' });
+            setOpenRequest(null);
+            requests.reload();
+          } catch (e) {
+            toast({ tone: 'critical', title: 'Not taken back', body: errorMessage(e) });
+          } finally {
+            setTakeBack(null);
+          }
+        },
+      }} />
       {balance && <BalanceDialog request={balance} onClose={() => setBalance(null)}
         onSent={() => { setBalance(null); setOpenRequest(null); requests.reload(); }} />}
       <ConfirmDialog onClose={() => setReceiptToDelete(null)} spec={receiptToDelete && {

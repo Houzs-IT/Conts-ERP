@@ -26,6 +26,10 @@ import { fileToUpload, forwardClaims } from '../../_lib/claimsForward';
  *         (chew, 13 Nov 2026)                                                                 (office staff)
  *    POST requests/:id/balance (multipart): the rest of a paid deposit's AP invoice, nothing filled in again; the formal
  *         invoice may come with it (chew, 15 Nov 2026)                                         (office staff)
+ *    POST requests/:id/revision (multipart), requests/:id/revision/withdraw: the supplier's revised quotation or invoice
+ *         on a request already booked, sent or taken back (finance, 31 Dec 2026)               (office staff)
+ *    GET  revisions, revisions/:id, revisions/:id/files/:fileId; POST revisions/:id/(read|po|send|reject) (JSON): the
+ *         reviewer puts the PO right and sends it to finance                                   (Review renovation claims)
  *    GET  reno-review (requests waiting), reno-review/:id/files/:fileId                       (Review renovation claims)
  *    POST reno-review/:id/send (JSON `{}`, or multipart `data` and `file` when the reviewer changed the request: it goes
  *         on to finance as edited), reno-review/:id/reject (JSON `reason`)                                              (Review renovation claims) */
@@ -34,6 +38,10 @@ const GET_ANYONE = /^(me|my-bank|receipts|receipts\/[^/]+\/files\/[^/]+|requests
 const POST_FORMAL_INVOICE = /^(requests|receipts)\/[^/]+\/formal-invoice$/;
 const GET_RENO_REVIEW = /^reno-review(\/[^/]+\/files\/[^/]+)?$/;
 const POST_RENO_REVIEW = /^reno-review\/[^/]+\/(send|reject)$/;
+/** A supplier's revised quotation or invoice on a request already booked (finance, 31 Dec 2026; engine
+ *  conts/request-revisions.ts): the person sends it or takes it back; who reviews renovation claims puts the PO right. */
+const GET_REVISION = /^revisions(\/[^/]+(\/files\/[^/]+)?)?$/;
+const POST_REVISION = /^revisions\/[^/]+\/(read|po|send|reject)$/;
 const GET_OFFICE = /^(suppliers|purchase-orders|production-orders|payees)$/;
 const MAX_FILES = 8;
 /** A claim for several POs brings a receipt for each (chew, 16 Dec 2026; engine conts/claims-files.ts MAX_CLAIM_FILES). */
@@ -47,8 +55,9 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env, params })
   if (!session) return response!;
   const path = pathOf(params);
   const field = isFieldRole(session.role);
-  if (!GET_ANYONE.test(path) && !GET_RENO_REVIEW.test(path) && (field || !GET_OFFICE.test(path))) return fail('NOT_FOUND', 'Not found.', 404);
-  if (GET_RENO_REVIEW.test(path) && (field || !mayReviewRenoClaims(session))) return fail('NOT_FOUND', 'Not found.', 404);
+  const reviewing = GET_RENO_REVIEW.test(path) || GET_REVISION.test(path);
+  if (!GET_ANYONE.test(path) && !reviewing && (field || !GET_OFFICE.test(path))) return fail('NOT_FOUND', 'Not found.', 404);
+  if (reviewing && (field || !mayReviewRenoClaims(session))) return fail('NOT_FOUND', 'Not found.', 404);
   const search = new URL(request.url).search;
   return forwardClaims(env, session, 'GET', `/${path}${search}`);
 };
@@ -96,17 +105,32 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     return res;
   }
 
+  if (POST_REVISION.test(path)) {
+    if (field || !mayReviewRenoClaims(session)) return fail('NOT_FOUND', 'Not found.', 404);
+    const [, revisionId = '', step] = path.split('/');
+    const body = await request.json<{ reason?: unknown; purchaseOrderId?: unknown; noPoNeeded?: unknown }>().catch(() => null);
+    if (!body) return fail('VALIDATION', 'Send a JSON body.', 422);
+    const payload = step === 'reject' ? { reason: body.reason } : step === 'po' ? { purchaseOrderId: body.purchaseOrderId } : step === 'send' ? { noPoNeeded: body.noPoNeeded === true } : {};
+    const res = await forwardClaims(env, session, 'POST', `/${path}`, payload);
+    if (res.ok && step !== 'read') {
+      await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: `claims.revision_${step === 'send' ? 'sent' : step === 'reject' ? 'rejected' : 'po_linked'}`,
+        entityTable: 'payment_request_revisions', entityId: revisionId, after: payload, source });
+    }
+    return res;
+  }
+
+  const revision = !field && /^requests\/[^/]+\/revision$/.test(path);
   const resubmit = !field && /^requests\/[^/]+\/resubmit$/.test(path);
   const balance = !field && /^requests\/[^/]+\/balance$/.test(path);
-  if (path === 'extract' || path === 'receipts' || path === 'requests' || resubmit || balance) {
+  if (path === 'extract' || path === 'receipts' || path === 'requests' || resubmit || balance || revision) {
     const form = await readForm(request, path === 'receipts' ? MAX_CLAIM_FILES : MAX_FILES);
     if (form instanceof Response) return form;
     const files = await Promise.all(form.files.map(fileToUpload));
     const res = await forwardClaims(env, session, 'POST', `/${path}`, { ...form.data, files });
     if (res.ok && path !== 'extract') {
       const made = await res.clone().json<{ id?: string; receiptNo?: string; requestNo?: string; amountSen?: number }>().catch(() => null);
-      await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: path === 'receipts' ? 'claims.receipt' : resubmit ? 'claims.request_resubmitted' : balance ? 'claims.request_balance' : 'claims.request',
-        entityTable: path === 'receipts' ? 'staff_receipts' : 'payment_requests', entityId: String(made?.id ?? ''),
+      await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: path === 'receipts' ? 'claims.receipt' : resubmit ? 'claims.request_resubmitted' : balance ? 'claims.request_balance' : revision ? 'claims.revision' : 'claims.request',
+        entityTable: path === 'receipts' ? 'staff_receipts' : revision ? 'payment_request_revisions' : 'payment_requests', entityId: String(made?.id ?? ''),
         after: { no: made?.receiptNo ?? made?.requestNo, amountSen: form.data.amountSen ?? made?.amountSen, files: files.length,
           ...(balance ? { depositRequestId: path.split('/')[1] } : {}) }, source });
     }
@@ -129,10 +153,10 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     return forwardClaims(env, session, 'POST', '/already-booked', body);
   }
   const isReceiptWithdraw = /^receipts\/[^/]+\/withdraw$/.test(path);
-  if (path === 'float/top-up-request' || isReceiptWithdraw || (!field && /^requests\/[^/]+\/withdraw$/.test(path))) {
+  if (path === 'float/top-up-request' || isReceiptWithdraw || (!field && /^requests\/[^/]+\/(revision\/)?withdraw$/.test(path))) {
     const res = await forwardClaims(env, session, 'POST', `/${path}`, {});
     if (res.ok) {
-      await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: path === 'float/top-up-request' ? 'claims.top_up_asked' : isReceiptWithdraw ? 'claims.receipt_deleted' : 'claims.request_withdrawn',
+      await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: path === 'float/top-up-request' ? 'claims.top_up_asked' : isReceiptWithdraw ? 'claims.receipt_deleted' : path.includes('/revision/') ? 'claims.revision_withdrawn' : 'claims.request_withdrawn',
         entityTable: path === 'float/top-up-request' ? 'petty_cash_floats' : isReceiptWithdraw ? 'staff_receipts' : 'payment_requests', entityId: path.split('/')[1] ?? '', source });
     }
     return res;

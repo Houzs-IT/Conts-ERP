@@ -111,6 +111,8 @@ import * as formalInvoice from '../../conts/formal-invoice-routes';
 import { readFormalInvoiceHandler, replaceQuotationHandler } from '../../conts/formal-invoice-check';
 import { listStaffEmailsHandler, putStaffEmailHandler } from '../../conts/staff-emails';
 import { financeTodoCountHandler, financeTodoHandler, todoSettingsGetHandler, todoSettingsPutHandler } from '../../conts/finance-todo-routes';
+import { billOfEntry, isChangeEntry } from '../../conts/ap-invoice-change';
+import * as revisions from '../../conts/request-revision-finance';
 import * as paymentRequests from '../../conts/payment-request-routes';
 import * as combinedVoucher from '../../conts/combined-voucher';
 import { openTrail } from '../../conts/books-history';
@@ -360,6 +362,13 @@ accounting.post('/payment-requests/:id/formal-invoice', formalInvoice.requestFor
 /* The Check button: what the invoice sent says, and the quotation replaced with it (conts/formal-invoice-check.ts). */
 accounting.post('/payment-requests/:id/formal-invoice/read', readFormalInvoiceHandler);
 accounting.post('/payment-requests/:id/formal-invoice/replace', replaceQuotationHandler);
+/* A supplier's revised quotation or invoice on a request already booked (conts/request-revision-finance.ts). */
+accounting.get('/request-revisions', revisions.listRevisionsHandler);
+accounting.get('/request-revisions/:id', revisions.revisionDetailHandler);
+accounting.get('/request-revisions/:id/files/:fileId', revisions.revisionFileHandler);
+accounting.post('/request-revisions/:id/read', revisions.readRevisionHandler);
+accounting.post('/request-revisions/:id/accept', revisions.acceptRevisionHandler);
+accounting.post('/request-revisions/:id/reject', revisions.rejectRevisionHandler);
 accounting.get('/petty-cash/overrides', pettyCash.listOverridesHandler);
 accounting.put('/petty-cash/overrides', pettyCash.putOverridesHandler);
 accounting.get('/staff-banks', pettyCash.listStaffBanksHandler);
@@ -1868,8 +1877,20 @@ export const controlCheckHandler = async (c: any) => {
         .eq('posted', true).eq('reversed', false);
       if (apiJesErr) return { role, accountCode, error: apiJesErr.message };
       const apiByDoc = new Map<string, number>();
-      for (const j of (apiJes ?? []) as Array<{ source_doc_no: string | null; total_debit_sen: number }>) {
-        if (j.source_doc_no) apiByDoc.set(j.source_doc_no, Number(j.total_debit_sen ?? 0));
+      const apiRows = (apiJes ?? []) as Array<{ id: string; source_doc_no: string | null; total_debit_sen: number }>;
+      for (const j of apiRows) {
+        if (j.source_doc_no && !isChangeEntry(j.source_doc_no)) apiByDoc.set(j.source_doc_no, Number(j.total_debit_sen ?? 0));
+      }
+      /* Conts: what a revised document changed on a bill stands beside its entry; the bill is worth both. Read on the
+         supplier's side, up or down. */
+      const changeOf = new Map(apiRows.filter((j) => j.source_doc_no && isChangeEntry(j.source_doc_no)).map((j) => [j.id, billOfEntry(j.source_doc_no!)]));
+      if (changeOf.size > 0) {
+        const { data: moved, error: movedErr } = await sb.from('journal_entry_lines').select('journal_entry_id, debit_sen, credit_sen').in('journal_entry_id', [...changeOf.keys()]).eq('party_type', 'SUPPLIER');
+        if (movedErr) return { role, accountCode, error: movedErr.message };
+        for (const l of (moved ?? []) as Array<{ journal_entry_id: string; debit_sen: number | null; credit_sen: number | null }>) {
+          const bill = changeOf.get(l.journal_entry_id)!;
+          apiByDoc.set(bill, (apiByDoc.get(bill) ?? 0) + Number(l.credit_sen ?? 0) - Number(l.debit_sen ?? 0));
+        }
       }
       const { data: bills, error: billsErr } = await sb.from('ap_invoices')
         .select('invoice_number, total_sen, status')

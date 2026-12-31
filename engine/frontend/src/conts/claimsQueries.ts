@@ -61,6 +61,11 @@ export type Receipt = {
   productionNumber?: string | null;
 };
 export type RequestStatus = "RENO_REVIEW" | "SUBMITTED" | "PART_PAID" | "PAID" | "REJECTED" | "CLOSED" | "WITHDRAWN";
+/** A supplier's revised quotation or invoice on a request already booked (engine conts/request-revisions.ts). */
+export type RequestRevision = {
+  id: string; requestId: string; no: number; kind: "QUOTATION" | "INVOICE"; status: "REVIEW" | "FINANCE" | "RETURNED" | "WITHDRAWN" | "ACCEPTED"; oldTotalSen: number; newTotalSen: number;
+  note: string; sentAt: string; sentBy: string | null; reviewedBy: string | null; reviewedAt: string | null; decidedBy: string | null; decidedAt: string | null; reason: string | null;
+};
 /** An AP invoice a request is paid through. */
 export type RequestBill = { id: string; invoiceNumber: string; status: string; provisional: boolean; totalSen: number; paidSen: number;
   /** The unposted vouchers paying the bill (an AP Payment names no request; finance, 10 Dec 2026). */
@@ -89,6 +94,7 @@ export type PaymentRequest = {
   parentRequestNo?: string | null;
   balanceRequests?: { id: string; requestNo: string; status: string }[];
   askedLines?: unknown[] | null; askedAmountSen?: number | null;
+  revisions?: RequestRevision[];
 };
 /** The line under a request's status: why it was rejected or closed; for one sent again after a rejection (it keeps its
  *  number, chew 13 Nov 2026), that it was rejected before, by whom and why, so finance checks what changed. */
@@ -180,7 +186,7 @@ export const useFinanceAction = () => {
     mutationFn: ({ path, method = "POST", body = {} }: { path: string; method?: "POST" | "PATCH" | "PUT"; body?: unknown }) =>
       authedFetch<Record<string, unknown>>(path, { method, body: JSON.stringify(body) }),
     onSuccess: () => {
-      for (const key of ["petty-floats", "petty-float", "petty-finance", "petty-overrides", "payment-requests", "formal-invoices", "ap-invoices", "ap-invoice", "ap-invoice-files"]) void qc.invalidateQueries({ queryKey: [key] });
+      for (const key of ["petty-floats", "petty-float", "petty-finance", "petty-overrides", "payment-requests", "request-revisions", "formal-invoices", "ap-invoices", "ap-invoice", "ap-invoice-files"]) void qc.invalidateQueries({ queryKey: [key] });
     },
   });
 };

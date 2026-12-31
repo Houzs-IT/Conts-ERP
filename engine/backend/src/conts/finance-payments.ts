@@ -26,6 +26,7 @@ import { fieldChange, compactChanges, recordEntityAudit, type AuditActor } from 
 import { hasHouzsPerm } from '../scm/lib/houzs-perms';
 import { isMissingRpc } from '../scm/lib/rpc-missing';
 import { paginateAll } from '../scm/lib/paginate-all';
+import { billOfEntry } from './ap-invoice-change';
 import { recoveriesOf } from './owner-recovery';
 import { EDIT_KEY } from './petty-cash-routes';
 import { allRows, inChunks, monthRange, staffNames } from './petty-cash-store';
@@ -103,11 +104,13 @@ export function paidToOf(narration: string | null | undefined): string | null {
 async function documentsOf(sb: Db, companyId: number, rows: GlRow[]): Promise<{ claimVouchers: Set<string>; requestsOf: Map<string, string[]> }> {
   const pvNos = [...new Set(rows.filter((r) => r.source_type === 'PV' && r.source_doc_no).map((r) => String(r.source_doc_no)))];
   const apNos = [...new Set(rows.filter((r) => r.source_type === 'API' && r.source_doc_no).map((r) => String(r.source_doc_no)))];
+  /* A change a revised document booked belongs to its bill (ap-invoice-change.ts). */
+  const billNos = [...new Set(apNos.map(billOfEntry))];
   const [pvs, aps] = await Promise.all([
     inChunks<{ id: string; pv_number: string; payment_request_id: string | null; staff_receipt_id: string | null; petty_cash_float_id: string | null }>(pvNos, (part, f, t) =>
       sb.from('payment_vouchers').select('id, pv_number, payment_request_id, staff_receipt_id, petty_cash_float_id').eq('company_id', companyId)
         .in('pv_number', part).order('id').range(f, t)),
-    inChunks<{ invoice_number: string; payment_request_id: string | null }>(apNos, (part, f, t) =>
+    inChunks<{ invoice_number: string; payment_request_id: string | null }>(billNos, (part, f, t) =>
       sb.from('ap_invoices').select('id, invoice_number, payment_request_id').eq('company_id', companyId).in('invoice_number', part).order('id').range(f, t)),
   ]);
   const pvLines = await inChunks<{ pv_id: string; payment_request_id: string | null; staff_receipt_id: string | null }>(pvs.map((p) => String(p.id)), (part, f, t) =>
@@ -131,7 +134,7 @@ async function documentsOf(sb: Db, companyId: number, rows: GlRow[]): Promise<{ 
     if (l.staff_receipt_id) claimVouchers.add(no);
     add(`PV ${no}`, l.payment_request_id);
   }
-  for (const a of aps) add(`API ${a.invoice_number}`, a.payment_request_id);
+  for (const a of aps) for (const no of apNos) if (billOfEntry(no) === a.invoice_number) add(`API ${no}`, a.payment_request_id);
   return { claimVouchers, requestsOf };
 }
 

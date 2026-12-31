@@ -113,6 +113,7 @@ import { SkuPhotoThumb } from "../../vendor/scm/components/SkuPhotoThumb";
 import { ADD_LINE_LABEL, addLineHref } from "../../vendor/scm/lib/add-line-handoff";
 import { renoLineColumns, useRenoDocInfo } from "./RenovationDocInfo";
 import { PoProjectSection } from "../../conts/PoProjectSection";
+import { PoRevisedDocument } from "../../conts/PoRevisedDocument";
 import { DocAttachments, LineFilesButton } from "../../components/doc-attachments/DocAttachments";
 import { userErrorText } from "../../lib/error-sentences";
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -1383,6 +1384,7 @@ function PurchaseOrderDetailReadOnly() {
 
         <DetailGrid>
           <DetailMain>
+            <PoRevisedDocument poId={purchaseOrder.id} received={purchaseOrder.status === "RECEIVED" || purchaseOrder.status === "PARTIALLY_RECEIVED"} version={totalOf(purchaseOrder)} />
             <RenovationDocTrail kind="po" id={id} />
             {/* Supplier */}
             <Section title="Supplier">

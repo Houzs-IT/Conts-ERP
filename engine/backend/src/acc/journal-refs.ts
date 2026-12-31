@@ -39,6 +39,7 @@
 //   MANUAL          nothing — the narration says what it is
 // ----------------------------------------------------------------------------
 
+import { billOfEntry } from '../conts/ap-invoice-change';
 import { fmtDate } from '../scm/shared/format';
 
 export type JournalRefSource = {
@@ -127,7 +128,7 @@ export async function resolveJournalRefs(sb: Db, companyId: number, entries: Jou
   /* ── Documents with a second handle: the supplier's ref, the order ─────── */
   const pis = await lookup(sb, companyId, 'purchase_invoices', 'invoice_number', 'invoice_number, supplier_invoice_ref', docsOf(['PI']), 'purchase invoices');
   if (!pis.ok) return pis;
-  const apis = await lookup(sb, companyId, 'ap_invoices', 'invoice_number', 'invoice_number, supplier_invoice_ref', docsOf(['API']), 'AP invoices');
+  const apis = await lookup(sb, companyId, 'ap_invoices', 'invoice_number', 'invoice_number, supplier_invoice_ref', [...new Set(docsOf(['API']).map(billOfEntry))], 'AP invoices');
   if (!apis.ok) return apis;
   const sis = await lookup(sb, companyId, 'sales_invoices', 'invoice_number', 'invoice_number, so_doc_no, debtor_name', docsOf(['SI']), 'sales invoices');
   if (!sis.ok) return sis;
@@ -217,7 +218,7 @@ export async function resolveJournalRefs(sb: Db, companyId: number, entries: Jou
     } else if (base === 'PI' && doc) {
       ref = { reference: doc, who: party ?? note, doc, doc2: str(pis.rows.get(doc)?.supplier_invoice_ref) };
     } else if (base === 'API' && doc) {
-      ref = { reference: doc, who: party ?? note, doc, doc2: str(apis.rows.get(doc)?.supplier_invoice_ref) };
+      ref = { reference: doc, who: party ?? note, doc, doc2: str(apis.rows.get(billOfEntry(doc))?.supplier_invoice_ref) };
     } else if (base === 'SI' && doc) {
       const si = sis.rows.get(doc);
       ref = { reference: doc, who: party ?? str(si?.debtor_name) ?? note, doc, doc2: str(si?.so_doc_no) };
