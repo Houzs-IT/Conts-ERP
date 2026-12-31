@@ -22,12 +22,13 @@
 // this is the same job on the other side of the money.
 // ----------------------------------------------------------------------------
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { AlertTriangle, ArrowLeft, CheckCheck, Landmark, Link2, Plus, Undo2, Upload } from 'lucide-react';
 import {
   useBankStatements, useBankStatement,
   useBookBankReceipt, useConfirmBankReceipt, useMatchBankLine, useMatchBankGroup, useIgnoreBankLine, useUndoBankLine, useSetStatementPeriod, useAutoMatchStatement,
-  type BankLine, type BankQrSales, type BankStatement, type Reconciliation, type LedgerEntry, leftForYou } from './bank-queries';
+  type BankLine, type BankQrSales, type BankStatement, type ReceiptBlock, type Reconciliation, type LedgerEntry, leftForYou } from './bank-queries';
 import { useChargeChoices } from './settlement-queries';
 import { ICON, fmt, btn, softText, danger, good, panel, refusalText } from './settlement-ui';
 import styles from './Suppliers.module.css';
@@ -607,6 +608,23 @@ const QrSalesBlock = ({ line, qr }: { line: BankLine; qr: BankQrSales }) => {
   );
 };
 
+/* ── Why a receipt's money is not in the books (finance, 31 Dec 2026) ──────────
+   TC-HOR-2611-055 was confirmed from its line, its order was still a draft, and
+   the reason disappeared with the row when it moved to No entry found. The
+   server works the reason out on every read, so it stays until it is put right. */
+const BlockNote = ({ title, children, block }: { title: string; children: ReactNode; block: ReceiptBlock }) => (
+  <div role="note" className={look.blockNote}>
+    <b>{title}</b>
+    <div>{children}</div>
+    {(block.orderNo || block.selfCheck) && (
+      <div className={look.blockLinks}>
+        {block.orderNo && <span>Open <EntryDocument text={block.orderNo} /></span>}
+        {block.selfCheck && <Link to="/scm/accounting?tab=check">Open Self-check</Link>}
+      </div>
+    )}
+  </div>
+);
+
 export const OpenLine = ({ line, isPicked = false, onPick, onRecordJournal }: {
   line: BankLine; isPicked?: boolean; onPick?: () => void;
   /** No entry found: record the movement as a manual journal (BankRecordJournal). Offered only where the month allows it. */
@@ -619,6 +637,7 @@ export const OpenLine = ({ line, isPicked = false, onPick, onRecordJournal }: {
   /* Which waiting receipt this money in is (finance, 21 Dec 2026). Nothing pre-picked, as with entries. */
   const [receipt, setReceipt] = useState<number | null>(null);
   const receipts = line.receiptCandidates ?? [];
+  const receiptBlock = receipts.find((r) => r.id === receipt)?.blocked ?? null;
   /* Seeded from what the MATCHER decided, never from "the first candidate" —
      the two are different answers, and the wrong one books money against the
      wrong statement while looking exactly as confident.
@@ -810,6 +829,11 @@ export const OpenLine = ({ line, isPicked = false, onPick, onRecordJournal }: {
         {/* MONEY IN A RECEIPT IS WAITING FOR (finance, 21 Dec 2026: draft the entry when the money is recorded, and
             confirm it from the bank — on its own when only one fits and the bank names the customer, picked here
             otherwise). Confirming gives the receipt its number on this bank, posts its entry, and matches the line. */}
+        {!asking && (line.confirmedReceipts ?? []).map((r) => (
+          <BlockNote key={r.id} title="Receipt confirmed, but not in the books yet" block={r.blocked}>
+            <ReceiptNumber receipt={r} />{r.customerName ? ` (${r.customerName})` : ''} could be this money. {r.blocked.why} {r.blocked.fix} Then come back and match this line.
+          </BlockNote>
+        ))}
         {receipts.length > 0 && !asking && (
           <div style={{ display: 'grid', gap: 4, marginTop: 4 }}>
             <span className={grid.sub}>Official receipt{receipts.length === 1 ? '' : 's'} waiting for this money:</span>
@@ -830,11 +854,16 @@ export const OpenLine = ({ line, isPicked = false, onPick, onRecordJournal }: {
                 </span>
               </label>
             ))}
-            <button type="button" style={btn(true, receipt === null || confirmReceipt.isPending)}
+            {receiptBlock && (
+              <BlockNote title="This receipt cannot reach the books yet" block={receiptBlock}>
+                {receiptBlock.why} If you confirm now, the receipt is confirmed but this bank line stays open. {receiptBlock.fix}
+              </BlockNote>
+            )}
+            <button type="button" style={btn(receiptBlock === null, receipt === null || confirmReceipt.isPending)}
               disabled={receipt === null || confirmReceipt.isPending}
               title="Confirms the receipt on this bank, posts its drafted entry, and matches this line to it"
               onClick={() => { if (receipt != null) confirmReceipt.mutate({ lineId: line.id, receiptId: receipt }); }}>
-              <CheckCheck {...ICON} /> {confirmReceipt.isPending ? 'Confirming…' : 'This is it, confirm'}
+              <CheckCheck {...ICON} /> {confirmReceipt.isPending ? 'Confirming…' : receiptBlock ? 'Confirm the receipt anyway' : 'This is it, confirm'}
             </button>
             {confirmReceipt.data?.note && <span className={grid.sub}>{confirmReceipt.data.note}</span>}
           </div>

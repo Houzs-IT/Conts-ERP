@@ -32,6 +32,7 @@ import { lockedRefusal, monthAsDate, monthFromDate } from '../../acc/bank-lock';
 import { reconcileBankStatement, type StatementMovement } from '../../acc/bank-reconcile';
 import { ENTRY_PAID_LATER_DAYS, entryCandidatesFor, olderPaymentsWaiting, withDetail, type EntryCandidate } from '../../acc/bank-match';
 import { loadWaitingReceipts, receiptCandidatesFor, receiptWindow, type ReceiptCandidate } from '../../acc/bank-receipt-match';
+import { explainReceipts, type BlockedReceipt, type ReceiptBlock } from '../../acc/bank-receipt-blocked';
 import { lineForRepeats, repeatsAmong } from '../../acc/bank-repeats';
 import { withJournalRefs } from '../../acc/journal-refs';
 import {
@@ -596,14 +597,24 @@ export const bankMonthDetail = bankGuard(async (c) => {
      bank and matches the line to the entry it posts (POST /bank/lines/:id/confirm-receipt). */
   const openIn = decided.filter((l) => String(l.state) === 'OPEN' && String(l.kind) === 'OTHER' && Number(l.amount_sen ?? 0) > 0);
   const receiptsOffered = new Map<number, ReceiptCandidate[]>();
+  /* What stops a receipt's money reaching the books, said on its line (finance, 31 Dec 2026): a receipt confirmed and
+     never posted, and a waiting one whose posting would be refused. */
+  let confirmedOf = new Map<number, BlockedReceipt[]>();
+  let waitingBlockOf = new Map<number, ReceiptBlock>();
   const rWindow = receiptWindow(openIn.map((l) => dayOf(l.booked_on) ?? ''));
   if (rWindow) {
     const waiting = await loadWaitingReceipts(sb, co.companyId, rWindow.from, rWindow.to);
     if (!waiting.ok) return c.json({ error: 'load_failed', reason: waiting.reason }, 500);
-    for (const l of openIn) {
-      const fits = receiptCandidatesFor({ bookedOn: dayOf(l.booked_on) ?? '', amountSen: Number(l.amount_sen ?? 0), text: `${textOf(l.description) ?? ''} ${textOf(l.reference) ?? ''}` }, waiting.receipts);
-      if (fits.length > 0) receiptsOffered.set(Number(l.id), fits);
+    const asked = openIn.map((l) => ({
+      id: Number(l.id), bookedOn: dayOf(l.booked_on) ?? '', amountSen: Number(l.amount_sen ?? 0), text: `${textOf(l.description) ?? ''} ${textOf(l.reference) ?? ''}`,
+    }));
+    for (const l of asked) {
+      const fits = receiptCandidatesFor(l, waiting.receipts);
+      if (fits.length > 0) receiptsOffered.set(l.id, fits);
     }
+    ({ confirmedOf, waitingBlockOf } = await explainReceipts(sb, {
+      companyId: co.companyId, accountCode, from: rWindow.from, to: rWindow.to, lines: asked, offered: receiptsOffered,
+    }));
   }
   /* The payment vouchers the list below hides because they are older than the
      first statement — still unpaid as far as any bank line says (owner
@@ -654,7 +665,8 @@ export const bankMonthDetail = bankGuard(async (c) => {
            as the single-file view, from the same function. */
         entryCandidates: withDetail(offered.get(Number(l.id)) ?? [],
           `${textOf(l.description) ?? ''} ${textOf(l.reference) ?? ''}`, details.detailOf),
-        receiptCandidates: receiptsOffered.get(Number(l.id)) ?? [],
+        receiptCandidates: (receiptsOffered.get(Number(l.id)) ?? []).map((r) => ({ ...r, blocked: waitingBlockOf.get(r.id) ?? null })),
+        confirmedReceipts: confirmedOf.get(Number(l.id)) ?? [],
       };
     }),
     unmatchedEntries,
