@@ -35,6 +35,7 @@ import {
   useSuppliers,
   useSupplierDetail,
   useSuppliersForMaterial,
+  useFetchSupplierDetail,
   type BindingRow,
   type MaterialKind,
 } from '../../vendor/scm/lib/suppliers-queries';
@@ -42,9 +43,12 @@ import { contentKeyFor, outcomeOfError, unansweredSaveQuestion, useContentBoundI
 import { serviceConfirm } from '../../vendor/scm/lib/dialog-service';
 import { readScmHandoff, removeScmHandoff, writeScmHandoff } from '../../lib/scmHandoffStorage';
 import {
-  useMfgProductSearch, useMfgProductsByCodes, useMfgProductCount, useSupplierSkus, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel,
+  useMfgProductSearch, useMfgProductsByCodes, useMfgProductCount, useSupplierSkus, useFetchSupplierSkus, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel,
   type MfgProductRow,
 } from '../../vendor/scm/lib/mfg-products-queries';
+import { pickableBindings } from '../../vendor/scm/lib/pickable-bindings';
+import { rematchLinesToCreditor } from './po-creditor-rematch';
+import { CreditorRematchSummary } from './CreditorRematchSummary';
 import { useDebouncedValue } from '../../vendor/scm/lib/hooks';
 import { activeOptions, maintPickerValues, fmtMoneySen } from '@2990s/shared';
 import { useFabricTrackings, fabricOptionLabel } from '../../vendor/scm/lib/fabric-queries';
@@ -55,6 +59,7 @@ import { cleanProjectName } from '../../conts/pickerRows';
 import { useProjectOptions } from '../../conts/projectLimitQueries';
 import { useWarehouses } from '../../vendor/scm/lib/inventory-queries';
 import { sortByText, sortByNumeric, byText } from '../../vendor/scm/lib/sort-options';
+import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import {
   computeMfgPoUnitCost,
   type MfgFabricTier,
@@ -191,6 +196,8 @@ export const ProductionOrderNew = () => {
   // ── Data ────────────────────────────────────────────────────────────
   const suppliers       = useSuppliers({ status: 'ACTIVE' });
   const supplierDetail  = useSupplierDetail(supplierId || null);
+  const fetchSupplierDetail = useFetchSupplierDetail();
+  const fetchSupplierSkus = useFetchSupplierSkus();
   const warehouses      = useWarehouses();
   const supplier        = supplierDetail.data?.supplier ?? null;
   const bindings        = useMemo(() => supplierDetail.data?.bindings ?? [], [supplierDetail.data?.bindings]);
@@ -639,7 +646,51 @@ export const ProductionOrderNew = () => {
   // ── Helpers ─────────────────────────────────────────────────────────
   const setLine  = (rid: string, patch: Partial<DraftLine>) =>
     setLines((prev) => prev.map((l) => (l.rid === rid ? { ...l, ...patch } : l)));
-  const addLine  = () => setLines((prev) => [...prev, { ...newLine(), warehouseId: purchaseLocationId || undefined, deliveryDate: expectedAt || undefined }]);
+  const blankLine = (): DraftLine => ({ ...newLine(), warehouseId: purchaseLocationId || undefined, deliveryDate: expectedAt || undefined });
+  const addLine  = () => setLines((prev) => [...prev, blankLine()]);
+
+  const confirmRemoveSupplier = async (itemCount: number): Promise<void> => {
+    const proceed = await serviceConfirm({
+      title: 'Remove supplier?',
+      body: `The ${itemCount} item line${itemCount === 1 ? '' : 's'} below will be removed, because their supplier SKU and price belong to the current supplier.`,
+      confirmLabel: 'Remove lines',
+      danger: true,
+    });
+    if (!proceed) return;
+    setLines([blankLine()]);
+    setPendingItemPick(null);
+    setSupplierId('');
+  };
+
+  const confirmChangeSupplier = async (nextSupplierId: string): Promise<void> => {
+    try {
+      const [next, nextSkus] = await Promise.all([fetchSupplierDetail(nextSupplierId), fetchSupplierSkus(nextSupplierId)]);
+      const { kept, removed } = rematchLinesToCreditor(
+        lines, next.bindings, pickableBindings(next.bindings, nextSkus), next.supplier.code,
+      );
+      const proceed = await serviceConfirm({
+        title: 'Change supplier?',
+        body: <CreditorRematchSummary creditorName={next.supplier.name} kept={kept} removed={removed} />,
+        confirmLabel: removed.length > 0 ? `Change and remove ${removed.length}` : 'Change supplier',
+        danger: removed.length > 0,
+      });
+      if (!proceed) return;
+      setLines(kept.length > 0 ? kept : [blankLine()]);
+      setPendingItemPick(null);
+      setSupplierId(nextSupplierId);
+    } catch (e) {
+      void notify({ title: 'Could not load the supplier’s items', body: userErrorText(e, 'Try again.'), tone: 'error' });
+    }
+  };
+
+  const changeSupplier = async (nextSupplierId: string): Promise<void> => {
+    if (nextSupplierId === supplierId) return;
+    const itemCount = lines.filter((l) => l.itemCode.trim()).length;
+    // With no supplier yet the lines hold no supplier's price, and an item nobody sells may be bought from anyone.
+    if (!supplierId || itemCount === 0) setSupplierId(nextSupplierId);
+    else if (nextSupplierId) await confirmChangeSupplier(nextSupplierId);
+    else await confirmRemoveSupplier(itemCount);
+  };
   const dropLine = (rid: string) => setLines((prev) =>
     prev.length === 1 ? [newLine()] : prev.filter((l) => l.rid !== rid),
   );
@@ -898,16 +949,15 @@ export const ProductionOrderNew = () => {
             {/* LEFT column */}
             <label className={styles.field}>
               <span className={`${styles.fieldLabel} ${styles.fieldLabelReq}`}>Done by <span className={styles.req}>*</span></span>
-              <select
-                value={supplierId}
-                onChange={(e) => setSupplierId(e.target.value)}
+              <SearchableSelect
                 className={styles.fieldInput}
-              >
-                <option value="">— Pick a supplier —</option>
-                {sortByText(suppliers.data ?? []).map((s) => (
-                  <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
-                ))}
-              </select>
+                value={supplierId}
+                onChange={(nextSupplierId) => void changeSupplier(nextSupplierId)}
+                clearable
+                placeholder="Type a supplier code or name"
+                ariaLabel="Done by"
+                options={sortByText(suppliers.data ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` }))}
+              />
             </label>
 
             {/* RIGHT column */}

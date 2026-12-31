@@ -4,6 +4,8 @@ import { Button } from '../../components/Button';
 import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { useSuppliers, useCreateBinding } from '../../vendor/scm/lib/suppliers-queries';
 import { userErrorText } from '../../lib/error-sentences';
+import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
+import fieldStyles from './ProductModels.module.css';
 
 /* B2 — add a supplier binding for this SKU without leaving the product drawer.
    Reuses the same create-binding mutation the Supplier side uses (POST
@@ -61,7 +63,7 @@ export const AddSupplierBinding = ({ productCode, productName, hasBindings }: { 
   };
   const inputBox: React.CSSProperties = {
     background: 'rgb(var(--eng-surface))', border: '1px solid rgb(var(--eng-border-strong))', borderRadius: 'var(--radius-sm)',
-    padding: '4px 8px', fontSize: 'var(--fs-13)', outline: 'none',
+    padding: '6px 9px', fontSize: 'var(--fs-13)', outline: 'none',
   };
   const fieldLabel: React.CSSProperties = {
     fontSize: 'var(--fs-11)', fontWeight: 700, textTransform: 'uppercase',
@@ -80,17 +82,18 @@ export const AddSupplierBinding = ({ productCode, productName, hasBindings }: { 
   return (
     <div style={{ marginTop: 'var(--space-2)', padding: 'var(--space-3)', background: 'rgb(var(--eng-surface))', border: '1px solid rgb(var(--eng-border-strong))', borderRadius: 'var(--radius-sm)' }}>
       <div style={{ display: 'flex', gap: 'var(--space-3)', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-        <div style={{ minWidth: 200 }}>
+        <div style={{ width: 300, maxWidth: '100%' }}>
           <label style={fieldLabel}>Supplier</label>
-          <select
-            aria-label="Supplier"
-            value={supplierId}
-            onChange={(e) => setSupplierId(e.target.value)}
-            style={{ ...inputBox, minWidth: 200 }}
-          >
-            <option value="">{suppliers.isLoading ? 'Loading…' : 'Select supplier…'}</option>
-            {list.map((s) => <option key={s.id} value={s.id}>{s.name} ({s.code})</option>)}
-          </select>
+          <div className={fieldStyles.compactField}>
+            <SearchableSelect
+              value={supplierId}
+              onChange={setSupplierId}
+              clearable
+              placeholder={suppliers.isLoading ? 'Loading…' : 'Type a supplier code or name'}
+              ariaLabel="Supplier"
+              options={list.map((s) => ({ value: s.id, label: `${s.name} (${s.code})` }))}
+            />
+          </div>
         </div>
         <div>
           <label style={fieldLabel}>Supplier SKU</label>

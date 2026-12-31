@@ -33,6 +33,7 @@ import { resolveSizeInfo } from '../../vendor/scm/lib/size-info';
 import { SkuPreviewStrip } from '../../vendor/scm/components/SkuPreviewStrip';
 import { composeSupplierSku } from '../../vendor/scm/lib/supplier-sku-helpers';
 import { MultiSupplierPicker } from '../../vendor/scm/components/MultiSupplierPicker';
+import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { useConfirm } from '../../vendor/scm/components/ConfirmDialog';
@@ -1326,14 +1327,19 @@ function ModelRowCard({
           };
           return (
             <div key={si} style={{ display: 'flex', alignItems: 'flex-end', gap: 'var(--space-3)', flexWrap: 'wrap', marginTop: si > 0 ? 6 : 0 }}>
-              <label className={styles.compactField} style={{ minWidth: 220 }}>
+              <label className={styles.compactField} style={{ width: 300, maxWidth: '100%' }}>
                 <span>{si === 0 ? 'Supplier (optional)' : `Supplier ${si + 1}`}</span>
-                <select value={sup.supplierId} onChange={(e) => patchSup({ supplierId: e.target.value })}>
-                  <option value="">— None —</option>
-                  {sortByText(suppliers).map((s) => (
-                    <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
-                  ))}
-                </select>
+                <SearchableSelect
+                  value={sup.supplierId}
+                  onChange={(supplierId) => patchSup({ supplierId })}
+                  clearable
+                  placeholder="Type a supplier code or name"
+                  ariaLabel="Supplier"
+                  options={[
+                    { value: '', label: '— None —' },
+                    ...sortByText(suppliers).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` })),
+                  ]}
+                />
               </label>
               {sup.supplierId && (
                 <>

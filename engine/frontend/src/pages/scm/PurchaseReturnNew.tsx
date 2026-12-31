@@ -44,6 +44,7 @@ import { usePurchaseOrderDetail, useSuppliers } from '../../vendor/scm/lib/suppl
 import { useMfgProducts, useMaintenanceConfig, useSpecialAddons, mfgCategoryLabel } from '../../vendor/scm/lib/mfg-products-queries';
 import { useDebouncedValue } from '../../vendor/scm/lib/hooks';
 import { sortByText, sortByNumeric } from '../../vendor/scm/lib/sort-options';
+import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import { ItemGroupPill } from '../../vendor/scm/lib/category-badges';
 import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { NumberInput } from '../../vendor/scm/components/NumberInput';
@@ -388,12 +389,15 @@ export const PurchaseReturnNew = () => {
               {grn || po ? (
                 <input type="text" readOnly value={supplierName} className={styles.fieldInput} style={{ background: 'var(--c-cream)', color: 'var(--fg-muted)' }} />
               ) : (
-                <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className={styles.fieldInput} required>
-                  <option value="">— Pick a supplier —</option>
-                  {sortByText(suppliersQ.data ?? []).map((s) => (
-                    <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
-                  ))}
-                </select>
+                <SearchableSelect
+                  className={styles.fieldInput}
+                  value={supplierId}
+                  onChange={setSupplierId}
+                  clearable
+                  placeholder="Type a supplier code or name"
+                  ariaLabel="Supplier"
+                  options={sortByText(suppliersQ.data ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` }))}
+                />
               )}
             </label>
             <label className={styles.field}>

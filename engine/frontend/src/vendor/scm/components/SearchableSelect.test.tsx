@@ -171,3 +171,58 @@ describe("SearchableSelect opening with a value", () => {
     expect(Array.from(menu().querySelectorAll("li")).map((li) => li.textContent)).toEqual(["HOOKKA · HOOKKA INDUSTRIES"]);
   });
 });
+
+describe("keyboard", () => {
+  test("Enter picks the first match after typing", () => {
+    const onChange = vi.fn();
+    render(<SearchableSelect value="" onChange={onChange} options={many} />);
+    openMenu();
+    const box = screen.getByRole("textbox");
+    fireEvent.change(box, { target: { value: "Product 35" } });
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    fireEvent.keyDown(box, { key: "ArrowUp" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("P35");
+  });
+
+  test("Enter on a box just opened picks nothing", () => {
+    const onChange = vi.fn();
+    render(<SearchableSelect value="" onChange={onChange} options={many} />);
+    openMenu();
+    fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  test("the arrows start from the saved value, even past the first page", () => {
+    const onChange = vi.fn();
+    render(<SearchableSelect value="P200" onChange={onChange} options={many} />);
+    openMenu();
+    const box = screen.getByRole("textbox");
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("P201");
+  });
+
+  test("Esc closes the list and keeps the value", () => {
+    const onChange = vi.fn();
+    render(<SearchableSelect value="P1" onChange={onChange} options={many} clearable />);
+    openMenu();
+    const box = screen.getByRole("textbox");
+    fireEvent.change(box, { target: { value: "" } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    fireEvent.blur(box);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(document.querySelector("ul")).toBeNull();
+  });
+
+  test("Enter does not pick a stale row while a server search is typed", () => {
+    const onChange = vi.fn();
+    render(<SearchableSelect value="" onChange={onChange} options={many} onSearchChange={() => {}} />);
+    openMenu();
+    const box = screen.getByRole("textbox");
+    fireEvent.change(box, { target: { value: "new term" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onChange).not.toHaveBeenCalled();
+  });
+});

@@ -49,6 +49,7 @@ import { NumberInput } from '../../vendor/scm/components/NumberInput';
 import { DiscountInput } from '../../vendor/scm/components/DiscountInput';
 import { ActionResultDialog } from '../../vendor/scm/components/ActionResultDialog';
 import { sortByText } from '../../vendor/scm/lib/sort-options';
+import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import styles from './SalesOrderDetail.module.css';
 import { PageHeader } from '../../components/Layout';
 import { computeTotalHeight, isTotalHeightCategory, isTotalHeightPart } from '../../vendor/shared/total-height';
@@ -372,16 +373,15 @@ export const PurchaseConsignmentOrderNew = () => {
           <div className={styles.formGrid2}>
             <label className={styles.field}>
               <span className={styles.fieldLabel}>Creditor *</span>
-              <select
-                value={supplierId}
-                onChange={(e) => setSupplierId(e.target.value)}
+              <SearchableSelect
                 className={styles.fieldInput}
-              >
-                <option value="">— Pick a supplier —</option>
-                {sortByText(suppliers.data ?? []).map((s) => (
-                  <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
-                ))}
-              </select>
+                value={supplierId}
+                onChange={setSupplierId}
+                clearable
+                placeholder="Type a supplier code or name"
+                ariaLabel="Supplier"
+                options={sortByText(suppliers.data ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` }))}
+              />
             </label>
 
             <label className={styles.field}>

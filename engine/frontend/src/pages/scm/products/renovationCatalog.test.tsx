@@ -334,14 +334,16 @@ describe('AddSupplierBinding — first supplier', () => {
   test('defaults to main when the SKU has no supplier yet', () => {
     wrap(<AddSupplierBinding productCode="HK-1" productName="Hacking" hasBindings={false} />);
     fireEvent.click(screen.getByText('+ Add supplier price'));
-    fireEvent.change(screen.getByLabelText('Supplier'), { target: { value: 'sup-1' } });
+    fireEvent.focus(screen.getByLabelText('Supplier'));
+    fireEvent.mouseDown(screen.getByText('Ah Seng Renovation (S1)'));
     fireEvent.click(screen.getByText('Add'));
     expect(h.bind.mock.calls[0][0]).toMatchObject({ isMainSupplier: true });
   });
   test('stays secondary by default once the SKU has a supplier', () => {
     wrap(<AddSupplierBinding productCode="HK-1" productName="Hacking" hasBindings />);
     fireEvent.click(screen.getByText('+ Add supplier price'));
-    fireEvent.change(screen.getByLabelText('Supplier'), { target: { value: 'sup-1' } });
+    fireEvent.focus(screen.getByLabelText('Supplier'));
+    fireEvent.mouseDown(screen.getByText('Ah Seng Renovation (S1)'));
     fireEvent.click(screen.getByText('Add'));
     expect(h.bind.mock.calls[0][0]).toMatchObject({ isMainSupplier: false });
   });

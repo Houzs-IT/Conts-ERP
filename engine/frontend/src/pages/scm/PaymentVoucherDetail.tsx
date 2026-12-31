@@ -56,6 +56,7 @@ import { useAuth as useHouzsAuth } from '../../auth/AuthContext';
 import { canUseLedger } from '../../conts/ledger';
 import { failureNotice } from '../../conts/setupPages';
 import { departmentOf } from '../../conts/department';
+import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import { MoneyInput } from '../../vendor/scm/components/MoneyInput';
 import { DateField } from '../../vendor/scm/components/DateField';
 import { AccountSelect } from '../../vendor/scm/components/AccountSelect';
@@ -849,12 +850,19 @@ export const PaymentVoucherDetail = () => {
               {!isRefundPv && (<>
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>Supplier {purpose === 'SUPPLIER_PAYMENT' ? '*' : '(optional)'}</span>
-                <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)} className={styles.fieldInput} disabled={suppliersQ.isLoading}>
-                  <option value="">— None (free-text payee) —</option>
-                  {sortByText(suppliersQ.data ?? []).map((s) => (
-                    <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
-                  ))}
-                </select>
+                <SearchableSelect
+                  className={styles.fieldInput}
+                  value={supplierId}
+                  onChange={setSupplierId}
+                  clearable
+                  disabled={suppliersQ.isLoading}
+                  placeholder="Type a supplier code or name"
+                  ariaLabel="Supplier"
+                  options={[
+                    { value: '', label: '— None (free-text payee) —' },
+                    ...sortByText(suppliersQ.data ?? []).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` })),
+                  ]}
+                />
               </label>
               <label className={styles.field}>
                 <span className={styles.fieldLabel}>Type</span>

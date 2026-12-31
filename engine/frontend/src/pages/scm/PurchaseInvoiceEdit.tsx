@@ -66,6 +66,7 @@ import { useMfgProducts, useMaintenanceConfig, useSpecialAddons } from '../../ve
 import { useFabricTrackings } from '../../vendor/scm/lib/fabric-queries';
 import { useWarehouses } from '../../vendor/scm/lib/inventory-queries';
 import { sortByText } from '../../vendor/scm/lib/sort-options';
+import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import {
   computeMfgPoUnitCost,
   type MfgFabricTier,
@@ -935,13 +936,16 @@ const SupplierCard = ({
           <label className={styles.field} style={{ gridColumn: 'span 2' }}>
             <span className={styles.fieldLabel}>Supplier *</span>
             <span className={styles.selectWrap}>
-              <select className={styles.fieldSelect} value={draft.supplierId} disabled={locked}
-                onChange={(e) => onField('supplierId', e.target.value)}>
-                <option value="">— Pick supplier —</option>
-                {sortByText(suppliers).map((s) => (
-                  <option key={s.id} value={s.id}>{s.code} · {s.name}</option>
-                ))}
-              </select>
+              <SearchableSelect
+                className={styles.fieldSelect}
+                value={draft.supplierId}
+                onChange={(supplierId) => onField('supplierId', supplierId)}
+                clearable
+                disabled={locked}
+                placeholder="Type a supplier code or name"
+                ariaLabel="Supplier"
+                options={sortByText(suppliers).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` }))}
+              />
               <ChevronDown size={14} strokeWidth={1.75} className={styles.selectChevron} />
             </span>
           </label>

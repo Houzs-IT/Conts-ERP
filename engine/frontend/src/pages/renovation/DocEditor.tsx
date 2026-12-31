@@ -9,6 +9,7 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, LayoutGrid, Plus, Search
 import { formatRm, lineAmounts, parseMeasureMilli, type RenoLineKind } from '../../vendor/shared/renovation-money';
 import { RENO_STAGES, STAGE_LABEL } from '../../vendor/shared/renovation-stages';
 import { cleanNumericText, hasFraction } from '../../vendor/scm/components/NumberInput';
+import { SearchableSelect } from '../../vendor/scm/components/SearchableSelect';
 import { useSuppliers } from '../../vendor/scm/lib/suppliers-queries';
 import { useRenovationCatalog } from '../../vendor/scm/lib/renovation-catalog-queries';
 import { searchProducts, type DocLine, type DocSection, type ProductPick } from '../../lib/renovation/api';
@@ -256,10 +257,16 @@ function LineExtras({ line, disabled, showCost, onChange, suppliers }: Pick<Line
       )}
       {priced && showCost && (
         <label className="col-span-2 flex flex-col gap-0.5 text-[11px] text-ink-muted sm:col-span-2">Supplier (PO party)
-          <select className={inputCls} disabled={disabled} value={line.supplierId ?? ''} onChange={(e) => onChange({ supplierId: e.target.value || null })}>
-            <option value="">— none —</option>
-            {suppliers.map((s) => <option key={s.id} value={s.id}>{s.code} · {s.name}</option>)}
-          </select>
+          <SearchableSelect
+            className={inputCls}
+            value={line.supplierId ?? ''}
+            onChange={(supplierId) => onChange({ supplierId: supplierId || null })}
+            clearable
+            disabled={disabled}
+            placeholder="Type a supplier code or name"
+            ariaLabel="Supplier"
+            options={[{ value: '', label: '— none —' }, ...suppliers.map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` }))]}
+          />
         </label>
       )}
       {priced && showCost && (

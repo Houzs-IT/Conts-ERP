@@ -27,7 +27,8 @@ describe('AddSupplierBinding', () => {
   it('opens the form and creates a mfg_product binding for the chosen supplier', () => {
     render(<AddSupplierBinding productCode="ZOFIA-(S)" productName="ZOFIA BEDFRAME" />);
     fireEvent.click(screen.getByText('+ Add supplier price'));
-    fireEvent.change(screen.getByLabelText('Supplier'), { target: { value: 'sup-1' } });
+    fireEvent.focus(screen.getByLabelText('Supplier'));
+    fireEvent.mouseDown(screen.getByText('HOOKKA (400-H004)'));
     fireEvent.click(screen.getByText('Add'));
     expect(h.mutate).toHaveBeenCalledTimes(1);
     const [payload] = h.mutate.mock.calls[0];

@@ -1714,7 +1714,7 @@ const SupplierCard = ({
                 value={draft.supplierId}
                 disabled={inheritedLocked}
                 onChange={(v) => onField('supplierId', v)}
-                placeholder="— Pick supplier —"
+                placeholder="Type a supplier code or name"
                 options={sortByText(suppliers).map((s) => ({ value: s.id, label: `${s.code} · ${s.name}` }))}
               />
               <ChevronDown size={14} strokeWidth={1.75} className={styles.selectChevron} />
