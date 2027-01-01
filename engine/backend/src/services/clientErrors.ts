@@ -1,6 +1,6 @@
 import { withoutLinkKeys } from "../lib/link-tokens";
 import type { Env } from "../types";
-import { sendEmail, publicUrl } from "./email";
+import { sendEmail } from "./email";
 
 // ---------------------------------------------------------------------------
 // Daily client-error digest -- the "visible within a day" half of the
@@ -44,7 +44,6 @@ export function clientErrorDigestHtml(p: {
   rows: DigestRow[];
   totalErrors: number;
   totalOccurrences: number;
-  link: string;
 }): string {
   const tr = p.rows
     .map(
@@ -72,15 +71,10 @@ export function clientErrorDigestHtml(p: {
         </thead>
         <tbody>${tr}</tbody>
       </table>
-      <p style="margin:24px 0">
-        <a href="${escapeHtml(p.link)}"
-           style="display:inline-block;padding:12px 22px;background:#a16a2e;color:#fff;border-radius:6px;text-decoration:none;font-weight:600">
-          Open System Health
-        </a>
-      </p>
-      <p style="color:#777;font-size:12px">
-        Automated daily digest from the self-hosted client error reporter. Stacks
-        and per-user detail are in the client_errors table / System Health page.
+      <p style="margin:24px 0 0;color:#777;font-size:12px">
+        Automated daily digest from the self-hosted client error reporter. The IT
+        team sees the same errors in IT Support, under System health
+        (support.houzscentury.com).
       </p>
     </div>`;
 }
@@ -155,7 +149,6 @@ export async function runClientErrorDigest(
     rows,
     totalErrors: errors,
     totalOccurrences: occurrences,
-    link: publicUrl(env, "/system-health"),
   });
 
   const result = await sendEmail(env, {

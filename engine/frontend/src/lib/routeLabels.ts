@@ -33,7 +33,8 @@ const ROUTE_LABELS: Array<[RegExp, string]> = [
   [/^\/mail-center\/.+$/, "Mail center"],
   [/^\/mail-center$/, "Mail center"],
   [/^\/agents$/, "Agent console"],
-  [/^\/system-health$/, "System health"],
+  [/^\/system-health$/, "System health moved"],
+  [/^\/audit-trail$/, "Who changed what"],
   [/^\/reports\/fair-report$/, "Sales report"],
   // The Supply Chain hub is a single-segment route, so it never reaches the
   // /scm/* segment table below (which needs a 2nd segment). Curate it here —

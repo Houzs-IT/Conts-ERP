@@ -27,7 +27,7 @@ export type ChannelSync = 'queued' | 'not_linked' | 'failed' | null | undefined;
 export function channelNote(c: ChannelSync, what: 'released' | 'held' | 'moved'): string {
   if (c === 'queued') return what === 'released' ? 'The dates are waiting to send: they reopen on the channels shortly.' : what === 'held' ? 'The dates are waiting to send: they close on the channels shortly.' : 'The new dates are waiting to send to the channels.';
   if (c === 'not_linked') return 'This unit is not linked to any channel, so no channel was updated.';
-  if (c === 'failed') return 'The channels were not updated. See System health.';
+  if (c === 'failed') return 'The channels were not updated. See Integrations.';
   return '';
 }
 

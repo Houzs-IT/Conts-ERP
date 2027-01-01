@@ -4,7 +4,7 @@ import type { Check } from './systemHealth';
 import { peopleWithAccess } from './access';
 
 /**
- * Emails the people responsible when a System health card turns red, and again when it is back to normal (CONTS-0005: Host
+ * Emails the people responsible when a health check turns red, and again when it is back to normal (CONTS-0005: Host
  * Platform warned of the 22 Oct Booking.com outage at once; Conts said nothing until someone opened the page).
  * Runs on the 5-minute health report (functions/api/system/health/hub-report.ts), so it needs no worker of its own.
  *
@@ -13,7 +13,7 @@ import { peopleWithAccess } from './access';
  * problems is told on the first report, since a person published it. Each card's last state is kept in settings
  * under health.alert.<key> (the Settings screen reads only its own keys), so an incident is announced once and
  * its end once, whichever browser or worker measured it. A problem with the booking channels stops business and
- * goes to management; anything else goes to whoever holds Full on System health by name, the tick on the whole
+ * goes to management; anything else goes to whoever holds Full on History (area `health`) by name, the tick on the whole
  * System category not counting (management when nobody does).
  */
 const PREFIX = 'health.alert.';
@@ -45,6 +45,14 @@ const myt = (iso: string) => {
 /** The cards about reservations arriving or prices and dates reaching the booking sites. */
 const STOPS_BUSINESS = new Set(['channels', 'channex', 'bookings', 'queue', 'hostplatform']);
 
+/** The screen here where the fault is seen or fixed. The health page itself is in IT Support, which most of the people told
+ *  cannot open, so the message says everything and never sends them there. */
+function whereToFix(key: string): { say: string; path: string } | null {
+  if (STOPS_BUSINESS.has(key) || key === 'whatsapp') return { say: 'Open Integrations', path: '/system/integrations' };
+  if (key === 'email' || key === 'emails_24h') return { say: 'The emails that did not go out', path: '/system/messages-not-sent' };
+  return null;
+}
+
 async function alertTarget(env: Env, key: string) {
   if (!STOPS_BUSINESS.has(key)) {
     const named = (await peopleWithAccess(env, 'health', 'full', true)).filter(p => p.kind === 'staff').map(p => p.id);
@@ -63,7 +71,6 @@ export async function alertOnChanges(env: Env, checks: Check[], origin: string):
       try { return [r.key.slice(PREFIX.length), JSON.parse(r.value) as Seen] as const; } catch { return [r.key.slice(PREFIX.length), null] as const; }
     }));
     const now = nowIso();
-    const page = `${origin}/system/health`;
     const changed: { key: string; value: string; updated_at: string }[] = [];
     const sent: string[] = [];
     for (const c of checks) {
@@ -73,14 +80,16 @@ export async function alertOnChanges(env: Env, checks: Check[], origin: string):
       if (!send) continue;
       const channel = c.key === 'channels';
       const title = send === 'alert'
-        ? (channel ? `Channel problem: ${c.summary}` : `System health: ${c.label} needs attention`)
-        : (channel ? 'Channels are working again' : `System health: ${c.label} is working again`);
+        ? (channel ? `Channel problem: ${c.summary}` : `${c.label} needs attention`)
+        : (channel ? 'Channels are working again' : `${c.label} is working again`);
+      const fix = whereToFix(c.key);
+      const open = fix ? `${fix.say}: ${origin}${fix.path}` : 'The IT team sees the rest in IT Support, under System health.';
       const body = send === 'alert'
-        ? [`${c.summary}.`, c.detail, `Since ${myt(next.since)} (Malaysia time). See ${page}`].filter(Boolean).join('\n\n')
-        : `Back to normal at ${myt(now)} (Malaysia time), after it started at ${myt(prev!.since)}. See ${page}`;
+        ? [`${c.summary}.`, c.detail, `In The Conts ERP since ${myt(next.since)} (Malaysia time).`, open].filter(Boolean).join('\n\n')
+        : `Back to normal at ${myt(now)} (Malaysia time), after it started at ${myt(prev!.since)}. Nothing to do.`;
       // notifyUsers is quiet by design (it records its own failure); a send here is rare, one per incident edge.
       await notifyUsers(env, await alertTarget(env, c.key), {
-        kind: send === 'alert' ? 'health.alert' : 'health.recovered', title, body, link: '/system/health',
+        kind: send === 'alert' ? 'health.alert' : 'health.recovered', title, body, link: fix?.path,
         entityTable: 'system_health', entityId: c.key, dedupeKey: `health:${c.key}:${send === 'alert' ? next.since : `${prev!.since}:ok`}`, email: true,
       });
       sent.push(`${send}: ${c.label}`);

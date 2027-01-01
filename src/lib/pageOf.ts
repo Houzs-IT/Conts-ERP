@@ -27,7 +27,7 @@ const PAGES = [
   '/performance/analytics', '/performance/pricing', '/performance/reviews',
   '/communication/inbox', '/communication/automations',
   '/system/users', '/system/category-access', '/system/integrations', '/system/integrations/hostplatform',
-  '/system/settings', '/system/settings/:section', '/system/audit', '/system/health', '/system/ai-connector',
+  '/system/settings', '/system/settings/:section', '/system/audit', '/system/messages-not-sent', '/system/health', '/system/ai-connector',
   '/system/it-support', '/system/meetings',
   // Cleaners', technicians' and renovation staff's phone screens; owners have their own.
   '/portal/today', '/portal/clock', '/portal/me', '/portal/pay', '/portal/receipts', '/owner',

@@ -87,7 +87,9 @@ const UsersPage = lazyPage(() => import('./pages/UsersPage'));
 const CategoryAccessPage = lazyPage(() => import('./pages/CategoryAccessPage'));
 const IntegrationsPage = lazyPage(() => import('./pages/IntegrationsPage'));
 const HostPlatformImportPage = lazyPage(() => import('./pages/HostPlatformImportPage'));
-const SystemHealthPage = lazyPage(() => import('./pages/SystemHealthPage'));
+const HistoryPage = lazyPage(() => import('./pages/HistoryPage'));
+const MessagesNotSentPage = lazyPage(() => import('./pages/MessagesNotSentPage'));
+const SystemHealthMovedPage = lazyPage(() => import('./pages/SystemHealthMovedPage'));
 const ItSupportPage = lazyPage(() => import('./pages/ItSupportPage'));
 const MeetingsPage = lazyPage(() => import('./pages/MeetingsPage'));
 const MeetingBookPage = lazyPage(() => import('./pages/MeetingBookPage'));
@@ -427,8 +429,9 @@ function Routed() {
         <Route path="/system/integrations/hostplatform" element={<HostPlatformImportPage />} />
         <Route path="/settings" element={<SettingsHome />} />
         <Route path="/system/settings/:section?" element={<SettingsPage />} />
-        <Route path="/system/audit" element={<Navigate to="/system/health" replace />} />
-        <Route path="/system/health" element={<SystemHealthPage />} />
+        <Route path="/system/audit" element={<HistoryPage />} />
+        <Route path="/system/messages-not-sent" element={<MessagesNotSentPage />} />
+        <Route path="/system/health" element={<SystemHealthMovedPage />} />
         <Route path="/system/ai-connector" element={<AiConnectorPage />} />
         <Route path="/system/it-support" element={<ItSupportPage />} />
         <Route path="/supply/it-support" element={<ItSupportPage />} />

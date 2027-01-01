@@ -208,7 +208,9 @@ export const AREAS: Area[] = [
   { key: 'users', label: 'Users and roles', group: 'System', api: ['users', 'departments'], managed: true },
   { key: 'integrations', label: 'Integrations', group: 'System', api: ['integrations'], managed: true },
   { key: 'settings', label: 'Settings', group: 'System', api: ['settings'], managed: true },
-  { key: 'health', label: 'System health', group: 'System', api: ['system', 'audit'], managed: true },
+  // Who changed what, across the whole system. The key is older than the name: this was System health until that moved to
+  // IT Support (1 Jan 2027), and stored permissions carry it.
+  { key: 'health', label: 'History', group: 'System', api: ['system', 'audit'], managed: true },
   // Adding and changing the meeting rooms every company shares (functions/_lib/meetingsHub.ts). Booking needs nothing:
   // every desk person books. Given one by one, so no System baseline opens it; management always has it.
   // vocab-ok: meeting rooms shared with Houzs and Hookka, not rental units
@@ -369,6 +371,7 @@ export const ROUTE_AREAS: { method: string; path: RegExp; area: string | string[
   { method: 'POST', path: /^\/api\/guest-documents$/, area: 'finance', why: 'Issuing a guest receipt or invoice is money work.' },
   { method: 'POST', path: /^\/api\/guest-documents\/[^/]+\/void$/, area: 'finance', why: 'Voiding a guest receipt or invoice is money work.' },
   { method: 'POST', path: /^\/api\/maintenance\/issues\/[^/]+\/approve$/, area: 'finance', why: 'Recording an owner\'s approval of a repair quote is a money decision.' },
+  { method: 'GET', path: /^\/api\/system\/messages-not-sent$/, area: ['health', 'finance'], why: 'The bell tells Finance about messages that were not sent, and people with History read them too.' },
   { method: 'GET', path: /^\/api\/audit$/, area: null, why: 'The History panel on every record: the handler applies the area of the record asked for; the whole trail stays management and finance only.' },
   { method: 'GET', path: /^\/api\/contract-types$/, area: null, why: 'The contract type list that the Units, Owners and Contracts screens all show; changing it stays under Units.' },
   { method: 'GET', path: /^\/api\/(warehouses|suppliers|drivers|vehicles|threepl-companies)$/, area: null, why: 'Supply chain reference lists that every supply chain screen picks from.' },

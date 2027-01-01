@@ -74,7 +74,8 @@ const Notifications = lazy(() => import("./pages/Notifications").then((m) => ({ 
 const Announcements = lazy(() => import("./pages/Announcements").then((m) => ({ default: m.Announcements })));
 const Settings = lazy(() => import("./pages/Settings").then((m) => ({ default: m.Settings })));
 const Team = lazy(() => import("./pages/Team").then((m) => ({ default: m.Team })));
-const SystemHealth = lazy(() => import("./pages/SystemHealth").then((m) => ({ default: m.SystemHealth })));
+const AuditTrail = lazy(() => import("./pages/AuditTrail").then((m) => ({ default: m.AuditTrail })));
+const SystemHealthMoved = lazy(() => import("./pages/SystemHealthMoved").then((m) => ({ default: m.SystemHealthMoved })));
 const AutoCountSync = lazy(() => import("./pages/AutoCountSync").then((m) => ({ default: m.AutoCountSync })));
 const VenturePortalFeed = lazy(() => import("./pages/VenturePortalFeed").then((m) => ({ default: m.VenturePortalFeed })));
 const ChangeLog = lazy(() => import("./pages/ChangeLog").then((m) => ({ default: m.ChangeLog })));
@@ -683,11 +684,12 @@ export function StaffRoutes() {
         <Route path="/assistant" element={<AssistantGuard><Assistant /></AssistantGuard>} />
         {/* No permission gate: any signed-in person sees only their OWN waiting AI changes (the server filters). */}
         <Route path="/ai-actions" element={<AiActions />} />
+        <Route path="/system-health" element={<SystemHealthMoved />} />
         <Route
-          path="/system-health"
+          path="/audit-trail"
           element={
             <PageGuard page="system_health">
-              <SystemHealth />
+              <AuditTrail />
             </PageGuard>
           }
         />
