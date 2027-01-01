@@ -125,6 +125,7 @@ test('sign-ins: many on one account is a warning, without the person', async () 
   assert.equal(signInsSection([], at(0)).status, 'ok');
   assert.equal(shortAddress('2001:db8:aa:bb::1'), '2001:db8:aa:*');
   assert.equal(plainReason('Failed for "Example Guest" at a@b.com, 0123456789'), 'Failed for [...] at [email], [number]');
+  assert.equal(plainReason('Key (name)=(Example Guest) exists, RM 1,200.50 due'), 'Key (name)=[...] exists, [amount] due');
 });
 
 test('a hub that refuses or does not answer never throws', async () => {
