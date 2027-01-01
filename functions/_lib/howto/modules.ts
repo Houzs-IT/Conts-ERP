@@ -119,13 +119,14 @@ export const MODULES: HowToModule[] = [
   },
   {
     id: 'system', section: 'SYSTEM', company: 'both',
-    oneLine: 'Users and roles, settings, integrations, system health, IT Support, meetings, AI Connector.',
-    purpose: "Who can do what (Users and roles > Permissions), the company's settings, channel integrations, health, IT requests, meeting rooms and the AI Connector.", // vocab-ok: meeting rooms, not rental units
+    oneLine: 'Users and roles, settings, integrations, history, IT Support, meetings, AI Connector.',
+    purpose: "Who can do what (Users and roles > Permissions), the company's settings, channel integrations, who changed what, IT requests, meeting rooms and the AI Connector.", // vocab-ok: meeting rooms, not rental units
     usedBy: 'Management and admins; everyone for IT Support and Meetings.',
     pages: [
       { name: 'Users and roles', path: '/system/users', area: 'users' },
       { name: 'Integrations', path: '/system/integrations', area: 'integrations' },
-      { name: 'System health', path: '/system/health', area: 'health' },
+      { name: 'History', path: '/system/audit', area: 'health' },
+      { name: 'Messages not sent', path: '/system/messages-not-sent', area: 'finance' },
       { name: 'IT Support', path: '/system/it-support' },
       { name: 'Meetings', path: '/system/meetings' },
       { name: 'AI Connector', path: '/system/ai-connector' },

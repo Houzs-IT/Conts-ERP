@@ -9,8 +9,8 @@ import { sendHealthDetails } from '../../../_lib/healthDetails';
  *  itself with Conts's IT Hub key, which both hold. Measured here rather than in the worker because the
  *  website is the one holding the mail key and the Channex secret the checks look for, and the address the
  *  Channex callback is registered against. Answers what happened; never throws. */
-/** When the running version was published: the build time vite writes to /version.json (vite.config.ts), the same
- *  date the System health page shows as "this version published". Null when it cannot be read. */
+/** When the running version was published: the build time vite writes to /version.json (vite.config.ts), as
+ *  IT Support shows it. Null when it cannot be read. */
 async function publishedAt(env: Env, request: Request): Promise<string | null> {
   try {
     const res = await env.ASSETS?.fetch(new URL('/version.json', request.url));

@@ -275,6 +275,7 @@
  "GET /api/supply-chain/mail-waiting": "EEEEFFFU",
  "GET /api/system/health": "AAFAFFFU",
  "GET /api/system/health/audit-feed": "AAFAFFFU",
+ "GET /api/system/messages-not-sent": "AAFAFFFU",
  "GET /api/table-layouts": "AAAAFFFU",
  "GET /api/tasks": "AAAAFFFU",
  "GET /api/tasks/facets": "AAAAFFFU",

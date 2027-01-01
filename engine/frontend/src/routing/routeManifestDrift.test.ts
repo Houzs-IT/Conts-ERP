@@ -106,7 +106,8 @@ describe("executable route contract", () => {
     // 215 since 2026-12-18 (Conts): +1 /scm/pnl (Profit and loss by department).
     // 214 since 2026-12-23 (Conts): /scm/cleaning-pnl opens Profit and loss · Cleaning, so it is a redirect now.
     // 215 since 2026-12-28 (Conts): +1 /scm/receipts-and-payments (Receipts and payments by department).
-    expect(STAFF_ROUTE_PATTERNS).toHaveLength(215);
+    // 216 since 2027-01-01: +1 /audit-trail (Who changed what, kept when System health moved to IT Support).
+    expect(STAFF_ROUTE_PATTERNS).toHaveLength(216);
     expect(new Set(STAFF_ROUTE_PATTERNS).size).toBe(STAFF_ROUTE_PATTERNS.length);
     expect([...STAFF_ROUTE_PATTERNS].sort()).toEqual([...appPages].sort());
   });
@@ -167,7 +168,8 @@ describe("executable route contract", () => {
     // 229 since 2026-12-14: +1 /ai-actions.
     // 231 since 2026-12-18: +1 /scm/pnl.
     // 232 since 2026-12-28: +1 /scm/receipts-and-payments.
-    expect(ROUTE_CONTRACT).toHaveLength(232);
+    // 233 since 2027-01-01: +1 /audit-trail.
+    expect(ROUTE_CONTRACT).toHaveLength(233);
   });
 
   it("keeps every desktop nav destination on a live staff route", () => {

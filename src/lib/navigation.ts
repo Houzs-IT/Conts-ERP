@@ -13,8 +13,9 @@ export interface NavChild { key: string; label: string; path: string; area?: str
  *  `fresh`: a newly added screen, marked New in the desktop menu.
  *  `tabs`: the children are one screen's sub-tabs (SubNav above the page), not a folding list: the menu shows the item
  *  once and opens its first child this person can open (owner, 12 Nov 2026: Units and Owners hold their screens as tabs). */
+/** `orArea`: a second area that also opens the screen (the server lets either in). */
 export interface NavItem {
-  key: string; label: string; icon: string; path?: string; area?: string;
+  key: string; label: string; icon: string; path?: string; area?: string; orArea?: string;
   badge?: BadgeKey; children?: NavChild[]; full?: boolean; fresh?: boolean; phone?: boolean; tabs?: boolean;
 }
 /** `phone: false`: left off the menu at phone width; its screens still open by address. */
@@ -129,7 +130,7 @@ const FINANCE_PART_ICON: Record<string, string> = {
   Collections: 'hand-coins', Bank: 'landmark', Books: 'book-open-text', Reports: 'chart-line', Setup: 'settings',
 };
 
-/* Users and roles, Settings and System health sit in both sidebars at the same address, so opening one keeps the side
+/* Users and roles, Settings, History and Messages not sent sit in both sidebars at the same address, so opening one keeps the side
    the person is on (workspaceOf answers null for them). Integrations is The Conts' only, and Dream Crafter's Settings
    holds only My account: the other tabs set up the rental business (owner, 26 Nov 2026). */
 const SYSTEM_ADMIN_ITEMS: NavItem[] = [
@@ -141,7 +142,9 @@ const SYSTEM_ADMIN_ITEMS: NavItem[] = [
     { key: 'myAccount', label: 'My account', path: '/account', area: 'account' },
     { key: 'notifications', label: 'Notifications', path: '/notifications', area: 'account' },
   ] },
-  { key: 'health', label: 'System health', icon: 'activity', path: '/system/health', area: 'health' },
+  // System health moved to IT Support (1 Jan 2027). These two stayed, for the people who had them.
+  { key: 'health', label: 'History', icon: 'history', path: '/system/audit', area: 'health' },
+  { key: 'messagesNotSent', label: 'Messages not sent', icon: 'mail-x', path: '/system/messages-not-sent', area: 'finance', orArea: 'health' },
 ];
 const DREAM_CRAFTER_SYSTEM_ITEMS = SYSTEM_ADMIN_ITEMS
   .filter(item => item.key !== 'integrations')
@@ -367,8 +370,8 @@ export const withoutOffItems = (groups: NavGroup[], approvalsOn: boolean) =>
 export const WORKSPACE_LABEL: Record<Workspace, string> ={ rental: 'The Conts', supply: 'Dream Crafter' };
 
 /** Destinations a role cannot reach are removed, never disabled — routes.json permissionRules.
- *  Entries are permission areas (or single menu keys). System health matches MASTER_ROLES in
- *  functions/api/system/health (management, finance, operations managers): keep the two in sync. */
+ *  Entries are permission areas (or single menu keys). History (area health) matches
+ *  functions/api/system/health/audit-feed.ts (management, finance, operations managers): keep the two in sync. */
 const DENY: Partial<Record<UserRole, string[]>> = {
   // scInvoices matches MONEY_ONLY in functions/api/_middleware.ts.
   operations_staff: ['finance', 'reports', 'owners', 'users', 'integrations', 'settings', 'portfolio', 'health', 'scInvoices', 'ledger', 'mail'],
@@ -418,9 +421,10 @@ export function screenClosed(path: string, access?: Record<string, AccessLevel>)
   if (!access) return false;
   const area = areaOfPath(path);
   if (!area) return false;
-  if (access[area] === 'none') return true;
   const items = NAV.flatMap(g => g.items);
-  const item = items.find(i => i.path === path) ?? items.flatMap(i => i.children ?? []).find(c => c.path === path);
+  const own = items.find(i => i.path === path);
+  if (access[area] === 'none' && (access[own?.orArea ?? area] ?? 'none') === 'none') return true;
+  const item = own ?? items.flatMap(i => i.children ?? []).find(c => c.path === path);
   return !!item?.full && access[area] !== 'full';
 }
 
@@ -436,14 +440,14 @@ export function navFor(role: UserRole, engine = false, access?: Record<string, A
 function navGroups(role: UserRole, engine: boolean, access?: Record<string, AccessLevel>): NavGroup[] {
   const deny = [...denied(role, access), ...SWITCHED_OFF_AREAS, ...(engine ? [] : ENGINE_ONLY_AREAS)];
   if (deny.includes('*')) return [];
-  const open = (key: string, area: string) => !deny.includes(key) && !deny.includes(area);
+  const open = (key: string, area: string, orArea = area) => !deny.includes(key) && (!deny.includes(area) || !deny.includes(orArea));
   const enough = (i: NavItem) => !i.full || !access || FIXED_ROLES.includes(role) || access[areaOfItem(i)] === 'full';
   const enoughChild = (i: NavItem, c: NavChild) => !c.full || !access || FIXED_ROLES.includes(role) || access[areaOfChild(i, c)] === 'full';
   // A parent closed to this role still shows the children with an open area of their own (Sales invoices under
   // Sales order); a child without its own area follows its parent.
   return NAV
     .map(g => ({ ...g, items: g.items
-      .filter(i => (i.children || open(i.key, areaOfItem(i))) && enough(i))
+      .filter(i => (i.children || open(i.key, areaOfItem(i), i.orArea)) && enough(i))
       .map(i => i.children ? { ...i, children: i.children.filter(c => open(c.key, areaOfChild(i, c)) && (!!c.area || open(i.key, areaOfItem(i))) && enoughChild(i, c)) } : i)
       .filter(i => !i.children || i.children.length > 0) }))
     .filter(g => g.items.length > 0);

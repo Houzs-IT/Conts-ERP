@@ -28,7 +28,6 @@ import {
   Wrench,
   FolderKanban,
   ShieldCheck,
-  Activity,
   RefreshCw,
   Bot,
   Boxes,
@@ -950,9 +949,9 @@ export const ALL_NAV_TABS: NavTab[] = [
   },
   {
     section: "system",
-    to: "/system-health",
-    label: "System health",
-    icon: Activity,
+    to: "/audit-trail",
+    label: "Who changed what",
+    icon: History,
     pageAccess: "system_health",
   },
   {

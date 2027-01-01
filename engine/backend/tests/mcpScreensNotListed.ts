@@ -23,6 +23,7 @@ export const SCREENS_NOT_LISTED: Readonly<Record<string, string>> = {
   "/assistant": NO_MENU,
   "/ai-actions": NO_MENU,
   "/system-health": NO_MENU,
+  "/audit-trail": NO_MENU,
   "/autocount-sync": NO_MENU,
   "/renovation/site-tasks": NO_MENU,
   "/renovation/projects/:id": RECORD,

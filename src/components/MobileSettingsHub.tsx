@@ -16,8 +16,7 @@ const SETTINGS_GROUPS = [...new Set(SETTINGS_SECTIONS.map(s => s.group))].map(la
 }));
 
 /** Phone Settings tab (owner, Oct 2026). One place for the account and every system page;
- *  the More sheet keeps only daily modules. Rows the person cannot open are dropped.
- *  The audit trail lives inside System health in this codebase (/system/audit redirects there). */
+ *  the More sheet keeps only daily modules. Rows the person cannot open are dropped. */
 const GROUPS: { label: string; items: { label: string; sub: string; icon: string; path: string }[] }[] = [
   { label: 'ACCOUNT', items: [
     { label: 'My account', sub: 'Your password, 2-step sign-in and devices', icon: 'User', path: '/account' },
@@ -27,7 +26,8 @@ const GROUPS: { label: string; items: { label: string; sub: string; icon: string
   { label: 'SYSTEM', items: [
     { label: 'Users and roles', sub: 'Accounts, permissions, organisation chart', icon: 'ShieldCheck', path: '/system/users' },
     { label: 'Integrations', sub: 'Channex, email, WhatsApp, bank', icon: 'Plug', path: '/system/integrations' },
-    { label: 'System health', sub: 'Status, problems and the audit trail', icon: 'Activity', path: '/system/health' },
+    { label: 'History', sub: 'Who changed what, and when', icon: 'History', path: '/system/audit' },
+    { label: 'Messages not sent', sub: 'Emails and WhatsApp that did not go out', icon: 'MailX', path: '/system/messages-not-sent' },
     // The phone's way to the AI Connector (owner, 25 Nov 2026: approve and disconnect from a phone too).
     { label: 'AI Connector', sub: 'Claude and ChatGPT, read only, with your own access', icon: 'Bot', path: '/system/ai-connector' },
   ] },

@@ -1,6 +1,6 @@
 import { type Env, all } from './db';
 
-/* The System health history feed (functions/api/system/health/audit-feed.ts), card W-E, 26 Dec 2026. The walk found
+/* The History page (functions/api/system/health/audit-feed.ts), card W-E, 26 Dec 2026. The walk found
    every change twice, once as the named action and once as its database row ("user invite", then "users insert"), and
    records named by a cut-off id ("c23f4d8e-078"), W8-29. */
 

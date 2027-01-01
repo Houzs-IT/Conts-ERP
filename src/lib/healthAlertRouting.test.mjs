@@ -34,7 +34,7 @@ async function incident(key) {
 }
 const both = who => [`${who} health.alert`, `${who} health.recovered`];
 
-test('a booking channel problem goes to management; anything else to whoever holds System health in full', async () => {
+test('a booking channel problem goes to management; anything else to whoever holds History (area health) in full', async () => {
   assert.deepEqual(await incident('jobs'), both('boss'), 'nobody holds it by name');
   await db.exec(`insert into access_rules values ('user', 'it', 'health', 'full')`);
   assert.deepEqual(await incident('jobs'), both('it'), 'once, and once when fixed');
@@ -43,7 +43,7 @@ test('a booking channel problem goes to management; anything else to whoever hol
   assert.deepEqual(await incident('jobs'), both('boss'));
 });
 
-test('a tick on the whole System category does not make somebody the one who hears; naming System health does', async () => {
+test('a tick on the whole System category does not make somebody the one who hears; naming History does', async () => {
   await db.exec(`
     insert into departments values ('fin', null, 'staff');
     insert into users (id, role, department_id, position_id) values ('clerk', 'operations_staff', 'fin', null), ('keeper', 'operations_staff', 'fin', 'desk');
