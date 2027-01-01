@@ -27,6 +27,7 @@ import systemHealthRoutes from "./routes/systemHealth";
 import clientErrors from "./routes/clientErrors";
 import udf from "./routes/udf";
 import authRoutes from "./routes/auth";
+import { engineDoor } from "./conts/system-upgrade/engine-door";
 import contsSso from "./conts/sso";
 import contsMcp, { mcpWellKnown as contsMcpWellKnown, setMcpApp as setContsMcpApp } from "./conts/mcp/routes"; // Conts
 import contsRecordSearch from "./conts/mcp/search-route"; // Conts
@@ -684,7 +685,8 @@ export { app };
 setContsMcpApp(app);
 
 export default {
-  fetch: app.fetch,
+  fetch: (request: Request, env: Env, ctx: ExecutionContext) =>
+    engineDoor(request, env, ctx, (r) => app.fetch(r, env, ctx), corsOriginAllowed),
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     // Cutover: cron services write via env.DB too — point it at Postgres.
     env = withPgDb(env);

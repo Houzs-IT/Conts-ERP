@@ -5,6 +5,7 @@ import { type Session } from './auth';
 import { claimsAssertion, scmEngineConfigured } from './scmEngine';
 import { reviewClaims } from './reviewClaims';
 import { sendReviewRows } from './reviewRows';
+import { engineFetch } from './engineFetch';
 
 /** Staff receipts, petty cash and payment requests live in the engine (finance, 29 Oct 2026; design
  *  docs/superpowers/specs/2026-10-28-payment-requests-petty-cash-design.md §4.3). Property OS forwards each call, server
@@ -26,7 +27,7 @@ export async function forwardClaims(env: Env, session: Session, method: 'GET' | 
     /* Each path segment is encoded again, so nothing in a path can step outside the claims routes. */
     const [pathPart, query = ''] = enginePath.split('?');
     const safe = pathPart.split('/').map(seg => encodeURIComponent(decodeURIComponent(seg))).join('/');
-    res = await fetch(`${env.SCM_ENGINE_API!.replace(/\/+$/, '')}/api/claims-forward${safe}${query ? `?${query}` : ''}`, {
+    res = await engineFetch(`${env.SCM_ENGINE_API!.replace(/\/+$/, '')}/api/claims-forward${safe}${query ? `?${query}` : ''}`, {
       method,
       headers: { 'x-conts-staff': await claimsAssertion(env, session), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
       body: body !== undefined ? JSON.stringify(body) : undefined,

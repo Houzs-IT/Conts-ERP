@@ -40,6 +40,8 @@ bucket_name = "theconts-media"
 # id = "REPLACE_ME_KV_ID"
 
 [vars]
+# Which system this is at the IT Hub, for the maintenance switch (functions/_lib/systemUpgrade.ts).
+SYSTEM_UPGRADE_CODE = "CONTS"
 APP_NAME = "Conts ERP"
 DEFAULT_LOCALE = "en-MY"
 TIMEZONE = "Asia/Kuala_Lumpur"
@@ -100,6 +102,8 @@ binding = "MEDIA"
 bucket_name = "theconts-media-staging"
 
 [env.preview.vars]
+# Which system this is at the IT Hub, for the maintenance switch (functions/_lib/systemUpgrade.ts).
+SYSTEM_UPGRADE_CODE = "CONTS-TEST"
 APP_NAME = "Conts ERP (staging)"
 DEFAULT_LOCALE = "en-MY"
 TIMEZONE = "Asia/Kuala_Lumpur"

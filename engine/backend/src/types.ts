@@ -207,6 +207,11 @@ export type Env = {
   // POST /api/mail-center/inbound route 503s until this is set and >= 16 chars.
   // Set via `wrangler secret put MAIL_INBOUND_SECRET` (owner-gated, MX cutover).
   MAIL_INBOUND_SECRET?: string;
+  // The maintenance switch (conts/system-upgrade): which system this is at the IT Hub, the key that locks email kept
+  // while closed (a secret), and the emergency opening. Without the code the switch does nothing here.
+  SYSTEM_UPGRADE_CODE?: string;
+  SYSTEM_UPGRADE_HOLD_KEYS?: string;
+  SYSTEM_UPGRADE_FORCE_OPEN_UNTIL?: string;
   // Extra Mail Center mailbox domains besides the Branding one, comma-separated (CONTS-0081, e.g. Dream Crafter's).
   MAIL_EXTRA_DOMAINS?: string;
   // Shared secret guarding POST /api/sync/so-mirror (the 2990 live SO mirror

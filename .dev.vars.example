@@ -1,6 +1,8 @@
 # Copy to .dev.vars for local development. Never commit .dev.vars. This is the only env file.
 SESSION_SECRET="replace-with-a-long-random-string"
 TOTP_ENC_KEY=
+# Empty: a local copy does not close with the live system (docs/MAINTENANCE-SWITCH.md).
+SYSTEM_UPGRADE_CODE=""
 
 # npm run dev:staging / npm run dev (scripts/dev.mjs) read these from the same file.
 

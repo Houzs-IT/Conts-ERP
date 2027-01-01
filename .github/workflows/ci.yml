@@ -17,6 +17,13 @@ on:
       - 'engine/frontend/src/conts/page-speed.ts'
       - 'engine/frontend/src/lib/columnResize.ts'
       - 'engine/frontend/src/lib/dragX.ts'
+      - 'engine/backend/src/conts/system-upgrade/state.ts'
+      - 'engine/backend/src/conts/system-upgrade/held.ts'
+      - 'engine/backend/src/conts/system-upgrade/door.ts'
+      - 'engine/frontend/src/conts/system-upgrade/words.ts'
+      - 'engine/frontend/src/conts/system-upgrade/screen.ts'
+      - 'engine/frontend/src/conts/system-upgrade/view.ts'
+      - 'engine/frontend/src/conts/system-upgrade/start.ts'
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -44,15 +51,15 @@ jobs:
         env:
           NODE_OPTIONS: --experimental-strip-types
 
-  # Checks on a throwaway PGlite database of their own (no server needed): recording scanned utility bills, and the
-  # AI Connector's dry run on real routes.
+  # Checks on a throwaway PGlite database of their own (no server needed): recording scanned utility bills, the
+  # AI Connector's dry run on real routes, and the maintenance switch.
   own-database:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        check: [utility-scan, mcp-preview]
+        check: [utility-scan, mcp-preview, maintenance-switch]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -123,7 +130,8 @@ jobs:
         run: npx vite build
       - name: Start the API
         run: |
-          printf 'SESSION_SECRET="%s"\n' "$SESSION_SECRET" > .dev.vars
+          # No SYSTEM_UPGRADE_CODE: a check must not close with the live system.
+          printf 'SESSION_SECRET="%s"\nSYSTEM_UPGRADE_CODE=""\n' "$SESSION_SECRET" > .dev.vars
           nohup npx wrangler pages dev dist --port 8788 > wrangler.log 2>&1 &
           for i in $(seq 1 90); do
             curl -sf http://localhost:8788/api/settings/public > /dev/null && exit 0
@@ -182,7 +190,8 @@ jobs:
         run: npx vite build
       - name: Start the API
         run: |
-          printf 'SESSION_SECRET="%s"\n' "$SESSION_SECRET" > .dev.vars
+          # No SYSTEM_UPGRADE_CODE: a check must not close with the live system.
+          printf 'SESSION_SECRET="%s"\nSYSTEM_UPGRADE_CODE=""\n' "$SESSION_SECRET" > .dev.vars
           nohup npx wrangler pages dev dist --port 8788 > wrangler.log 2>&1 &
           for i in $(seq 1 90); do
             curl -sf http://localhost:8788/api/settings/public > /dev/null && exit 0

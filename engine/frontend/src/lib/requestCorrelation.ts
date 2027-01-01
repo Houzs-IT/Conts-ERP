@@ -5,6 +5,7 @@
 
 import { absorbSessionPass } from "./authToken";
 import { requestStarted } from "../conts/pageTiming";
+import { throughMaintenance } from "../conts/system-upgrade/start";
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{7,63}$/;
 
@@ -149,7 +150,7 @@ export async function correlatedFetch(input: RequestInfo | URL, init: RequestIni
   const arrived = NOBODY_WAITS_FOR.test(String(input instanceof Request ? input.url : input)) ? undefined : sendOff(input, init);
   let taken = false;
   try {
-    const response = await fetchPastRelease(() => fetch(input, { ...init, headers }), canSendAgain(input, init));
+    const response = await fetchPastRelease(() => throughMaintenance((input, init) => fetch(input, init), input, { ...init, headers }), canSendAgain(input, init));
     responseClientIds.set(response, clientRequestId);
     /* Every authenticated call in the app funnels through here, which is why the
        renewal is absorbed at this level rather than per call site — one missed

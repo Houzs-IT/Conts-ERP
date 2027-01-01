@@ -33,8 +33,13 @@ import { registerNativePush } from "./lib/nativePush";
 import { readAuthToken } from "./lib/authToken";
 import { canonicalRedirectUrl } from "./lib/canonicalHost";
 import { useAppSurface } from "./routing/appSurface";
-import { consumeContsSignIn, listenForContsNavigation } from "./conts/embed";
+import { CONTS_EMBEDDED, consumeContsSignIn, listenForContsNavigation, tellRefused } from "./conts/embed";
 import { holdSideRequests } from "./lib/sideRequests";
+import { startSystemUpgrade } from "./conts/system-upgrade/start";
+import { correlatedFetch } from "./lib/requestCorrelation";
+
+// The maintenance switch, before any request. Inside Property OS that page draws the bars.
+startSystemUpgrade({ send: correlatedFetch, bars: !CONTS_EMBEDDED, onRefused: tellRefused });
 
 // Conts: take the sign-in handed over by Property OS before anything reads the session.
 holdSideRequests();
