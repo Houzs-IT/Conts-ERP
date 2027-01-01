@@ -23,6 +23,7 @@ const at = hours => new Date(now - hours * 3600e3).toISOString();
 const put = (table, row) => db.query(`insert into ${table} (${Object.keys(row)}) values (${Object.keys(row).map((_, i) => `$${i + 1}`)})`, Object.values(row));
 await put('audit_log', { occurred_at: at(2), action: 'cron.failed', entity_table: 'cron', entity_id: 'dailyDigest', after_state: '{"error":"status 503 for someone@example.com"}' });
 await put('audit_log', { occurred_at: at(100), action: 'cron.failed', entity_table: 'cron', entity_id: 'meetingMail', after_state: '{"error":"late"}' });
+await put('audit_log', { occurred_at: at(4), action: 'channex.push_failed', entity_table: 'units', entity_id: 'u1', after_state: '{"error":"refused for \\"Example Guest\\""}' });
 await put('notification_log', { id: '1', template: 'account.invited', channel: 'email', recipient: 'guest@example.com', state: 'failed', error: 'Refused for guest@example.com, +60 12-345 6789', queued_at: at(3) });
 await put('notification_log', { id: '2', template: 'owner.statement_ready', channel: 'email', recipient: 'b@example.com', state: 'failed', error: 'old', queued_at: at(24 * 20) });
 await put('notification_log', { id: '3', template: 'account.invited', channel: 'email', recipient: 'c@example.com', state: 'sent', queued_at: at(5), sent_at: at(5) });
@@ -80,7 +81,8 @@ test('messages, stock and jobs say what is wrong and who handles it', async () =
 test('errors: code words are kept, free words are not, and the engine screens are in the list', async () => {
   answering(() => Response.json(engineSays));
   const { errors } = (await buildHealthDetails(withEngine, report(), now)).sections;
-  assert.equal(errors.total, 6);
+  assert.equal(errors.total, 7);
+  assert.equal(rowOf(errors, 'place', 'An update to the channels was refused').message, 'refused for [...]');
   assert.equal(errors.rows[0].message, 'TypeError: Cannot read properties of undefined (reading [...])');
   assert.equal(rowOf(errors, 'place', '/guests').message, 'Error');
   assert.equal(rowOf(errors, 'place', '/api/units/:id').message, 'Status 502');

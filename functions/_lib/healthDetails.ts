@@ -1,7 +1,7 @@
 import { type Env, all, run, transaction } from './db';
 import { channexConfigured } from './channex';
 import { scmEngineConfigured, signEngineStatement } from './scmEngine';
-import { type Check, type Status, SCHEDULED_JOB_NAMES, type measureHealth } from './systemHealth';
+import { type Check, type Status, SCHEDULED_JOB_NAMES, describeFailure, type measureHealth } from './systemHealth';
 import { cleanMessage } from '../../src/lib/errorText';
 import { ROLE_LABEL } from '../../src/lib/vocabulary';
 
@@ -191,10 +191,14 @@ function engineError(r: { message: string; route: string }): { kind: string; wor
 
 const hideIds = (path: string) => path.replace(/\/[^\s/]*\d[^\s/]*/g, '/:id');
 
-export function errorsSection(check: Check | undefined, own: ScreenError[] | null, engine: EngineAnswer, readAt: string): DetailSection {
+export interface WorkFailure { action: string; n: number; last_at: string; error: string | null }
+
+export function errorsSection(check: Check | undefined, own: ScreenError[] | null, work: WorkFailure[] | null, engine: EngineAnswer, readAt: string): DetailSection {
   const theirs = engine.state === 'read' ? engine.health.errors : null;
   if (!own && !theirs) return unread('The errors could not be read');
   const rows = [
+    // What failed while the system did its own work (a price refused by a channel, an import that could not be undone).
+    ...(work ?? []).map(w => ({ rank: 0, kind: 'Work that failed', place: describeFailure(w.action, ''), message: plainReason(w.error), count: w.n, people: null, last_at: w.last_at })),
     ...(own ?? []).map(e => ({
       rank: KIND_ORDER.indexOf(e.kind), kind: KIND_LABEL[e.kind] ?? e.kind, place: e.at,
       message: e.kind === 'crash' || e.kind === 'unhandled' ? errorWords(e.message) : e.status ? `Status ${e.status}` : '',
@@ -208,11 +212,11 @@ export function errorsSection(check: Check | undefined, own: ScreenError[] | nul
       };
     }),
   ].sort((a, b) => a.rank - b.rank || b.count - a.count);
-  const total = (own?.[0]?.total ?? 0) + (theirs?.total ?? 0);
+  const total = (own?.[0]?.total ?? 0) + (theirs?.total ?? 0) + (work?.length ?? 0);
   const engineFaults = rows.some(r => r.place.startsWith('Supply chain') && r.kind === 'Error on a screen');
-  const missing = !own ? 'The main screens were not read' : engine.state !== 'off' && !theirs ? 'The supply chain screens were not read' : '';
+  const missing = !own || !work ? 'Not everything was read' : engine.state !== 'off' && !theirs ? 'The supply chain screens were not read' : '';
   return {
-    status: worst([checkStatus(check), engineFaults ? 'warning' : 'ok', missing ? 'not_measured' : 'off']),
+    status: worst([checkStatus(check), engineFaults || work?.length ? 'warning' : 'ok', missing ? 'not_measured' : 'off']),
     summary: [total ? `${plural(total, 'kind')} of error in 24 hours` : 'No error in 24 hours', missing].filter(Boolean).join('. '),
     read_at: readAt, total, rows: rows.slice(0, ROWS_MAX).map(({ rank: _rank, ...row }) => row),
   };
@@ -307,6 +311,12 @@ const readJobFailures = (env: Env, now: number) => all<JobFailure>(env, `
   FROM audit_log WHERE action = 'cron.failed' AND occurred_at >= ? GROUP BY entity_id ORDER BY max(occurred_at) DESC LIMIT 50`,
   new Date(now - DAY).toISOString(), new Date(now - 7 * DAY).toISOString());
 
+/** Jobs and messages have lists of their own, and a wrong password is a person's slip (as in `failures`). */
+const readWorkFailures = (env: Env, now: number) => all<WorkFailure>(env, `
+  SELECT action, count(*)::int AS n, max(occurred_at) AS last_at, (array_agg(after_state ORDER BY occurred_at DESC))[1]::jsonb ->> 'error' AS error
+  FROM audit_log WHERE action LIKE '%fail%' AND action NOT IN ('auth.sign_in_failed', 'cron.failed', 'notification.failed') AND occurred_at >= ?
+  GROUP BY action ORDER BY n DESC LIMIT 30`, new Date(now - DAY).toISOString());
+
 const readMessages = async (env: Env, now: number) => {
   const week = new Date(now - 7 * DAY).toISOString();
   return {
@@ -361,6 +371,7 @@ export async function buildHealthDetails(env: Env, report: Report, now = Date.no
   const messages = await read('messages', tx => readMessages(tx, now));
   const queue = channexConfigured(env) ? await read('Channex sending', readQueue) : 'off';
   const errors = await read('screen errors', tx => readErrors(tx, now));
+  const work = await read('work that failed', tx => readWorkFailures(tx, now));
   const signIns = await read('sign-ins', tx => readSignIns(tx, now));
   const engine = await asking;
   const check = (key: string) => report.checks.find(c => c.key === key);
@@ -371,7 +382,7 @@ export async function buildHealthDetails(env: Env, report: Report, now = Date.no
       jobs: jobsSection(check('jobs'), failedJobs, readAt),
       transfers,
       transfer_items: itemsSection(messages && [...messages.items, ...(queue === 'off' ? [] : queue?.items ?? [])], engine, transfers, readAt),
-      errors: errorsSection(check('screens'), errors, engine, readAt),
+      errors: errorsSection(check('screens'), errors, work, engine, readAt),
       backups: backupsSection(),
       database: databaseSection(report, engine, readAt),
       services: servicesSection(env, report, engine, readAt),
