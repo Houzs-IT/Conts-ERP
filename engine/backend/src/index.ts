@@ -1126,6 +1126,7 @@ export default {
                 getSupabaseService(env),
                 env.ANTHROPIC_API_KEY,
                 branding.companyName,
+                env,
               );
               console.log("[scan-so weekly distill]", JSON.stringify(summary));
             } catch (e) {

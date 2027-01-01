@@ -16,6 +16,7 @@
 // pi-from-grn-core.ts. temperature=0 for deterministic, reproducible OCR.
 // ---------------------------------------------------------------------------
 
+import type { AiUsageTag } from '../../services/aiUsage';
 import type { SupabaseClient as SupabaseClientGeneric } from '@supabase/supabase-js';
 import {
   CLAUDE_MODEL, anthropicFetchWithRetry, stripJsonFences, type ContentBlock,
@@ -160,6 +161,7 @@ export async function callClaudePiExtract(
   apiKey: string,
   fewShotText: string,
   fileBlocks: ContentBlock[],
+  usage: AiUsageTag | null,
 ): Promise<PiExtractCall> {
   let errorMsg: string | null = null;
   let timedOut = false;
@@ -199,7 +201,7 @@ export async function callClaudePiExtract(
           },
         ],
       }),
-    });
+    }, usage);
 
     const bodyText = await resp.text();
     if (!resp.ok) {
