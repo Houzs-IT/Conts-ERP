@@ -21,9 +21,8 @@
 // Auth: same as mfg-sales-orders write routes — supabaseAuth on every endpoint.
 // ANTHROPIC_API_KEY is OPTIONAL on the Houzs Env: when absent /extract returns
 // 503 anthropic_key_missing — it must not break the worker or tsc.
-// Crons (wired in backend/src/index.ts scheduled()): the keep-warm cron
-// (warmCatalogCacheForCron) fires during showroom hours so the catalog prompt
-// cache rarely goes cold, and the weekly distill cron (distillAllSalespersonRules,
+// The scan screens warm the prompt cache when they open (POST /warm). Cron (wired
+// in backend/src/index.ts scheduled()): the weekly distill (distillAllSalespersonRules,
 // Sunday-gated in the 02:00 UTC slot) re-distills every rep's rules plus the
 // cross-rep __GLOBAL__ alias dictionary AND __GLOBAL_RULES__ shared rules. The
 // per-confirm fire-and-forget distill remains the primary fast learning path.
@@ -667,8 +666,8 @@ export function buildCachedPrefix(catalog: Catalog, companyName: string): string
 // /extract reads a hot cache instead of paying full price on a cold catalog.
 // ONE minimal Claude call: the IDENTICAL cachedPrefix (same model, same
 // cache_control ttl, same beta header as /extract) plus a tiny 'warm' tail,
-// max_tokens:1. Shared by the /scan-so/warm endpoint AND the keep-warm cron so
-// neither can drift from /extract. Graceful: no key → { ok:false, reason }; any
+// max_tokens:1. Called by the /scan-so/warm endpoint, with the company of the
+// person who opened the screen, as /extract does. Graceful: no key → { ok:false, reason }; any
 // fetch failure is caught and returned, never thrown.
 type WarmResult = { ok: boolean; reason?: string; cacheCreated?: boolean; cacheRead?: boolean };
 async function warmCatalogCache(
@@ -735,25 +734,6 @@ async function warmCatalogCache(
   } catch (e) {
     return { ok: false, reason: `Network/fetch error: ${(e as Error).message}` };
   }
-}
-
-// Cron-callable warm: same logic as the /warm endpoint but takes an Env
-// (cron has no Hono context). getSupabaseService is the same scm-scoped service
-// client scan-so uses internally — RLS-bypass is fine for a read-only catalog
-// load. Exported for index.ts's scheduled handler so the cron and the endpoint
-// share ONE Claude call.
-//
-// env.DB carries the venue master read (project_venues). The scheduled handler
-// wraps its env in withPgDb() before calling this, so DB points at Postgres here
-// exactly as it does on the request path — the cached prefix stays byte-identical.
-export async function warmCatalogCacheForCron(env: Env): Promise<WarmResult> {
-  const branding = await getBranding(env);
-  /* The keep-warm CRON has no request and so no active company: it warms the
-     UNSCOPED catalogue. That is a prompt-cache HIT-RATE concern only (/extract
-     and the job now send a company-scoped catalogue, so the warmed prefix stops
-     matching once the two companies' catalogues diverge) — never a correctness
-     one. Fixing it needs a per-company warm loop; flagged, not done here.  */
-  return warmCatalogCache(getSupabaseService(env), env.DB, env.ANTHROPIC_API_KEY, branding.companyName, null);
 }
 
 // ===========================================================================
@@ -2304,8 +2284,8 @@ scanSo.get('/slip-image', async (c) => {
 // POST /scan-so/warm — pre-warm the Anthropic catalog prompt-cache.
 //
 // The modal fires this on open (fire-and-forget) so the cache heats while the
-// operator readies their photo; the keep-warm cron fires the same logic during
-// business hours so the shared cache rarely goes cold. ONE minimal Claude call
+// operator readies their photo; there is no scheduled warm-up
+// (it was paid for every half hour whether or not anyone scanned). ONE minimal Claude call
 // sending the BYTE-IDENTICAL cachedPrefix /extract uses (same model, same
 // cache_control ttl, same beta header) — warms exactly the bucket /extract
 // reads. Returns fast. Graceful: no key → { ok:false, reason:'no_key' } (200);
@@ -2904,7 +2884,7 @@ scanSo.post('/extract', async (c) => {
   const branding = await getBranding(c.env);
 
   // Cached prefix = SYSTEM_PROMPT + catalog (shared builder — BYTE-IDENTICAL to
-  // what /scan-so/warm and the keep-warm cron send, so they warm the SAME cache
+  // what /scan-so/warm sends, so it warms the SAME cache
   // /extract reads). Identical across calls until the catalog changes →
   // Anthropic prompt-cache hit (~90% discount). Few-shot examples stay OUTSIDE
   // the cache boundary so a new confirmed sample doesn't invalidate the cache.
@@ -3808,7 +3788,7 @@ async function runScanJob(
 
     // EXACT /extract machinery, service-client flavoured (no request scope in
     // waitUntil; catalog reads are the same data RLS shows any signed-in
-    // operator — same precedent as warmCatalogCacheForCron).
+    // operator).
     const catalog = await loadCatalog(svc, env.DB, job.companyId);
     const branding = await getBranding(env);
     const cachedPrefix = buildCachedPrefix(catalog, branding.companyName);

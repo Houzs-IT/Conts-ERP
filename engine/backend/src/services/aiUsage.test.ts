@@ -26,8 +26,19 @@ describe("AI usage cost maths", () => {
   it("prices each token kind once at the Sonnet 5.5 rates", () => {
     expect(costUsd("claude-sonnet-5-5", { ...zero, inputTokens: 1_000_000 })).toBe(2);
     expect(costUsd("claude-sonnet-5-5", { ...zero, outputTokens: 1_000_000 })).toBe(10);
-    expect(costUsd("claude-sonnet-5-5", { ...zero, cacheReadTokens: 1_000_000 })).toBeCloseTo(0.2);
-    expect(costUsd("claude-sonnet-5-5", { ...zero, cacheWriteTokens: 1_000_000 })).toBe(2.5);
+    expect(costUsd("claude-sonnet-5-5", { ...zero, cacheReadTokens: 1_000_000 })).toBeCloseTo(0.1);
+    expect(costUsd("claude-sonnet-5-5", { ...zero, cacheWriteTokens: 1_000_000 })).toBe(4);
+  });
+
+  it("prices a dated Haiku answer as Haiku, not as the default model", () => {
+    expect(costUsd("claude-haiku-4-5-20251001", { ...zero, inputTokens: 1_000_000 })).toBe(1);
+  });
+
+  it("is right that every cached call asks for the 1-hour cache", () => {
+    const sources = Object.entries(import.meta.glob("../**/*.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>);
+    const cached = sources.filter(([file]) => !file.includes(".test.")).flatMap(([, text]) => text.match(/cache_control: \{ type: [^}]*\}/g) ?? []);
+    expect(cached.length).toBeGreaterThan(0);
+    for (const call of cached) expect(call).toMatch(/ttl: ["']1h["']/);
   });
 
   it("prices an unknown model at the dearer default (Sonnet 4.6), so it reads high, not low", () => {

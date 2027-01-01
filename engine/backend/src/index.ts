@@ -168,7 +168,7 @@ import { runProjectDueReminders } from "./services/projectReminders";
 // Weekly OCR rule-distill (scan-so self-evolution). Run via the daily 02:00
 // slot gated to Sundays — no new cron trigger. getSupabaseService is the same
 // service client scan-so.ts uses internally (serviceClient(env)).
-import { distillAllSalespersonRules, warmCatalogCacheForCron, processScanQueueMessage } from "./scm/routes/scan-so";
+import { distillAllSalespersonRules, processScanQueueMessage } from "./scm/routes/scan-so";
 import { runAgentHeartbeat } from "./services/agent-scheduler";
 import { getSupabaseService } from "./db/supabase";
 import { sweepStockClose } from "./acc/stock-close";
@@ -943,22 +943,6 @@ export default {
           })
           .catch((e) => console.error("[cron agent-heartbeat]", e))
       );
-      // Keep-warm the scan-SO catalog prompt-cache during Malaysia business
-      // hours (UTC+8 ~08:00–22:00 → UTC hour 0–13) so the shared Anthropic
-      // cache rarely goes cold between showroom scans. Fires the SAME minimal
-      // warm call /scan-so/warm uses (byte-identical cachedPrefix). Skips
-      // gracefully when ANTHROPIC_API_KEY is unset; try/catch so a warm failure
-      // can never break the scheduled handler.
-      {
-        const h = new Date(event.scheduledTime).getUTCHours();
-        if (h >= 0 && h < 14 && env.ANTHROPIC_API_KEY) {
-          ctx.waitUntil(
-            warmCatalogCacheForCron(env)
-              .then((r) => console.log(`[cron scan-so warm] ${JSON.stringify(r)}`))
-              .catch((e) => console.error("[cron scan-so warm]", e)),
-          );
-        }
-      }
       // iOS fleet-reminder push (docs/ios-app-store.md, phase 3). Gated to the
       // 08:00 MYT hour (UTC 0); the slot fires twice in it and the per-device
       // date stamp makes the second pass a no-op. Ships dark until the APNS_*
