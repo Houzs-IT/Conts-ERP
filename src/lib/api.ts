@@ -228,10 +228,7 @@ async function sendAndRead<T>(path: string, init: RequestInit | undefined, isRea
   for (let attempt = 0; attempt < (isRead ? 2 : 1); attempt++) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 300));
     try {
-      res = await fetchPastRelease(async () => {
-        const early = await takeEarly(path);
-        return !early || underMaintenance(early) ? send() : early;
-      });
+      res = await fetchPastRelease(() => takeEarly(path)?.then(early => (underMaintenance(early) ? send() : early)) ?? send());
     } catch (e) {
       // A cancelled request is passed on as it is (useApi ignores it); it is not "could not reach the server".
       if (isAbort(e) || init?.signal?.aborted) throw e;
