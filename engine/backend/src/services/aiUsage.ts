@@ -19,11 +19,13 @@ import { USD_TO_MYR_EST, mytDate, mytMonth, mytMonthRangeUtc } from "./agent-con
 // USD per million tokens (Houzs's table, Anthropic's price list as of 2026-10).
 // UPDATE THIS when a call site changes model; a model missing here is priced
 // as DEFAULT_PRICE_MODEL, the dearer one, so an unknown model reads high, not
-// low. cacheWrite is the 5-minute TTL price.
+// low. cacheWrite is the 1-hour TTL price (2x input), the only cache this
+// engine asks for; aiUsage.test.ts fails on a call that asks for another.
 export interface ModelPrice { input: number; output: number; cacheRead: number; cacheWrite: number }
 export const AI_PRICES_USD_PER_MTOK: Record<string, ModelPrice> = {
-  "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
-  "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+  "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 6 },
+  "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 4 },
+  "claude-haiku-4-5": { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 2 },
 };
 const DEFAULT_PRICE_MODEL = "claude-sonnet-4-6";
 
@@ -37,7 +39,7 @@ export interface TokenCounts {
 /** Anthropic reports input, cache-read and cache-write tokens as DISJOINT
  *  counts (input_tokens excludes both cache kinds), so each is priced once. */
 export function costUsd(model: string, t: TokenCounts): number {
-  const p = AI_PRICES_USD_PER_MTOK[model] ?? AI_PRICES_USD_PER_MTOK[DEFAULT_PRICE_MODEL];
+  const p = AI_PRICES_USD_PER_MTOK[model.replace(/-\d{8}$/, "")] ?? AI_PRICES_USD_PER_MTOK[DEFAULT_PRICE_MODEL];
   return (
     (t.inputTokens * p.input +
       t.outputTokens * p.output +
