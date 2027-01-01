@@ -31,12 +31,14 @@ import { postPersonalNotice } from '../../services/personalNotice';
 import { jobToJson } from './scan-so-serialize';
 import { workScanJob, requeueScanJob, handOffReclaimedJob, REQUEUE_REASON } from '../lib/scan-job-drive';
 import {
+  CLAUDE_MODEL,
   sha256Hex,
   parseScanFiles,
   loadScanJobFilesFromR2,
   type ContentBlock,
   type UploadedImage,
 } from '../lib/scan-ocr';
+import { jobAiTag } from '../../services/aiUsage';
 import { callClaudeGrExtract, loadGrnFewShot, type GrnExtracted } from '../lib/grn-scan-extract';
 import { loadOpenPoLines, loadSupplierBindings } from '../lib/grn-scan-load';
 import { matchGrnScanToPoLines, type ScannedGrnLine } from '../lib/grn-scan-match';
@@ -205,7 +207,8 @@ async function runGrnScanJob(
     if (!apiKey) { console.error('[scan-gr] ANTHROPIC_API_KEY missing'); return await fail(JOB_MSG.noKey); }
 
     const fewShot = await loadGrnFewShot(svc);
-    const call = await callClaudeGrExtract(apiKey, job.fileBlocks, fewShot);
+    const call = await callClaudeGrExtract(apiKey, job.fileBlocks, fewShot,
+      jobAiTag(env, 'delivery_order_read', CLAUDE_MODEL, job.companyId, job.houzsUserId));
     const parsed = call.parsed;
 
     const imageSha256 = job.firstBuffer ? await sha256Hex(job.firstBuffer) : null;

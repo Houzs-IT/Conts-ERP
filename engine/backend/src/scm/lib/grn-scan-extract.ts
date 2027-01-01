@@ -10,6 +10,7 @@
 // tasks/PLAN-ocr-scan-gr-pi.md and docs/modules/scan-to-gr.md.
 // ---------------------------------------------------------------------------
 
+import type { AiUsageTag } from '../../services/aiUsage';
 import type { SupabaseClient as SupabaseClientGeneric } from '@supabase/supabase-js';
 import {
   CLAUDE_MODEL,
@@ -126,6 +127,7 @@ export async function callClaudeGrExtract(
   apiKey: string,
   fileBlocks: ContentBlock[],
   fewShotText: string,
+  usage: AiUsageTag | null,
 ): Promise<GrnExtractCall> {
   let errorMsg: string | null = null;
   let timedOut = false;
@@ -165,7 +167,7 @@ export async function callClaudeGrExtract(
           },
         ],
       }),
-    });
+    }, usage);
 
     const bodyText = await resp.text();
     if (!resp.ok) {

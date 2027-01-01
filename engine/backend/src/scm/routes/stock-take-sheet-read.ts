@@ -10,6 +10,7 @@
 //   200   { takeNoRead, takeNoMatches, proposals, unmatched }
 // ----------------------------------------------------------------------------
 
+import { requestAiTag } from '../../services/aiUsage';
 import { requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
 import { paginateAll } from '../lib/paginate-all';
 import { CLAUDE_MODEL, IMAGE_MIMES, MAX_FILE_BYTES, anthropicFetchWithRetry, stripJsonFences, type AnthropicResponse } from '../lib/scan-ocr';
@@ -76,7 +77,7 @@ export const readStockTakeSheetHandler = async (c: any): Promise<Response> => {
         temperature: 0, // a wrong read must be reproducible, not a lottery
         messages: [{ role: 'user', content: [...blocks, { type: 'text', text: SHEET_READ_PROMPT }] }],
       }),
-    });
+    }, requestAiTag(c, 'stock_take_sheet_read', CLAUDE_MODEL));
     const out = (await resp.json()) as AnthropicResponse;
     if (!resp.ok) return c.json({ error: 'read_failed', message: out.error?.message ?? `The reader answered ${resp.status}.` }, 502);
     const text = (out.content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('');

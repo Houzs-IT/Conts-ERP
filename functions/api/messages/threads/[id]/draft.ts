@@ -10,7 +10,7 @@ const RECENT = 12;
  *  the person reads it, changes it and presses Send. Same switch as Reviews: 501 NOT_CONFIGURED without the
  *  ANTHROPIC_API_KEY secret, 409 AI_OFF when Settings has AI draft replies off. Read from the conversation's recent
  *  messages and the unit and stay. Automatic messages are left out, because those carry door codes. */
-export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (isFieldRole(session.role) || session.role === 'owner') return fail('FORBIDDEN', 'Only operations and management can reply to guests.', 403);
@@ -29,7 +29,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
     bedrooms: t.bedrooms ?? null, bathrooms: t.bathrooms ?? null, maxGuests: t.max_guests ?? null,
     stay: t.check_in && t.check_out ? { checkIn: t.check_in, checkOut: t.check_out, checkInTime: t.check_in_time ?? null, checkOutTime: t.check_out_time ?? null, state: t.reservation_state ?? null, guests: t.guests_count ?? null } : null,
     messages,
-  });
+  }, waitUntil);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: out.ok ? 'message.ai_draft' : 'message.ai_draft_failed', entityTable: 'message_threads', entityId: id, after: out.ok ? { length: out.text.length } : { reason: out.reason } });
   if (!out.ok) return fail('AI_FAILED', out.reason, 502);
   return json({ ok: true, draft: out.text });
