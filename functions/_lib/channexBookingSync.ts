@@ -161,7 +161,7 @@ async function applyRevision(env: Env, entry: FeedEntry): Promise<boolean> {
     INSERT INTO reservations (id, unit_id, guest_id, channel, external_ref, channex_booking_id, state, check_in, check_out, guests_count, gross_booking_value, channel_fee, collected_revenue, currency, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, unit.id, guestId, channel, a.ota_reservation_code ?? a.unique_id ?? null, a.booking_id,
-    checkIn, checkOut, guestsCount, amountSen, feeSen, payoutSen, a.currency ?? 'MYR', now, now);
+    checkIn, checkOut, guestsCount, amountSen, feeSen, payoutSen, a.currency ?? 'MYR', bookedAt(a.inserted_at, now), now);
   // Taken here, so closed on every booking site this unit is sold on.
   await syncAvailabilityIfLinked(env, unit.id, checkIn, checkOut, false);
   const clash = await findClash(env, unit.id, checkIn, checkOut, id);
@@ -170,6 +170,12 @@ async function applyRevision(env: Env, entry: FeedEntry): Promise<boolean> {
   await bookingNotice(env, id, 'created', null);
   await ensureTurnovers(env, { reservationIds: [id] });
   return true;
+}
+
+/** When the site took the booking: one that waited (docs/MAINTENANCE-SWITCH.md) is not counted as made when we read it. */
+function bookedAt(inserted: unknown, now: string): string {
+  const at = typeof inserted === 'string' ? Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(inserted) ? inserted : `${inserted}Z`) : NaN;
+  return at < Date.parse(now) ? new Date(at).toISOString() : now;
 }
 
 /** Tells the booking sites the nights are free again, unless another stay still holds them. */

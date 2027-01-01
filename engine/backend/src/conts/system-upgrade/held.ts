@@ -98,8 +98,8 @@ export async function anyHeld(home: UpgradeHome, code: string, changedAt: number
   }
 }
 
-/** Runs `work` on one server at a time, with 15 seconds between rounds; the others do nothing. `keep` asks for two more minutes; false: stop now. */
-export async function underLease(home: UpgradeHome, code: string, work: (keep: () => Promise<boolean>) => Promise<void>): Promise<void> {
+/** Runs `work` on one server at a time, with `pause` between rounds; the others do nothing. `keep` asks for two more minutes; false: stop now. */
+export async function underLease(home: UpgradeHome, code: string, work: (keep: () => Promise<boolean>) => Promise<void>, pause = LOOK_AGAIN_MS): Promise<void> {
   const key = upgradeKey(code, "putting-back.json");
   const write = (until: number, onlyIf: R2Conditional) => files(home).put(key, JSON.stringify({ until }), { onlyIf });
   const object = await files(home).get(key);
@@ -115,7 +115,7 @@ export async function underLease(home: UpgradeHome, code: string, work: (keep: (
     });
   } finally {
     counted.delete(code);
-    await write(Date.now() + LOOK_AGAIN_MS, { etagMatches: mine.etag });
+    await write(Date.now() + pause, { etagMatches: mine.etag });
   }
 }
 

@@ -3,7 +3,8 @@
 // The page is never reloaded and nothing under the cover is taken away, so typed text stays. For that, every request of
 // the page goes through `through` here:
 //   - a refusal (header X-System-Upgrade) brings the cover at once;
-//   - a refused read waits until the system is open and is asked again, so no screen turns into an error;
+//   - a refused read waits until the system is open and is asked again, so no screen turns into an error. What a page
+//     asks again and again on a clock waits as one request;
 //   - a refused save gets its refusal and is never sent again by itself;
 //   - saves under way are counted: the cover waits for them, and for what follows them.
 
@@ -52,6 +53,8 @@ export interface ScreenDeps {
   visible: () => boolean;
   /** The tester code this page holds, for a frame that cannot keep a cookie; "" for none. */
   pass: () => string;
+  /** This page keeps working while the system is closed: no notice, and its requests go as they are. */
+  apart?: () => boolean;
   /** A request was refused; `press`: somebody had just pressed something. */
   onRefused?: (press: boolean) => void;
 }
@@ -91,6 +94,8 @@ export function createScreen(deps: ScreenDeps) {
   let wake: unknown = null;
   const listeners = new Set<() => void>();
   let waiting: (() => void)[] = [];
+  /** Reads waiting under the cover. */
+  const held = new Map<string, Promise<Response>>();
 
   const at = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NaN);
 
@@ -100,7 +105,8 @@ export function createScreen(deps: ScreenDeps) {
     const serverNow = now + skew;
     let show: ScreenView["show"] = "nothing";
     let again = Infinity;
-    if (status?.tester && status.state !== "open") show = status.state === "closed" || serverNow >= at(status.startsAt) ? "testing" : "soon";
+    if (deps.apart?.()) show = "nothing";
+    else if (status?.tester && status.state !== "open") show = status.state === "closed" || serverNow >= at(status.startsAt) ? "testing" : "soon";
     else if (status?.state === "closed" || refusedAt > -Infinity) show = "cover";
     else if (status?.state === "soon") {
       const left = at(status.startsAt) - serverNow;
@@ -183,28 +189,40 @@ export function createScreen(deps: ScreenDeps) {
   const through = async (own: Send, input: RequestInfo | URL, init?: RequestInit, refused?: Response): Promise<Response> => {
     const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url, deps.origin);
     if (url.origin !== deps.origin || !url.pathname.startsWith("/api/") || url.pathname === UPGRADE_STATUS_PATH) return own(input, init);
+    if (deps.apart?.()) return refused ?? own(input, init);
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
     const read = method === "GET" || method === "HEAD";
     const save = !read && !NOT_A_SAVE.has(url.pathname);
     const press = save && deps.now() - inputAt < PRESS_MS;
+    const same = read ? [method, url, ...[...headers].filter(([name]) => name !== "x-request-id").map(String)].join("\n") : "";
+    const already = view.show === "cover" ? held.get(same) : undefined;
+    if (already) return (await already).clone();
     if (save) saving++;
     try {
       let res = refused ?? (await send(own, input, init, headers));
       if (res.headers.get(UPGRADE_HEADER) !== "closed") return res;
       onRefusal(press);
       if (!read) return res;
-      while (res.headers.get(UPGRADE_HEADER) === "closed") {
-        if (res !== refused) onRefusal(false);
-        await reopened();
-        await new Promise<void>((done) => deps.setTimer(done, 500));
-        // Its own time limit ran out under the cover.
-        res = await send(own, input instanceof Request ? new Request(input, { signal: null }) : input, { ...init, signal: null }, headers);
+      const wait = async (): Promise<Response> => {
+        while (res.headers.get(UPGRADE_HEADER) === "closed") {
+          await reopened();
+          await new Promise<void>((done) => deps.setTimer(done, 500));
+          // Its own time limit ran out under the cover.
+          res = await send(own, input instanceof Request ? new Request(input, { signal: null }) : input, { ...init, signal: null }, headers);
+          if (res.headers.get(UPGRADE_HEADER) === "closed") onRefusal(false);
+        }
+        // Marked, so that the wait is not reported as a slow request.
+        const marked = new Headers(res.headers);
+        marked.set(UPGRADE_HEADER, "reopened");
+        return new Response([204, 205, 304].includes(res.status) ? null : res.body, { status: res.status, statusText: res.statusText, headers: marked });
+      };
+      let answer = held.get(same);
+      if (!answer) {
+        answer = wait().finally(() => held.delete(same));
+        held.set(same, answer);
       }
-      // Marked, so that the wait is not reported as a slow request.
-      const marked = new Headers(res.headers);
-      marked.set(UPGRADE_HEADER, "reopened");
-      return new Response([204, 205, 304].includes(res.status) ? null : res.body, { status: res.status, statusText: res.statusText, headers: marked });
+      return (await answer).clone();
     } finally {
       if (save) {
         saving--;

@@ -18,6 +18,11 @@ import { tester } from './engineFetch';
 const CHANNEX = '/api/integrations/channex-webhook';
 const CLOCK = '/api/field/clock';
 const CLOCK_LINES = 12;
+/** A guest books one of the IT Hub's rooms: nothing in our database decides it, so it stays open as in the other systems. */
+const GUEST_ROOMS = '/api/public/meetings/';
+/** What still fails this long after an opening is tried at a slower pace. */
+const SOON_MS = 10 * 60_000;
+const SLOW_MS = 15 * 60_000;
 
 async function readiness(home: UpgradeHome, code: string | null): Promise<Readiness> {
   const counts = code ? await heldCounts(home, code) : null;
@@ -76,17 +81,20 @@ async function tellHr(env: Env, notes: { key: string; userId: string; at: string
 
 /** After an opening: bookings, messages and reviews are fetched, and HR is told of refused clock-ins. A note leaves the
  *  store only when its work is done. */
-async function catchUp(env: Env, home: UpgradeHome, code: string): Promise<void> {
+async function catchUp(env: Env, home: UpgradeHome, code: string, opened: number): Promise<void> {
   const files = home.files!;
   const waiting = async (kind: string) => (await files.list({ prefix: `${box(code, 'held')}${kind}-`, limit: 500 })).objects.map(o => o.key);
   await underLease(home, code, async (keepLease) => {
     const calls = await waiting('channex');
-    if (calls.length) {
+    // HR hears of the clock-ins also when Channex does not answer.
+    if (calls.length) try {
       const bookings = await processChannexBookingFeed(env);
       if (bookings.processed > 0) await flushChannexQueue(env).catch((e: unknown) => console.error('[system-upgrade] nights not sent, the next minute tries again', reason(e)));
       const rest = await processChannexMessagesAndReviews(env);
       if (bookings.failed || rest.incomplete) console.error('[system-upgrade] Channex could not be read to the end: again in a moment');
       else await files.delete(calls);
+    } catch (e) {
+      console.error('[system-upgrade] Channex could not be read: again in a moment', reason(e));
     }
     const clocks = await waiting('clock');
     for (let i = 0; i < clocks.length; i += CLOCK_LINES) {
@@ -96,7 +104,7 @@ async function catchUp(env: Env, home: UpgradeHome, code: string): Promise<void>
       await tellHr(env, notes);
       await files.delete(keys);
     }
-  });
+  }, Date.now() - opened > SOON_MS ? SLOW_MS : undefined);
 }
 
 /** `run` is the website as it was. */
@@ -109,14 +117,14 @@ export async function siteDoor(ctx: { request: Request; env: Env; waitUntil: (p:
   /** What waited goes in, at the first request after the opening and behind it. */
   const afterOpening = (opened: number | null) => {
     if (!code || !home.files || opened === null || !timeToLook(code, opened)) return;
-    void afterResponse(p => ctx.waitUntil(p), () => catchUp(env, home, code).then(() => rememberIfEmpty(home, code, opened)));
+    void afterResponse(p => ctx.waitUntil(p), () => catchUp(env, home, code, opened).then(() => rememberIfEmpty(home, code, opened)));
   };
   if (path === UPGRADE_STATUS_PATH && isRead(request)) {
     const answer = await ownStatus(request, home, code, keepAlive, () => readiness(home, code), {});
     if (code) afterOpening(openedAt(await upgradeStatus(home, code, keepAlive)));
     return answer;
   }
-  if (!code || request.method === 'OPTIONS' || (path === '/api/health/db' && isRead(request))) return run();
+  if (!code || request.method === 'OPTIONS' || path.startsWith(GUEST_ROOMS) || (path === '/api/health/db' && isRead(request))) return run();
 
   const fromChannex = path === CHANNEX && request.method === 'POST';
   const status = await upgradeStatus(home, code, keepAlive, fromChannex ? 0 : isRead(request) ? Infinity : SAVE_TRUSTS_MS);

@@ -140,6 +140,7 @@ export function begin(options: UpgradeOptions) {
     clearTimer: (timer) => window.clearTimeout(timer as number),
     visible: () => !document.hidden,
     pass: pass.get,
+    apart: options.apart,
     onRefused: options.onRefused,
   });
   /** The cookie is for what the browser asks by itself: pictures, files and a page opened anew. */

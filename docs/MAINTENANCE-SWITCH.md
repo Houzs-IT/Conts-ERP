@@ -16,12 +16,13 @@ If the hub does not answer, the system stays as it is: open stays open, closed s
 | What | During maintenance |
 |---|---|
 | Channex (Airbnb, Booking.com, Agoda): bookings, guest messages, reviews | The call is taken and noted without any personal data. Bookings wait in Channex's feed until we acknowledge them; messages and reviews are read from its lists. Both are fetched after the opening. |
-| HostPlatform | Refused. It calls again (up to 5 times, 30 minutes apart), and our own timer reads the last 60 hours again. |
+| HostPlatform | Refused. It calls again (up to 5 times, 30 minutes apart), and our own timer reads on from its last good run, less one hour, whatever the length of the closing. |
 | Received email (Mail Center, in the engine) | Kept encrypted, and put in after the opening, in order, with the time it arrived. |
 | Clock-ins of field staff | Refused, and noted (who and when). HR gets a notice to correct the times. |
+| Guest booking a meeting room (`/book/...`) | Stays open: the rooms and bookings are in the IT Hub. |
 | Timers | Each missed timer runs once after the opening. |
 
-Not kept, refused: sign-in questions from Houzs Connect, the AI connectors, the guest page for booking a meeting room, customer and driver links of the engine, and quotation requests sent to the engine.
+Not kept, refused: sign-in questions from Houzs Connect, the AI connectors, customer and driver links of the engine, and quotation requests sent to the engine.
 
 Prices and closed dates are not sent to the booking sites while closed, so a night sold on one site stays on sale on the others until the opening. Keep a closing short.
 

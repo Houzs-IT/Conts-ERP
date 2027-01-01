@@ -105,6 +105,8 @@ check('a save is refused as maintenance, in the shape the screens read', refused
 check('a read is refused too, and nothing ran', (await ask('/api/units')).status === 503 && ran === 0);
 await ask('/api/health/db');
 check('the database address still answers', ran === 1);
+await ask('/api/public/meetings/links/zz-abcdef');
+check('a guest can still book a meeting room, which the IT Hub keeps', ran === 2);
 const status = await (await ask('/api/system-upgrade?detail=1')).json();
 check('its own status says closed and ready', status.state === 'closed' && status.ready === true && status.held === 0, status);
 
@@ -115,7 +117,7 @@ files.state.down = false;
 const taken = await channexCalls('zztest-channex');
 check('a Channex call is taken and kept', taken.status === 200 && files.keys('/held/channex-').length === 1, await taken.text());
 feed = [{ id: 'zz-rev-1', attributes: {
-  booking_id: 'zz-booking', property_id: 'zz-prop', status: 'new', ota_name: 'AirBNB', ota_reservation_code: 'ZZTEST01', arrival_date: '2031-03-10', departure_date: '2031-03-12', currency: 'MYR', amount: '200.00',
+  booking_id: 'zz-booking', property_id: 'zz-prop', inserted_at: '2026-12-31T15:00:00.123456', status: 'new', ota_name: 'AirBNB', ota_reservation_code: 'ZZTEST01', arrival_date: '2031-03-10', departure_date: '2031-03-12', currency: 'MYR', amount: '200.00',
   notes: 'Listing Cancellation Payout: 200.00\nListing Cancellation Host Fee: 40.00', customer: { name: 'ZZTEST', surname: 'Guest' }, occupancy: { adults: 2 }, rooms: [{ room_type_id: 'zz-room', amount: '200.00', occupancy: { adults: 2 } }],
 } }];
 
@@ -146,11 +148,13 @@ channexDown = true;
 forget();
 await ask('/api/units');
 check('what waited stays when Channex does not answer', files.keys('/held/channex-').length === 1);
+check('and HR is told all the same', files.keys('/held/clock-').length === 0);
 channexDown = false;
 shift += 20_000;
 await ask('/api/units');
-const [booking] = await question("select id from reservations where channex_booking_id = 'zz-booking'");
+const [booking] = await question("select id, created_at from reservations where channex_booking_id = 'zz-booking'");
 check('the booking made during maintenance is there after the opening', !!booking && acked.includes('zz-rev-1') && files.keys('/held/').length === 0, { acked, held: files.keys('/held/') });
+check('with the time the site took it', booking && new Date(booking.created_at).toISOString() === '2026-12-31T15:00:00.123Z', booking);
 const notices = await question("select distinct title, body from user_notifications where kind = 'attendance.maintenance'");
 check('HR is told whose clock-in was refused, once', notices.length === 1 && notices[0].body.includes(cleaner.full_name), notices);
 

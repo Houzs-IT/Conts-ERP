@@ -11,6 +11,8 @@ export interface UpgradeOptions {
   send: Send;
   /** Inside the website's frame the website draws the bars. */
   bars: boolean;
+  /** A page that keeps working while the system is closed. */
+  apart?: () => boolean;
   onRefused?: (press: boolean) => void;
   /** Called when the state or the tester code changes. */
   onChange?: () => void;

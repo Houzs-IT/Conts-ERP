@@ -10,6 +10,7 @@ const iso = (at: number) => new Date(at).toISOString();
 
 let status: Record<string, unknown>;
 let refusing: boolean;
+let apart = false;
 let sent: { url: string; method: string; pass: string | null; aborted: boolean }[];
 const told = vi.fn();
 
@@ -39,7 +40,7 @@ beforeAll(async () => {
   vi.setSystemTime(START - 3 * 24 * 60 * MIN);
   status = open;
   sent = [];
-  startSystemUpgrade({ send: server, bars: true, onRefused: told });
+  startSystemUpgrade({ send: server, bars: true, apart: () => apart, onRefused: told });
   await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0));
   await pass(100);
 });
@@ -110,6 +111,37 @@ describe("the closing", () => {
     expect(bar()).toBeNull();
   });
 
+  it("keeps one request waiting for what a page asks on a clock, and answers all of them", async () => {
+    refusing = true;
+    status = { ...closed, changedAt: 4 };
+    const first = request("/api/scm/count");
+    await pass(100);
+    sent = [];
+    const more = [request("/api/scm/count"), request("/api/scm/count"), request("/api/scm/count", { headers: { "x-company-id": "2" } })];
+    await pass(5_000);
+    expect(sent.filter((s) => s.url === "/api/scm/count")).toHaveLength(1);
+    refusing = false;
+    status = { ...open, changedAt: 5 };
+    sent = [];
+    await pass(61_000);
+    for (const answer of await Promise.all([first, ...more])) expect(await answer.json()).toEqual({ rows: 1 });
+    expect(sent.filter((s) => s.url === "/api/scm/count")).toHaveLength(2);
+  });
+
+  it("leaves a page alone that keeps working while closed", async () => {
+    refusing = true;
+    status = { ...closed, changedAt: 6 };
+    apart = true;
+    expect((await request("/api/auth/session")).status).toBe(503);
+    await pass(31_000);
+    expect(cover()).toBeNull();
+    expect(bar()).toBeNull();
+    apart = false;
+    refusing = false;
+    status = { ...open, changedAt: 7 };
+    await pass(61_000);
+  });
+
   it("says that a press was refused, tells the page around it, and comes even before the status is known", async () => {
     refusing = true;
     told.mockClear();
@@ -121,7 +153,7 @@ describe("the closing", () => {
   });
 
   it("lets a tester in with the code, sends it along, and lets them leave", async () => {
-    status = { ...closed, changedAt: 4 };
+    status = { ...closed, changedAt: 8 };
     refusing = false;
     await pass(31_000);
     const form = cover()!.querySelector("form")!;
