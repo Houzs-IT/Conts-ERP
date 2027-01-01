@@ -124,3 +124,6 @@ jobs:
       - name: Publish engine screens
         if: steps.part.outputs.part == 'both' || steps.part.outputs.part == 'screens'
         run: node scripts/engine-production.mjs screens
+      - name: Make the maintenance key if there is none
+        if: steps.part.outputs.part == 'both' || steps.part.outputs.part == 'server'
+        run: node scripts/maintenance-key.mjs wrangler.production.toml

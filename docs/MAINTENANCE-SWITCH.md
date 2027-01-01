@@ -31,7 +31,7 @@ Prices and closed dates are not sent to the booking sites while closed, so a nig
 | Setting | Where | Value |
 |---|---|---|
 | `SYSTEM_UPGRADE_CODE` | in the four wrangler files | `CONTS` / `CONTS-TEST` |
-| `SYSTEM_UPGRADE_HOLD_KEYS` | secret, engine only (live and staging) | `1:` and 32 random bytes in base64. To change it, add `,2:...` and keep the old one until nothing is held. |
+| `SYSTEM_UPGRADE_HOLD_KEYS` | secret, engine only (live and staging) | `1:` and 32 random bytes in base64. The deploy workflows make it by themselves when the Worker has none (`scripts/maintenance-key.mjs`). To change it, add `,2:...` and keep the old one until nothing is held. |
 | `SYSTEM_UPGRADE_FORCE_OPEN_UNTIL` | empty | A time at most 24 hours ahead. Opens that server whatever the hub says. Set it on the website, the engine and the timer worker. |
 
 `GET /api/system-upgrade?detail=1`, on the website and on the engine, says whether that server is ready, what is missing, and how much is held. Kept things are in the file stores under `system-upgrade/<code>/`: `held/`, and `failed/` after five tries (tried again every hour, never thrown away).
