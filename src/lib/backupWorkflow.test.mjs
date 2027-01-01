@@ -166,7 +166,7 @@ test('the drill runs monthly against the newest backup, on the PostgreSQL versio
     if (name) {
       mkdirSync(join(storage, 'store', 'conts-db-backups'), { recursive: true });
       writeFileSync(join(storage, 'store', 'conts-db-backups', 'latest.txt'), `${name}\n`);
-      writeFileSync(join(storage, 'store', 'conts-db-backups', name), 'Salted__ciphertext');
+      if (!name.includes('/')) writeFileSync(join(storage, 'store', 'conts-db-backups', name), 'Salted__ciphertext');
     }
     return runStep(fetch, { RUNNER_TEMP: work }, `${join(storage, 'bin')}:${process.env.PATH}`);
   };
