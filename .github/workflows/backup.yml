@@ -1,10 +1,13 @@
-# Nightly backup of the production Property OS data (schema pos + public.pos_migrations), encrypted and
-# kept for 90 days in the Conts ERP Cloudflare account, private bucket conts-db-backups.
-# Needs three repository secrets (docs/DR-RUNBOOK.md says where to click):
+# Nightly backup of everything the ERP keeps in the production database: the rental side (schema pos), the supply
+# chain engine (schemas scm and public) and the demo and kept-rows schemas. Encrypted, and kept for 90 days in the
+# Conts ERP Cloudflare account, private bucket conts-db-backups. Supabase's own schemas are not copied
+# (scripts/backup-dump.sh says which and why).
+# Needs three repository secrets (docs/DR-RUNBOOK.md says where to click); with one missing the run FAILS:
 #   PROD_DB_URL         the production database's "Session pooler" connection string (Supabase)
 #   BACKUP_PASSPHRASE   the passphrase the backup is encrypted with; keep a copy outside GitHub
 #   R2_UPLOAD_TOKEN     lets this job write to the company's Cloudflare storage
-# Restore: scripts/restore-backup.mjs (docs/DR-RUNBOOK.md).
+# Restore: scripts/restore-backup.mjs (docs/DR-RUNBOOK.md). Proved every month by restore-drill.yml, which reads
+# latest.txt (the name of the newest backup, written here once it has been read back).
 name: Nightly database backup
 on:
   schedule:
@@ -71,4 +74,6 @@ jobs:
           npx --yes wrangler@4 r2 object put "conts-db-backups/$name" --file "$file" --remote
           npx --yes wrangler@4 r2 object get "conts-db-backups/$name" --file "$RUNNER_TEMP/back" --remote
           cmp "$file" "$RUNNER_TEMP/back"
+          printf '%s\n' "$name" > "$RUNNER_TEMP/latest.txt"
+          npx --yes wrangler@4 r2 object put "conts-db-backups/latest.txt" --file "$RUNNER_TEMP/latest.txt" --remote
           echo "::notice title=Backup kept::$name is in the private storage and reads back the same."
