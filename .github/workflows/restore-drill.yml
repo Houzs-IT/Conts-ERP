@@ -1,0 +1,96 @@
+# Monthly restore drill: proves the newest nightly backup can really be restored. It reads latest.txt from the
+# private bucket conts-db-backups (backup.yml writes it), downloads that backup, decrypts it, restores it with
+# scripts/restore-backup.mjs into a scratch PostgreSQL that lives and dies with this run, and compares every table's
+# row count with the count the backup recorded. It fails on any table that differs, on a newest backup more than
+# 3 days old, and when a secret is missing.
+# The scratch server is the same major version as the database the backup was taken from: the backup says which
+# (pg_dump writes it in), so nothing here has to be changed when production is upgraded.
+# The repository is public, so the log shows how many tables were compared and the names of those that differ,
+# never a row or a count. The decrypted backup never leaves the runner.
+# Uses the same two secrets as backup.yml: BACKUP_PASSPHRASE and R2_UPLOAD_TOKEN. No database secret: it never
+# connects to production or staging.
+name: Monthly restore drill
+on:
+  schedule:
+    - cron: '30 20 1 * *' # 04:30 Malaysia time on the 1st, after that night's backup
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: restore-drill
+jobs:
+  drill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check the secrets are there
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          R2_UPLOAD_TOKEN: ${{ secrets.R2_UPLOAD_TOKEN }}
+        run: |
+          missing=""
+          [ -n "$BACKUP_PASSPHRASE" ] || missing="$missing BACKUP_PASSPHRASE"
+          [ -n "$R2_UPLOAD_TOKEN" ] || missing="$missing R2_UPLOAD_TOKEN"
+          if [ -n "$missing" ]; then
+            echo "::error::The restore drill cannot run, so no backup was proven restorable. Repository secret(s) not set:$missing. See docs/DR-RUNBOOK.md, step 1."
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: npm ci --no-audit --no-fund
+      - name: Fetch the newest backup
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.R2_UPLOAD_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 3a9ff01edda85702f9e2649fb340f1cc
+        run: |
+          set -euo pipefail
+          if ! npx --yes wrangler@4 r2 object get "conts-db-backups/latest.txt" --file "$RUNNER_TEMP/latest.txt" --remote > /dev/null 2>&1; then
+            echo "::error::The storage has no latest.txt: no nightly backup has been kept since the drill was added, so there is nothing to restore."
+            exit 1
+          fi
+          name="$(tr -d '\r\n' < "$RUNNER_TEMP/latest.txt")"
+          case "$name" in conts-erp-20??-??-??T????Z.sql.gz.enc) ;; *) echo "::error::latest.txt does not name a backup."; exit 1 ;; esac
+          taken="${name#conts-erp-}"; taken="${taken%%T*}"
+          if [ "$taken" \< "$(date -u -d '3 days ago' +%Y-%m-%d)" ]; then
+            echo "::error::The newest backup is from $taken, more than 3 days old: the nightly backup has stopped."
+            exit 1
+          fi
+          npx --yes wrangler@4 r2 object get "conts-db-backups/$name" --file "$RUNNER_TEMP/newest.sql.gz.enc" --remote > /dev/null
+          echo "Fetched $name."
+      - name: Decrypt it and read which PostgreSQL it came from
+        id: read
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          node scripts/restore-backup.mjs --file="$RUNNER_TEMP/newest.sql.gz.enc" --check-only --quiet | tee "$RUNNER_TEMP/read.txt"
+          major="$(sed -n 's/.*postgres-major=\([0-9][0-9]*\).*/\1/p' "$RUNNER_TEMP/read.txt" | head -1)"
+          [ -n "$major" ] || { echo "::error::The backup does not say which PostgreSQL version it came from."; exit 1; }
+          echo "major=$major" >> "$GITHUB_OUTPUT"
+      # A scratch server of that version. One transaction restores the whole ERP, which takes more locks than a
+      # new server allows, so the limit is raised here (restore-backup.mjs explains).
+      - name: Start a scratch PostgreSQL of that version
+        env:
+          MAJOR: ${{ steps.read.outputs.major }}
+        run: |
+          set -euo pipefail
+          docker run -d --name drill -e POSTGRES_PASSWORD=only-for-this-run -p 127.0.0.1:5432:5432 "postgres:$MAJOR" -c max_locks_per_transaction=4096
+          for i in $(seq 1 60); do
+            if docker exec drill pg_isready -U postgres > /dev/null 2>&1; then exit 0; fi
+            sleep 1
+          done
+          echo "::error::The scratch PostgreSQL $MAJOR did not start."; exit 1
+      - name: Restore and compare every table's row count
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+          RESTORE_DATABASE_URL: postgres://postgres:only-for-this-run@127.0.0.1:5432/postgres
+        run: |
+          set -euo pipefail
+          node scripts/restore-backup.mjs --file="$RUNNER_TEMP/newest.sql.gz.enc" --quiet
+          echo "::notice title=Restore drill passed::The newest backup restores, and every table has the row count it had when the backup was taken."
+      - name: Remove the backup and the scratch server
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/newest.sql.gz.enc" "$RUNNER_TEMP/latest.txt" "$RUNNER_TEMP/read.txt"
+          docker rm -f drill > /dev/null 2>&1 || true
