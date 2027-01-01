@@ -33,9 +33,12 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const unread = (why: string): DetailSection => ({ status: 'not_measured', summary: why, read_at: null, total: 0, rows: [] });
 const worstFirst = <T extends { status: DetailStatus }>(rows: T[]): T[] => [...rows].sort((a, b) => RANKS[b.status] - RANKS[a.status]);
 
-/** A reason without what it may quote: email addresses, query strings, anything in quotation marks and long numbers. */
+/** A reason without what it may quote: email addresses, query strings, anything in quotation marks, the value
+ *  the database names after a column, amounts and long numbers. */
 export const plainReason = (text: string | null | undefined): string => cleanMessage(text ?? '')
   .replace(/"[^"]*"|'[^']*'|`[^`]*`/g, '[...]')
+  .replace(/=\s*\([^)]*\)/g, '=[...]')
+  .replace(/\b(?:RM|MYR)\s?\d[\d,.]*/gi, '[amount]')
   .replace(/(?<![\w-])\+?\d(?:[ -]?\d){6,}(?![\w-])/g, '[number]')
   .slice(0, 200);
 
