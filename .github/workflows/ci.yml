@@ -44,15 +44,15 @@ jobs:
         env:
           NODE_OPTIONS: --experimental-strip-types
 
-  # Checks on a throwaway PGlite database of their own (no server needed): recording scanned utility bills, and the
-  # AI Connector's dry run on real routes.
+  # Checks on a throwaway PGlite database of their own (no server needed): recording scanned utility bills, the
+  # AI Connector's dry run on real routes, and one charge per finished clean (also over a dropped connection).
   own-database:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        check: [utility-scan, mcp-preview]
+        check: [utility-scan, mcp-preview, clean-charge-once]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6

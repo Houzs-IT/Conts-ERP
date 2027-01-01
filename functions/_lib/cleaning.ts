@@ -1,4 +1,4 @@
-import { type Env, all, one, run, audit, nowIso } from './db';
+import { type Env, all, one, run, audit, nowIso, transientDb } from './db';
 import type { Session } from './auth';
 import { isPeriodLocked, isExpenseLocked } from './expenses';
 import { hasCleanPrices, cleanAmounts } from './cleaningPrices';
@@ -92,59 +92,89 @@ export async function cleanPrice(env: Env, unitId: string, kind: string): Promis
  *  reaches the owner statement. After the owner's own stay it is always that record (payerFor). Skipped when the
  *  clean already has an expense, when the unit already carries a cleaning expense with no job that day or on the
  *  clean's own day (the owner workbook import records cleans too: chargedWithoutJobSql), or when that month's statement
- *  is final. Never throws: the clean is already finished. */
-export async function chargeClean(env: Env, session: Session, task: { id: string; unit_id: string; kind: string; title: string }, day = mytToday()):
-  Promise<{ amount: number; created: boolean; reason: string | null; rolledTo?: string | null }> {
-  try {
-    // The clean's own amount (typed on the job) or the price table's, kept on the job as charged; none set: the old pricing.
-    let set: { amount: number; source: 'job' | 'unit' | 'table' } | null = null;
-    if (await hasCleanPrices(env)) {
-      // Priced on the clean's own day, so a price change dated later never reaches it.
-      const own = await one<{ amount: number | null; cleaner_pay: number | null; day_at: string | null }>(env,
-        'SELECT amount, cleaner_pay, COALESCE(scheduled_for, due_at, created_at) AS day_at FROM tasks WHERE id = ?', task.id);
-      const p = await cleanAmounts(env, task.unit_id, task.kind, own?.day_at);
-      const amount = own?.amount ?? p.external, pay = own?.cleaner_pay ?? p.internal;
-      if (p.itemId !== undefined) await run(env, 'UPDATE tasks SET amount = ?, cleaner_pay = ?, service_item_id = COALESCE(service_item_id, ?) WHERE id = ?', amount, pay, p.itemId, task.id);
-      else await run(env, 'UPDATE tasks SET amount = ?, cleaner_pay = ? WHERE id = ?', amount, pay, task.id);
-      if (amount != null) set = { amount: Number(amount), source: own?.amount != null ? 'job' : p.source ?? 'table' };
-    }
-    const existing = await one<{ amount: number }>(env, `SELECT amount FROM expenses WHERE task_id = ? LIMIT 1`, task.id);
-    if (existing) return { amount: Number(existing.amount), created: false, reason: 'already charged' };
-    /* Only an IMPORTED clean (the owner workbook's, with no job) stands in for this one: a second job the same day is a
-       second clean and is charged too (owner, 24 Nov 2026). Looked for on the day charged and on the clean's own day:
-       the workbook dated each clean on its own day, and 68 October cleans were only closed on 2 Nov, so a charge dated
-       the day the job was closed would have charged their owners twice (3 Dec 2026). */
-    const sameDay = await one<{ amount: number; incurred_on: string }>(env,
-      `${chargedWithoutJobSql('?', ['?', `(SELECT ${TASK_DAY_SQL('t')} FROM tasks t WHERE t.id = ?)`], await hasJobInvoices(env))} LIMIT 1`,
-      task.unit_id, day, task.id);
-    if (sameDay) return { amount: Number(sameDay.amount), created: false,
-      reason: sameDay.incurred_on === day ? 'a clean is already charged on this unit today' : 'a clean is already charged on this unit on the day of this clean' };
-    const price = set ?? await cleanPrice(env, task.unit_id, task.kind);
-    if (await isPeriodLocked(env, task.unit_id, day)) return { amount: price.amount, created: false, reason: "this month's owner statement is already final" };
-    if (price.amount <= 0) return { amount: 0, created: false, reason: 'no price' };
-    const job = await one<{ charge_to: string | null; stay_channel: string | null }>(env,
-      `SELECT ${(await hasTaskPayer(env)) ? 't.charge_to' : 'NULL::text'} AS charge_to, ${STAY_CHANNEL_SQL('t')} AS stay_channel FROM tasks t WHERE t.id = ?`, task.id);
-    const chargeTo = payerFor(job?.charge_to, job?.stay_channel);
-    const id = crypto.randomUUID();
-    // A month whose deductions are locked (owner statement close) takes no new owner cost: the charge goes on the next
-    // open month (the expenses trigger, migration 0303), as a late bill. One The Conts pays stays in its own month.
-    let row: { deduct_month: string } | null;
+ *  is final. A dropped connection is tried again twice (31 Dec 2026: one drop lost the charge, and finishing the job
+ *  again does nothing once it is finished). Every try carries the same expense id and looks for the charge first, so a
+ *  save whose answer was lost is found, never made twice. Never throws: the clean is already finished. */
+export async function chargeClean(env: Env, session: Session, task: CleanToCharge, day = mytToday()): Promise<CleanCharge> {
+  const once: ChargeTry = { id: crypto.randomUUID() };
+  const started = Date.now();
+  let error: unknown;
+  for (let tries = 1; ; tries++) {
     try {
-      row = await one<{ deduct_month: string }>(env, `
-        INSERT INTO expenses (id, unit_id, task_id, category, description, amount, currency, incurred_on, charge_to, created_by, created_at)
-        VALUES (?, ?, ?, 'cleaning', ?, ?, 'MYR', ?, ?, ?, ?) RETURNING deduct_month`,
-        id, task.unit_id, task.id, chargeLabel(task.kind), price.amount, day, chargeTo, session.userId, nowIso());
+      return await chargeCleanOnce(env, session, task, day, once);
     } catch (e) {
-      // Another caller charged this job between the look-up above and this insert (one cleaning charge per job, 0468).
-      if (!isUniqueViolation(e)) throw e;
-      const won = await one<{ amount: number }>(env, `SELECT amount FROM expenses WHERE task_id = ? AND category = 'cleaning' LIMIT 1`, task.id);
-      return { amount: Number(won?.amount ?? price.amount), created: false, reason: 'already charged' };
+      error = e;
+      // Not inside a transaction (it is over once its connection is), nor after 10 s: somebody is waiting on the button.
+      if (env.TX || tries === 3 || !transientDb(e) || Date.now() - started > 10_000) break;
+      await new Promise(done => setTimeout(done, 300 * tries));
     }
-    await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.create', entityTable: 'expenses', entityId: id, after: { unitId: task.unit_id, taskId: task.id, category: 'cleaning', amount: price.amount, source: price.source, chargeTo } });
-    return { amount: price.amount, created: true, reason: null, rolledTo: row && row.deduct_month !== day.slice(0, 7) ? row.deduct_month : null };
+  }
+  await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.clean_charge_failed', entityTable: 'tasks', entityId: task.id, after: { error: error instanceof Error ? error.message : String(error) } }).catch(() => {});
+  return { amount: 0, created: false, reason: 'the charge could not be saved' };
+}
+
+interface CleanToCharge { id: string; unit_id: string; kind: string; title: string }
+interface CleanCharge { amount: number; created: boolean; reason: string | null; rolledTo?: string | null }
+/** What every try of one charge shares: the expense's id, where the price came from as the first try saw it (that try
+ *  may have written the price on the job, which a later one would read as typed there), and the price it is saving. */
+interface ChargeTry { id: string; source?: 'job' | 'unit' | 'table'; price?: { amount: number; source: string } }
+
+interface SavedCharge { id: string; amount: number; deduct_month: string; charge_to: string }
+const SAVED_COLS = 'id, amount, deduct_month, charge_to';
+
+async function chargeCleanOnce(env: Env, session: Session, task: CleanToCharge, day: string, once: ChargeTry): Promise<CleanCharge> {
+  // The clean's own amount (typed on the job) or the price table's, kept on the job as charged; none set: the old pricing.
+  let set: { amount: number; source: 'job' | 'unit' | 'table' } | null = null;
+  if (await hasCleanPrices(env)) {
+    // Priced on the clean's own day, so a price change dated later never reaches it.
+    const own = await one<{ amount: number | null; cleaner_pay: number | null; day_at: string | null }>(env,
+      'SELECT amount, cleaner_pay, COALESCE(scheduled_for, due_at, created_at) AS day_at FROM tasks WHERE id = ?', task.id);
+    const p = await cleanAmounts(env, task.unit_id, task.kind, own?.day_at);
+    const amount = own?.amount ?? p.external, pay = own?.cleaner_pay ?? p.internal;
+    once.source ??= own?.amount != null ? 'job' : p.source ?? 'table';
+    if (p.itemId !== undefined) await run(env, 'UPDATE tasks SET amount = ?, cleaner_pay = ?, service_item_id = COALESCE(service_item_id, ?) WHERE id = ?', amount, pay, p.itemId, task.id);
+    else await run(env, 'UPDATE tasks SET amount = ?, cleaner_pay = ? WHERE id = ?', amount, pay, task.id);
+    if (amount != null) set = { amount: Number(amount), source: once.source };
+  }
+  const saved = async (row: { amount: number; deduct_month: string; charge_to: string }): Promise<CleanCharge> => {
+    const amount = Number(row.amount);
+    await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.create', entityTable: 'expenses', entityId: once.id, after: { unitId: task.unit_id, taskId: task.id, category: 'cleaning', amount, source: once.price?.source, chargeTo: row.charge_to } });
+    return { amount, created: true, reason: null, rolledTo: row.deduct_month !== day.slice(0, 7) ? row.deduct_month : null };
+  };
+  const existing = await one<SavedCharge>(env, `SELECT ${SAVED_COLS} FROM expenses WHERE task_id = ? ORDER BY (id = ?) DESC LIMIT 1`, task.id, once.id);
+  // An earlier try of this same charge was saved and only its answer was lost.
+  if (existing?.id === once.id) return saved(existing);
+  if (existing) return { amount: Number(existing.amount), created: false, reason: 'already charged' };
+  /* Only an IMPORTED clean (the owner workbook's, with no job) stands in for this one: a second job the same day is a
+     second clean and is charged too (owner, 24 Nov 2026). Looked for on the day charged and on the clean's own day:
+     the workbook dated each clean on its own day, and 68 October cleans were only closed on 2 Nov, so a charge dated
+     the day the job was closed would have charged their owners twice (3 Dec 2026). */
+  const sameDay = await one<{ amount: number; incurred_on: string }>(env,
+    `${chargedWithoutJobSql('?', ['?', `(SELECT ${TASK_DAY_SQL('t')} FROM tasks t WHERE t.id = ?)`], await hasJobInvoices(env))} LIMIT 1`,
+    task.unit_id, day, task.id);
+  if (sameDay) return { amount: Number(sameDay.amount), created: false,
+    reason: sameDay.incurred_on === day ? 'a clean is already charged on this unit today' : 'a clean is already charged on this unit on the day of this clean' };
+  const price = once.price = set ?? await cleanPrice(env, task.unit_id, task.kind);
+  if (await isPeriodLocked(env, task.unit_id, day)) return { amount: price.amount, created: false, reason: "this month's owner statement is already final" };
+  if (price.amount <= 0) return { amount: 0, created: false, reason: 'no price' };
+  const job = await one<{ charge_to: string | null; stay_channel: string | null }>(env,
+    `SELECT ${(await hasTaskPayer(env)) ? 't.charge_to' : 'NULL::text'} AS charge_to, ${STAY_CHANNEL_SQL('t')} AS stay_channel FROM tasks t WHERE t.id = ?`, task.id);
+  const chargeTo = payerFor(job?.charge_to, job?.stay_channel);
+  // A month whose deductions are locked (owner statement close) takes no new owner cost: the charge goes on the next
+  // open month (the expenses trigger, migration 0303), as a late bill. One The Conts pays stays in its own month.
+  try {
+    const row = await one<SavedCharge>(env, `
+      INSERT INTO expenses (id, unit_id, task_id, category, description, amount, currency, incurred_on, charge_to, created_by, created_at)
+      VALUES (?, ?, ?, 'cleaning', ?, ?, 'MYR', ?, ?, ?, ?) RETURNING ${SAVED_COLS}`,
+      once.id, task.unit_id, task.id, chargeLabel(task.kind), price.amount, day, chargeTo, session.userId, nowIso());
+    return await saved(row ?? { amount: price.amount, deduct_month: day.slice(0, 7), charge_to: chargeTo });
   } catch (e) {
-    await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.clean_charge_failed', entityTable: 'tasks', entityId: task.id, after: { error: e instanceof Error ? e.message : String(e) } }).catch(() => {});
-    return { amount: 0, created: false, reason: 'the charge could not be saved' };
+    // Another caller charged this job between the look-up above and this insert (one cleaning charge per job, 0468), or
+    // an earlier try of this one was still being saved then.
+    if (!isUniqueViolation(e)) throw e;
+    const won = await one<SavedCharge>(env, `SELECT ${SAVED_COLS} FROM expenses WHERE task_id = ? AND category = 'cleaning' LIMIT 1`, task.id);
+    if (won?.id === once.id) return saved(won);
+    return { amount: Number(won?.amount ?? price.amount), created: false, reason: 'already charged' };
   }
 }
 
