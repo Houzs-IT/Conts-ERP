@@ -82,4 +82,15 @@ describe('reconcileLedger -- PC-Return read is company-scoped (both directions)'
     expect(pcReturnDocNos(r)).toContain('PCR-A-1');
     expect(pcReturnDocNos(r)).toContain('PCR-B-1');
   });
+
+  test('a document list that could not be read fails the check instead of passing as clean', async () => {
+    const sb = fakeSb(fixture());
+    const broken = {
+      from: (t: string) => t === 'purchase_consignment_returns'
+        ? { select() { return this; }, neq() { return this; }, in() { return this; }, eq() { return this; }, range() { return this; }, order() { return this; },
+            then: (ok: (v: unknown) => unknown) => Promise.resolve({ data: null, error: { message: 'no answer' } }).then(ok) }
+        : sb.from(t),
+    };
+    await expect(reconcileLedger(broken, null)).rejects.toThrow('no answer');
+  });
 });
