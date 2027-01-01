@@ -121,6 +121,10 @@ export async function reconcileLedger(sb: any, companyId: number | null | undefi
     paginateAll<DocRow>((from, to) => withCo(sb.from('purchase_consignment_returns').select('id, return_number, status').neq('status', 'CANCELLED')).range(from, to)),
   ]);
 
+  // A list that could not be read must not pass as a list with nothing wrong in it.
+  const unread = [grnsR, dosR, prsR, drsR, transfersR, csNotesR, csReturnsR, pcReceivesR, pcReturnsR].find((r) => r.error);
+  if (unread?.error) throw new Error(unread.error.message);
+
   // EXCLUDED — Stock Take (stock_takes): a posted take with NO counted variance
   // legitimately writes ZERO movements, so flagging zero-movement takes would be
   // a guaranteed false positive. Intentionally not swept here.
