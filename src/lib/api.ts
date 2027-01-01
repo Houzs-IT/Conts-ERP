@@ -175,7 +175,7 @@ function requestProblem(path: string, status: number | undefined, ms: number, up
   const say = (kind: string, status: number | undefined) => {
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('conts:request-problem', { detail: { kind, api: path, status } }));
   };
-  if (firstFailed && status && status < 500) say('retried', firstFailed);
+  if (firstFailed && status && status < 400) say('retried', firstFailed);
   const kind = status === 408 || status === 504 || status === 524 || (!status && ms >= 30_000) ? 'timeout'
     : status && status >= 500 ? '5xx' : status && ms >= 5_000 && !upload ? 'slow' : null;
   if (kind) say(kind, status);

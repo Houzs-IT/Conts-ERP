@@ -38,6 +38,12 @@ test('a read that fails both times is the error it was, and one that works first
   assert.deepEqual(said, []);
 });
 
+test('a second try that is refused did not work, so it is not called that', async () => {
+  answers = [503, 404];
+  await assert.rejects(api.get('/units'));
+  assert.deepEqual(said, []);
+});
+
 test("a dropped connection is the person's own, and a write is never tried twice", async () => {
   answers = ['dropped', 200];
   await api.get('/units');

@@ -63,6 +63,13 @@ test('window errors and request problems are picked up; a shown refusal is not',
   assert.deepEqual(sent[0].events.map(e => e.kind), ['unhandled', 'slow']);
 });
 
+test('a burst of second tries leaves room for a crash', () => {
+  for (let i = 0; i < BATCH_MAX; i++) report({ kind: 'retried', api: `/zz-${i}`, status: 503 });
+  report({ kind: 'crash', error: 'ZZTEST after the burst' });
+  flush();
+  assert.deepEqual([sent[0].events.length, sent[0].events.at(-1).kind], [BATCH_MAX / 2 + 1, 'crash']);
+});
+
 test('one batch and one page load are both capped', () => {
   for (let i = 0; i < BATCH_MAX + 5; i++) report({ kind: 'unhandled', error: `ZZTEST batch ${i} x` });
   flush();

@@ -37,14 +37,16 @@ function schedule(ms: number) {
 
 export function report(fault: Fault) {
   try {
-    if (taken >= PAGE_LOAD_MAX) return;
+    // Second tries come in bursts when the database hiccups: they get half the room, so a crash after them is still said.
+    const room = fault.kind === 'retried' ? 0.5 : 1;
+    if (taken >= PAGE_LOAD_MAX * room) return;
     const api = fault.api ? cleanAddress(fault.api) : undefined;
     const message = cleanMessage(fault.message ?? (fault.error === undefined ? `${fault.status ?? ''} ${api ?? ''}` : textOf(fault.error)));
     if (!message || IGNORED.test(message)) return;
     const page = cleanAddress(window.location.pathname);
     const key = [fault.kind, page, api, fault.status, message].join('|');
     const same = queue.get(key);
-    if (!same && queue.size >= BATCH_MAX) return;
+    if (!same && queue.size >= BATCH_MAX * room) return;
     taken++;
     if (same) same.count++;
     else queue.set(key, { happenedAt: new Date().toISOString(), kind: fault.kind, page, api, status: fault.status, message, count: 1 });
