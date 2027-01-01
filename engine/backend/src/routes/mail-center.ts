@@ -138,6 +138,8 @@ export interface InboundAttachmentPayload {
 }
 
 export interface InboundEmailPayload {
+  /** When it reached us, for an email kept during maintenance; now when absent. */
+  receivedAt?: string;
   from?: string;
   fromName?: string;
   to?: string[] | string;
@@ -307,7 +309,7 @@ export async function ingestInboundEmail(
   );
   const stampCo = companyId != null;
 
-  const now = new Date().toISOString();
+  const now = safeIso(payload.receivedAt, new Date().toISOString());
   const sentAt = safeIso(payload.date, now);
   const subject = (payload.subject || "(no subject)").slice(0, 500);
   const snippet = (payload.text || stripHtml(payload.html || "") || "")

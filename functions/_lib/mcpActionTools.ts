@@ -30,6 +30,7 @@ import { CHANGE_TOOL_NAMES, confirmChange, runChangeTool, type ChangeDeps, type 
 import { BAD_PART, filePart, partArg, safeName, type FileItem } from './mcpFileParts';
 import { dryRun } from './mcpPreview';
 import { TEXT_TOO_LARGE, scrubTextFile } from './mcpGetDocument';
+import { engineFetch } from './systemUpgrade';
 
 /** A tool's content: text, or a file itself (mcpFileParts.ts): an image item, or a resource with its bytes as a blob. */
 export type ToolContent = { type: 'text'; text: string } | FileItem;
@@ -239,7 +240,7 @@ async function sendEmail(c: Runner, actionId: string, mail: EmailPayload): Promi
   const api = c.env.SCM_ENGINE_API!.replace(/\/+$/, '');
   const auth: Record<string, string> = { authorization: `Bearer ${sb.token}`, ...(sb.sessionPass ? { 'x-session-pass': sb.sessionPass } : {}) };
   try {
-    const res = await fetch(`${api}/api/mail-center/compose`, {
+    const res = await engineFetch(`${api}/api/mail-center/compose`, {
       method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify(mail), signal: AbortSignal.timeout(25_000),
     });
     const b = await res.json().catch(() => null) as { ok?: boolean; queued?: boolean; threadId?: string; error?: unknown } | null;
@@ -250,7 +251,7 @@ async function sendEmail(c: Runner, actionId: string, mail: EmailPayload): Promi
   } catch {
     return { ok: false, message: 'Mail Center could not be reached, so it is not known whether the email went. Check the mailbox\'s Sent history in Mail Center before trying again.' };
   } finally {
-    c.waitUntil(fetch(`${api}/api/auth/logout`, { method: 'POST', headers: auth, signal: AbortSignal.timeout(10_000) }).catch(() => undefined));
+    c.waitUntil(engineFetch(`${api}/api/auth/logout`, { method: 'POST', headers: auth, signal: AbortSignal.timeout(10_000) }).catch(() => undefined));
   }
 }
 
@@ -282,14 +283,14 @@ async function engineReply(c: Runner, actionId: string, threadId: string, body: 
   const api = c.env.SCM_ENGINE_API!.replace(/\/+$/, '');
   const auth: Record<string, string> = { authorization: `Bearer ${sb.token}`, ...(sb.sessionPass ? { 'x-session-pass': sb.sessionPass } : {}) };
   try {
-    const res = await fetch(`${api}/api/mail-center/threads/${enc(threadId)}/reply`, {
+    const res = await engineFetch(`${api}/api/mail-center/threads/${enc(threadId)}/reply`, {
       method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(25_000),
     });
     return { status: res.status, body: await res.json().catch(() => null) };
   } catch {
     return { status: 504, body: { error: 'Mail Center could not be reached, so it is not known whether the reply went. Check the email thread in Mail Center before trying again' } };
   } finally {
-    c.waitUntil(fetch(`${api}/api/auth/logout`, { method: 'POST', headers: auth, signal: AbortSignal.timeout(10_000) }).catch(() => undefined));
+    c.waitUntil(engineFetch(`${api}/api/auth/logout`, { method: 'POST', headers: auth, signal: AbortSignal.timeout(10_000) }).catch(() => undefined));
   }
 }
 

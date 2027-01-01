@@ -203,6 +203,9 @@ function takeEarly(path: string): Promise<Response> | undefined {
   return early;
 }
 
+/** What the maintenance switch says of an answer (engine/frontend/src/conts/system-upgrade): refused, or waited for. */
+const underMaintenance = (res: Response | undefined) => res?.headers.has('x-system-upgrade') ?? false;
+
 async function sendAndRead<T>(path: string, init: RequestInit | undefined, isRead: boolean): Promise<T> {
   const content = !isRead && init?.method !== 'DELETE' && ONCE.test(path.split('?')[0]) ? contentOf(init?.body) : null;
   const intent = content !== null ? `${init?.method} ${path} ${content}` : null;
@@ -225,7 +228,10 @@ async function sendAndRead<T>(path: string, init: RequestInit | undefined, isRea
   for (let attempt = 0; attempt < (isRead ? 2 : 1); attempt++) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 300));
     try {
-      res = await fetchPastRelease(() => takeEarly(path) ?? send());
+      res = await fetchPastRelease(async () => {
+        const early = await takeEarly(path);
+        return !early || underMaintenance(early) ? send() : early;
+      });
     } catch (e) {
       // A cancelled request is passed on as it is (useApi ignores it); it is not "could not reach the server".
       if (isAbort(e) || init?.signal?.aborted) throw e;
@@ -241,7 +247,7 @@ async function sendAndRead<T>(path: string, init: RequestInit | undefined, isRea
     if (answered) writeKeys.delete(intent);
     else setTimeout(() => { if (writeKeys.get(intent) === key) writeKeys.delete(intent); }, KEEP_UNANSWERED_MS);
   }
-  requestProblem(path, res?.status, Date.now() - sentAt, init?.body instanceof FormData, firstFailed);
+  if (!underMaintenance(res)) requestProblem(path, res?.status, Date.now() - sentAt, init?.body instanceof FormData, firstFailed);
   if (!res) throw new ApiFailure(0, 'NETWORK', isRead ? CODE_MESSAGE.NETWORK : MAYBE_SAVED);
 
   if (isRead) {

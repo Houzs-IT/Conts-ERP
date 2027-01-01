@@ -2,6 +2,7 @@ import { type Env, fail, inDemo, json } from './db';
 import { type Session, isFieldRole } from './auth';
 import { levelsFor } from './access';
 import { reviewOwnerPay } from './reviewClaims';
+import { engineFetch } from './systemUpgrade';
 
 /** The areas whose screens come from the engine. Keep in step with engine/backend/src/conts/access.ts. */
 const ENGINE_AREAS = ['scSales', 'scQuotations', 'scPackages', 'scVariationOrders', 'scDeliveryOrders', 'scDeliveryReturns', 'soPickSalesperson', 'soSeeAllOrders', 'renoTerms', 'renoTermsSigned', 'renoBillOwn', 'soPriceOverride', 'soRemoveProcessingDate', 'skuCreate', 'skuEdit', 'productSetupEdit', 'scInvoices', 'scConsignment', 'scProcurement', 'scProducts', 'scSuppliers', 'scGoodsReceipt', 'poAmendRaise', 'poAmendApprove', 'scProduction', 'scHinlimStock', 'scTransportPlan', 'scWarehouse', 'scStockAdjustments', 'scStockTransfers', 'scStockTakes', 'stockTakeSupervise', 'serviceCases', 'serviceMetrics', 'serviceSettings', 'serviceMyCases', 'projects', 'projectDefects', 'projectHandover', 'projectFinances', 'projectSettings', 'designOverride', 'ledger', 'mail'];
@@ -116,7 +117,7 @@ async function callAsPerson(env: Env, session: Session, path: string, waitMs: nu
   if (!mayUseScmEngine(session)) return { ok: false, status: 403, message: 'Your account does not have access to supply chain records.' };
   if (!scmEngineConfigured(env)) return { ok: false, status: 501, message: 'The supply chain engine is not set up on this environment.' };
   const base = (env.SCM_ENGINE_API ?? '').replace(/\/+$/, '');
-  const signOn = await fetch(`${base}/api/conts-sso`, {
+  const signOn = await engineFetch(`${base}/api/conts-sso`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ assertion: await scmEngineAssertion(env, session), once: true }), signal: AbortSignal.timeout(8000),
   }).catch(() => null);
@@ -126,8 +127,8 @@ async function callAsPerson(env: Env, session: Session, path: string, waitMs: nu
     return { ok: false, status: signOn.status === 403 ? 403 : 502, message: typeof signed?.error === 'string' ? signed.error : `The supply chain engine did not sign you in (${signOn.status}).` };
   }
   const bearer = { authorization: `Bearer ${signed.token}` };
-  return fetch(`${base}/api/scm/${path}`, { ...init, headers: { ...init.headers, ...bearer }, signal: AbortSignal.timeout(waitMs) })
-    .finally(() => fetch(`${base}/api/auth/logout`, { method: 'POST', headers: bearer, signal: AbortSignal.timeout(5000) }).catch(() => undefined));
+  return engineFetch(`${base}/api/scm/${path}`, { ...init, headers: { ...init.headers, ...bearer }, signal: AbortSignal.timeout(waitMs) })
+    .finally(() => engineFetch(`${base}/api/auth/logout`, { method: 'POST', headers: bearer, signal: AbortSignal.timeout(5000) }).catch(() => undefined));
 }
 
 /** One write on the engine as the person: it checks their own rights and keeps their name on it. The engine carries on
@@ -170,7 +171,7 @@ export const engineSearchOpen = (levels: Record<string, string>) => ENGINE_AREAS
  *  person with no engine account yet (never opened Supply chain) is signed on once, which makes it, and asked again. */
 export async function searchEngine(env: Env, session: Session, levels: Record<string, string>, q: string, opts: { only?: string | null; limit: number }): Promise<EngineSearch> {
   const base = env.SCM_ENGINE_API!.replace(/\/+$/, '');
-  const ask = async () => fetch(`${base}/api/conts-search`, {
+  const ask = async () => engineFetch(`${base}/api/conts-search`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-conts-search': await searchAssertion(env, session, levels) },
     body: JSON.stringify({ q, only: opts.only ?? null, limit: opts.limit }),
@@ -180,14 +181,14 @@ export async function searchEngine(env: Env, session: Session, levels: Record<st
     let res = await ask();
     if (res.status === 409) {
       // Only to make the account: the session it answers with is a five-minute one, signed out at once.
-      const signOn = await fetch(`${base}/api/conts-sso`, {
+      const signOn = await engineFetch(`${base}/api/conts-sso`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ assertion: await scmEngineAssertion(env, session), once: true }), signal: AbortSignal.timeout(6000),
       });
       if (!signOn.ok) return { hits: [], degraded: [], failed: signOn.status !== 403 };
       const made = await signOn.json<{ token?: unknown }>().catch(() => null);
       if (typeof made?.token === 'string') {
-        await fetch(`${base}/api/auth/logout`, { method: 'POST', headers: { authorization: `Bearer ${made.token}` }, signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+        await engineFetch(`${base}/api/auth/logout`, { method: 'POST', headers: { authorization: `Bearer ${made.token}` }, signal: AbortSignal.timeout(5000) }).catch(() => undefined);
       }
       res = await ask();
     }

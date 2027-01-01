@@ -16,6 +16,7 @@ import { APPROVALS_PATH, SWITCHES_PATH } from '../_lib/aiConnector';
 import { connectorLandingOk } from '../_lib/mcpCatalog';
 import { MCP_TOKEN_PREFIX, resolveAccessToken, type McpIdentity } from '../_lib/mcpStore';
 import { asReviewer, reviewUnavailable, sideOfRequest } from '../_lib/review';
+import { siteDoor } from '../_lib/systemUpgrade';
 import { exactAddress, matchRoute } from '../_lib/mcpRoutes';
 import { apiRoutes, apiWriteRoutes } from '../_lib/apiRoutes.generated';
 
@@ -354,12 +355,12 @@ export const handleApiRequest = handle;
 /** Which database this request belongs to is decided first, by the server (functions/_lib/review.ts). A real person's
  *  request goes on exactly as before. The store reviewer's runs the same code on an env of its own: Pages cannot hand
  *  the next handler another env, so the route table runs it in-process. */
-export const onRequest: PagesFunction<Env> = async (ctx) => {
+export const onRequest: PagesFunction<Env> = (ctx) => siteDoor(ctx, async () => {
   const side = await sideOfRequest(ctx.request, ctx.env);
   if (side === 'real') return answer(ctx);
   if (side === 'refused') return reviewUnavailable();
   return asReviewer(ctx.request, ctx.env, (env, gate) => answer(reviewContext(ctx, env), gate));
-};
+});
 
 /** The request's context on the reviewer's env, its `next` running the matching handler with that same env. */
 function reviewContext(ctx: Parameters<PagesFunction<Env>>[0], env: Env): Parameters<PagesFunction<Env>>[0] {

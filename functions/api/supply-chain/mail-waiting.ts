@@ -2,6 +2,7 @@ import { type Env, json, fail } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { levelsFor } from '../../_lib/access';
 import { scmEngineConfigured, mayUseScmEngine, mailWaitingAssertion } from '../../_lib/scmEngine';
+import { engineFetch } from '../../_lib/systemUpgrade';
 
 /** GET /api/supply-chain/mail-waiting — the Mail Center "waiting for my reply" count for the signed-in person: open
  *  threads whose last message is the customer's, assigned to them or unassigned in their own mailbox. The same number
@@ -31,7 +32,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const list = new URL(request.url).searchParams.get('list') === '1';
   let res: Response;
   try {
-    res = await fetch(`${env.SCM_ENGINE_API!.replace(/\/+$/, '')}/api/conts-mail-waiting${list ? '?list=1' : ''}`, {
+    res = await engineFetch(`${env.SCM_ENGINE_API!.replace(/\/+$/, '')}/api/conts-mail-waiting${list ? '?list=1' : ''}`, {
       method: 'POST', headers: { 'x-conts-mail': await mailWaitingAssertion(env, session, levels) }, signal: AbortSignal.timeout(6000),
     });
   } catch {

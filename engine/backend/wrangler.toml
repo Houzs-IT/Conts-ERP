@@ -7,6 +7,9 @@ compatibility_date = "2024-12-01"
 compatibility_flags = ["nodejs_compat"]
 
 [vars]
+# Which system this is at the IT Hub, for the maintenance switch. The key for email kept meanwhile is a secret:
+#   npx wrangler secret put SYSTEM_UPGRADE_HOLD_KEYS
+SYSTEM_UPGRADE_CODE = "CONTS-TEST"
 AUTOCOUNT_API_URL = "https://autocount.invalid/"
 AUTOCOUNT_SYNC_DISABLED = "true"
 COSTING_DISPLAY_ENABLED = "true"

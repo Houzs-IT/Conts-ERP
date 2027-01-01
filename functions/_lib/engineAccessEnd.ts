@@ -2,6 +2,7 @@ import { type Env, one } from './db';
 import type { Session } from './auth';
 import { levelsOfPeople } from './access';
 import { engineLevels, mayUseScmEngine, sessionRef } from './scmEngine';
+import { engineFetch } from './systemUpgrade';
 
 const b64url = (bytes: ArrayBuffer | Uint8Array) =>
   btoa(String.fromCharCode(...new Uint8Array(bytes as ArrayBuffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -35,7 +36,7 @@ export async function endEngineAccess(env: Env, userId: string, who?: { email: s
     const row = who ?? (await one<{ email: string | null; role: string | null }>(env, 'SELECT email, role FROM users WHERE id = ?', userId));
     if (!row?.email || !roleMayUseEngine(row.role)) return;
     const statement = await endAccessStatement(env.SCM_ENGINE_SSO_SECRET, row.email.trim().toLowerCase());
-    const res = await fetch(`${env.SCM_ENGINE_API.replace(/\/+$/, '')}/api/conts-sso/end`, {
+    const res = await engineFetch(`${env.SCM_ENGINE_API.replace(/\/+$/, '')}/api/conts-sso/end`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ statement }), signal: AbortSignal.timeout(5000),
     });
@@ -52,7 +53,7 @@ export async function renameEngineAccount(env: Env, userId: string, who: { email
   try {
     const signed = await statement(env.SCM_ENGINE_SSO_SECRET,
       { aud: 'rename-account', email: who.email.trim().toLowerCase(), new_email: who.newEmail.trim().toLowerCase() }, Date.now());
-    const res = await fetch(`${env.SCM_ENGINE_API.replace(/\/+$/, '')}/api/conts-sso/rename`, {
+    const res = await engineFetch(`${env.SCM_ENGINE_API.replace(/\/+$/, '')}/api/conts-sso/rename`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ statement: signed }), signal: AbortSignal.timeout(5000),
     });
@@ -76,7 +77,7 @@ export async function pushEngineRights(env: Env, ids?: string[]): Promise<void> 
     for (let i = 0; i < people.length; i += RIGHTS_PER_MESSAGE) {
       const part = people.slice(i, i + RIGHTS_PER_MESSAGE);
       const signed = await statement(env.SCM_ENGINE_SSO_SECRET, { aud: 'rights', email: part[0].email, people: part }, Date.now());
-      const res = await fetch(`${env.SCM_ENGINE_API.replace(/\/+$/, '')}/api/conts-sso/rights`, {
+      const res = await engineFetch(`${env.SCM_ENGINE_API.replace(/\/+$/, '')}/api/conts-sso/rights`, {
         method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ statement: signed }), signal: AbortSignal.timeout(5000),
       });
@@ -94,7 +95,7 @@ export async function endEngineSignIn(env: Env, session: Pick<Session, 'userId' 
   try {
     const signed = await statement(env.SCM_ENGINE_SSO_SECRET,
       { aud: 'sign-out', email: session.email.trim().toLowerCase(), session: await sessionRef(session.sid) }, Date.now());
-    const res = await fetch(`${env.SCM_ENGINE_API.replace(/\/+$/, '')}/api/conts-sso/sign-out`, {
+    const res = await engineFetch(`${env.SCM_ENGINE_API.replace(/\/+$/, '')}/api/conts-sso/sign-out`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ statement: signed }), signal: AbortSignal.timeout(5000),
     });

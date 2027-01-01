@@ -29,6 +29,11 @@ workers_dev = false
 binding = "HYPERDRIVE"
 id = "e0781ccdee9046919161c28cb95694c0"
 
+# The website's own store, for the maintenance switch only: the last state known, and the timers that waited.
+[[r2_buckets]]
+binding = "MEDIA"
+bucket_name = "theconts-media"
+
 [triggers]
 crons = [
   "* * * * *",      # Channex outbox: retries and anything the request-time flush missed
@@ -39,6 +44,8 @@ crons = [
 ]
 
 [vars]
+# The same as the website's: the timers stop and start with it (functions/_lib/systemUpgradeTimers.ts).
+SYSTEM_UPGRADE_CODE = "CONTS"
 TIMEZONE = "Asia/Kuala_Lumpur"
 QUIET_HOURS_START = "22"
 QUIET_HOURS_END = "8"

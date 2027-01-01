@@ -12,6 +12,7 @@ import { useSession } from '../lib/session';
 import { takeRows } from '../lib/pageSpeedStart';
 import { engineFileProblem, saveEngineFile } from '../lib/engineFile';
 import { useToast } from './Toast';
+import { frameRefused, testerPass } from '../../engine/frontend/src/conts/system-upgrade/start';
 import { color } from '../theme';
 
 const b64url = (s: string) => btoa(unescape(encodeURIComponent(s))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
@@ -108,6 +109,14 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
     mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-side'] });
     return () => mo.disconnect();
   }, []);
+  // During maintenance a tester's code opens the frame too; it cannot read this site's cookie.
+  const tellTester = () => void testerPass().then(pass => {
+    if (site.current && frameLoaded.current) frame.current?.contentWindow?.postMessage({ type: 'conts:tester', pass }, site.current);
+  });
+  useEffect(() => {
+    window.addEventListener('conts:maintenance', tellTester);
+    return () => window.removeEventListener('conts:maintenance', tellTester);
+  }, []);
   const steer = () => { if (site.current && frameLoaded.current) frame.current?.contentWindow?.postMessage({ type: 'conts:navigate', path: wanted.current }, site.current); };
   // On every menu click, the item already open included (location.key changes), so it leaves a record. The path is
   // watched too: an address typed or changed in the bar twice in a row keeps the same key ("default").
@@ -128,7 +137,9 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
         if (back) wanted.current = back;
         steer();
         tellTheme();
+        tellTester();
       }
+      if (e.data?.type === 'conts:maintenance') frameRefused(e.data.press === true);
       if (e.data?.type === 'conts:shown') setStarted(true);
       if (e.data?.type === 'conts:update-bar') setEngineBar(e.data.shown === true);
       if (e.data?.type === 'conts:page-speed') takeRows(e.data.rows, e.data.requests);
@@ -176,6 +187,7 @@ export default function SupplyChainEngine({ enginePath, active = true }: { engin
     frameLoaded.current = true;
     steer();
     tellTheme();
+    tellTester();
   };
 
   if (error) {
