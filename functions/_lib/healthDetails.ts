@@ -1,6 +1,8 @@
 import { type Env, all, run, transaction } from './db';
 import { channexConfigured } from './channex';
 import { scmEngineConfigured, signEngineStatement } from './scmEngine';
+import { engineFetch } from './engineFetch';
+import { UPGRADE_HEADER } from '../../engine/backend/src/conts/system-upgrade/door';
 import { type Check, type Status, SCHEDULED_JOB_NAMES, describeFailure, type measureHealth } from './systemHealth';
 import { cleanMessage } from '../../src/lib/errorText';
 import { ROLE_LABEL } from '../../src/lib/vocabulary';
@@ -58,15 +60,17 @@ export interface EngineHealth {
   errors: { total: number; rows: { message: string; route: string; count: number; people: number; last_at: string }[] } | null;
   stock: { at: string; total: number; items: { kind: string; number: string }[] } | null;
 }
-type EngineAnswer = { state: 'off' } | { state: 'silent' } | { state: 'read'; health: EngineHealth };
+type EngineAnswer = { state: 'off' } | { state: 'silent'; closed?: boolean } | { state: 'read'; health: EngineHealth };
 
 export async function askEngine(env: Env): Promise<EngineAnswer> {
   if (!scmEngineConfigured(env)) return { state: 'off' };
   try {
     const statement = await signEngineStatement(env.SCM_ENGINE_SSO_SECRET!, { aud: 'health', exp: Date.now() + 45_000 });
-    const res = await fetch(`${env.SCM_ENGINE_API!.replace(/\/+$/, '')}/api/conts-health`, {
+    const res = await engineFetch(`${env.SCM_ENGINE_API!.replace(/\/+$/, '')}/api/conts-health`, {
       headers: { 'x-conts-health': statement }, signal: AbortSignal.timeout(ENGINE_WAIT_MS),
     });
+    // Closed for maintenance is not a fault (docs/MAINTENANCE-SWITCH.md): right after an opening it can still answer so.
+    if (res.headers.has(UPGRADE_HEADER)) return { state: 'silent', closed: true };
     if (!res.ok) throw new Error(`status ${res.status}`);
     return { state: 'read', health: await res.json() as EngineHealth };
   } catch (e) {
@@ -256,7 +260,9 @@ export function servicesSection(env: Env, report: Report, engine: EngineAnswer, 
       return c ? [{ name, status: checkStatus(c), value: c.value === '—' ? '' : c.value, note: [c.summary, c.detail].filter(Boolean).join('. '), last_at: RANKS[checkStatus(c)] === RANKS.ok ? readAt : null }] : [];
     }),
     set('AI drafts for review replies', !!env.ANTHROPIC_API_KEY, 'Draft reply does not work until the key is added'),
-    ...(engine.state === 'off' ? [] : [{ name: 'Supply chain server', status: (e ? 'ok' : 'critical') as DetailStatus, value: e ? 'Answering' : 'No answer', note: e ? '' : 'Supply chain screens may not open', last_at: e ? readAt : null }]),
+    ...(engine.state === 'off' ? [] : [engine.state === 'silent' && engine.closed
+      ? { name: 'Supply chain server', status: 'not_measured' as DetailStatus, value: 'Under maintenance', note: 'Read again after it opens', last_at: null }
+      : { name: 'Supply chain server', status: (e ? 'ok' : 'critical') as DetailStatus, value: e ? 'Answering' : 'No answer', note: e ? '' : 'Supply chain screens may not open', last_at: e ? readAt : null }]),
     ...(e ? [
       set('AI reading in the supply chain', e.ai_key, 'Scanning a document does not work until the key is added'),
       { name: 'Supply chain sign-in passes', status: (e.signed_sessions ? 'ok' : 'warning') as DetailStatus, value: e.signed_sessions ? 'Set' : 'Not set', note: e.signed_sessions ? '' : 'Every request is checked in the database, so the supply chain screens are slower', last_at: null },
