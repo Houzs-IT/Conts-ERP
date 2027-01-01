@@ -169,11 +169,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 const MAYBE_SAVED = 'No answer came back from the server in time, so this change may still have been saved. Refresh the page and check before trying again.';
 
 /** For lib/errorReporter.ts: a 5xx, a request never answered in time, or a slow one. A quick failure with no answer
- *  is the person's own connection, and a file upload is slow by nature. */
-function requestProblem(path: string, status: number | undefined, ms: number, upload: boolean) {
+ *  is the person's own connection, and a file upload is slow by nature. `firstFailed` is the status a read was first
+ *  answered with when its second try worked: said as a kind of its own, since the person saw no error. */
+function requestProblem(path: string, status: number | undefined, ms: number, upload: boolean, firstFailed: number | undefined) {
+  const say = (kind: string, status: number | undefined) => {
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('conts:request-problem', { detail: { kind, api: path, status } }));
+  };
+  if (firstFailed && status && status < 500) say('retried', firstFailed);
   const kind = status === 408 || status === 504 || status === 524 || (!status && ms >= 30_000) ? 'timeout'
     : status && status >= 500 ? '5xx' : status && ms >= 5_000 && !upload ? 'slow' : null;
-  if (kind && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('conts:request-problem', { detail: { kind, api: path, status } }));
+  if (kind) say(kind, status);
 }
 
 /** One request, counted in the time of the page it was made for (lib/pageSpeedStart.ts). */
@@ -216,6 +221,7 @@ async function sendAndRead<T>(path: string, init: RequestInit | undefined, isRea
   // Idempotency-Key could be, since the server would hand back the first answer; nothing replays them yet.)
   let res: Response | undefined;
   const sentAt = Date.now();
+  let firstFailed: number | undefined;
   for (let attempt = 0; attempt < (isRead ? 2 : 1); attempt++) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 300));
     try {
@@ -227,6 +233,7 @@ async function sendAndRead<T>(path: string, init: RequestInit | undefined, isRea
       continue;
     }
     if (!(isRead ? RETRY_READ_STATUS : RETRY_STATUS).has(res.status)) break;
+    if (attempt === 0 && isRead) firstFailed = res.status;
   }
   if (intent) {
     // A 409 with Retry-After is "the first one is still being saved": that one's answer is still to come.
@@ -234,7 +241,7 @@ async function sendAndRead<T>(path: string, init: RequestInit | undefined, isRea
     if (answered) writeKeys.delete(intent);
     else setTimeout(() => { if (writeKeys.get(intent) === key) writeKeys.delete(intent); }, KEEP_UNANSWERED_MS);
   }
-  requestProblem(path, res?.status, Date.now() - sentAt, init?.body instanceof FormData);
+  requestProblem(path, res?.status, Date.now() - sentAt, init?.body instanceof FormData, firstFailed);
   if (!res) throw new ApiFailure(0, 'NETWORK', isRead ? CODE_MESSAGE.NETWORK : MAYBE_SAVED);
 
   if (isRead) {

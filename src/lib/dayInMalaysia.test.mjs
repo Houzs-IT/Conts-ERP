@@ -198,7 +198,7 @@ test('System health: the day the last reservation came in', async () => {
   try {
     for (const [at, day] of TIMES) {
       const env = { CHANNEX_API_KEY: 'zztest', CHANNEX_WEBHOOK_SECRET: 'zztest', TX: { unsafe: async sql => (/max\(created_at\) AS at FROM reservations/.test(sql) ? [{ at }] : []) } };
-      assert.ok(JSON.stringify(await measureHealth(env, 'https://erp.zztest.invalid')).includes(`Last reservation in ${day}`), at);
+      assert.ok(JSON.stringify(await measureHealth(env, 'https://erp.zztest.invalid', 'message')).includes(`Last reservation in ${day}`), at);
     }
   } finally { globalThis.fetch = real; }
 });

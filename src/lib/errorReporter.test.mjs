@@ -18,7 +18,7 @@ globalThis.fetch = async (url, init) => { sent.push({ url, ...init, events: JSON
 const { cleanMessage, cleanAddress } = await import('./errorText.ts');
 const { report, flush, installErrorReporting, BATCH_MAX, PAGE_LOAD_MAX } = await import('./errorReporter.ts');
 
-beforeEach(() => { flush(); sent = []; online = true; window.location.pathname = '/owners/12'; });
+beforeEach(() => { flush(); sent = []; online = true; if (globalThis.window) window.location.pathname = '/owners/12'; });
 
 test('query strings and email addresses are taken out, ordinary text is not', () => {
   assert.equal(cleanMessage('GET /api/guests?q=Tan+Ah&token=abc123 failed for zz.guest@zztest.invalid'), 'GET /api/guests failed for [email]');
@@ -95,17 +95,57 @@ test('the server stores only what it can trust, and the health card counts it', 
   };
   const crash = { kind: 'crash', page: '/units/7?q=zz', message: 'boom zz.a@zztest.invalid', happenedAt: '1999-01-01T00:00:00Z', count: 2, user_label: 'forged' };
 
-  assert.equal((await screenCrashes(env)).status, 'ok');
+  assert.equal((await screenCrashes(env, 'message')).status, 'ok');
   assert.deepEqual(await post('ZZTEST One', [crash, { kind: 'other', message: 'no' }, null]), { stored: 1 });
   const [row] = (await db.query('select page, message, user_label, happened_at, count from client_errors')).rows;
   assert.deepEqual([row.page, row.message, row.user_label, row.count], ['/units/:id', 'boom [email]', 'ZZTEST One', 2]);
   assert.ok(row.happened_at > '2000', 'a clock far off is replaced by the server time');
-  let card = await screenCrashes(env);
+  let card = await screenCrashes(env, 'message');
   assert.deepEqual([card.value, card.status, card.summary], ['2', 'warning', '2 crashes on 1 screen for 1 person']);
-  assert.equal(card.detail, 'Crashed: /units/:id (2).');
-  await post('ZZTEST One', [{ kind: '5xx', page: '/units', api: '/units/123456789012', status: 500, message: 'answered 500', count: 3 }]);
-  assert.equal((await screenCrashes(env)).detail, 'Crashed: /units/:id (2). Server errors: /units/:id (3). 3 other faults on screens (errors, failed or slow requests) also recorded.');
+  assert.match(card.detail, /^Crashed: \/units\/:id \(2; last \d\d\/\d\d \d\d:\d\d; boom \[email\]\)\.$/);
+  await post('ZZTEST One', [{ kind: '5xx', page: '/units', api: '/units/123456789012', status: 500, message: '500 /units/:id', count: 3 }]);
+  assert.match((await screenCrashes(env, 'message')).detail, /Server errors: \/units\/:id \(3; last \d\d\/\d\d \d\d:\d\d; status 500\)\. 3 other faults on screens/);
   for (const n of ['Two', 'Three', 'Four', 'Five']) await post(`ZZTEST ${n}`, [{ ...crash, count: 1 }]);
-  card = await screenCrashes(env);
+  card = await screenCrashes(env, 'message');
   assert.deepEqual([card.value, card.status], ['6', 'critical']);
+});
+
+test('the card gives the newest report of each screen, top 3 of each kind, and only the type to the outside report', async () => {
+  const { screenCrashes } = await import('../../functions/_lib/systemHealth.ts');
+  const { PGlite } = await import('@electric-sql/pglite');
+  const db = new PGlite();
+  await db.exec(`create schema pos; set search_path = pos;
+    create table client_errors (id text primary key, happened_at text, kind text, page text, api text, status int, message text, user_label text, count int);`);
+  const env = { TX: { unsafe: async (sql, args) => (await db.query(sql, args)).rows } };
+  const recent = m => new Date(Date.now() - m * 60_000).toISOString();
+  let id = 0;
+  const add = (kind, page, api, status, message, at, count = 1) => db.query(
+    'insert into client_errors values ($1,$2,$3,$4,$5,$6,$7,$8,$9)', [`z${++id}`, at, kind, page, api, status, message, 'ZZTEST', count]);
+  // The older error sorts after the newer one, so taking the largest of each column would join the wrong ones.
+  await add('crash', '/my-claims', null, null, 'TypeError: zz older', recent(90), 2);
+  await add('crash', '/my-claims', null, null, 'RangeError: zz newer', recent(30));
+  await add('5xx', '/x', '/nav', 503, '503 /nav', recent(80));
+  await add('5xx', '/x', '/nav', 500, '500 /nav', recent(20));
+  for (const [i, api] of ['/a', '/b', '/c', '/d'].entries()) await add('slow', '/x', api, 200, `200 ${api}`, recent(10), 9 - i);
+  await add('unhandled', '/units', null, null, 'zz plain words', recent(10));
+  await add('timeout', '/x', '/t', 504, '504 /t', recent(10));
+  await add('retried', '/x', '/r', 502, '502 /r', recent(10), 4);
+  await add('crash', '/old', null, null, 'Error: zz last week', '2000-01-01T00:00:00.000Z');
+
+  const { detail } = await screenCrashes(env, 'message');
+  const when = m => { const t = new Date(Date.now() - m * 60_000 + 8 * 3600e3).toISOString(); return `${t.slice(8, 10)}/${t.slice(5, 7)}`; };
+  assert.match(detail, new RegExp(`Crashed: /my-claims \\(3; last ${when(30)} \\d\\d:\\d\\d; RangeError: zz newer\\)\\.`));
+  assert.match(detail, /Server errors: \/nav \(2; last [^;]+; status 500\)\./);
+  assert.match(detail, /Screen errors: \/units \(1; last [^;]+; zz plain words\)\./);
+  assert.match(detail, /No answer in time: \/t \(1; last [^;]+; status 504\)\./);
+  assert.match(detail, /Slow: \/a \(9;[^)]+\), \/b \(8;[^)]+\), \/c \(7;[^)]+\)\. /);
+  assert.doesNotMatch(detail, /\/d |zz older|zz last week/);
+  assert.match(detail, /Worked on the second try: \/r \(4; last [^;]+; status 502\)\./);
+  // 2 server errors, 30 slow, 1 screen error and 1 timeout; the 4 second tries are not errors anyone saw.
+  assert.match(detail, /34 other faults/);
+
+  const out = (await screenCrashes(env, 'type')).detail;
+  assert.match(out, /Crashed: \/my-claims \(3; last [^;]+; RangeError\)\./);
+  assert.match(out, /Screen errors: \/units \(1; last [^;)]+\)\./);
+  assert.doesNotMatch(out, /zz /);
 });

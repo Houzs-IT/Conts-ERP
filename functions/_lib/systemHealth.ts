@@ -77,31 +77,55 @@ export type KeyAnswer = 'accepted' | 'refused' | 'unknown';
 export const keyAnswer = (status: number): KeyAnswer =>
   status >= 200 && status < 300 ? 'accepted' : status >= 400 && status < 500 && status !== 429 ? 'refused' : 'unknown';
 
+/** The fault kinds the card names, in the order it names them (src/lib/errorText.ts). */
+const FAULTS: [kind: string, label: string][] = [
+  ['crash', 'Crashed'], ['5xx', 'Server errors'], ['unhandled', 'Screen errors'], ['timeout', 'No answer in time'], ['slow', 'Slow'],
+  ['retried', 'Worked on the second try'],
+];
+
+interface Fault { kind: string; at: string; n: number; message: string; status: number | null; happened_at: string }
+
+/** One screen or address on the card: how often, and the time, status and message of its newest report. A message can
+ *  hold a name, so the report that leaves this system takes only the error's type. */
+function faultLine(f: Fault, words: 'message' | 'type'): string {
+  const t = new Date(Date.parse(f.happened_at) + 8 * HOUR).toISOString();
+  // A request that failed carries no words of its own: its message is only the status and address again.
+  const repeat = f.message === `${f.status ?? ''} ${f.at}`.trim();
+  const said = words === 'type' ? /^[A-Za-z]*(?:Error|Exception)(?=:|$)/.exec(f.message)?.[0]
+    : repeat ? '' : f.message.length > 120 ? `${f.message.slice(0, 120)}...` : f.message;
+  return [`${f.at} (${f.n}; last ${t.slice(8, 10)}/${t.slice(5, 7)} ${t.slice(11, 16)}`, f.status && `status ${f.status}`, said]
+    .filter(Boolean).join('; ') + ')';
+}
+
 /** Screens that could not be drawn in the last 24 hours, as the browsers reported them (migration 0544). One person
- *  reloading a broken screen is a warning; five people, or twenty times, is an outage of that screen. */
-export async function screenCrashes(env: Env): Promise<Check> {
+ *  reloading a broken screen is a warning; five people, or twenty times, is an outage of that screen. A read that
+ *  worked on its second try is named but not counted: the person saw no error. */
+export async function screenCrashes(env: Env, words: 'message' | 'type'): Promise<Check> {
   const card = (c: Omit<Check, 'key' | 'label'>): Check => ({ key: 'screens', label: 'Screen crashes (24 h)', ...c });
   if (!(await hasColumn(env, 'client_errors', 'id'))) return card({ value: '—', status: 'off', summary: 'Not recorded yet' });
   const s = await one<{ crashes: number; pages: number; people: number; other: number }>(env, `
     SELECT COALESCE(sum(count) FILTER (WHERE kind = 'crash'), 0)::int AS crashes,
            count(DISTINCT page) FILTER (WHERE kind = 'crash')::int AS pages,
            count(DISTINCT user_label) FILTER (WHERE kind = 'crash')::int AS people,
-           COALESCE(sum(count) FILTER (WHERE kind <> 'crash'), 0)::int AS other
+           COALESCE(sum(count) FILTER (WHERE kind NOT IN ('crash', 'retried')), 0)::int AS other
     FROM client_errors WHERE happened_at >= ?`, ago(DAY));
   const crashes = s?.crashes ?? 0;
-  // Which screen crashed and which address the server failed on, so IT has somewhere to start. Both are addresses with
-  // record ids already taken out (src/lib/errorText.ts cleanAddress).
-  const worst = await all<{ kind: string; at: string; n: number }>(env, `
-    SELECT kind, at, n FROM (
-      SELECT kind, at, sum(count)::int AS n, row_number() OVER (PARTITION BY kind ORDER BY sum(count) DESC, at) AS rank
-      FROM (SELECT kind, CASE WHEN kind = 'crash' THEN page ELSE api END AS at, count FROM client_errors
-            WHERE happened_at >= ? AND kind IN ('crash', '5xx')) x
-      WHERE at <> '' GROUP BY kind, at) y
+  // The top 3 of each kind, by screen (crashes, screen errors) or by the address asked for. Addresses have record ids
+  // already taken out (src/lib/errorText.ts cleanAddress). Message, status and time all come from the newest row.
+  const worst = await all<Fault>(env, `
+    SELECT kind, at, n, message, status, happened_at FROM (
+      SELECT kind, at, n, message, status, happened_at, row_number() OVER (PARTITION BY kind ORDER BY n DESC, at) AS rank
+      FROM (SELECT kind, at, message, status, happened_at,
+                   sum(count) OVER (PARTITION BY kind, at)::int AS n,
+                   row_number() OVER (PARTITION BY kind, at ORDER BY happened_at DESC, id DESC) AS newest
+            FROM (SELECT id, kind, CASE WHEN kind IN ('crash', 'unhandled') THEN page ELSE api END AS at, message, status, happened_at, count
+                  FROM client_errors WHERE happened_at >= ?) x
+            WHERE at <> '') y
+      WHERE newest = 1) z
     WHERE rank <= 3 ORDER BY kind, rank`, ago(DAY));
-  const named = (kind: string) => worst.filter(w => w.kind === kind).map(w => `${w.at} (${w.n})`).join(', ');
+  const named = (kind: string) => worst.filter(w => w.kind === kind).map(w => faultLine(w, words)).join(', ');
   const detail = [
-    named('crash') && `Crashed: ${named('crash')}.`,
-    named('5xx') && `Server errors: ${named('5xx')}.`,
+    ...FAULTS.map(([kind, label]) => named(kind) && `${label}: ${named(kind)}.`),
     (s?.other ?? 0) > 0 && `${plural(s!.other, 'other fault')} on screens (errors, failed or slow requests) also recorded.`,
   ].filter(Boolean).join(' ') || undefined;
   if (!crashes) return card({ value: '0', status: 'ok', summary: 'No screen failed to show', detail });
@@ -185,8 +209,8 @@ export async function channelStatus(env: Env): Promise<Check> {
  *  this system's own integrations, one stat card each. Every check runs on its own: one that cannot be
  *  measured says so and does not hide the rest. `origin` is this site's own address (the Channex callback
  *  is registered against it). Shared by GET /api/system/health and the report the cron worker sends the
- *  Houzs IT Hub. */
-export async function measureHealth(env: Env, origin: string) {
+ *  Houzs IT Hub. `words` is what the screen faults card says of each error (screenCrashes). */
+export async function measureHealth(env: Env, origin: string, words: 'message' | 'type') {
   const guarded = async (key: string, label: string, run: () => Promise<Omit<Check, 'key' | 'label'>>): Promise<Check> => {
     try { return { key, label, ...(await run()) }; }
     catch (e) { return { key, label, value: '—', status: 'critical', summary: 'Could not be checked.', detail: e instanceof Error ? e.message.slice(0, 200) : undefined }; }
@@ -337,7 +361,7 @@ export async function measureHealth(env: Env, origin: string) {
   });
   const errors: Check = { key: 'problems', label: 'Problems 24h', value: String(lastDay), status: lastDay > 0 ? 'warning' : 'ok', summary: `${lastWeek} in 7 days` };
 
-  const checks = [...await Promise.all([email, channex, bookings, queue, whatsapp, hostplatform, jobs, channelStatus(env), guarded('screens', 'Screen crashes (24 h)', () => screenCrashes(env)),
+  const checks = [...await Promise.all([email, channex, bookings, queue, whatsapp, hostplatform, jobs, channelStatus(env), guarded('screens', 'Screen crashes (24 h)', () => screenCrashes(env, words)),
     guarded('emails_24h', 'Emails (24 h)', () => emails24h(env)), databaseSize(env)]), errors];
   const ok = db.ok && !(r2.bound && !r2.ok) && !checks.some(c => c.status === 'critical');
   return { ok, time: nowIso(), db, r2, counts, checks, problems };
