@@ -3,6 +3,7 @@ import { requireSession } from '../../_lib/auth';
 import { scmEngineConfigured, mayUseScmEngine, scmEngineAssertion } from '../../_lib/scmEngine';
 import { hasMcpAccess, mcpReady } from '../../_lib/mcpStore';
 import { actorOf } from '../../_lib/aiConnector';
+import { engineFetch } from '../../_lib/engineFetch';
 
 const UNREACHABLE = 'Dream Crafter ERP could not be reached. Try again in a moment.';
 
@@ -31,7 +32,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
   }
   let res: Response;
   try {
-    res = await fetch(`${env.SCM_ENGINE_API!.replace(/\/+$/, '')}/api/mcp/oauth/consent`, {
+    res = await engineFetch(`${env.SCM_ENGINE_API!.replace(/\/+$/, '')}/api/mcp/oauth/consent`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ assertion: await scmEngineAssertion(env, session, { purpose: 'mcp-consent', request: id }), request: id, decision }),

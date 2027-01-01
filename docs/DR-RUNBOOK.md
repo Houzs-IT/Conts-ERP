@@ -1,13 +1,30 @@
 # Backups and restoring them
 
-Every night at 02:30 Malaysia time GitHub makes an encrypted copy of all Property OS data (owners, units,
-bookings, statements, payouts, users, settings, the audit trail) and puts it in the private bucket
-`conts-db-backups` of the **Conts ERP** Cloudflare account. Each copy is kept for 90 days. Only people who can
-sign in to that Cloudflare account can open that bucket.
+Every night at 02:30 Malaysia time GitHub makes an encrypted copy of everything the ERP keeps in its database
+and puts it in the private bucket `conts-db-backups` of the **Conts ERP** Cloudflare account. Each copy is kept
+for 90 days. Only people who can sign in to that Cloudflare account can open that bucket. On the 1st of every
+month GitHub also restores the newest copy into a throwaway database and checks it (step 5).
 
-What is copied: everything in the database schema `pos`, plus `public.pos_migrations` (which database
-updates have been applied). Not copied: the supply chain engine (`scm`) and photos and documents in
-Cloudflare R2 (they are not in this database).
+What is copied:
+
+| Schema | What it holds |
+|---|---|
+| `pos` | the rental side: owners, units, bookings, statements, payouts, users, settings, the audit trail |
+| `scm` | the supply chain engine: products, sales and purchase orders, stock, deliveries, accounts |
+| `public` | the engine's own tables (its users, projects, service cases) and `pos_migrations`, the list of database updates applied |
+| `demo`, `demo_pos` | the demo stores |
+| `backup` | the rows some database updates kept before changing them |
+
+Not copied, on purpose:
+
+- **Supabase's own schemas** (`auth`, `storage`, `realtime`, `vault`, `graphql`, `graphql_public`, `extensions`,
+  `pgbouncer`, `pgsodium`, `supabase_functions`, `supabase_migrations`, `net`, `cron`, `pgmq`). The ERP keeps no
+  records there: it has its own users and sessions, and files are not in the database. Supabase owns them with
+  roles a restore cannot act as, and every new Supabase project arrives with its own.
+- **Photos and documents**: they are in Cloudflare R2, not in this database.
+
+If a schema appears in the database that is in neither list, the nightly run prints a warning naming it, so it is
+not left out without anyone deciding.
 
 The copy is encrypted with a passphrase only you hold. Without the passphrase a downloaded copy is
 unreadable, and nobody (including GitHub) can restore it.
@@ -55,8 +72,8 @@ lost with it.
 3. Click **Run workflow** (right side), keep branch `main`, click the green **Run workflow**.
 4. Wait about two minutes and refresh. A green tick means it worked: the run page says
    **Backup kept** with the file name, and the job has read the copy back from the storage to compare it.
-5. Open the **Dump, compress and encrypt** step: the last line says how many tables and rows were copied,
-   for example `Backup written: ... 61 tables, 24,310 rows.`
+5. Open the **Dump, compress and encrypt** step: the last line names the schemas and says how many tables and
+   rows were copied, for example `Backup written: ... schemas: backup demo demo_pos pos public scm, 982 tables, ...`
 
 A red cross: click the run to see why. "Repository secret(s) not set" means step 1c was missed;
 "connection refused" or "password authentication failed" means the connection string in step 1a is
@@ -69,7 +86,8 @@ From then on it runs every night by itself. When a scheduled run fails, GitHub e
 On a computer with this repository and Node installed:
 
 1. Open https://dash.cloudflare.com , choose the **Conts ERP** account, then **R2** > `conts-db-backups`, and
-   download the newest `conts-pos-<date>.sql.gz.enc`.
+   download the newest `conts-erp-<date>.sql.gz.enc` (`latest.txt` in the bucket holds its name; copies from
+   before 2027 are called `conts-pos-...` and hold the rental side only; they still restore).
 2. In the repository folder run:
 
    ```
@@ -108,21 +126,55 @@ Before doing that: take a fresh backup of what is there now (step 2), so the res
 tell staff to stop using the system until it is finished. After the restore, sign in and check a few
 bookings and the latest owner statement.
 
-**Into a brand new database:** run the same command against it (no `--replace` needed), then set the app's
-database password with `node scripts/migrate-pg.mjs --prompt` (POS_APP_PASSWORD) and point the
-Cloudflare Hyperdrive at the new database.
+**Into a brand new database:** run the same command against it (no `--replace` needed), then set the two apps'
+database passwords with `node scripts/migrate-pg.mjs --prompt` (POS_APP_PASSWORD, SCM_ENGINE_PASSWORD) and point
+the Cloudflare Hyperdrive settings at the new database.
+
+**"This restore takes about N locks in one transaction and the target allows M":** the restore is one
+transaction, so it either finishes or changes nothing, and the whole ERP is more tables than a database lets one
+transaction hold by default. Nothing was touched. Either raise `max_locks_per_transaction` on the target
+(Supabase: Database > Settings, needs a restart), or add `--stepwise`, which does the same restore in many small
+transactions. If a `--stepwise` restore stops part-way the target is half restored: run it again with `--replace`.
+
+After any restore that will be used for real, check who can reach the tables:
+`node scripts/check-rls-posture.mjs` (its first lines say how to run it).
+
+## 5. The monthly restore drill
+
+`.github/workflows/restore-drill.yml` runs at 04:30 Malaysia time on the 1st of each month, and any time by hand
+(**Actions** > **Monthly restore drill** > **Run workflow**). It needs no setup beyond step 1: it uses
+`BACKUP_PASSPHRASE` and `R2_UPLOAD_TOKEN`, and it never connects to production or staging.
+
+What it does: downloads the newest backup, decrypts it, starts an empty PostgreSQL of the same version the backup
+came from (the backup says which), restores into it with the same `scripts/restore-backup.mjs` you would use, and
+compares every table's row count with the count recorded when the backup was taken.
+
+- Green tick: the newest backup can be restored and every table came back whole.
+- Red cross: open the run. "tables do not match" names the tables; "more than 3 days old" means the nightly backup
+  has stopped; "no latest.txt" means no backup has been kept since the drill was added (run step 2 once);
+  "secret(s) not set" means step 1.
+
+The log is public, so it shows table names and how many differ, never a row or a count.
 
 ## How it works (for whoever maintains it)
 
-- `.github/workflows/backup.yml` runs `scripts/backup-dump.sh` with the PostgreSQL 18 client: two
-  `pg_dump` runs (schema `pos`; table `public.pos_migrations`) as plain SQL INSERTs, the exact row count of
-  every table appended as `-- rowcount` comments, `gzip -9`, then `openssl enc -aes-256-cbc -pbkdf2
-  -iter 200000 -md sha256`. Only the encrypted file leaves the job: `wrangler r2 object put` into
-  `conts-db-backups` (no public address; the bucket rule `keep-90-days` removes old copies), then read back
-  and compared byte for byte.
+- `.github/workflows/backup.yml` runs `scripts/backup-dump.sh` with the PostgreSQL 18 client: one `pg_dump` of the
+  schemas above as plain SQL INSERTs, then comment lines with the schemas, the extensions, the exact row count of
+  every table, and the owner and grants of every table, sequence, function and schema. The dump, the counts and
+  the access lines read one exported snapshot, so they describe the same moment. Then `gzip -9` and `openssl enc
+  -aes-256-cbc -pbkdf2 -iter 200000 -md sha256`. Only the encrypted file leaves the job: `wrangler r2 object put`
+  into `conts-db-backups` (no public address; the bucket rule `keep-90-days` removes old copies), then read back
+  and compared byte for byte, and only then named in `latest.txt`.
 - `scripts/restore-backup.mjs` decrypts the same format in Node (no openssl or psql needed), refuses a target
-  that already has `pos` tables unless `--replace`, refuses production without the phrase, restores in one
-  transaction (all or nothing), hands every `pos` table to the app's role `pos_app`, then checks the counts.
-- Proven locally on 10 Oct 2026 against a copy of the real-sized data (139 units, 4,288 bookings); the
-  table-by-table counts are in the pull request that added this file.
-- One backup is a few megabytes; 90 of them stay well inside Cloudflare's free storage.
+  that already has tables in those schemas unless `--replace`, refuses production without the phrase, restores in
+  one transaction (all or nothing), then puts back the owners and grants the backup recorded (the dump itself
+  carries none, so it loads into any database) and checks the counts. Roles that are missing are created without
+  a password.
+- `.github/workflows/restore-drill.yml` is step 5. `src/lib/backupWorkflow.test.mjs` fails if the encryption, the
+  read-back compare or the fail-when-a-secret-is-missing rule is removed.
+- Proven locally on 1 Jan 2027 against a database built from every migration plus the demo data (982 tables in
+  the six schemas): dump, restore into an empty database, all tables matched, and owners, grants, indexes,
+  constraints and triggers were the same as the source. The rental-only restore of 10 Oct 2026 still passes with
+  a backup made by the script as it was then.
+- Not measured: the size of a production backup now that it holds the engine. The rental side alone was a few
+  megabytes; look at the first nightly run's last line and at the bucket.

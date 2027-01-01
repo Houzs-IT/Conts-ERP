@@ -22,19 +22,20 @@ const OTA_PROVIDERS = ['airbnb', 'booking_com', 'agoda'];
  *  audit log, until a person fixes the mapping. Never throws: called from a webhook request
  *  that must still answer 200, and from a manual "sync now" retry.
  *  https://docs.channex.io/api-v.1-documentation/bookings-collection */
-export async function processChannexBookingFeed(env: Env): Promise<{ processed: number; skipped: number }> {
+/** `failed`: the feed could not be read; what is in it stays there, unacknowledged, for the next time. */
+export async function processChannexBookingFeed(env: Env): Promise<{ processed: number; skipped: number; failed?: true }> {
   // Every row it writes is recorded with source 'import' (by System from the webhook, by the person on "sync now").
   return runAsImport(() => channexBookingFeedNow(env));
 }
 
-async function channexBookingFeedNow(env: Env): Promise<{ processed: number; skipped: number }> {
+async function channexBookingFeedNow(env: Env): Promise<{ processed: number; skipped: number; failed?: true }> {
   if (!channexConfigured(env)) return { processed: 0, skipped: 0 };
   let processed = 0, skipped = 0;
   try {
     const res = await channexBookingFeed(env);
     if (!res.ok) {
       await markIntegrations(env, 'degraded', `Channex refused the request for new reservations (status ${res.status}).`);
-      return { processed: 0, skipped: 0 };
+      return { processed: 0, skipped: 0, failed: true };
     }
     for (const entry of (res.body?.data ?? []) as FeedEntry[]) {
       const ok = await applyRevision(env, entry).catch(async (e) => {
@@ -48,6 +49,7 @@ async function channexBookingFeedNow(env: Env): Promise<{ processed: number; ski
     const message = e instanceof Error ? e.message : String(e);
     await audit(env, { actorId: null, actorLabel: 'Channex', action: 'channex.booking_feed_failed', entityTable: 'reservations', entityId: 'feed', after: { error: message } }).catch(() => {});
     await markIntegrations(env, 'degraded', message);
+    return { processed, skipped, failed: true };
   }
   return { processed, skipped };
 }
@@ -159,7 +161,7 @@ async function applyRevision(env: Env, entry: FeedEntry): Promise<boolean> {
     INSERT INTO reservations (id, unit_id, guest_id, channel, external_ref, channex_booking_id, state, check_in, check_out, guests_count, gross_booking_value, channel_fee, collected_revenue, currency, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id, unit.id, guestId, channel, a.ota_reservation_code ?? a.unique_id ?? null, a.booking_id,
-    checkIn, checkOut, guestsCount, amountSen, feeSen, payoutSen, a.currency ?? 'MYR', now, now);
+    checkIn, checkOut, guestsCount, amountSen, feeSen, payoutSen, a.currency ?? 'MYR', bookedAt(a.inserted_at, now), now);
   // Taken here, so closed on every booking site this unit is sold on.
   await syncAvailabilityIfLinked(env, unit.id, checkIn, checkOut, false);
   const clash = await findClash(env, unit.id, checkIn, checkOut, id);
@@ -168,6 +170,12 @@ async function applyRevision(env: Env, entry: FeedEntry): Promise<boolean> {
   await bookingNotice(env, id, 'created', null);
   await ensureTurnovers(env, { reservationIds: [id] });
   return true;
+}
+
+/** When the site took the booking: one that waited (docs/MAINTENANCE-SWITCH.md) is not counted as made when we read it. */
+function bookedAt(inserted: unknown, now: string): string {
+  const at = typeof inserted === 'string' ? Date.parse(/(Z|[+-]\d\d:?\d\d)$/.test(inserted) ? inserted : `${inserted}Z`) : NaN;
+  return at < Date.parse(now) ? new Date(at).toISOString() : now;
 }
 
 /** Tells the booking sites the nights are free again, unless another stay still holds them. */

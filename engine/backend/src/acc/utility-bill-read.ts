@@ -5,7 +5,7 @@
 // not printed stays null, so an unreadable amount never arrives as RM 0.00. Matching the page to a unit happens in
 // Property OS, which holds the utility accounts.
 import { BILL_IMAGE_MIMES } from './bill-extract';
-import { recordAiError, recordAiResponse, type AiUsageTag } from '../services/aiUsage';
+import { recordAi, type AiUsageTag } from '../services/aiUsage';
 
 /** One place for the model id, so it can be changed without touching anything else. */
 export const UTILITY_READ_MODEL = 'claude-sonnet-5-5';
@@ -124,7 +124,7 @@ export async function readUtilityPage(
     : { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: page.dataBase64 } };
   let res: Response;
   try {
-    res = await fetchImpl('https://api.anthropic.com/v1/messages', {
+    res = await recordAi(usage, fetchImpl('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
@@ -134,12 +134,10 @@ export async function readUtilityPage(
         output_config: { effort: 'low', format: { type: 'json_schema', schema: UTILITY_READ_SCHEMA } },
         messages: [{ role: 'user', content: [block, { type: 'text', text: PROMPT }] }],
       }),
-    });
+    }));
   } catch (e) {
-    await recordAiError(usage, e);
     return { error: `The reader could not be reached: ${e instanceof Error ? e.message : String(e)}` };
   }
-  await recordAiResponse(usage, res);
   if (!res.ok) return { error: `The reader refused (${res.status}): ${(await res.text().catch(() => '')).slice(0, 200)}` };
   let data: { stop_reason?: string; content?: Array<{ type: string; text?: string }> };
   try { data = await res.json(); } catch { return { error: "The reader's answer was unreadable." }; }

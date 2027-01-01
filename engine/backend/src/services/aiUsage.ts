@@ -19,11 +19,13 @@ import { USD_TO_MYR_EST, mytDate, mytMonth, mytMonthRangeUtc } from "./agent-con
 // USD per million tokens (Houzs's table, Anthropic's price list as of 2026-10).
 // UPDATE THIS when a call site changes model; a model missing here is priced
 // as DEFAULT_PRICE_MODEL, the dearer one, so an unknown model reads high, not
-// low. cacheWrite is the 5-minute TTL price.
+// low. cacheWrite is the 1-hour TTL price (2x input), the only cache this
+// engine asks for; aiUsage.test.ts fails on a call that asks for another.
 export interface ModelPrice { input: number; output: number; cacheRead: number; cacheWrite: number }
 export const AI_PRICES_USD_PER_MTOK: Record<string, ModelPrice> = {
-  "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
-  "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 },
+  "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 6 },
+  "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 4 },
+  "claude-haiku-4-5": { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 2 },
 };
 const DEFAULT_PRICE_MODEL = "claude-sonnet-4-6";
 
@@ -37,7 +39,7 @@ export interface TokenCounts {
 /** Anthropic reports input, cache-read and cache-write tokens as DISJOINT
  *  counts (input_tokens excludes both cache kinds), so each is priced once. */
 export function costUsd(model: string, t: TokenCounts): number {
-  const p = AI_PRICES_USD_PER_MTOK[model] ?? AI_PRICES_USD_PER_MTOK[DEFAULT_PRICE_MODEL];
+  const p = AI_PRICES_USD_PER_MTOK[model.replace(/-\d{8}$/, "")] ?? AI_PRICES_USD_PER_MTOK[DEFAULT_PRICE_MODEL];
   return (
     (t.inputTokens * p.input +
       t.outputTokens * p.output +
@@ -59,6 +61,23 @@ export const AI_FEATURE_LABELS: Record<string, string> = {
   request_bill: "Bill read (payment requests)",
   formal_invoice: "Formal invoice read (Payment requests)",
   utility_bill_read: "Utility bills",
+  so_slip_read: "Scan sales order slips",
+  so_scan_warm: "Scan sales order slips (getting ready)",
+  so_scan_rules: "Scan sales order slips (learning from corrections)",
+  delivery_order_read: "Scan delivery orders (goods receipts)",
+  supplier_invoice_read: "Scan supplier invoices",
+  payment_slip_read: "Scan payment slips",
+  lorry_invoice_read: "Scan lorry repair invoices",
+  stock_take_sheet_read: "Stock take sheet read",
+  schedule_read: "Event schedule read (Projects)",
+  setup_invoice_read: "Setup invoice read (Projects)",
+  floorplan_read: "Floorplan size read (Projects)",
+  announcement_translate: "Announcement translation",
+  assistant: "Assistant",
+  agent_brief: "Agent daily briefs",
+  // Recorded by the rental side (functions/_lib/aiUsage.ts).
+  guest_message_draft: "Guest message drafts",
+  review_reply_draft: "Review reply drafts",
 };
 
 // ── Recorder ─────────────────────────────────────────────────────────────────
@@ -108,6 +127,11 @@ export function requestAiTag(
     userId: idOf("houzsUser") ?? idOf("user"),
     waitUntil: waitUntilOf(c),
   };
+}
+
+/** Tag for a call made outside a request (queue, schedule). companyId null: the work is for no one company. */
+export function jobAiTag(env: Env, feature: string, model: string, companyId: number | null = null, userId: number | null = null): AiUsageTag {
+  return { env, feature, model, companyId, userId, waitUntil: null };
 }
 
 /** One public.ai_usage_events row, as written (id and created_at are defaults). */
@@ -179,11 +203,12 @@ async function insertRow(env: Env, row: AiUsageRow): Promise<void> {
   if (!resolveDatabaseUrl(env as { HYPERDRIVE?: { connectionString: string }; DATABASE_URL?: string })) return;
   // Through the invocation's own env.DB, NOT a fresh client per row (one socket
   // per row would pass the Worker's open-connection cap on a 12-bill batch).
+  // A call for no one company belongs to the only company when there is just one; otherwise it stays null.
   await env.DB.prepare(
     `INSERT INTO public.ai_usage_events
        (feature, company_id, user_id, model, input_tokens, output_tokens,
         cache_read_tokens, cache_write_tokens, ok, error, http_status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+     VALUES (?, COALESCE(?::bigint, (SELECT min(id) FROM public.companies HAVING count(*) = 1)), ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       row.feature, row.company_id, row.user_id, row.model,
@@ -191,6 +216,15 @@ async function insertRow(env: Env, row: AiUsageRow): Promise<void> {
       row.ok, row.error, row.http_status,
     )
     .run();
+}
+
+/** The longest a caller with no waitUntil waits for the row to be written; the write itself goes on. */
+const WRITE_WAIT_MS = 3_000;
+
+function atMost(work: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const limit = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); });
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
 }
 
 function schedule(tag: AiUsageTag, row: Promise<AiUsageRow>): Promise<void> {
@@ -207,7 +241,7 @@ function schedule(tag: AiUsageTag, row: Promise<AiUsageRow>): Promise<void> {
       /* fall through: the caller's await covers it */
     }
   }
-  return work;
+  return atMost(work, WRITE_WAIT_MS);
 }
 
 /** Record one Anthropic response. Call right after the fetch, before the caller

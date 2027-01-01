@@ -69,6 +69,8 @@ export const BROWSER_STORAGE_KEY_REGISTRY: readonly StorageKeyRegistration[] = [
   { id: "query-snapshots", classification: "CACHE", storage: ["localStorage"], keyFamily: "houzs-rq-snapshot:<build>:<session>:<company>", matches: prefix("houzs-rq-snapshot:") },
   { id: "new-version-screen", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "conts-engine-kept-screen (the phone screen open when a new version loaded, ids only, taken once; cleared on sign-out)", matches: exact("conts-engine-kept-screen") },
   { id: "new-version-tried", classification: "DEVICE_PREF", storage: ["sessionStorage"], keyFamily: "conts-engine-version-tried (the version this tab already loaded by itself)", matches: exact("conts-engine-version-tried") },
+  { id: "maintenance-line-read", classification: "DEVICE_PREF", storage: ["localStorage"], keyFamily: "conts.maintenance.ok (the maintenance line this browser closed with OK)", matches: exact("conts.maintenance.ok") },
+  { id: "maintenance-tester", classification: "DEVICE_PREF", storage: ["sessionStorage"], keyFamily: "conts.maintenance.pass (the maintenance tester code of this tab; it stays through signing in, which a tester does during maintenance)", matches: exact("conts.maintenance.pass") },
   { id: "chunk-recovery", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "chunk-recovered-at", matches: exact("chunk-recovered-at") },
   { id: "chunk-action-reload", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "chunk-action-reload (cooldown for the print-action stale-chunk reload)", matches: exact("chunk-action-reload") },
   { id: "chunk-print-resume", classification: "TRANSIENT", storage: ["sessionStorage"], keyFamily: "chunk-print-resume (the print to reopen after that reload)", matches: exact("chunk-print-resume") },
@@ -190,6 +192,8 @@ export const PRODUCTION_STORAGE_CALLERS = [
   "components/useAnnouncementBanner.ts",
   // conts:so-list-opening (DEVICE_PREF): how the Sales orders list opens, nothing about a person or a record.
   "conts/openingRequests.ts",
+  // conts.maintenance.ok and conts.maintenance.pass (DEVICE_PREF): the maintenance notices, nothing about a person or a record.
+  "conts/system-upgrade/view.ts",
   // conts:project-list-order-columns (DEVICE_PREF): whether the project list shows an order column.
   "pages/renovation-beta/projectListQueries.ts",
   "hooks/useIdentityPreference.ts",

@@ -26,6 +26,8 @@ import { postPersonalNotice } from '../../services/personalNotice';
 import { createDraftPiFromGrnItems } from './pi-from-grn-core';
 import { remainingToBill } from './outstanding-grn-lines';
 import { paginateAll } from './paginate-all';
+import { jobAiTag } from '../../services/aiUsage';
+import { CLAUDE_MODEL } from './scan-ocr';
 import { callClaudePiExtract, loadPiFewShot, type PiScanExtract } from './pi-scan-extract';
 import {
   matchInvoiceLinesToGrnLines, docRefMatches, normalizeCode,
@@ -114,7 +116,8 @@ export async function runPiScanJob(env: Env, job: PiScanJob): Promise<void> {
 
     // 1) READ the invoice (one Claude vision call, confirmed-read few-shot pool).
     const fewShot = await loadPiFewShot(svc);
-    const call = await callClaudePiExtract(apiKey, fewShot, job.fileBlocks);
+    const call = await callClaudePiExtract(apiKey, fewShot, job.fileBlocks,
+      jobAiTag(env, 'supplier_invoice_read', CLAUDE_MODEL, job.companyId, job.houzsUserId));
     const parsed = call.parsed;
 
     // 2) Learning sample + invoice image (best-effort — never blocks the draft).

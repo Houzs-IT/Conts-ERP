@@ -110,6 +110,14 @@ test('what was not read is never ok: a slow database, a silent engine, a night w
   assert.equal(rowOf(sections.transfers, 'key', 'stock_check').status, 'not_measured');
 });
 
+test('a supply chain server closed for maintenance is said, and is not a fault', async () => {
+  answering(() => new Response('{}', { status: 503, headers: { 'X-System-Upgrade': 'closed' } }));
+  const { sections } = await buildHealthDetails(withEngine, report(), now);
+  const server = rowOf(sections.services, 'name', 'Supply chain server');
+  assert.deepEqual([server.status, server.value], ['not_measured', 'Under maintenance']);
+  assert.equal(rowOf(sections.transfers, 'key', 'stock_check').status, 'not_measured');
+});
+
 test('sign-ins: many on one account is a warning, without the person', async () => {
   const { sign_ins } = (await buildHealthDetails(env, report(), now)).sections;
   assert.equal(sign_ins.status, 'warning');

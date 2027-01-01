@@ -9,6 +9,7 @@ import "./embed.css";
 import { clearQuerySnapshots } from "../lib/query-persist";
 import { isFinanceScreen } from "./financeScreens";
 import { startPhoneFiles } from "./phoneFiles";
+import { takeTesterPass } from "./system-upgrade/start";
 import { requestTimes, startFrameTimings } from "./pageTiming";
 
 /** Pages allowed to hold this app in a frame and steer it. */
@@ -92,6 +93,12 @@ export function tellMissing(): void {
   try { window.parent.postMessage({ type: "conts:missing", path: here() }, parentOrigin); } catch { /* no parent */ }
 }
 
+/** Property OS's cover says it when a press in this frame was refused during maintenance. */
+export function tellRefused(press: boolean): void {
+  if (!propertyOsOrigin()) return;
+  try { window.parent.postMessage({ type: "conts:maintenance", press }, parentOrigin); } catch { /* no parent */ }
+}
+
 export function tellSignedOut(): void {
   if (!CONTS_EMBEDDED) return;
   try { window.parent.postMessage({ type: "conts:signed-out" }, "*"); } catch { /* no parent */ }
@@ -171,7 +178,7 @@ export function listenForContsNavigation(): void {
   window.addEventListener("message", (e: MessageEvent) => {
     if (!trusted(e.origin)) return;
     parentOrigin = e.origin;
-    const parentMessage = e.data as { type?: string; path?: string; theme?: unknown; side?: unknown; app?: unknown } | null;
+    const parentMessage = e.data as { type?: string; path?: string; theme?: unknown; side?: unknown; app?: unknown; pass?: unknown } | null;
     // Property OS's light or dark theme: the Beta screens read it as data-beta-skin on <html> (renovationBetaTheme.ts).
     // Opened on its own this app never hears it, so it stays light.
     if (parentMessage?.type === "conts:theme") {
@@ -181,6 +188,11 @@ export function listenForContsNavigation(): void {
       if (skin) document.documentElement.dataset.betaSkin = skin;
       const side = contsSideFor(parentMessage.side);
       if (side) document.documentElement.dataset.contsSide = side;
+      return;
+    }
+    // Somebody tests during maintenance: their code opens this frame as it opened Property OS.
+    if (parentMessage?.type === "conts:tester") {
+      if (typeof parentMessage.pass === "string") takeTesterPass(parentMessage.pass);
       return;
     }
     // Asked for by hand, when someone looks into a slow screen: this app's own requests cannot be timed from outside it.

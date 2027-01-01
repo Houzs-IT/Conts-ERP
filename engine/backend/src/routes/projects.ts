@@ -15,7 +15,8 @@ import {
   roleLabelAdmits,
   salesDirectorMayAttach,
 } from "../services/projectGates";
-import { detectFloorplanSize, isFloorplanTitle } from "../services/floorplanSize";
+import { recordAi, requestAiTag } from "../services/aiUsage";
+import { FLOORPLAN_MODEL, detectFloorplanSize, isFloorplanTitle } from "../services/floorplanSize";
 import {
   createProject,
   patchProject,
@@ -858,14 +859,14 @@ app.post("/schedule-reconcile/scan", requirePermission("projects.write"), async 
 
   let extract: { organizer: string; events: { venue: string; startDate: string | null; endDate: string | null; status?: string | null }[] };
   try {
-    const resp = await fetch(RECONCILE_URL, {
+    const resp = await recordAi(requestAiTag(c, "schedule_read", RECONCILE_MODEL), fetch(RECONCILE_URL, {
       method: "POST",
       headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
       body: JSON.stringify({
         model: RECONCILE_MODEL, max_tokens: 2000, system: sys,
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Extract the schedule as JSON." }] }],
       }),
-    });
+    }));
     if (!resp.ok) {
       console.error("[POST /schedule-reconcile/scan] vision request failed:", resp.status);
       return c.json({ error: "extract_failed", reason: "The file could not be read right now. Try again in a few minutes." }, 502);
@@ -918,14 +919,14 @@ app.post("/setup-invoice/scan", requirePermission("projects.write"), async (c) =
 
   let parsed: { vendor?: string | null; currency?: string; totalRM?: number; items?: { description?: string; amountRM?: number }[] };
   try {
-    const resp = await fetch(RECONCILE_URL, {
+    const resp = await recordAi(requestAiTag(c, "setup_invoice_read", RECONCILE_MODEL), fetch(RECONCILE_URL, {
       method: "POST",
       headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
       body: JSON.stringify({
         model: RECONCILE_MODEL, max_tokens: 2000, system: sys,
         messages: [{ role: "user", content: [...blocks, { type: "text", text: "Extract the invoice as JSON." }] }],
       }),
-    });
+    }));
     if (!resp.ok) {
       console.error("[POST /setup-invoice/scan] vision request failed:", resp.status);
       return c.json({ error: "extract_failed", reason: "The file could not be read right now. Try again in a few minutes." }, 502);
@@ -3530,6 +3531,7 @@ app.post("/:id/floorplan/detect-size", requirePermission("projects.write"), asyn
   const result = await detectFloorplanSize(c.env, id, {
     overwrite: ow === "auto" ? "auto" : ow === "1",
     userId: user?.id ?? null,
+    usage: requestAiTag(c, "floorplan_read", FLOORPLAN_MODEL),
   });
   if (!result.ok) return c.json({ error: result.error }, result.status);
   return c.json(result);
@@ -4213,7 +4215,7 @@ app.put(
       if (isFloorplanTitle(owner.title)) {
         const uid = user?.id ?? null;
         const pid = owner.project_id;
-        const run = detectFloorplanSize(c.env, pid, { overwrite: "auto", userId: uid }).catch((e) =>
+        const run = detectFloorplanSize(c.env, pid, { overwrite: "auto", userId: uid, usage: requestAiTag(c, "floorplan_read", FLOORPLAN_MODEL) }).catch((e) =>
           console.warn("[floorplan-size] auto-read failed", pid, e),
         );
         c.executionCtx?.waitUntil?.(run);

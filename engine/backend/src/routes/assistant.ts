@@ -35,6 +35,8 @@ import type { PositionPolicyRow } from "../services/positionPolicyRows";
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { askAssistant } from "../services/assistant";
+import { AGENT_BRAIN_MODEL } from "../services/agent-brain";
+import { requestAiTag } from "../services/aiUsage";
 import { canTeachAgents, canUseAssistant, scopeForUser } from "../services/assistant-scope";
 import { recordTeaching } from "../services/assistant-teach";
 import {
@@ -135,7 +137,7 @@ app.post("/chat", async (c) => {
   /* Pass the request context so the answer path can run the tool-loop (search_erp),
      company-scoped to this caller. `c` satisfies CompanyScopeCtx structurally — the
      same handle every companyScope helper already takes. */
-  const res = await askAssistant(c.env, message, undefined, scope, contentBlocks, c);
+  const res = await askAssistant(c.env, message, undefined, scope, contentBlocks, c, requestAiTag(c, "assistant", AGENT_BRAIN_MODEL));
 
   /* Build the turn's final answer. The router may read the message as teaching an
      agent a standing rule — that steers the agent for EVERYONE on its next run, so

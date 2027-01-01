@@ -37,7 +37,7 @@ const NAMED: Record<string, 'email' | 'employeeId'> = {
 };
 
 /** As Pages matches it: any letter case, repeated and trailing slashes. */
-const pathOf = (request: Request) => new URL(request.url).pathname.toLowerCase().replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1');
+export const pathOf = (request: Request) => new URL(request.url).pathname.toLowerCase().replace(/\/{2,}/g, '/').replace(/(.)\/$/, '$1');
 
 async function namesReviewer(request: Request, field: 'email' | 'employeeId'): Promise<boolean> {
   const body = await request.clone().json().catch(() => null) as Record<string, unknown> | null;

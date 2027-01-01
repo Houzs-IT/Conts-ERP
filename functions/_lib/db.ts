@@ -14,6 +14,9 @@ export interface Env {
   /** R2 bucket for photos and documents (theconts-media / theconts-media-staging). Optional in the
    *  type since local dev without the binding still needs upload endpoints to fail cleanly (501). */
   MEDIA?: R2Bucket;
+  /** The maintenance switch (systemUpgrade.ts): this system's name at the IT Hub, and the emergency opening. Without the name it does nothing. */
+  SYSTEM_UPGRADE_CODE?: string;
+  SYSTEM_UPGRADE_FORCE_OPEN_UNTIL?: string;
   /** Channex channel-manager API key. Set on the preview environment only while we test against their staging demo property — see TODO.md. */
   CHANNEX_API_KEY?: string;
   /** Shared secret Channex sends back as X-Channex-Webhook-Secret on every webhook call, so we can tell a real Channex call from anyone else who finds the URL. */

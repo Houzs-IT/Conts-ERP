@@ -1,3 +1,5 @@
+import { setUpgradeSeat } from "../conts/system-upgrade/start";
+import { appSurfaceForPath } from "../routing/appSurface";
 import {
   createContext,
   useCallback,
@@ -188,6 +190,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, [fetchMe, fetchStatus]);
+
+  // Who sees the line about planned maintenance (conts/system-upgrade): signed-in staff, not a customer's page.
+  useEffect(() => {
+    setUpgradeSeat(state.user && appSurfaceForPath(window.location.pathname) === "staff" ? "staff" : null);
+  }, [state.user]);
 
   /* Column layouts live on the server now (this user's own + each company's
      admin-set default). Fetched ONCE per signed-in session, deliberately NOT

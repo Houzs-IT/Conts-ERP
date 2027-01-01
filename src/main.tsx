@@ -19,6 +19,12 @@ import { columnWidths } from './lib/columnWidths';
 import { installColumnResize } from '../engine/frontend/src/lib/columnResize';
 import { signInToEngineAtLoad } from './lib/engineSignIn';
 import { isMeterFailure, loadPageSpeed } from './lib/pageSpeedStart';
+import { startSystemUpgrade, throughMaintenance } from '../engine/frontend/src/conts/system-upgrade/start';
+
+// Before any request of the app: docs/MAINTENANCE-SWITCH.md.
+const ownFetch = window.fetch.bind(window);
+window.fetch = (input, init) => throughMaintenance(ownFetch, input, init);
+startSystemUpgrade({ send: ownFetch, bars: true, apart: () => window.location.pathname.startsWith('/book/'), onChange: () => window.dispatchEvent(new Event('conts:maintenance')) });
 
 // Faults on this screen reach IT (lib/errorReporter.ts), loaded beside the app to keep the first download small.
 import('./lib/errorReporter').then(m => m.installErrorReporting()).catch(() => {});

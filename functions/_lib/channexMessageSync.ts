@@ -63,25 +63,28 @@ const MAX_PAGES = 5;
 /** Calls kept back from messages so reviews are always read too. */
 const REVIEW_RESERVE = 3;
 
-type Budget = { left: number };
+type Budget = { left: number; more?: boolean };
 const json = (ids: string[]) => JSON.stringify(ids);
 
 /** Pulls guest messages and reviews from Channex. There is no acknowledge-the-feed mechanism for these two, so
  *  "already seen" is tracked on our side: a message by its OTA id, a conversation and a review by Channex's own change
  *  time (channex_seen_at, channex_updated_at). Pages through both lists and stops at the first page where nothing
- *  changed. Never throws: called from a webhook that must answer 200 either way, and from the Sync button. */
-export async function processChannexMessagesAndReviews(env: Env): Promise<{ messages: number; reviews: number }> {
+ *  changed. `incomplete`: something could not be read, or more waits for the next pull. Never throws: called from a webhook that must answer 200 either way, and from the Sync button. */
+export async function processChannexMessagesAndReviews(env: Env): Promise<{ messages: number; reviews: number; incomplete?: true }> {
   if (!channexConfigured(env)) return { messages: 0, reviews: 0 };
   const budget: Budget = { left: MAX_CALLS };
+  let incomplete = false;
   const messages = await pullMessages(env, budget).catch(async (e) => {
+    incomplete = true;
     await auditFail(env, 'channex.message_sync_failed', e);
     return 0;
   });
   const reviews = await pullReviews(env, budget).catch(async (e) => {
+    incomplete = true;
     await auditFail(env, 'channex.review_sync_failed', e);
     return 0;
   });
-  return { messages, reviews };
+  return { messages, reviews, ...(incomplete || budget.more ? { incomplete: true as const } : {}) };
 }
 
 /** Reservations by Channex booking id, and the unit of each Channex property that has exactly one unit (a building
@@ -128,7 +131,7 @@ async function pullMessages(env: Env, budget: Budget): Promise<number> {
     // 403: the Messages app is not installed on the Channex account. That is a setting, not a failure, and
     // this runs on every booking notification, so it must not fill the audit feed.
     if (res.status === 403) return 0;
-    if (!res.ok) { await auditFail(env, 'channex.message_sync_failed', new Error(`status ${res.status}`)); return 0; }
+    if (!res.ok) throw new Error(`status ${res.status}`);
     const data = (res.body?.data ?? []) as any[];
     const rows = data.length ? await all<{ id: string; channex_thread_id: string; channex_seen_at: string | null; reservation_id: string | null }>(env,
       'SELECT id, channex_thread_id, channex_seen_at, reservation_id FROM message_threads WHERE channex_thread_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))', json(data.map(t => t.id))) : [];
@@ -199,6 +202,7 @@ async function pullMessages(env: Env, budget: Budget): Promise<number> {
         is_read = CASE WHEN ?::boolean THEN 0 ELSE is_read END, channex_seen_at = ?
       WHERE id = ?`, latest, newInbound, seenAt(thread), local.id);
   }
+  budget.more = done < changed.length;
   if ((done < changed.length) !== backlog) await setBacklog(env, done < changed.length);
   return imported;
 }
@@ -235,7 +239,7 @@ async function pullReviews(env: Env, budget: Budget): Promise<number> {
     budget.left--;
     const res = await channexReviews(env, page);
     if (res.status === 403) return 0; // the Reviews app is not installed on the Channex account, as above
-    if (!res.ok) { await auditFail(env, 'channex.review_sync_failed', new Error(`status ${res.status}`)); return 0; }
+    if (!res.ok) throw new Error(`status ${res.status}`);
     const data = (res.body?.data ?? []) as any[];
     const rows = data.length ? await all<{ id: string; channex_review_id: string; channex_updated_at: string | null }>(env,
       'SELECT id, channex_review_id, channex_updated_at FROM reviews WHERE channex_review_id IN (SELECT jsonb_array_elements_text(?::text::jsonb))', json(data.map(r => r.id))) : [];
