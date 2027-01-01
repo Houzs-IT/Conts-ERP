@@ -34,6 +34,10 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+/** The caller knows the mail secret, and one is set. */
+export const isMailSender = (request: Request, env: Env): boolean =>
+  (env.MAIL_INBOUND_SECRET ?? "").length >= 16 && timingSafeEqual(request.headers.get("x-mail-secret") ?? "", env.MAIL_INBOUND_SECRET ?? "");
+
 // POST /api/mail-center/inbound — ingest one inbound email.
 app.post("/", async (c) => {
   const secret = c.env.MAIL_INBOUND_SECRET ?? "";
@@ -67,7 +71,8 @@ app.post("/", async (c) => {
     return c.json({ error: "The email could not be read." }, 400);
   }
 
-  const result = await ingestInboundEmail(c.env.DB, payload, c.env);
+  // An email kept during maintenance (conts/system-upgrade/engine-door.ts) keeps the time it arrived.
+  const result = await ingestInboundEmail(c.env.DB, { ...payload, receivedAt: c.req.header("x-arrived-at") }, c.env);
   if (!result.ok) {
     return c.json(result, 400);
   }

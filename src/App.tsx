@@ -14,6 +14,7 @@ const ClosedScreen = lazyPage(() => import('./components/ClosedScreen'));
 import { HOME, firstOpenPath, homeFor, screenClosed, switchedOff } from './lib/navigation';
 import { setNavigate } from './lib/go';
 import { BootScreen, PageShown, PageSkeleton } from './components/Loading';
+import { setUpgradeSeat } from '../engine/frontend/src/conts/system-upgrade/start';
 import { isQuoteAddress, rememberAiConnect } from './lib/aiConnectReturn';
 
 /** react-router (ERP convention) with route-level code splitting — every page is
@@ -252,9 +253,13 @@ function OwnerProfileRoute() {
   return <OwnerProfilePage ownerId={decodeURIComponent(id)} />;
 }
 
+const FIELD_ROLES: ReadonlySet<string> = new Set(['housekeeper', 'technician', 'renovator']);
+
 function Routed() {
   const { user, loading } = useSession();
   const location = useLocation();
+  const role = user?.role;
+  useEffect(() => setUpgradeSeat(!role ? null : role === 'owner' ? 'owner' : FIELD_ROLES.has(role) ? 'field' : 'staff'), [role]);
 
   if (loading) return <BootScreen />;
 

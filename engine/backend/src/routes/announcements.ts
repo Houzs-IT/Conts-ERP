@@ -24,7 +24,8 @@ import { hasPermission } from "../services/permissions";
 import { baseKeyOf, isThumbKey, THUMB_MAX_BYTES, thumbKeyFor } from "../services/photoThumbs";
 import { isSalesDirectorUser } from "../services/pmsAccess";
 import type { AuthUser } from "../services/auth";
-import { activeCompanyId, allowedCompanyIds } from "../scm/lib/companyScope";
+import { requestAiTag } from "../services/aiUsage";
+import { activeCompanyId, allowedCompanyIds, type CompanyScopeCtx } from "../scm/lib/companyScope";
 import {
   CONFIG_CACHE_TTL_SECONDS,
   bannerCacheKey,
@@ -34,6 +35,7 @@ import {
 } from "../services/configCache";
 import type { BannerScope } from "../services/configCache";
 import {
+  TRANSLATE_MODEL,
   translateAndStore,
   type AnnouncementTranslations,
   type TranslationSource,
@@ -829,11 +831,11 @@ async function findByClientKey(
 }
 
 function queueTranslation(
-  c: { env: Env; executionCtx: { waitUntil(p: Promise<unknown>): void } },
+  c: CompanyScopeCtx & { env: Env; readonly executionCtx: { waitUntil(p: Promise<unknown>): void } },
   id: string,
   src: TranslationSource,
 ): void {
-  const run = translateAndStore(c.env, id, src);
+  const run = translateAndStore(c.env, id, src, requestAiTag(c, "announcement_translate", TRANSLATE_MODEL));
   try {
     c.executionCtx.waitUntil(run);
   } catch {

@@ -5,6 +5,7 @@
 import { type Env, one, run } from './db';
 import { type Session } from './auth';
 import { claimsAssertion } from './scmEngine';
+import { engineFetch } from './engineFetch';
 
 const rowsOf = (table: string, columns: string) => `(SELECT coalesce(json_agg(x), '[]'::json) FROM (SELECT ${columns} FROM ${table} ORDER BY id) x)`;
 
@@ -29,7 +30,7 @@ export async function sendReviewRows(env: Env, session: Session): Promise<void> 
       'units', ${rowsOf('units', 'id, property_id, owner_id, unit_number, unit_code, base_rate, parent_unit_id')},
       'jobs', ${rowsOf('maintenance_issues', 'id, unit_id, property_id, title, state, charge_to, job_type, assignee_user_id, reported_at, ended_at, resolved_at, billing_date, quoted_amount, final_amount')}
     )::text AS rows`);
-    const res = await fetch(`${env.SCM_ENGINE_API!.replace(/\/+$/, '')}/api/review-rows`, {
+    const res = await engineFetch(`${env.SCM_ENGINE_API!.replace(/\/+$/, '')}/api/review-rows`, {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-conts-staff': await claimsAssertion(env, session) },
       body: row!.rows, signal: AbortSignal.timeout(10_000),
     });

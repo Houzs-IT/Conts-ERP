@@ -21,9 +21,8 @@
 // Auth: same as mfg-sales-orders write routes — supabaseAuth on every endpoint.
 // ANTHROPIC_API_KEY is OPTIONAL on the Houzs Env: when absent /extract returns
 // 503 anthropic_key_missing — it must not break the worker or tsc.
-// Crons (wired in backend/src/index.ts scheduled()): the keep-warm cron
-// (warmCatalogCacheForCron) fires during showroom hours so the catalog prompt
-// cache rarely goes cold, and the weekly distill cron (distillAllSalespersonRules,
+// The scan screens warm the prompt cache when they open (POST /warm). Cron (wired
+// in backend/src/index.ts scheduled()): the weekly distill (distillAllSalespersonRules,
 // Sunday-gated in the 02:00 UTC slot) re-distills every rep's rules plus the
 // cross-rep __GLOBAL__ alias dictionary AND __GLOBAL_RULES__ shared rules. The
 // per-confirm fire-and-forget distill remains the primary fast learning path.
@@ -36,6 +35,7 @@ import type { Env, Variables } from '../env';
 import { getSupabaseService } from '../../db/supabase';
 import { paginateAll } from '../lib/paginate-all';
 import { getBranding } from '../../services/branding';
+import { jobAiTag, requestAiTag, type AiUsageTag } from '../../services/aiUsage';
 import { postPersonalNotice } from '../../services/personalNotice';
 // Background scan job — the DRAFT SO is created through mfg-sales-orders'
 // factored create core (PRICING-CRITICAL; never reimplemented here), and each
@@ -667,8 +667,8 @@ export function buildCachedPrefix(catalog: Catalog, companyName: string): string
 // /extract reads a hot cache instead of paying full price on a cold catalog.
 // ONE minimal Claude call: the IDENTICAL cachedPrefix (same model, same
 // cache_control ttl, same beta header as /extract) plus a tiny 'warm' tail,
-// max_tokens:1. Shared by the /scan-so/warm endpoint AND the keep-warm cron so
-// neither can drift from /extract. Graceful: no key → { ok:false, reason }; any
+// max_tokens:1. Called by the /scan-so/warm endpoint, with the company of the
+// person who opened the screen, as /extract does. Graceful: no key → { ok:false, reason }; any
 // fetch failure is caught and returned, never thrown.
 type WarmResult = { ok: boolean; reason?: string; cacheCreated?: boolean; cacheRead?: boolean };
 async function warmCatalogCache(
@@ -676,7 +676,8 @@ async function warmCatalogCache(
   db: D1Database,
   apiKey: string | undefined,
   companyName: string,
-  companyId?: number | null,
+  companyId: number | null | undefined,
+  usage: AiUsageTag | null,
 ): Promise<WarmResult> {
   if (!apiKey) return { ok: false, reason: 'no_key' };
   let catalog: Catalog;
@@ -713,7 +714,7 @@ async function warmCatalogCache(
           },
         ],
       }),
-    });
+    }, usage);
     const bodyText = await resp.text();
     if (!resp.ok) {
       return { ok: false, reason: `Anthropic ${resp.status}: ${bodyText.slice(0, 300)}` };
@@ -735,25 +736,6 @@ async function warmCatalogCache(
   } catch (e) {
     return { ok: false, reason: `Network/fetch error: ${(e as Error).message}` };
   }
-}
-
-// Cron-callable warm: same logic as the /warm endpoint but takes an Env
-// (cron has no Hono context). getSupabaseService is the same scm-scoped service
-// client scan-so uses internally — RLS-bypass is fine for a read-only catalog
-// load. Exported for index.ts's scheduled handler so the cron and the endpoint
-// share ONE Claude call.
-//
-// env.DB carries the venue master read (project_venues). The scheduled handler
-// wraps its env in withPgDb() before calling this, so DB points at Postgres here
-// exactly as it does on the request path — the cached prefix stays byte-identical.
-export async function warmCatalogCacheForCron(env: Env): Promise<WarmResult> {
-  const branding = await getBranding(env);
-  /* The keep-warm CRON has no request and so no active company: it warms the
-     UNSCOPED catalogue. That is a prompt-cache HIT-RATE concern only (/extract
-     and the job now send a company-scoped catalogue, so the warmed prefix stops
-     matching once the two companies' catalogues diverge) — never a correctness
-     one. Fixing it needs a per-company warm loop; flagged, not done here.  */
-  return warmCatalogCache(getSupabaseService(env), env.DB, env.ANTHROPIC_API_KEY, branding.companyName, null);
 }
 
 // ===========================================================================
@@ -1731,6 +1713,7 @@ async function claudeDistillCall(
   apiKey: string,
   system: string,
   userPayload: string,
+  usage: AiUsageTag | null,
 ): Promise<{ text: string; error: string | null }> {
   try {
     const resp = await anthropicFetchWithRetry({
@@ -1748,7 +1731,7 @@ async function claudeDistillCall(
         system,
         messages: [{ role: 'user', content: [{ type: 'text', text: userPayload }] }],
       }),
-    });
+    }, usage);
     const bodyText = await resp.text();
     if (!resp.ok) {
       return { text: '', error: `Anthropic ${resp.status}: ${bodyText.slice(0, 500)}` };
@@ -1787,14 +1770,15 @@ async function distillSalespersonRules(
   apiKey: string | undefined,
   salesperson: string,
   companyName: string,
+  usage: AiUsageTag | null,
 ): Promise<DistillResult> {
   const rep = normalizeRepKey(salesperson);
   if (!rep) return { status: 'error', reason: 'Missing salesperson.' };
   // Reserved keys route to their own cross-rep distillers, never a per-rep
   // rules pass: '__GLOBAL__' → shared alias dictionary,
   // '__GLOBAL_RULES__' → shared cross-rep rules blob.
-  if (rep.toUpperCase() === GLOBAL_RULES_KEY) return distillGlobalRules(svc, apiKey, companyName);
-  if (isGlobalKey(rep)) return distillGlobalAliases(svc, apiKey, companyName);
+  if (rep.toUpperCase() === GLOBAL_RULES_KEY) return distillGlobalRules(svc, apiKey, companyName, usage);
+  if (isGlobalKey(rep)) return distillGlobalAliases(svc, apiKey, companyName, usage);
   if (!apiKey) {
     return {
       status: 'error',
@@ -1833,7 +1817,7 @@ async function distillSalespersonRules(
     `from the diffs and write the rule block:\n\n` +
     pairExamplesText(samples);
 
-  const call = await claudeDistillCall(apiKey, buildDistillMetaPrompt(companyName), userPayload);
+  const call = await claudeDistillCall(apiKey, buildDistillMetaPrompt(companyName), userPayload, usage);
   let distilledText = call.text;
   const errorMsg = call.error;
 
@@ -1918,6 +1902,7 @@ async function distillGlobalAliases(
   svc: SupabaseClient,
   apiKey: string | undefined,
   companyName: string,
+  usage: AiUsageTag | null,
 ): Promise<DistillResult> {
   if (!apiKey) {
     return {
@@ -1954,7 +1939,7 @@ async function distillGlobalAliases(
     `dictionary from the diffs:\n\n` +
     pairExamplesText(samples);
 
-  const call = await claudeDistillCall(apiKey, buildGlobalAliasMetaPrompt(companyName), userPayload);
+  const call = await claudeDistillCall(apiKey, buildGlobalAliasMetaPrompt(companyName), userPayload, usage);
   let distilledText = call.text;
   if (call.error || !distilledText) {
     return { status: 'error', reason: call.error ?? 'Claude returned empty aliases.' };
@@ -2029,6 +2014,7 @@ async function distillGlobalRules(
   svc: SupabaseClient,
   apiKey: string | undefined,
   companyName: string,
+  usage: AiUsageTag | null,
 ): Promise<DistillResult> {
   if (!apiKey) {
     return {
@@ -2064,7 +2050,7 @@ async function distillGlobalRules(
     `extraction rules from the recurring diffs:\n\n` +
     pairExamplesText(samples);
 
-  const call = await claudeDistillCall(apiKey, buildGlobalRulesMetaPrompt(companyName), userPayload);
+  const call = await claudeDistillCall(apiKey, buildGlobalRulesMetaPrompt(companyName), userPayload, usage);
   let distilledText = call.text;
   if (call.error || !distilledText) {
     return { status: 'error', reason: call.error ?? 'Claude returned empty shared rules.' };
@@ -2109,13 +2095,16 @@ export async function distillAllSalespersonRules(
   svc: SupabaseClient,
   apiKey: string | undefined,
   companyName: string,
+  env: Env,
 ): Promise<{ distilled: number; skipped: number; errors: number; reps: number }> {
+  // The pool is every company's corrections, so the calls are for no one company.
+  const usage = jobAiTag(env, 'so_scan_rules', CLAUDE_MODEL);
   const summary = { distilled: 0, skipped: 0, errors: 0, reps: 0 };
 
   // Shared alias dictionary first — it benefits every rep's scans and its
   // sample pool (all corrected rows) is a superset of any rep's.
   try {
-    const g = await distillGlobalAliases(svc, apiKey, companyName);
+    const g = await distillGlobalAliases(svc, apiKey, companyName, usage);
     if (g.status === 'distilled') summary.distilled += 1;
     else if (g.status === 'skipped') summary.skipped += 1;
     else {
@@ -2131,7 +2120,7 @@ export async function distillAllSalespersonRules(
   // reps), distilled from the same all-reps corrected pool. Error-isolated
   // like the alias pass so it can never block the per-rep loop below.
   try {
-    const gr = await distillGlobalRules(svc, apiKey, companyName);
+    const gr = await distillGlobalRules(svc, apiKey, companyName, usage);
     if (gr.status === 'distilled') summary.distilled += 1;
     else if (gr.status === 'skipped') summary.skipped += 1;
     else {
@@ -2184,7 +2173,7 @@ export async function distillAllSalespersonRules(
 
   for (const rep of reps) {
     try {
-      const res = await distillSalespersonRules(svc, apiKey, rep, companyName);
+      const res = await distillSalespersonRules(svc, apiKey, rep, companyName, usage);
       if (res.status === 'distilled') summary.distilled += 1;
       else if (res.status === 'skipped') summary.skipped += 1;
       else {
@@ -2264,7 +2253,8 @@ scanSo.post('/rules/:salesperson/distill', async (c) => {
   const rep = normalizeRepKey(c.req.param('salesperson'));
   if (!rep) return c.json({ error: 'bad_request', reason: 'Missing salesperson.' }, 400);
   const branding = await getBranding(c.env);
-  const res = await distillSalespersonRules(serviceClient(c.env), c.env.ANTHROPIC_API_KEY, rep, branding.companyName);
+  const res = await distillSalespersonRules(serviceClient(c.env), c.env.ANTHROPIC_API_KEY, rep, branding.companyName,
+    requestAiTag(c, 'so_scan_rules', CLAUDE_MODEL));
   if (res.status === 'error') {
     return c.json({ error: 'distill_failed', reason: res.reason }, 500);
   }
@@ -2304,8 +2294,8 @@ scanSo.get('/slip-image', async (c) => {
 // POST /scan-so/warm — pre-warm the Anthropic catalog prompt-cache.
 //
 // The modal fires this on open (fire-and-forget) so the cache heats while the
-// operator readies their photo; the keep-warm cron fires the same logic during
-// business hours so the shared cache rarely goes cold. ONE minimal Claude call
+// operator readies their photo; there is no scheduled warm-up
+// (it was paid for every half hour whether or not anyone scanned). ONE minimal Claude call
 // sending the BYTE-IDENTICAL cachedPrefix /extract uses (same model, same
 // cache_control ttl, same beta header) — warms exactly the bucket /extract
 // reads. Returns fast. Graceful: no key → { ok:false, reason:'no_key' } (200);
@@ -2314,7 +2304,8 @@ scanSo.get('/slip-image', async (c) => {
 scanSo.post('/warm', async (c) => {
   const sb = c.get('supabase');
   const branding = await getBranding(c.env);
-  const result = await warmCatalogCache(sb, c.env.DB, c.env.ANTHROPIC_API_KEY, branding.companyName, activeCompanyId(c));
+  const result = await warmCatalogCache(sb, c.env.DB, c.env.ANTHROPIC_API_KEY, branding.companyName, activeCompanyId(c),
+    requestAiTag(c, 'so_scan_warm', CLAUDE_MODEL));
   return c.json(result);
 });
 
@@ -2561,6 +2552,7 @@ async function callClaudeSlipExtract(
   cachedPrefix: string,
   inj: PromptInjections,
   fileBlocks: ContentBlock[],
+  usage: AiUsageTag | null,
 ): Promise<SlipExtractCall> {
   let errorMsg: string | null = null;
   let timedOut = false;
@@ -2620,7 +2612,7 @@ async function callClaudeSlipExtract(
           },
         ],
       }),
-    });
+    }, usage);
 
     const bodyText = await resp.text();
     if (!resp.ok) {
@@ -2904,7 +2896,7 @@ scanSo.post('/extract', async (c) => {
   const branding = await getBranding(c.env);
 
   // Cached prefix = SYSTEM_PROMPT + catalog (shared builder — BYTE-IDENTICAL to
-  // what /scan-so/warm and the keep-warm cron send, so they warm the SAME cache
+  // what /scan-so/warm sends, so it warms the SAME cache
   // /extract reads). Identical across calls until the catalog changes →
   // Anthropic prompt-cache hit (~90% discount). Few-shot examples stay OUTSIDE
   // the cache boundary so a new confirmed sample doesn't invalidate the cache.
@@ -2919,7 +2911,7 @@ scanSo.post('/extract', async (c) => {
   // ONE Claude vision call + JSON coercion — callClaudeSlipExtract, shared
   // with the background job (timeout / retry / cache semantics inside).
   const { parsed, errorMsg, timedOut, claudeText, cacheHit, cacheCreated } =
-    await callClaudeSlipExtract(apiKey, cachedPrefix, inj, fileBlocks);
+    await callClaudeSlipExtract(apiKey, cachedPrefix, inj, fileBlocks, requestAiTag(c, 'so_slip_read', CLAUDE_MODEL));
 
   // Persist the sample row (learning pool) — insertScanSample, shared with
   // the background job. salesperson = operator's pick, else the AI's salesRep
@@ -3808,12 +3800,13 @@ async function runScanJob(
 
     // EXACT /extract machinery, service-client flavoured (no request scope in
     // waitUntil; catalog reads are the same data RLS shows any signed-in
-    // operator — same precedent as warmCatalogCacheForCron).
+    // operator).
     const catalog = await loadCatalog(svc, env.DB, job.companyId);
     const branding = await getBranding(env);
     const cachedPrefix = buildCachedPrefix(catalog, branding.companyName);
     const inj = await loadPromptInjections(svc, job.salesperson);
-    const call = await callClaudeSlipExtract(apiKey, cachedPrefix, inj, job.fileBlocks);
+    const call = await callClaudeSlipExtract(apiKey, cachedPrefix, inj, job.fileBlocks,
+      jobAiTag(env, 'so_slip_read', CLAUDE_MODEL, job.companyId, job.houzsUserId));
     const parsed = call.parsed;
 
     // Learning pool + slip/receipt provenance — identical to /extract.
@@ -4650,17 +4643,18 @@ scanSo.post('/samples/:id/confirm', async (c) => {
   // blocks/fails the confirm.
   const rep = repGiven || normalizeRepKey((updated[0] as { salesperson?: string | null }).salesperson);
   const distillCompanyName = (await getBranding(c.env)).companyName;
+  const distillTag = requestAiTag(c, 'so_scan_rules', CLAUDE_MODEL);
   const distillPromise = (async () => {
     if (rep && !isGlobalKey(rep)) {
       try {
-        const r = await distillSalespersonRules(svc, c.env.ANTHROPIC_API_KEY, rep, distillCompanyName);
+        const r = await distillSalespersonRules(svc, c.env.ANTHROPIC_API_KEY, rep, distillCompanyName, distillTag);
         if (r.status === 'error') console.warn(`[scan-so distill] ${rep}: ${r.reason}`);
       } catch (e) {
         console.warn(`[scan-so distill] ${rep} threw:`, (e as Error).message);
       }
     }
     try {
-      const g = await distillGlobalAliases(svc, c.env.ANTHROPIC_API_KEY, distillCompanyName);
+      const g = await distillGlobalAliases(svc, c.env.ANTHROPIC_API_KEY, distillCompanyName, distillTag);
       if (g.status === 'error') console.warn(`[scan-so distill] __GLOBAL__ aliases: ${g.reason}`);
     } catch (e) {
       console.warn('[scan-so distill] __GLOBAL__ aliases threw:', (e as Error).message);
@@ -4669,7 +4663,7 @@ scanSo.post('/samples/:id/confirm', async (c) => {
     // <3 samples without an API call) so each rep's correction lifts the
     // shared baseline for everyone. Sequential; never blocks the confirm.
     try {
-      const gr = await distillGlobalRules(svc, c.env.ANTHROPIC_API_KEY, distillCompanyName);
+      const gr = await distillGlobalRules(svc, c.env.ANTHROPIC_API_KEY, distillCompanyName, distillTag);
       if (gr.status === 'error') console.warn(`[scan-so distill] __GLOBAL_RULES__: ${gr.reason}`);
     } catch (e) {
       console.warn('[scan-so distill] __GLOBAL_RULES__ threw:', (e as Error).message);

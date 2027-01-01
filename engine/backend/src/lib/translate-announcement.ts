@@ -26,10 +26,11 @@ import {
   richTextToPlain,
   sanitizeAnnouncementHtml,
 } from "./announcementRichText";
+import { recordAi, type AiUsageTag } from "../services/aiUsage";
 import { bumpConfigVersion } from "../services/configCache";
 import type { ConfigCacheEnv } from "../services/configCache";
 
-const CLAUDE_MODEL = "claude-sonnet-5-5";
+export const TRANSLATE_MODEL = "claude-sonnet-5-5";
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 
 // Anthropic returns transient 429 rate-limits and 529 "Overloaded" / 5xx spikes
@@ -48,14 +49,15 @@ export const TRANSLATE_ATTEMPT_TIMEOUT_MS = 30_000;
 
 async function anthropicFetchWithRetry(
   init: RequestInit,
+  usage: AiUsageTag | null,
   tries = 3,
 ): Promise<Response> {
   let resp: Response | null = null;
   for (let attempt = 0; attempt < tries; attempt += 1) {
-    resp = await fetch(ANTHROPIC_URL, {
+    resp = await recordAi(usage, fetch(ANTHROPIC_URL, {
       ...init,
       signal: AbortSignal.timeout(TRANSLATE_ATTEMPT_TIMEOUT_MS),
-    });
+    }));
     if (resp.ok) return resp;
     let overloaded = false;
     try {
@@ -197,6 +199,8 @@ export async function translateAnnouncement(args: {
    *  HTML is re-canonicalised and split back into body / bodyHtml per language. */
   bodyHtml?: string | null;
   apiKey: string | undefined;
+  /** Who the call is recorded for (services/aiUsage.ts). */
+  usage: AiUsageTag | null;
 }): Promise<AnnouncementTranslations | null> {
   const { title, body, apiKey } = args;
   const bodyHtml = args.bodyHtml ? sanitizeAnnouncementHtml(args.bodyHtml) : "";
@@ -214,7 +218,7 @@ export async function translateAnnouncement(args: {
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
-        model: CLAUDE_MODEL,
+        model: TRANSLATE_MODEL,
         max_tokens: 4096,
         temperature: 0,
         system: SYSTEM_PROMPT,
@@ -230,7 +234,7 @@ export async function translateAnnouncement(args: {
           },
         ],
       }),
-    });
+    }, args.usage);
 
     if (!resp.ok) return null;
     const bodyText = await resp.text();
@@ -277,6 +281,7 @@ export async function translateAndStore(
   env: ConfigCacheEnv & { DB: D1Database; ANTHROPIC_API_KEY?: string },
   id: string,
   src: TranslationSource,
+  usage: AiUsageTag | null,
 ): Promise<TranslateAndStoreResult> {
   try {
     const translations = await translateAnnouncement({
@@ -284,6 +289,7 @@ export async function translateAndStore(
       body: src.body,
       bodyHtml: src.bodyHtml,
       apiKey: env.ANTHROPIC_API_KEY,
+      usage,
     });
     if (!translations) return "none";
     const r = await env.DB.prepare(
