@@ -66,7 +66,7 @@ describe('callClaudeGrExtract', () => {
       sent.push(String(init.body));
       return new Response(JSON.stringify({ content: [{ type: 'text', text: '{"deliveryDate":"2026-11-03","lines":[]}' }] }));
     });
-    const out = await callClaudeGrExtract('test', [], '');
+    const out = await callClaudeGrExtract('test', [], '', null);
     expect(out.parsed?.deliveryDate).toBe('2026-11-03');
     expect(sent).toHaveLength(1);
     expect(sent[0]).toContain('DAY first: 03/11/2026 is 3 November 2026');

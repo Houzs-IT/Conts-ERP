@@ -10,6 +10,8 @@
 // per-document prompt + normaliser live in each scanner's own module.
 // ---------------------------------------------------------------------------
 
+import { recordAi, type AiUsageTag } from '../../services/aiUsage';
+
 export const CLAUDE_MODEL = 'claude-sonnet-5-5';
 export const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
@@ -25,11 +27,13 @@ const RETRYABLE_ANTHROPIC_STATUS = new Set([429, 500, 502, 503, 529]);
 
 export async function anthropicFetchWithRetry(
   init: RequestInit,
+  /** Who the call is for; every attempt is one recorded call. */
+  usage: AiUsageTag | null,
   tries = 3,
 ): Promise<Response> {
   let resp: Response | null = null;
   for (let attempt = 0; attempt < tries; attempt += 1) {
-    resp = await fetch(ANTHROPIC_URL, init);
+    resp = await recordAi(usage, fetch(ANTHROPIC_URL, init));
     if (resp.ok) return resp;
     // Peek the body for an explicit overloaded_error without consuming the
     // Response the caller reads — clone so the returned body survives. Some
