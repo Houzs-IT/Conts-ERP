@@ -1,7 +1,7 @@
 // What is kept of an error report, used by the browser (errorReporter.ts) and again by the server
 // (functions/api/client-errors.ts), which does not trust what it is sent.
 
-export const ERROR_KINDS = ['crash', 'unhandled', '5xx', 'slow', 'timeout'] as const;
+export const ERROR_KINDS = ['crash', 'unhandled', '5xx', 'slow', 'timeout', 'retried'] as const;
 export type ErrorKind = (typeof ERROR_KINDS)[number];
 export const MESSAGE_MAX = 300;
 export const ADDRESS_MAX = 200;

@@ -29,7 +29,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
   try {
     const origin = new URL(request.url).origin;
-    const report = { ...await measureHealth(env, origin), published_at: await publishedAt(env, request) };
+    const report = { ...await measureHealth(env, origin, 'type'), published_at: await publishedAt(env, request) };
     // Management hears about a card turning red from the same measurement the hub is sent (healthAlerts.ts),
     // so they are told even when the hub itself cannot be reached.
     const alerts = await alertOnChanges(env, report.checks, origin);

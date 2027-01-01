@@ -78,7 +78,7 @@ test('Users and Permissions give each person the same position (W8-22)', async (
 test('System health counts active, invited and switched-off users as Users and roles does (W8-28)', async () => {
   const users = (await read(usersList, 'users')).data;
   const by = label => users.filter(u => ACCOUNT_STATE[accountState(u)].label === label).length;
-  const health = await measureHealth(env, 'https://erp.zztest.invalid');
+  const health = await measureHealth(env, 'https://erp.zztest.invalid', 'message');
   assert.deepEqual(
     { active: health.counts.users_active, invited: health.counts.users_invited, off: health.counts.users_disabled, locked: health.counts.users_locked },
     { active: by('Active'), invited: by('Invited'), off: by('Inactive'), locked: users.filter(u => u.isLocked).length });
@@ -86,7 +86,7 @@ test('System health counts active, invited and switched-off users as Users and r
 });
 
 test('Channel status says Not connected while Channex is not connected, like the Channex card (W8-28)', async () => {
-  const health = await measureHealth(env, 'https://erp.zztest.invalid');
+  const health = await measureHealth(env, 'https://erp.zztest.invalid', 'message');
   const card = key => health.checks.find(c => c.key === key);
   assert.equal(card('channex').summary, 'Not connected');
   assert.equal(card('channels').summary, 'Not connected');
@@ -124,7 +124,7 @@ test('the band names every check the list below shows; integrations never set up
 });
 
 test('measured on a system with no keys, the four integrations are not set up and the band stays green (W8-28)', async () => {
-  const health = await measureHealth(env, 'https://erp.zztest.invalid');
+  const health = await measureHealth(env, 'https://erp.zztest.invalid', 'message');
   assert.deepEqual(health.checks.filter(c => c.notSetUp).map(c => c.key), ['email', 'channex', 'whatsapp', 'hostplatform']);
   assert.equal(notSetUpLine(health.checks), 'Not set up: Email, Channex, WhatsApp, HostPlatform');
   assert.deepEqual(needsAttention(health.checks), []);

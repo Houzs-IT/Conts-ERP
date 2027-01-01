@@ -33,7 +33,7 @@ const add = (id, state, updatedHoursAgo, kind = 'turnover', due = ago(48)) =>
   db.query('insert into tasks (id, state, kind, unit_id, scheduled_for, due_at, created_at, updated_at) values ($1, $2, $3, $4, $5, $6, $5, $7)',
     [id, state, kind, `u-${id}`, ago(48), due, ago(updatedHoursAgo)]);
 const states = async () => Object.fromEntries((await db.query('select id, state from tasks order by id')).rows.map(r => [r.id, r.state]));
-const jobsCard = async () => (await measureHealth(env, 'https://zztest.invalid')).checks.find(c => c.key === 'jobs');
+const jobsCard = async () => (await measureHealth(env, 'https://zztest.invalid', 'message')).checks.find(c => c.key === 'jobs');
 
 test('a started job is not called unmarked, nor one picked up within the hour', async () => {
   await add('started', 'in_progress', 3);
