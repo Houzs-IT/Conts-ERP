@@ -12,25 +12,12 @@ import { processChannexMessagesAndReviews } from './channexMessageSync';
 import { flushChannexQueue } from './channexQueue';
 import { SAVE_TRUSTS_MS, upgradeCode, upgradeStatus, type UpgradeHome } from '../../engine/backend/src/conts/system-upgrade/state';
 import { box, heldCounts, rememberIfEmpty, timeToLook, underLease } from '../../engine/backend/src/conts/system-upgrade/held';
-import { isRead, isTester, openedAt, ownStatus, refuse, testerPass, REFUSED_WORDS, TESTER_HEADER, UPGRADE_STATUS_PATH, type Readiness } from '../../engine/backend/src/conts/system-upgrade/door';
-// @ts-expect-error -- node:async_hooks comes from the nodejs_compat flag (wrangler.toml); the project has no @types/node.
-import { AsyncLocalStorage as ALS } from 'node:async_hooks';
+import { isRead, isTester, openedAt, ownStatus, refuse, testerPass, REFUSED_WORDS, UPGRADE_STATUS_PATH, type Readiness } from '../../engine/backend/src/conts/system-upgrade/door';
+import { tester } from './engineFetch';
 
 const CHANNEX = '/api/integrations/channex-webhook';
 const CLOCK = '/api/field/clock';
 const CLOCK_LINES = 12;
-
-interface Pass { run<R>(pass: string, fn: () => R): R; getStore(): string | undefined }
-const tester: Pass = new ALS();
-
-/** A call to the supply chain engine. During maintenance a tester's call carries their code, or the engine refuses it. */
-export function engineFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  const pass = tester.getStore();
-  if (!pass) return fetch(url, init);
-  const headers = new Headers(init.headers);
-  headers.set(TESTER_HEADER, pass);
-  return fetch(url, { ...init, headers });
-}
 
 async function readiness(home: UpgradeHome, code: string | null): Promise<Readiness> {
   const counts = code ? await heldCounts(home, code) : null;

@@ -37,4 +37,4 @@ Prices and closed dates are not sent to the booking sites while closed, so a nig
 
 ## Code
 
-`engine/backend/src/conts/system-upgrade/` (the switch, the door, the box), `functions/_lib/systemUpgrade*.ts` (the website and the timers), `engine/frontend/src/conts/system-upgrade/` (the notices, for both apps). A new call from outside must be added to the table above and to one of the two doors. Tests: `engine/backend/tests/systemUpgradeDoor.test.ts`, `view.test.ts` beside the notices, `scripts/api-checks/maintenance-switch.mjs`.
+`engine/backend/src/conts/system-upgrade/` (the switch, the door, the box), `functions/_lib/systemUpgrade*.ts` (the website and the timers), `functions/_lib/engineFetch.ts` (every call to the engine goes through it, so that a tester gets through), `engine/frontend/src/conts/system-upgrade/` (the notices, for both apps). A new call from outside must be added to the table above and to one of the two doors. Tests: `engine/backend/tests/systemUpgradeDoor.test.ts`, `view.test.ts` beside the notices, `scripts/api-checks/maintenance-switch.mjs`.

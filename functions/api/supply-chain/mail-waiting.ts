@@ -2,7 +2,7 @@ import { type Env, json, fail } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { levelsFor } from '../../_lib/access';
 import { scmEngineConfigured, mayUseScmEngine, mailWaitingAssertion } from '../../_lib/scmEngine';
-import { engineFetch } from '../../_lib/systemUpgrade';
+import { engineFetch } from '../../_lib/engineFetch';
 
 /** GET /api/supply-chain/mail-waiting — the Mail Center "waiting for my reply" count for the signed-in person: open
  *  threads whose last message is the customer's, assigned to them or unassigned in their own mailbox. The same number

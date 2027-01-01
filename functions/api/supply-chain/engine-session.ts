@@ -1,7 +1,7 @@
 import { type Env, json, fail } from '../../_lib/db';
 import { requireSession } from '../../_lib/auth';
 import { scmEngineConfigured, mayUseScmEngine, scmEngineAssertion, sessionRef } from '../../_lib/scmEngine';
-import { engineFetch } from '../../_lib/systemUpgrade';
+import { engineFetch } from '../../_lib/engineFetch';
 
 /** POST /api/supply-chain/engine-session — signs the person into the supply chain engine on their behalf,
  *  so the engine's screens open inside this app with no second sign-in. Returns the engine's site and a

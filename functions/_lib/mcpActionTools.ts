@@ -30,7 +30,7 @@ import { CHANGE_TOOL_NAMES, confirmChange, runChangeTool, type ChangeDeps, type 
 import { BAD_PART, filePart, partArg, safeName, type FileItem } from './mcpFileParts';
 import { dryRun } from './mcpPreview';
 import { TEXT_TOO_LARGE, scrubTextFile } from './mcpGetDocument';
-import { engineFetch } from './systemUpgrade';
+import { engineFetch } from './engineFetch';
 
 /** A tool's content: text, or a file itself (mcpFileParts.ts): an image item, or a resource with its bytes as a blob. */
 export type ToolContent = { type: 'text'; text: string } | FileItem;

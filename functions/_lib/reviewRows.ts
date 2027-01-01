@@ -5,7 +5,7 @@
 import { type Env, one, run } from './db';
 import { type Session } from './auth';
 import { claimsAssertion } from './scmEngine';
-import { engineFetch } from './systemUpgrade';
+import { engineFetch } from './engineFetch';
 
 const rowsOf = (table: string, columns: string) => `(SELECT coalesce(json_agg(x), '[]'::json) FROM (SELECT ${columns} FROM ${table} ORDER BY id) x)`;
 

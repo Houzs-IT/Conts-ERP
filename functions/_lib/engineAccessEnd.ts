@@ -2,7 +2,7 @@ import { type Env, one } from './db';
 import type { Session } from './auth';
 import { levelsOfPeople } from './access';
 import { engineLevels, mayUseScmEngine, sessionRef } from './scmEngine';
-import { engineFetch } from './systemUpgrade';
+import { engineFetch } from './engineFetch';
 
 const b64url = (bytes: ArrayBuffer | Uint8Array) =>
   btoa(String.fromCharCode(...new Uint8Array(bytes as ArrayBuffer))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');

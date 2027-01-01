@@ -3,7 +3,7 @@ import { requireSession } from '../../_lib/auth';
 import { scmEngineConfigured, mayUseScmEngine, scmEngineAssertion } from '../../_lib/scmEngine';
 import { hasMcpAccess, mcpReady } from '../../_lib/mcpStore';
 import { actorOf } from '../../_lib/aiConnector';
-import { engineFetch } from '../../_lib/systemUpgrade';
+import { engineFetch } from '../../_lib/engineFetch';
 
 const UNREACHABLE = 'Dream Crafter ERP could not be reached. Try again in a moment.';
 

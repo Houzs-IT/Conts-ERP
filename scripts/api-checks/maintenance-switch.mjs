@@ -29,7 +29,8 @@ db.removeAllListeners('exit');
 const tmp = mkdtempSync(join(tmpdir(), 'maintenance-switch-'));
 const from = (names, file) => `export { ${names} } from ${JSON.stringify(join(root, file))};`;
 writeFileSync(join(tmp, 'entry.ts'), [
-  from('siteDoor, engineFetch', 'functions/_lib/systemUpgrade.ts'),
+  from('siteDoor', 'functions/_lib/systemUpgrade.ts'),
+  from('engineFetch', 'functions/_lib/engineFetch.ts'),
   from('timersUnderSwitch', 'functions/_lib/systemUpgradeTimers.ts'),
   from('signSession', 'functions/_lib/auth.ts'),
   from('forgetUpgradeState', 'engine/backend/src/conts/system-upgrade/state.ts'),

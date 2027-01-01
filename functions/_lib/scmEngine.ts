@@ -2,7 +2,7 @@ import { type Env, fail, inDemo, json } from './db';
 import { type Session, isFieldRole } from './auth';
 import { levelsFor } from './access';
 import { reviewOwnerPay } from './reviewClaims';
-import { engineFetch } from './systemUpgrade';
+import { engineFetch } from './engineFetch';
 
 /** The areas whose screens come from the engine. Keep in step with engine/backend/src/conts/access.ts. */
 const ENGINE_AREAS = ['scSales', 'scQuotations', 'scPackages', 'scVariationOrders', 'scDeliveryOrders', 'scDeliveryReturns', 'soPickSalesperson', 'soSeeAllOrders', 'renoTerms', 'renoTermsSigned', 'renoBillOwn', 'soPriceOverride', 'soRemoveProcessingDate', 'skuCreate', 'skuEdit', 'productSetupEdit', 'scInvoices', 'scConsignment', 'scProcurement', 'scProducts', 'scSuppliers', 'scGoodsReceipt', 'poAmendRaise', 'poAmendApprove', 'scProduction', 'scHinlimStock', 'scTransportPlan', 'scWarehouse', 'scStockAdjustments', 'scStockTransfers', 'scStockTakes', 'stockTakeSupervise', 'serviceCases', 'serviceMetrics', 'serviceSettings', 'serviceMyCases', 'projects', 'projectDefects', 'projectHandover', 'projectFinances', 'projectSettings', 'designOverride', 'ledger', 'mail'];

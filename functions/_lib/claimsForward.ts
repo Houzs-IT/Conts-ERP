@@ -5,7 +5,7 @@ import { type Session } from './auth';
 import { claimsAssertion, scmEngineConfigured } from './scmEngine';
 import { reviewClaims } from './reviewClaims';
 import { sendReviewRows } from './reviewRows';
-import { engineFetch } from './systemUpgrade';
+import { engineFetch } from './engineFetch';
 
 /** Staff receipts, petty cash and payment requests live in the engine (finance, 29 Oct 2026; design
  *  docs/superpowers/specs/2026-10-28-payment-requests-petty-cash-design.md §4.3). Property OS forwards each call, server
