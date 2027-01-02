@@ -11,6 +11,7 @@ import { forgetScreen } from '../lib/inUse';
 import { usePortalText, usePortalDates } from '../lib/portalI18n';
 import { holdUnsavedWork } from '../lib/unsavedWork';
 import type { PunchView } from '../../functions/_lib/attendance';
+import { useOnNewDay } from '../lib/useToday';
 
 /* ------------------------------------------------------------------ *
  * Portal > Clock: clock in and out with a selfie and the phone's GPS
@@ -49,6 +50,7 @@ async function shrink(file: File): Promise<Blob> {
 
 export default function FieldClockPage() {
   const { data, loading, error, reload } = useApi<ClockPayload>('/field/clock');
+  useOnNewDay(reload);
   const toast = useToast();
   const camera = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);

@@ -19,13 +19,14 @@ import type { ReportSheet } from "../vendor/scm/lib/report-sheet";
 import { downloadReportXlsx } from "../vendor/scm/lib/report-sheet-xlsx";
 import { generateReportPdf } from "../vendor/scm/lib/report-sheet-pdf";
 import { fiscalYearStart, useLedgerSettings } from "./ledgerSettings";
-import { shiftMonth, thisMonth } from "./months";
+import { shiftMonth } from "./months";
 import { VisibleWidth } from "./VisibleWidth";
 import { headerRuns } from "../components/dataTableHeaderGroups";
 import {
   LEVELS, MONTH_NAMES, PNL_VIEWS, SPANS, cellOf, monthWords, periodColumns, periodWords, spanLabel, spanMonths,
   type PnlView, type PnlViewInfo, type SideColumn, type Span, type Tiles,
 } from "./profitAndLossData";
+import { useToday } from "../lib/useToday";
 
 /* The design's look, on the engine's own colours, so night mode follows. */
 export const C = {
@@ -66,7 +67,7 @@ const rowLook = (l: StatementLine, layered = false): { bg: string; weight: numbe
 
 /** The months a statement page shows, and the level its lines are cut to. */
 export function useStatementPeriod() {
-  const latestOpen = thisMonth();
+  const latestOpen = useToday().slice(0, 7);
   const [picked, setPicked] = useState(shiftMonth(latestOpen, -1));
   const [span, setSpan] = useState<Span>(1);
   const [level, setLevel] = useState<number>(5);

@@ -16,6 +16,7 @@ import { ListSkeleton } from "./Skeleton";
 import { useQuery } from "../hooks/useQuery";
 import { api } from "../api/client";
 import { formatCurrency, formatDate, cn } from "../lib/utils";
+import { useFollowing, useToday } from "../lib/useToday";
 
 /**
  * Cross-module P&L calendar — 12 month cards for a given year with
@@ -145,7 +146,8 @@ export function PnlCalendar({
   defaultGranularity = "monthly",
   compact,
 }: Props) {
-  const [year, setYear] = useState<number>(defaultYear ?? new Date().getUTCFullYear());
+  const thisYear = Number(useToday().slice(0, 4));
+  const [year, setYear] = useFollowing<number>(defaultYear ?? thisYear);
   const [granularity, setGranularity] = useState<PnlGranularity>(defaultGranularity);
   const [openBucket, setOpenBucket] = useState<PnlBucket | null>(null);
 
@@ -243,7 +245,7 @@ export function PnlCalendar({
               <ChevronRight size={14} />
             </button>
             <button
-              onClick={() => setYear(new Date().getUTCFullYear())}
+              onClick={() => setYear(thisYear)}
               className="ml-1 rounded-md border border-border bg-surface px-2.5 py-1 text-[11px] font-semibold text-ink-secondary hover:border-accent/40 hover:text-accent"
             >
               This year

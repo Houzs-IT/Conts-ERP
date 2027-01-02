@@ -14,12 +14,9 @@ import { cn } from "../../../lib/utils";
 import { renovationApi, type CalendarTask } from "./renovationApi";
 import { TASK_STATUS_LABEL, activeOn, addDays, barPlacement, dateRange, daysBetween, errorText, shiftRange, taskTone, weekStart, TONE_CLASS } from "./renovationModel";
 import { inputClass } from "./renovationUi";
+import { useFollowing, useToday } from "../../../lib/useToday";
 
 const DAYS = 21;
-
-function todayMyt(): string {
-  return new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
-}
 
 /** Who does the task: the subcontractor, or the in-house crew picked from the people list. */
 export function doerText(t: Pick<CalendarTask, "fulfilment_kind" | "supplier_name" | "assignees">): string {
@@ -44,7 +41,8 @@ export function groupByContractor(tasks: readonly CalendarTask[]): Array<{ key: 
 /** `embedded`: inside another page (the Project Monitor), without the page header.
     `initialPersonId`: start filtered to this in-house crew member. */
 export function RenovationCalendar({ canWrite, embedded = false, initialPersonId = null }: { canWrite: boolean; embedded?: boolean; initialPersonId?: number | null }) {
-  const [from, setFrom] = useState(() => weekStart(todayMyt()));
+  const today = useToday();
+  const [from, setFrom] = useFollowing(weekStart(today));
   const to = addDays(from, DAYS - 1);
   const [supplierId, setSupplierId] = useState(initialPersonId ? `p:${initialPersonId}` : "");
   const [projectFilter, setProjectFilter] = useState("");
@@ -62,7 +60,6 @@ export function RenovationCalendar({ canWrite, embedded = false, initialPersonId
   }, [q.data, projectFilter]);
   const groups = useMemo(() => groupByContractor(tasks), [tasks]);
   const drag = useRef<{ task: CalendarTask; grab: string } | null>(null);
-  const today = todayMyt();
 
   async function move(task: CalendarTask, delta: number) {
     if (!delta) return;

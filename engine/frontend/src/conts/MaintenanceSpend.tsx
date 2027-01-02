@@ -31,10 +31,11 @@ import {
 } from "./ChargeOwnerDialog";
 import { FileButtons } from "./ClaimsParts";
 import { RECEIPT_STATUS, financeReceiptFileUrl } from "./claimsQueries";
-import { monthName, shiftMonth, thisMonth } from "./months";
+import { monthName, shiftMonth } from "./months";
 import { CONTS_EMBEDDED, openInPropertyOs } from "./embed";
 import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
 import { userErrorText } from "../lib/error-sentences";
+import { useToday } from "../lib/useToday";
 
 /** Where a job stands, as Property OS shows it. */
 export type JobStage = "done" | "repaired" | "open";
@@ -318,7 +319,7 @@ function FinanceOwnerCell({ r }: { r: FinanceRow }) {
 }
 
 export function MaintenanceSpend() {
-  const latest = thisMonth();
+  const latest = useToday().slice(0, 7);
   const [month, setMonth] = useListMemory("maintenance-spend", "month", shiftMonth(latest, -1), isMonth);
   const [problem, setProblem] = useState<string | null>(null);
   const qc = useQueryClient();

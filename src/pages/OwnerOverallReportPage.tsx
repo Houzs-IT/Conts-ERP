@@ -26,6 +26,7 @@ import { PickBox, useBulkPick } from './bulkPaymentPick';
 import { PaidCell, usePaidPick } from './ownerPaidPick';
 import { OwnersInBooksBar, useOwnersInBooks } from './OwnersInBooksBar';
 import { ColumnButtons, FinalCell, LockCell, LockIcon, STAGE_OF, cellTone, useReportLocks, type CellState, type LockMay, type OwnerFinal } from './ownerReportLocks';
+import { useToday } from '../lib/useToday';
 
 /** /portfolio/owner-report — the overall owner report (the owner workbook's overall report sheet) for one month: every
  *  unit's revenue, deductions, owner payout and the company's gain or loss on it, from GET /api/portfolio/owner-report.
@@ -158,7 +159,8 @@ function Value({ c, v, locked }: { c: Col; v: number; locked?: boolean }) {
 }
 
 export default function OwnerOverallReportPage() {
-  const MONTHS = useMemo(monthOptions, []);
+  const today = useToday();
+  const MONTHS = useMemo(monthOptions, [today]);
   const [params, setParams] = useSearchParams();
   const month = MONTHS.some(o => o.value === params.get('month')) ? params.get('month')! : MONTHS[0].value;
   const { data: answer, loading, error, reload } = useApi<Payload>(`/portfolio/owner-report?month=${month}`);

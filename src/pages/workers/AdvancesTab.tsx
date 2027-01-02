@@ -18,6 +18,7 @@ import { downloadTable } from '../../lib/export';
 import type { PayrollPayload, PayrollLine, AdvanceView } from '../../../functions/api/payroll/index';
 import { DEPARTMENT_LABEL, departmentOf } from '../../../functions/_lib/hrFields';
 import { MonthSelect, monthName } from './PayrollTab';
+import { useToday } from '../../lib/useToday';
 
 /* ------------------------------------------------------------------ *
  * HR > Employees > Advances: Hookka's Salary Advances. Money handed out
@@ -42,6 +43,7 @@ export default function AdvancesTab() {
   const { data, loading, error, reload } = useApi<PayrollPayload>(`/payroll${asked && /^\d{4}-\d{2}$/.test(asked) ? `?period=${asked}` : ''}`);
   const { user } = useSession();
   const full = mayRun(user, 'hr');
+  const today = useToday();
   const period = data?.period ?? todayMyt().slice(0, 7);
   const setMonth = (nextMonth: string) => setParams(current => { const next = new URLSearchParams(current); next.set('month', nextMonth); return next; });
   const list = data?.advances ?? [];
@@ -87,7 +89,7 @@ export default function AdvancesTab() {
         <div className="pt-5 pb-4 px-5 flex items-center justify-between gap-3 flex-wrap [border-bottom:1px_solid_var(--color-line-soft)]">
           <span className="text-heading font-bold tracking-[-0.005em]">Salary Advances - {monthName(period)}</span>
           <span className="flex items-center gap-2 flex-wrap">
-            <MonthSelect value={period} latest={data?.today.slice(0, 7) ?? period} onChange={setMonth} />
+            <MonthSelect value={period} latest={(data && data.today > today ? data.today : today).slice(0, 7)} onChange={setMonth} />
             {payout.length > 0 && <Button size="sm" variant="secondary" icon={<Icon name="Download" size="sm" />} title="One row per employee: the sheet HR counts the cash against" onClick={exportPayout}>Export</Button>}
             {payout.length > 0 && <Button size="sm" variant="tertiary" icon={<Icon name="Printer" size="sm" />} onClick={() => window.print()}>Print Report</Button>}
           </span>

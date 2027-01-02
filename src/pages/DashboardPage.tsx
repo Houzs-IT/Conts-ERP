@@ -28,6 +28,7 @@ import type { Tone } from '../lib/types';
 import { tone } from '../theme';
 import { Link } from 'react-router-dom';
 import { go } from '../lib/go';
+import { useOnNewDay } from '../lib/useToday';
 
 /* ------------------------------------------------------------------ KPIs -- */
 /* Kept as the existing read-only KPI row — see the brief: keep KPI row + chart. */
@@ -389,6 +390,8 @@ export default function DashboardPage() {
   const seesOps = level('operations') !== 'none';
   const portfolio = useApi<PortfolioPayload>(seesPortfolio ? '/portfolio/performance' : null, PORTFOLIO_FALLBACK);
   const channels = useApi<ChannelPayload>(seesPortfolio ? '/dashboard/channels' : null, CHANNEL_FALLBACK);
+  const readAll = () => { kpi.reload(); trend.reload(); today.reload(); exc.reload(); portfolio.reload(); channels.reload(); };
+  useOnNewDay(readAll);
   // One paint (walk W7-8): the groups below wait until every first read has answered, instead of popping in one by one.
   // The six reads start together when the menu is clicked (lib/routePrefetch.ts); later reads (a range switch, Retry)
   // update their own group in place.
@@ -509,7 +512,7 @@ export default function DashboardPage() {
         primary={mayWork(user, 'reservations') ? <Button variant="primary" size="sm" icon={<Icon name="Plus" size="sm" />} onClick={() => go('/reservations/bookings?create=1')}>Create reservation</Button> : undefined}
       />
 
-      {ready && failure && <StaleBanner message={failure} onRetry={() => { kpi.reload(); trend.reload(); today.reload(); exc.reload(); portfolio.reload(); channels.reload(); }} />}
+      {ready && failure && <StaleBanner message={failure} onRetry={readAll} />}
 
       <div className="flex flex-col gap-5">
       {/* KPI row — revenue leads as the one dark statement tile; the rest follow at equal weight. */}

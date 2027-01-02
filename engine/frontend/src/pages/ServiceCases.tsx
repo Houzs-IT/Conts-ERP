@@ -157,6 +157,7 @@ import {
   toggleCategory,
 } from "../lib/assrProductCategories";
 import { userErrorText } from "../lib/error-sentences";
+import { useToday } from "../lib/useToday";
 
 type StageFilter = "ALL" | AssrStage;
 
@@ -1653,14 +1654,13 @@ function CasesCalendarView({
   }
 
   const monthStr = params.get("cmonth") || "";
+  const today = useToday();
   const anchor = useMemo(() => {
     if (/^\d{4}-\d{2}$/.test(monthStr)) {
       return new Date(Number(monthStr.slice(0, 4)), Number(monthStr.slice(5, 7)) - 1, 1);
     }
-    const d = new Date();
-    d.setDate(1);
-    return d;
-  }, [monthStr]);
+    return new Date(Number(today.slice(0, 4)), Number(today.slice(5, 7)) - 1, 1);
+  }, [monthStr, today]);
 
   const setAnchor = (d: Date) =>
     patch({ cmonth: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}` });
@@ -1750,7 +1750,6 @@ function CasesCalendarView({
     d.setDate(gridStart.getDate() + i);
     cells.push({ date: d, iso: isoLocal(d), inMonth: d.getMonth() === anchor.getMonth() });
   }
-  const today = isoLocal(new Date());
   const monthLabel = anchor.toLocaleDateString("en-GB", { month: "2-digit", year: "numeric" });
 
   // Wheel over the grid steps months (throttled, non-passive).
