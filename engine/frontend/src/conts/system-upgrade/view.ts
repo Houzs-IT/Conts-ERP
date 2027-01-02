@@ -1,5 +1,6 @@
 // Draws the maintenance notices: the line days ahead, the strip in the last 15 minutes, and the cover. Plain page code, so
 // that the website and the supply chain screens share it and it still works when a screen itself cannot draw.
+import { LOGO } from "./logo";
 import { NOTICE, NOTICE_CSS, TESTER_COOKIE, backAround, noticeDay, noticeSpan, noticeTime } from "./words";
 import { ASK_MS, createScreen, plannedLine, type ScreenView } from "./screen";
 import type { Seat, UpgradeOptions } from "./start";
@@ -71,8 +72,8 @@ function buildCover(tryPass: (pass: string) => Promise<"yes" | "no" | "no-answer
   });
 
   const box = el("dialog", { class: "hzu", "data-upgrade-cover": true, "aria-labelledby": "hzu-title" },
-    el("div", { class: "hzu-name" }, NOTICE.system),
-    el("div", { class: "hzu-main" }, title, back, refused, el("p", {}, NOTICE.text), note, typed, clock),
+    el("div", { class: "hzu-name" }, el("img", { src: LOGO, alt: "" }), NOTICE.system),
+    el("div", { class: "hzu-main" }, title, back, refused, note, el("p", {}, NOTICE.text), typed, clock),
     el("div", {}, link, form));
 
   // A modal dialog lies above everything, other dialogs included, and nothing behind it can be pressed or reached with

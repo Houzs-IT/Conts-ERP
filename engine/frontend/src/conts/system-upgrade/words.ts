@@ -81,9 +81,10 @@ padding:calc(env(safe-area-inset-top) + 28px) calc(env(safe-area-inset-right) + 
 font-family:var(--font-sans,"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif);font-size:18px;line-height:1.55;text-align:left}
 .hzu::backdrop{background:rgb(19 32 29)}
 .hzu *{box-sizing:border-box}
-.hzu-name{font-size:17px;font-weight:600}
+.hzu-name{display:flex;align-items:center;gap:12px;font-size:17px;font-weight:600}
+.hzu-name img{flex:none;width:44px;height:44px;border-radius:10px}
 .hzu-main{width:100%;max-width:620px;margin:auto;display:flex;flex-direction:column;gap:26px;overflow-wrap:anywhere}
-.hzu h1{margin:0;font-size:clamp(30px,8vw,40px);line-height:1.2;font-weight:700;color:rgb(255 255 255);outline:none}
+.hzu h1{margin:0;font-size:clamp(28px,8vw,40px);line-height:1.2;font-weight:700;color:rgb(255 255 255);outline:none}
 .hzu p{margin:0}
 .hzu-back{border:solid rgb(64 80 74);border-width:1px 0;padding:18px 0;font-size:17px;color:rgb(196 204 193)}
 .hzu-back b{display:block;font-size:22px;line-height:1.35;font-weight:600;color:rgb(216 168 91)}
@@ -109,12 +110,13 @@ font-family:var(--font-sans,"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",R
 .hzu-bar button:focus-visible{outline:2px solid rgb(79 55 13);outline-offset:2px}
 .hzu-bar[data-kind=soon]{background:rgb(143 61 25);color:rgb(255 255 255)}
 .hzu-bar[data-kind=soon] strong{font-size:16px}
-.hzu-bar[data-kind=reopened]{background:rgb(22 105 94);color:rgb(255 255 255);font-weight:600}
+.hzu-bar[data-kind=reopened]{font-weight:600}
 .hzu-left{flex:none;font-size:24px;font-weight:600;white-space:nowrap}
 html{--upgrade-strip:0px}
 html[data-upgrade-strip] #root:has([data-app-shell]){height:calc(100dvh - var(--upgrade-strip))}
 html[data-upgrade-strip] #root [data-app-shell]{height:calc(100dvh - var(--upgrade-strip))!important;min-height:0!important}
 html[data-upgrade-strip] #root [data-app-shell]>*{height:auto!important}
+html[data-upgrade-strip] #root>.hz-m{top:var(--upgrade-strip)!important}
 @media print{.hzu,.hzu-bar{display:none!important}}
 `;
 
