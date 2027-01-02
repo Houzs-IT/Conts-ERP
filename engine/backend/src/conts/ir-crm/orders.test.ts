@@ -35,7 +35,7 @@ const ordersOf = (scm: Parameters<typeof read>[0], people: string[], after: stri
 
 const so = (doc_no: string, over: Row = {}): Row => ({ doc_no, so_date: "2026-12-03", status: "RENO_CONFIRMED", on_hold: false, branding: "The Conts", salesperson_id: ADA, company_id: 1,
   debtor_name: "Lim", local_total_sen: 10_000_000, paid_total_sen: 3_000_000, balance_sen_live: 7_000_000, updated_at: "2026-12-04T02:00:00Z",
-  phone: "0123456789", address1: "12 Jalan", note: "secret note", total_cost_sen: 777, project_id: null, ...over });
+  phone: "012-345 6789", emergency_contact_phone: "0198887777", address1: "12 Jalan", note: "secret note", total_cost_sen: 777, project_id: null, ...over });
 const BRANDS = [{ id: 1, name: "The Conts", side: "conts", company_id: 1 }, { id: 2, name: "Dream Crafter", side: "dream_crafter", company_id: 1 }, { id: 3, name: "AKEMI", side: null, company_id: 1 }];
 const book = (orders: Row[], more: Record<string, Row[]> = {}) => fake({ mfg_sales_orders_with_payment_totals: orders, mfg_sales_orders: orders, project_brands: BRANDS, ...more });
 
@@ -87,12 +87,12 @@ describe("the orders of the people named", () => {
     expect(orders.map((o) => [o.docNo, o.status])).toEqual([["TC-1", "RENO_CONFIRMED"], ["TC-4", "CANCELLED"]]);
   });
 
-  it("carries the list's own total, paid and balance, and no phone, address, note or cost", async () => {
+  it("carries the list's own total, paid and balance, the customer's own phone, and no other contact's, address, note or cost", async () => {
     const { scm, asked } = book([so("TC-1")]);
     const { orders } = await ordersOf(scm, [ADA], "");
-    expect(orders[0]).toMatchObject({ totalSen: 10_000_000, paidSen: 3_000_000, balanceSen: 7_000_000, customer: "Lim", date: "2026-12-03", salespersonId: ADA });
-    expect(JSON.stringify(orders)).not.toMatch(/0123456789|Jalan|secret|777/);
-    expect(asked.map((a) => a.columns).join()).not.toMatch(/phone|address|note|cost|margin|slip/);
+    expect(orders[0]).toMatchObject({ totalSen: 10_000_000, paidSen: 3_000_000, balanceSen: 7_000_000, customer: "Lim", phone: "+60123456789", date: "2026-12-03", salespersonId: ADA });
+    expect(JSON.stringify(orders)).not.toMatch(/0198887777|Jalan|secret|777/);
+    expect(asked.map((a) => a.columns).join()).not.toMatch(/emergency|address|note|cost|margin|slip/);
     expect(asked[0].tests).toContain("company_id=1");
   });
 
@@ -112,7 +112,7 @@ describe("the orders of the people named", () => {
       customer_credits: [{ id: "k1", debtor_code: "301-T001", source_type: "OVERPAY", amount_sen: 50_000, entry_date: "2026-12-05" }, { id: "k2", debtor_code: "301-T001", source_type: "APPLIED_TO_SI", amount_sen: -50_000, entry_date: "2026-12-10" }],
     });
     expect((await ordersOf(scm, [ADA], "")).orders[0].payments).toEqual([{ on: "2026-12-05", sen: 1_050_000 }]);
-    expect(asked.map((a) => a.columns).join()).not.toMatch(/phone|address|note|cost|margin|slip/);
+    expect(asked.map((a) => a.columns).join()).not.toMatch(/emergency|address|note|cost|margin|slip/);
   });
 
   it("names the approved variations and the payments its terms set", async () => {
@@ -128,6 +128,11 @@ describe("the orders of the people named", () => {
     const { scm, asked } = book([so("TC-1"), so("TC-2")], { ir_crm_handoffs: [{ so_doc_no: "TC-1", quote_ref: "u1:d9", payload: { customer: { phone: "0123456789" } }, sent_by: "Ada" }, { so_doc_no: null, quote_ref: "u1:d8" }] });
     expect((await ordersOf(scm, [ADA], "")).orders.map((o) => [o.docNo, o.quoteRef])).toEqual([["TC-1", "u1:d9"], ["TC-2", null]]);
     expect(asked.find((a) => a.table === "ir_crm_handoffs")?.columns).toBe("so_doc_no, quote_ref");
+  });
+
+  it("writes a phone one way however it was keyed, and none when there is none", async () => {
+    const { scm } = book([so("TC-1", { phone: "+60 18-222 3344" }), so("TC-2", { phone: "0182223344" }), so("TC-3", { phone: null }), so("TC-4", { phone: " " })]);
+    expect((await ordersOf(scm, [ADA], "")).orders.map((o) => o.phone)).toEqual(["+60182223344", "+60182223344", null, null]);
   });
 
   it("reads the company from the contract, else the order, else the project, else The Conts", async () => {

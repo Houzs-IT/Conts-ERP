@@ -8,7 +8,8 @@
 // The portal names the people, so nobody else's orders leave. Of an order go its number, date, status, company, salesperson,
 // customer's name, project, total, what was paid and on which day, its approved variations, the payments its terms set, and the
 // portal's own reference of the quotation it was made from (ir_crm_handoffs), so the portal knows which of its quotations sold.
-// Never a phone, an address, a note, a slip, a cost or a margin: every row is built field by field below.
+// The customer's own phone number goes too (2 Jan 2027), for one use: the CRM points out the chat with the same number, and the
+// salesperson decides whether to link it. Never another contact's phone, an address, a note, a slip, a cost or a margin: every row is built field by field below.
 //
 // Total, paid and balance are the Sales Orders list's own (mfg_sales_orders_with_payment_totals), so both systems show one figure.
 // Whether the 1st payment is in is the order page's own answer (services/renovation/beta paymentsOf over billingViews): the
@@ -17,6 +18,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { creditCountedTwice } from "../../scm/lib/credit-once";
 import { chunkIn, paginateAll } from "../../scm/lib/paginate-all";
 import { billingViews } from "../../scm/lib/renovation-billing";
+import { normalizePhone } from "../../scm/shared/phone";
 import { paymentsOf, stepMoneyOf } from "../../services/renovation/beta";
 import { renoDbFromD1 } from "../../services/renovation/dbBridge";
 import type { Db } from "../../services/renovation/load";
@@ -55,6 +57,8 @@ export interface IrOrder {
   plan: IrBatch[];
   /** The portal's quotation it was made from, by the portal's own reference; null when it was keyed in here. */
   quoteRef: string | null;
+  /** The customer's number (+60…), to be matched with a chat's; null when the order has none. */
+  phone: string | null;
   updatedAt: string | null;
 }
 export interface IrSalesperson { id: string; name: string; active: boolean; orders: number; email: string | null }
@@ -142,7 +146,7 @@ export async function batchesOf(db: Db, scm: Scm, docs: string[]): Promise<Map<s
   return out;
 }
 
-const ORDER = "doc_no, so_date, status, on_hold, branding, salesperson_id, debtor_name, local_total_sen, paid_total_sen, balance_sen_live, updated_at";
+const ORDER = "doc_no, so_date, status, on_hold, branding, salesperson_id, debtor_name, phone, local_total_sen, paid_total_sen, balance_sen_live, updated_at";
 
 /** One page of the named people's orders after the number `after`; `next` starts the following one. A draft is not a sale yet. */
 export async function ordersOf(scm: Scm, people: string[], after: string, batches: (docs: string[]) => Promise<Map<string, IrBatch[]>>): Promise<{ orders: IrOrder[]; next: string | null }> {
@@ -192,6 +196,7 @@ export async function ordersOf(scm: Scm, people: string[], after: string, batche
       variations: (vosOf.get(docNo) ?? []).map((v) => ({ no: text(v.vo_no), on: day(v.doc_date) || day(v.approved_at), sen: sen(v.net_sen) })),
       plan: planOf.get(docNo) ?? [],
       quoteRef: quoteOf.get(docNo) || null,
+      phone: normalizePhone(text(h.phone)),
       updatedAt: text(h.updated_at) || null,
     };
   });
