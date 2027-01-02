@@ -1,3 +1,15 @@
+-- APPLIED to production on 21 Dec 2026 (14:00 Malaysian time) as migration 0508_autocount_copies
+-- (migrate-production.yml, --only=0508_autocount_copies.sql, the dry run first, which had it as the only one pending),
+-- after #1842 was merged. Kept here, not in migrations-pg: a one-off change of production rows; public.pos_migrations
+-- keeps its row. The run ended green ("Applied 1."): "0508: 18 AutoCount entries taken back, 4 of them posted again for
+-- the rest, 5 opening bills cancelled, 6 payments brought over, 4 put against their bill, 2 requests paid". The engine was
+-- not deployed again: no engine code came with it.
+-- Confirmed before it ran: the owner, 21 Dec 2026, to the list of 13 groups, then to merging #1842.
+-- Checked after (read only): October's and November's profit and loss, the bank account, the suppliers' control, what the
+-- open bills ask for and the cost of the projects concerned moved by exactly the amounts worked out before the run; every
+-- other month, department and project read the same before and after. The 18 entries each have their contra, every entry
+-- balances, and no bank line is matched to an entry taken back. The live Renovation profit and loss and Renovation projects
+-- show the new figures.
 -- REVERSAL, in one transaction and in this order:
 --   (1) the six opening vouchers of k0508_paid (numbered OB-<the payment's number>): take what each advance paid off its
 --       bill (scm.settle_api_paid_sen(bill, -applied_sen)), delete its allocation, its advance and the voucher, and set the
