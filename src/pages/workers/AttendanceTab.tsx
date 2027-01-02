@@ -23,6 +23,7 @@ import { mapLink } from '../../../functions/_lib/punchSites';
 import type { AttendanceLine } from '../../../functions/api/attendance/index';
 import type { HoursPayload } from '../../../functions/api/working-hours/index';
 import { DEPARTMENTS, DEPARTMENT_LABEL, departmentOf, type Employee } from '../../../functions/_lib/hrFields';
+import { useOnNewDay, useToday } from '../../lib/useToday';
 
 /* ------------------------------------------------------------------ *
  * HR > Employees > Attendance: Hookka's Attendance tab. The month's
@@ -121,9 +122,14 @@ export default function AttendanceTab() {
   const asked = params.get('day');
   const day = asked && /^\d{4}-\d{2}-\d{2}$/.test(asked) ? asked : null;
   const { data, loading, error, reload } = useApi<DayPayload>(`/attendance${day ? `?date=${day}` : ''}`);
+  // The later of the two clocks: the answer on screen may be from before midnight.
+  const dayNow = useToday();
+  const today = data && data.today > dayNow ? data.today : dayNow;
   const { user } = useSession();
   const mayFix = mayWork(user, 'hr');
   const [fixing, setFixing] = useState<AttendanceLine | null>(null);
+  // Not under an open fix: it saves to the day on screen.
+  useOnNewDay(() => { if (!fixing) reload(); });
   const [photo, setPhoto] = useState<{ src: string; title: string } | null>(null);
 
   const shown = data?.date ?? day ?? '';
@@ -163,7 +169,7 @@ export default function AttendanceTab() {
 
   return (
     <div className="flex flex-col gap-5">
-      {data && <MonthFigures day={shown} today={data.today} />}
+      {data && <MonthFigures day={shown} today={today} />}
       {error && <StaleBanner message={`Showing the last day we have. ${error}`} onRetry={reload} />}
 
       <DataTable<AttendanceLine>
@@ -181,9 +187,9 @@ export default function AttendanceTab() {
               </span>
               <span className="flex items-end gap-2 flex-wrap">
                 <Button size="sm" variant="secondary" icon={<Icon name="ChevronLeft" size="sm" />} disabled={!shown} onClick={() => setDay(shift(shown, -1))}>Day before</Button>
-                <div className="w-[170px] flex-none"><DateField aria-label="Day" value={shown} max={data?.today} onChange={v => v && setDay(v)} /></div>
-                <Button size="sm" variant="secondary" disabled={!shown || !data || shown >= data.today} onClick={() => setDay(shift(shown, 1))}>Next day</Button>
-                {data && shown !== data.today && <Button size="sm" variant="tertiary" onClick={() => setDay(data.today)}>Today</Button>}
+                <div className="w-[170px] flex-none"><DateField aria-label="Day" value={shown} max={today} onChange={v => v && setDay(v)} /></div>
+                <Button size="sm" variant="secondary" disabled={!shown || shown >= today} onClick={() => setDay(shift(shown, 1))}>Next day</Button>
+                {data && shown !== today && <Button size="sm" variant="tertiary" onClick={() => setDay(today)}>Today</Button>}
               </span>
             </div>
             {data && (

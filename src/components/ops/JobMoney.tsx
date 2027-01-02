@@ -14,6 +14,7 @@ import { rm, date as dayText, monthLabel, buildingName } from '../../lib/format'
 import { OpsModal, FormRow, INPUT, mytDay } from './OpsUi';
 import { StatRow, StatTile } from '../Metric';
 import { ListToolbar, type ToolbarFilter } from '../ListToolbar';
+import { useFollowing, useToday } from '../../lib/useToday';
 
 /* Billing, actual cost and profit of a job (functions/_lib/jobProfit.ts, owner 17 Oct 2026). Amounts in sen. */
 type Kind = 'maintenance' | 'cleaning';
@@ -243,7 +244,7 @@ const CATEGORY_WORD: Record<string, string> = { turnover: 'Basic clean', deep_cl
 /** Profit by job for a month: billed, actual cost and profit of every job finished in it, filterable, with totals and the
  *  table's own CSV export. */
 export function JobProfitView({ kind, onOpen }: { kind: Kind; onOpen?: (id: string) => void }) {
-  const [month, setMonth] = useState(mytDay(0).slice(0, 7));
+  const [month, setMonth] = useFollowing(useToday().slice(0, 7));
   const [building, setBuilding] = useState('');
   const [who, setWho] = useState('');
   const q = useApi<ProfitPayload>(`/operations/job-profit?kind=${kind}&month=${month}`);

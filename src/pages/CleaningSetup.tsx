@@ -19,6 +19,7 @@ import { ToolbarSearch } from '../components/ListToolbar';
 import { ServicePrices } from './ServicePrices';
 import { CleaningPriceTable } from './CleaningPriceTable';
 import { PriceChangePanel } from './units/PriceChangePanel';
+import { useFollowing, useToday } from '../lib/useToday';
 
 /* GET /api/housekeeping/prices, /unit-prices and /pay (functions/api/housekeeping). Amounts in sen; null = not set. */
 interface PriceRow { kind: string; layout: string; internalCost: number | null; externalCharge: number | null }
@@ -255,7 +256,7 @@ function UnitPriceEdit({ row, kind, guest, onClose, onSaved }: { row: UnitRow; k
  *  clean, on external jobs the job's amount; a team's clean is split equally. By unit: what each owner is charged for
  *  the month's cleans, each counted on its own day as the owner statement counts it, however late it was marked done. */
 export function PayView({ tabs }: { tabs: ReactNode }) {
-  const [month, setMonth] = useState(mytDay(0).slice(0, 7));
+  const [month, setMonth] = useFollowing(useToday().slice(0, 7));
   const [by, setBy] = useState<'staff' | 'unit'>('staff');
   const { data, loading, error, reload } = useApi<{ month: string; ready: boolean; rows: PayRow[]; units?: UnitPayRow[] }>(`/housekeeping/pay?month=${month}`);
   const rows = data?.rows ?? [];

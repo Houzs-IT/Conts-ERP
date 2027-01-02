@@ -39,6 +39,7 @@ import { useSession } from '../lib/session';
 import { areaOpen } from '../lib/navigation';
 import { mayInviteOwners, mayViewAsOwner, portalAction, portalBadge, portalOf } from './owners/portalAccess';
 import { go } from '../lib/go';
+import { useAtOpening } from '../lib/useToday';
 
 /**
  * The OWNER PROFILE (`/owners/:id`): one card per unit with its revenue model and the month's Unit P&L (Gross Income,
@@ -61,9 +62,9 @@ export default function OwnerProfilePage({ ownerId }: { ownerId: string }) {
   const { user } = useSession();
   const money = !!user && areaOpen(user.role, 'finance', user.access);
   const [params, setParams] = useSearchParams();
-  const thisMonth = todayMyt().slice(0, 7);
   // Opens on last month: the month whose statement is being prepared or was just sent.
-  const month = /^\d{4}-\d{2}$/.test(params.get('month') ?? '') ? params.get('month')! : shiftMonth(thisMonth, -1);
+  const openedOn = useAtOpening(shiftMonth(todayMyt().slice(0, 7), -1));
+  const month = /^\d{4}-\d{2}$/.test(params.get('month') ?? '') ? params.get('month')! : openedOn;
   const view: ReportView = params.get('report') === 'unit' ? 'unit' : 'owner';
   const setParam = (k: string, v: string | null) => setParams(p => { const n = new URLSearchParams(p); if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true });
 
@@ -205,7 +206,7 @@ export default function OwnerProfilePage({ ownerId }: { ownerId: string }) {
       {/* Month, report view and the report itself. */}
       <Card>
         <div className="flex flex-wrap items-center gap-3 py-3 px-4 max-md:flex-col max-md:items-stretch">
-          <MonthStepper label={monthLabel(month)} onStep={by => setParam('month', shiftMonth(month, by) === shiftMonth(thisMonth, -1) ? null : shiftMonth(month, by))} />
+          <MonthStepper label={monthLabel(month)} onStep={by => setParam('month', shiftMonth(month, by) === openedOn ? null : shiftMonth(month, by))} />
           <span className="text-meta text-muted-ink">Owner statement: {st ? statusLabel('statement', st.state) : 'not generated yet'}
             {st && <> · <Link to={`/owners/statements/${encodeURIComponent(st.id)}`} className="text-gold-ink no-underline font-medium">Open</Link></>}
           </span>

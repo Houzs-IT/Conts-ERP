@@ -48,6 +48,7 @@ import { PaidBackTo, usePaidBackTo } from './claims/PaidBackTo';
 import { fixSentence, scrollToFirstMissing } from '../lib/formMissing';
 import { ClaimSection, FORM_FOOTER, GridRow, TWO_COLUMN_GRID, RowHelp } from './claims/FormLayout';
 import { SupplierPicker, type Supplier } from './claims/SupplierPicker';
+import { useFollowing } from '../lib/useToday';
 
 /**
  * My claims (finance, 28-29 Oct 2026; SOP 3.2, 6): a member of staff hands something in and follows it, and, if they
@@ -81,7 +82,7 @@ export default function MyClaimsPage() {
   const owedList = owedItems(owed.data);
   const owedByMe = owedList.filter(o => o.formalInvoice.state === 'OWED').length;
   const [handInKind, setHandInKind] = useState<Kind>('claim');
-  const [mineMonth, setMineMonth] = useState(thisMonthMyt());
+  const [mineMonth, setMineMonth] = useFollowing(thisMonthMyt());
   /* A withdrawn or rejected request being changed to send again (chew, 13 Nov 2026): the Hand in form, filled in. */
   const [editing, setEditing] = useState<PaymentRequest | null>(null);
   const [reviewing, setReviewing] = useState<PaymentRequest | null>(null);
@@ -1017,7 +1018,7 @@ function FormalInvoiceDialog({ item, onClose, onSent }: { item: OwedItem; onClos
 }
 
 function KeptFloat() {
-  const [month, setMonth] = useState(thisMonthMyt());
+  const [month, setMonth] = useFollowing(thisMonthMyt());
   const q = useApi<MyFloat>(`/claims/float?month=${month}`);
   const toast = useToast();
   const f = q.data?.float;

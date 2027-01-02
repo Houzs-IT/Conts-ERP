@@ -27,6 +27,7 @@ import {
 } from '../../vendor/scm/lib/dashboard-queries';
 import { DashboardChart, type ChartLine, type ChartSeries } from './DashboardChart';
 import { userErrorText } from '../../lib/error-sentences';
+import { useOnNewDay } from '../../lib/useToday';
 
 const errText = (e: unknown): string => (userErrorText(e, 'That was not accepted.'));
 const soft: React.CSSProperties = { fontSize: 'var(--fs-12)', color: 'var(--fg-muted)' };
@@ -437,6 +438,7 @@ export const FinanceDashboard = () => {
   const [to, setTo] = useState('');
   const ranged = MONTH_RE.test(from) && MONTH_RE.test(to) && from <= to;
   const q = useFinanceDashboard({ granularity, from: ranged ? from : null, to: ranged ? to : null });
+  useOnNewDay(() => void q.refetch());
   const periods = useMemo(() => q.data?.periods ?? [], [q.data]);
   const provisional = periods.filter((p) => p.actual != null && p.stock.closingProvisional).map(labelOf);
 

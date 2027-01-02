@@ -3,6 +3,7 @@ import type { Env } from "../types";
 import { requirePermission } from "../middleware/auth";
 import { activeCompanyId } from "../scm/lib/companyScope";
 import { financeHiddenForUser } from "../services/pmsAccess";
+import { todayMyt } from "../scm/lib/my-time";
 
 /**
  * Server-side finance gate (Sales-department visibility, rules 2/3/7). These
@@ -301,7 +302,7 @@ app.get("/pnl", requirePermission("projects.read"), async (c) => {
     return c.json({ error: "invalid granularity" }, 400);
   }
   const yearParam = c.req.query("year");
-  const anchorYear = yearParam ? parseInt(yearParam, 10) : new Date().getUTCFullYear();
+  const anchorYear = yearParam ? parseInt(yearParam, 10) : Number(todayMyt().slice(0, 4));
   if (!Number.isInteger(anchorYear) || anchorYear < 2000 || anchorYear > 2100) {
     return c.json({ error: "invalid year" }, 400);
   }

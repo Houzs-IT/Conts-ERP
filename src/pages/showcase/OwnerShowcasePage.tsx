@@ -11,6 +11,7 @@ import { OWNER, UNITS } from './sampleOwner';
 import Icon from '../../components/Icon';
 import './showcase.css';
 import './owner-portal.css';
+import { useFollowing } from '../../lib/useToday';
 
 const PAGES = [['today', 'Today'], ['list', 'Listings'], ['cal', 'Calendar'], ['rev', 'Reviews'], ['occ', 'Occupancy'], ['lead', 'Lead Time'], ['views', 'Page Views']] as const;
 type Page = typeof PAGES[number][0];
@@ -28,10 +29,11 @@ export default function OwnerShowcasePage() {
   const [mode, setMode] = useState<'in' | 'out' | 'up' | 'tn'>('in');
   const [prop, setProp] = useState('all');
   const [range, setRange] = useState<string>('30');
-  const [from, setFrom] = useState(addDays(today, -30));
-  const [to, setTo] = useState(addDays(today, -1));
+  const [custom, setCustom] = useState({ from: '', to: '' });
+  const from = range === 'custom' ? custom.from : addDays(today, -Number(range));
+  const to = range === 'custom' ? custom.to : addDays(today, -1);
   const [showPrice, setShowPrice] = useState(true);
-  const [month, setMonth] = useState(today.slice(0, 7));
+  const [month, setMonth] = useFollowing(today.slice(0, 7));
 
   const main = useApi<ShowcaseData>('/showcase');
   const data = main.data;
@@ -76,7 +78,6 @@ export default function OwnerShowcasePage() {
   const listings = data?.listings ?? [];
   const unit = one ? listings.find(l => l.id === prop) ?? null : null;
   const totalLabel = data ? count(data.listings.length) : '';
-  const applyRange = (k: string) => { const n = Number(k); setRange(k); setFrom(addDays(today, -n)); setTo(addDays(today, -1)); };
 
   return (
     <FigureContext.Provider value={{ edit: false, live: live ?? ({} as Live), ov: {}, open: () => {} }}>
@@ -101,8 +102,8 @@ export default function OwnerShowcasePage() {
           <div className="sc-filters">
             <PropertyDropdown listings={listings} value={prop} onChange={setProp} allLabel={`All properties (${totalLabel})`} totalLabel={totalLabel} />
             <div className="sc-divider" />
-            {RANGES.map(([k, l]) => <button key={k} type="button" className="sc-chip" aria-pressed={range === k} onClick={() => applyRange(k)}>{l}</button>)}
-            <DateRangePicker from={from} to={to} today={today} onApply={(f, t) => { setFrom(f); setTo(t); setRange('custom'); }} />
+            {RANGES.map(([k, l]) => <button key={k} type="button" className="sc-chip" aria-pressed={range === k} onClick={() => setRange(k)}>{l}</button>)}
+            <DateRangePicker from={from} to={to} today={today} onApply={(f, t) => { setCustom({ from: f, to: t }); setRange('custom'); }} />
             <div className="sc-scope">{dateShort(from)} – {date(to)} · {unit ? unit.name : `${totalLabel} listings`}</div>
           </div>
         )}

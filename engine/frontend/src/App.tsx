@@ -30,6 +30,7 @@ import { PageSkeleton, RouteCrashBoundary } from "./components/RouteFallback";
 import { IosInstallGuide } from "./components/IosInstallGuide";
 import { AndroidInstallGuide } from "./components/AndroidInstallGuide";
 import { LazySlot } from "./components/LazySlot";
+import { useToday } from "./lib/useToday";
 
 /* LAZY, and it costs nothing: this is a modal nobody sees until after the
    digest request answers, so it has no business in the chunk that has to arrive
@@ -546,6 +547,8 @@ export default function App() {
 
 /** Every staff page behind its own guard: the computer shell's content, also shown inside the phone's frame. */
 export function StaffRoutes() {
+  // Draws the open page again when the day turns, so none keeps yesterday as today.
+  useToday();
   return (
         <RouteCrashBoundary>
         <Suspense fallback={<PageSkeleton />}>

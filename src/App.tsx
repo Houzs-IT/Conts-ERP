@@ -42,6 +42,7 @@ const SupplyChainEngine = lazyPage(loadEngineFrame);
 import { engineOpenAddress, engineScreenAt, PNL_MOVED } from './lib/scmEngine';
 import { useScmEngine } from './lib/useScmEngine';
 import { prefetchScreen } from './lib/routePrefetch';
+import { useToday } from './lib/useToday';
 const UnitsPage = lazyPage(() => import('./pages/UnitsPage'));
 const AddUnitPage = lazyPage(() => import('./pages/units/AddUnitPage'));
 const ProductModelsPage = lazyPage(() => import('./pages/ProductModelsPage'));
@@ -258,6 +259,8 @@ function OwnerProfileRoute() {
 const FIELD_ROLES: ReadonlySet<string> = new Set(['housekeeper', 'technician', 'renovator']);
 
 function Routed() {
+  // Draws the open page again when the day turns, so none keeps yesterday as today.
+  useToday();
   const { user, loading } = useSession();
   const location = useLocation();
   const role = user?.role;

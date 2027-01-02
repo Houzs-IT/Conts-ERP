@@ -32,6 +32,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { correlatedFetch } from "../lib/requestCorrelation";
 import { fmtDate, fmtDateTime } from "../vendor/shared/format";
 import { formatCurrency } from "../lib/utils";
+import { useToday } from "../lib/useToday";
 
 export type ShareMode = "contractor" | "brand";
 
@@ -250,8 +251,11 @@ export function ShareCalendar({ mode }: { mode: ShareMode }) {
   const [data, setData] = useState<ShareData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const today = useMemo(() => new Date(), []);
-  const [cursor, setCursor] = useState<{ y: number; m: number }>({ y: today.getFullYear(), m: today.getMonth() });
+  const dayNow = useToday();
+  const today = useMemo(() => new Date(`${dayNow}T00:00:00`), [dayNow]);
+  // Null while the month on screen is this month, so it moves on with the day.
+  const [picked, setPicked] = useState<{ y: number; m: number } | null>(null);
+  const cursor = useMemo(() => picked ?? { y: today.getFullYear(), m: today.getMonth() }, [picked, today]);
   // The event whose panel is open, and what the server said about it.
   const [open, setOpen] = useState<ShareEvent | null>(null);
   const [files, setFiles] = useState<ShareFile[] | null>(null);
@@ -375,14 +379,21 @@ export function ShareCalendar({ mode }: { mode: ShareMode }) {
   const monthLabel = new Date(cursor.y, cursor.m, 1).toLocaleDateString("en-US", { month: "long", year: "numeric" });
   const weekdayNames = weeks[0].map((d) => d.toLocaleDateString("en-US", { weekday: "short" }));
 
+  function showMonth(by: number) {
+    setPicked((was) => {
+      const from = was ?? { y: today.getFullYear(), m: today.getMonth() };
+      const to = new Date(from.y, from.m + by, 1);
+      return { y: to.getFullYear(), m: to.getMonth() };
+    });
+  }
   function prev() {
-    setCursor((c) => (c.m === 0 ? { y: c.y - 1, m: 11 } : { y: c.y, m: c.m - 1 }));
+    showMonth(-1);
   }
   function next() {
-    setCursor((c) => (c.m === 11 ? { y: c.y + 1, m: 0 } : { y: c.y, m: c.m + 1 }));
+    showMonth(1);
   }
   function goToday() {
-    setCursor({ y: today.getFullYear(), m: today.getMonth() });
+    setPicked(null);
   }
 
   // Excel: the rows come from the server already scoped to this link AND to the

@@ -14,6 +14,7 @@ import { useApi } from '../lib/useApi';
 import { api, notifyFailure, errorMessage } from '../lib/api';
 import { date, plural, todayMyt, weekdayShort } from '../lib/format';
 import { TONE, cx } from '../lib/design-tokens';
+import { useFollowing } from '../lib/useToday';
 
 /* ------------------------------------------------------------------ *
  * The company's one public holiday list (migration 0202). Pricing sells
@@ -40,7 +41,7 @@ const queuedNote = (q: number | null | undefined) =>
 export function HolidayList({ compact = false, onChanged }: { compact?: boolean; onChanged?: () => void }) {
   const toast = useToast();
   const thisYear = Number(todayMyt().slice(0, 4));
-  const [year, setYear] = useState(thisYear);
+  const [year, setYear] = useFollowing(thisYear);
   const { data, loading, error, reload } = useApi<Payload>(`/holidays?year=${year}`);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [draftError, setDraftError] = useState<Record<string, string>>({});

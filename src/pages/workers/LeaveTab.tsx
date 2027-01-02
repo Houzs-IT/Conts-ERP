@@ -20,6 +20,7 @@ import type { LeavesPayload, LeavePerson } from '../../../functions/api/leaves/i
 import type { LeaveView } from '../../../functions/_lib/leave';
 import { LEAVE_TYPE_LABEL, type AllowanceType } from '../../../functions/_lib/leaveRules';
 import { TableSkeleton } from '../../components/DataState';
+import { useToday } from '../../lib/useToday';
 // Loaded when shown: imported directly by both Pricing and HR it became a chunk every page's preload list names
 // (scripts/checks/entry-bundle.mjs).
 const HolidayList = lazyPage(() => import('../../components/HolidayList').then(m => ({ default: m.HolidayList })));
@@ -46,6 +47,7 @@ export default function LeaveTab() {
   const [deciding, setDeciding] = useState<{ leave: Request; decision: 'approve' | 'reject' } | null>(null);
   const [editingHolidays, setEditingHolidays] = useState(false);
 
+  const today = useToday();
   const year = data?.year ?? Number(todayMyt().slice(0, 4));
   const leaves = data?.leaves ?? [];
   const pending = leaves.filter(l => l.status === 'pending');
@@ -87,7 +89,7 @@ export default function LeaveTab() {
       <div className="flex items-center gap-2 flex-wrap mb-4">
         <Button size="sm" variant="secondary" icon={<Icon name="ChevronLeft" size="sm" />} onClick={() => setYear(year - 1)}>{year - 1}</Button>
         <span className="text-copy font-semibold tabular-nums px-2">{year}</span>
-        <Button size="sm" variant="secondary" disabled={!data || year >= Number(data.today.slice(0, 4)) + 1} onClick={() => setYear(year + 1)}>{year + 1}</Button>
+        <Button size="sm" variant="secondary" disabled={!data || year >= Number((data.today > today ? data.today : today).slice(0, 4)) + 1} onClick={() => setYear(year + 1)}>{year + 1}</Button>
       </div>
 
       <div className="flex flex-col gap-5">

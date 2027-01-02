@@ -10,6 +10,7 @@ import "./mobile.css";
 import { useProjectsMode } from "../pages/projects/renovation/RenovationRoutes";
 import { MobileRenovationWeek } from "./MobileRenovationWeek";
 import { humaniseStatusKey } from "../vendor/scm/lib/status-pill";
+import { useToday } from "../lib/useToday";
 
 /**
  * Mobile Calendar screen — 1:1 with the owner's mobile design prototype,
@@ -222,7 +223,7 @@ export function MobileCalendar({
   /** Visually highlight this project's bar (paired with initialYear/Month). */
   focusProjectId?: number;
 } = {}) {
-  const today = new Date();
+  const today = new Date(`${useToday()}T00:00:00`);
 
   // Header brand lockup — company-aware, mirroring the login/profile pattern.
   // HOUZS keeps the historic literal ("HOUZS" / "CENTURY · ERP") verbatim; any
@@ -242,8 +243,12 @@ export function MobileCalendar({
     ? "CENTURY · ERP"
     : (brandWords.length > 1 ? `${brandWords.slice(1).join(" ")} · ERP` : "ERP").toUpperCase();
 
-  const [year, setYear] = useState(initialYear ?? today.getFullYear());
-  const [month, setMonth] = useState(initialMonth ?? today.getMonth());
+  // Null while the month on screen is this month, so it moves on with the day.
+  const [picked, setPicked] = useState<{ year: number; month: number } | null>(
+    initialYear != null || initialMonth != null ? { year: initialYear ?? today.getFullYear(), month: initialMonth ?? today.getMonth() } : null,
+  );
+  const year = picked?.year ?? today.getFullYear();
+  const month = picked?.month ?? today.getMonth();
   const [mode, setMode] = useState<"month" | "week">("month");
   const projectsMode = useProjectsMode();
   const [brandF, setBrandF] = useState("all");
@@ -269,9 +274,10 @@ export function MobileCalendar({
   // target month (the tapped project's start_date), snap to it. Keyed on the
   // incoming values so a subsequent manual nav is not clobbered.
   useEffect(() => {
-    if (initialYear != null) setYear(initialYear);
-    if (initialMonth != null) setMonth(initialMonth);
-    if (initialYear != null || initialMonth != null) setMode("month");
+    if (initialYear == null && initialMonth == null) return;
+    setPicked((was) => ({ year: initialYear ?? was?.year ?? today.getFullYear(), month: initialMonth ?? was?.month ?? today.getMonth() }));
+    setMode("month");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- runs for a new target month only, not for a new day
   }, [initialYear, initialMonth]);
 
   // Fetch the full month in one call, keyed by month so navigation refetches.
@@ -456,13 +462,10 @@ export function MobileCalendar({
 
   const nav = (delta: number) => {
     const d = new Date(year, month + delta, 1);
-    setYear(d.getFullYear());
-    setMonth(d.getMonth());
+    setPicked({ year: d.getFullYear(), month: d.getMonth() });
   };
   const goToday = () => {
-    const n = new Date();
-    setYear(n.getFullYear());
-    setMonth(n.getMonth());
+    setPicked(null);
     setMode("month");
   };
 

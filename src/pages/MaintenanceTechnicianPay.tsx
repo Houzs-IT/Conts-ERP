@@ -9,6 +9,7 @@ import { rm, monthLabel, plural, buildingName, date as fmtDate } from '../lib/fo
 import { cx } from '../lib/design-tokens';
 import { INPUT, mytDay } from '../components/ops/OpsUi';
 import type { PayStatus } from '../lib/technicianPay';
+import { useFollowing, useToday } from '../lib/useToday';
 
 /* ---------- the API's shape (functions/api/maintenance/technician-pay.ts) ---------- */
 
@@ -68,7 +69,7 @@ function LineCard({ l }: { l: PayLine }) {
  *  it, and it is not payroll. A technician opens to their jobs; a job opens in the Maintenance list, where the office picks
  *  what a finished job was when it has no job from the list yet. */
 export function MaintenanceTechnicianPay({ onOpenJob }: { onOpenJob: (id: string) => void }) {
-  const [month, setMonth] = useState(() => mytDay(0).slice(0, 7));
+  const [month, setMonth] = useFollowing(useToday().slice(0, 7));
   const { data, error, loading, reload } = useApi<Payload>(`/maintenance/technician-pay?month=${month}`);
   const [openId, setOpenId] = useState<string | null>(null);
   const technicians = data?.technicians ?? [];

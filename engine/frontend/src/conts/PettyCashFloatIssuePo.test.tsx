@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { FloatSummary, Receipt } from "./claimsQueries";
 
@@ -122,5 +122,16 @@ describe("no formal invoice on a petty cash receipt", () => {
     } finally {
       receipts.pop();
     }
+  });
+});
+
+describe("a float left open while the month turns", () => {
+  it("stays on the month finance is checking", async () => {
+    vi.useFakeTimers({ now: new Date("2026-12-31T23:59:00+08:00") });
+    try {
+      draw();
+      await act(async () => { await vi.advanceTimersByTimeAsync(70_000); });
+      expect(screen.getByText("Handed in, 2026-12")).toBeTruthy();
+    } finally { vi.useRealTimers(); }
   });
 });
