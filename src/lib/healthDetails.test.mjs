@@ -133,6 +133,17 @@ test("connections, long questions and Supabase's own copy are read; the nightly 
   assert.equal(rowOf(databaseSection(report(), { state: 'off' }, null, at(0)), 'name', 'Connections and long questions').status, 'not_measured');
 });
 
+test('connections of other accounts are counted when Postgres hides what they are doing', async () => {
+  answering(() => Response.json(engineSays));
+  await db.exec('create role plain_reader; set role plain_reader');
+  try {
+    // Without the right to read other accounts, their kind and their state both come back empty.
+    const { database } = (await buildHealthDetails(env, report(), now)).sections;
+    assert.match(rowOf(database, 'name', 'Connections in use').value, /^1 of /);
+    assert.match(rowOf(database, 'name', 'Questions open over 30 seconds').note, /^1 connection could not be looked into/);
+  } finally { await db.exec('reset role'); }
+});
+
 test('sign-ins: many on one account is a warning, without the person', async () => {
   const { sign_ins } = (await buildHealthDetails(env, report(), now)).sections;
   assert.equal(sign_ins.status, 'warning');

@@ -337,13 +337,14 @@ async function limited<T>(env: Env, what: string, read: (tx: Env) => Promise<T>)
   }
 }
 
+// Without the right to read other accounts, Postgres leaves the kind and the state of their connections empty: they still count.
 const readServer = async (env: Env): Promise<ServerNow | null> => {
   const [row] = await all<Omit<ServerNow, 'kept_at' | 'failed_at'> & { kept_at: string | Date | null; failed_at: string | Date | null }>(env, `
-    SELECT (count(*) FILTER (WHERE backend_type = 'client backend'))::int AS used, current_setting('max_connections')::int AS most,
-           (count(*) FILTER (WHERE backend_type = 'client backend' AND state <> 'idle' AND xact_start < now() - interval '30 seconds'))::int AS long,
-           (count(*) FILTER (WHERE backend_type = 'client backend' AND state IS NULL))::int AS hidden,
+    SELECT count(*)::int AS used, current_setting('max_connections')::int AS most,
+           (count(*) FILTER (WHERE state <> 'idle' AND xact_start < now() - interval '30 seconds'))::int AS long,
+           (count(*) FILTER (WHERE state IS NULL))::int AS hidden,
            (SELECT last_archived_time FROM pg_stat_archiver) AS kept_at, (SELECT last_failed_time FROM pg_stat_archiver) AS failed_at
-    FROM pg_stat_activity`);
+    FROM pg_stat_activity WHERE datid IS NOT NULL AND (backend_type = 'client backend' OR backend_type IS NULL)`);
   const iso = (v: string | Date | null) => (v ? new Date(v).toISOString() : null);
   return row ? { ...row, kept_at: iso(row.kept_at), failed_at: iso(row.failed_at) } : null;
 };
