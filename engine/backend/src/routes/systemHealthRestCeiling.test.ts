@@ -61,7 +61,7 @@ function fakeEdge(tables: Record<string, number>, cap: number | null) {
 
 let EDGE: ReturnType<typeof fakeEdge>;
 vi.mock('../db/supabase', () => ({
-  getSupabaseService: () => EDGE,
+  getCappedSupabaseForMeasuring: () => EDGE,
   isSupabaseConfigured: () => true,
 }));
 

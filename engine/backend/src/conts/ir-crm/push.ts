@@ -5,7 +5,7 @@
 // answer went out and never fails a save. What the CRM did not take stays noted and goes with the next save; the CRM also
 // reads the whole list every hour.
 import type { Context, Next } from "hono";
-import { createClient } from "@supabase/supabase-js";
+import { createClient } from "../../db/complete-client";
 import type { Env } from "../../types";
 
 export const PUSH_CODES = 100;

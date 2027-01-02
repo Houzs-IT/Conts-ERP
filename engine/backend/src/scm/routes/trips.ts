@@ -1413,7 +1413,7 @@ trips.get('/active/locations', async (c) => {
   // one row per (trip, driver).
   const { data, error } = await sb.from('trip_locations')
     .select(LOCATION_COLS).in('trip_id', tripIds)
-    .order('recorded_at', { ascending: false }).limit(1000);
+    .order('recorded_at', { ascending: false });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   return c.json({ locations: latestPerDriver((data ?? []) as Array<Record<string, unknown>>) });
 });

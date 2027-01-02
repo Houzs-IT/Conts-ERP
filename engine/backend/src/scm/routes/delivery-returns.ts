@@ -1237,17 +1237,19 @@ deliveryReturns.post('/', async (c) => {
     if (!idc.ok) return c.json(idc.body, idc.status);
   }
 
-  const { data: header, error: hErr } = await insertHeader(sb, user.id, body, c);
-  if (hErr) return c.json({ error: 'insert_failed', reason: hErr.message }, 500);
-  const h = header as unknown as { id: string; return_number: string };
-
-  /* Re-derive every DO-linked line's cost from the SOURCE DO line, server-side.
+  /* Before anything is saved: a cost that cannot be read must not leave a document without lines.
+     Re-derive every DO-linked line's cost from the SOURCE DO line, server-side.
      The New-Return form seeds its drafts off /returnable-do-lines and posts the
      cost back; trusting that echo is what a finance strip would have turned into
      a silent "book at cost 0" (#632). */
   const sourceCostByDoItem = await sourceUnitCostByItemId(
     sb, 'delivery_order_items', items.map((it: Record<string, unknown>) => it.doItemId as string | undefined),
     activeCompanyId(c) ?? null);
+
+  const { data: header, error: hErr } = await insertHeader(sb, user.id, body, c);
+  if (hErr) return c.json({ error: 'insert_failed', reason: hErr.message }, 500);
+  const h = header as unknown as { id: string; return_number: string };
+
   const rows = items.map((it) => buildItemRow(h.id, it, sourceCostByDoItem));
   const { error: iErr } = await sb.from('delivery_return_items').insert(stampCompany(rows, c));
   if (iErr) { await sb.from('delivery_returns').delete().eq('id', h.id); return c.json({ error: 'items_insert_failed', reason: iErr.message }, 500); }

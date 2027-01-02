@@ -12,7 +12,8 @@
 //
 // Keeping a quotation raises nothing: the order is made by the person pressing Create, through the usual route.
 import { Hono, type MiddlewareHandler } from "hono";
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "../../db/complete-client";
 import type { Env } from "../../types";
 import { timingSafeEqualStr } from "../../services/auth";
 import { resolveDefaultParty, type BindingForParty } from "../../scm/lib/default-supply-party";

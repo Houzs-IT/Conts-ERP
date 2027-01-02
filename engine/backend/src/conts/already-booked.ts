@@ -195,7 +195,7 @@ export async function findBooked(sb: Db, companyId: number, ask: BookedAsk): Pro
   if (key) {
     const ac = await rows(() => {
       const q = sb.from('acc_autocount_pi_lines').select('pi_no, doc_date, supplier_code, supplier_ref, description, debit_sen').eq('company_id', companyId);
-      return (supplier?.code ? q.eq('supplier_code', supplier.code) : q.ilike('supplier_ref', `%${typed}%`)).limit(2000);
+      return supplier?.code ? q.eq('supplier_code', supplier.code) : q.ilike('supplier_ref', `%${typed}%`);
     });
     const byPi = new Map<string, { date: string | null; total: number; code: string; ref: string; items: string[] }>();
     for (const l of ac) {

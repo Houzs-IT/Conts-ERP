@@ -46,7 +46,7 @@ import { Hono } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
 import { mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
-import { paginateAll, chunkIn } from '../lib/paginate-all';
+import { paginateAll, chunkIn, allRows } from '../lib/paginate-all';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
 import { assertWarehouseInCompany } from '../lib/ref-in-company';
@@ -263,11 +263,11 @@ stockTakes.get('/', async (c) => {
     // chunkIn — a full-warehouse stock-take has one line per SKU, so lines
     // across the listed takes can exceed the 1000-row cap (and ids can exceed
     // 1000 too); batch + page so line_count + variance_total aren't understated.
-    const { data: lineRows } = await chunkIn<{ stock_take_id: string; system_qty: number | null; counted_qty: number | null }>(ids, (batch, pFrom, pTo) => sb
+    const { data: lineRows } = allRows(await chunkIn<{ stock_take_id: string; system_qty: number | null; counted_qty: number | null }>(ids, (batch, pFrom, pTo) => sb
       .from('stock_take_lines')
       .select('stock_take_id, system_qty, counted_qty')
       .in('stock_take_id', batch)
-      .order('id').range(pFrom, pTo));
+      .order('id').range(pFrom, pTo)));
     const list = (lineRows as unknown as Array<{
       stock_take_id: string; system_qty: number | null; counted_qty: number | null;
     }>) ?? [];

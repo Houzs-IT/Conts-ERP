@@ -43,7 +43,7 @@ import { todayMyt } from '../lib/my-time';
 import { changedLockedCols, identityLockedRefusal } from '../shared/header-inherited-lock';
 import { CN_LOCK_COLS, CN_LOCK_LABELS } from '../shared/document-policy';
 import { enrichLinesWithFabricSupplierCode } from '../lib/fabric-supplier-code';
-import { paginateAll, chunkIn } from '../lib/paginate-all';
+import { paginateAll, chunkIn, allRows } from '../lib/paginate-all';
 import { escapeForOr } from '../lib/postgrest-search';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
@@ -559,8 +559,8 @@ consignmentNotes.get('/', async (c) => {
     // chunkIn — child reads across the list docs can exceed PostgREST's 1000-row
     // cap; truncation would mis-stamp has_children (Edit/Cancel would wrongly
     // stay enabled on downstream-locked notes).
-    const { data: crRes } = await chunkIn<{ consignment_do_id: string | null }>(ids, (batch, from, to) => sb.from('consignment_delivery_returns')
-      .select('consignment_do_id').in('consignment_do_id', batch).neq('status', 'CANCELLED').range(from, to));
+    const { data: crRes } = allRows(await chunkIn<{ consignment_do_id: string | null }>(ids, (batch, from, to) => sb.from('consignment_delivery_returns')
+      .select('consignment_do_id').in('consignment_do_id', batch).neq('status', 'CANCELLED').range(from, to)));
     for (const r of ((crRes ?? []) as Array<{ consignment_do_id: string | null }>)) {
       if (r.consignment_do_id) childIds.add(r.consignment_do_id);
     }
@@ -633,11 +633,11 @@ consignmentNotes.get('/deliverable-order-lines', async (c) => {
     .range(from, to));
   if (noteErr) return c.json({ error: 'load_failed', reason: noteErr.message }, 500);
   const liveNoteIds = new Set(((noteRows ?? []) as Array<{ id: string }>).map((r) => r.id));
-  const { data: noteItems } = await chunkIn<{ consignment_delivery_order_id: string; consignment_so_item_id: string | null; qty: number }>(itemIds, (batch, from, to) => sb
+  const { data: noteItems } = allRows(await chunkIn<{ consignment_delivery_order_id: string; consignment_so_item_id: string | null; qty: number }>(itemIds, (batch, from, to) => sb
     .from('consignment_delivery_order_items')
     .select('consignment_delivery_order_id, consignment_so_item_id, qty')
     .in('consignment_so_item_id', batch)
-    .range(from, to));
+    .range(from, to)));
   const deliveredByItem = new Map<string, number>();
   for (const r of ((noteItems ?? []) as Array<{ consignment_delivery_order_id: string; consignment_so_item_id: string | null; qty: number }>)) {
     if (!r.consignment_so_item_id || !liveNoteIds.has(r.consignment_delivery_order_id)) continue;
@@ -765,6 +765,16 @@ consignmentNotes.post('/', async (c) => {
   const phoneRaw = (body.phone as string | undefined) ?? null;
   const emPhoneRaw = (body.emergencyContactPhone as string | undefined) ?? null;
 
+  /* Before anything is saved: a cost that cannot be read must not leave a document without lines.
+     Re-derive every CO-linked line's cost from the SOURCE order line,
+     server-side — the New-Note form seeds its drafts off
+     /deliverable-order-lines and posts the cost back, and trusting that echo
+     is what a finance strip would have turned into "book at cost 0" (#632). */
+  const sourceCostByOrderItem = await sourceUnitCostByItemId(
+    sb, 'consignment_sales_order_items',
+    items.map((it: Record<string, unknown>) => (it.soItemId ?? it.consignmentSoItemId) as string | undefined),
+    activeCompanyId(c) ?? null);
+
   const { data: header, error: hErr } = await insertWithDocNoRetry<{ id: string; do_number: string }>(
     () => nextNum(sb, c),
     (doNumber) => sb.from('consignment_delivery_orders').insert({
@@ -816,14 +826,6 @@ consignmentNotes.post('/', async (c) => {
   const h = header as unknown as { id: string; do_number: string };
 
   if (items.length > 0) {
-    /* Re-derive every CO-linked line's cost from the SOURCE order line,
-       server-side — the New-Note form seeds its drafts off
-       /deliverable-order-lines and posts the cost back, and trusting that echo
-       is what a finance strip would have turned into "book at cost 0" (#632). */
-    const sourceCostByOrderItem = await sourceUnitCostByItemId(
-      sb, 'consignment_sales_order_items',
-      items.map((it: Record<string, unknown>) => (it.soItemId ?? it.consignmentSoItemId) as string | undefined),
-    activeCompanyId(c) ?? null);
     const rows = items.map((it) => buildItemRow(h.id, it, sourceCostByOrderItem));
     const { error: iErr } = await sb.from('consignment_delivery_order_items').insert(stampCompany(rows, c));
     if (iErr) { await sb.from('consignment_delivery_orders').delete().eq('id', h.id); return c.json({ error: 'items_insert_failed', reason: iErr.message }, 500); }

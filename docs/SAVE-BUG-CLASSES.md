@@ -121,6 +121,9 @@ stock screen answers an error, not 0). H af903b606 (reads that stopped at 1,000 
 
 **How we guard it.** Every read that feeds a write checks its error and refuses (503) before writing. Reversal
 results are checked with `!rev.ok || rev.failed > 0`. Lists read through `paginateAll`, never a bare `.limit()`.
+Since 2 January 2027 every engine client reads past 1,000 rows by itself or answers an error
+(`engine/backend/src/db/complete-reads.ts`); `engine/backend/scripts/check-reads-past-1000.mjs` refuses a client made
+around it and a new `.limit(1000)` or more. Where only `data` is used, wrap the paged read in `allRows(...)`.
 
 ## 10. Lost input
 

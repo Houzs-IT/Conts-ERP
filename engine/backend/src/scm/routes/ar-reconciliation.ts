@@ -85,8 +85,7 @@ arReconciliation.get('/reconciliation', async (c) => {
     .from('mfg_sales_orders')
     .select('doc_no, so_date, status, debtor_name, local_total_sen, paid_sen, salesperson_id')
     .in('status', AR_STATUSES)
-    .order('so_date', { ascending: false })
-    .limit(2000);
+    .order('so_date', { ascending: false });
   if (scopeIds) soQ = soQ.in('salesperson_id', scopeIds);
   soQ = scopeToAllowedCompanies(soQ, c);
   const { data: soData, error: soErr } = await soQ;

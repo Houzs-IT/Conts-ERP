@@ -83,7 +83,7 @@ export const listCostAlertsHandler = async (c: Ctx): Promise<Response> => {
   const all = String(c.req.query('status') ?? 'OPEN').toUpperCase() === 'ALL';
   let q = sb.from('reno_cost_alerts').select('*').eq('company_id', co.companyId);
   if (!all) q = q.eq('status', 'OPEN');
-  const { data, error } = await q.order('raised_at', { ascending: false }).limit(1000);
+  const { data, error } = await q.order('raised_at', { ascending: false });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   try {
     return c.json({ alerts: await describe(sb, co.companyId, (data ?? []) as Row[]) });
@@ -189,7 +189,7 @@ export const expectedCostLogHandler = async (c: Ctx): Promise<Response> => {
   let cq = sb.from('reno_expected_cost_changes').select('*').eq('company_id', co.companyId);
   let aq = sb.from('reno_cost_alerts').select('*').eq('company_id', co.companyId).in('status', ['CHANGED', 'KEPT']);
   if (doc) { cq = cq.eq('so_doc_no', doc); aq = aq.eq('so_doc_no', doc); }
-  const [{ data: changes, error: cErr }, { data: answered, error: aErr }] = await Promise.all([cq.limit(5000), aq.limit(5000)]);
+  const [{ data: changes, error: cErr }, { data: answered, error: aErr }] = await Promise.all([cq, aq]);
   if (cErr || aErr) return c.json({ error: 'load_failed', reason: (cErr ?? aErr)!.message }, 500);
   try {
     const alerts = await describe(sb, co.companyId, (answered ?? []) as Row[]);

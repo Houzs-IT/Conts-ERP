@@ -33,7 +33,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
-import { paginateAll } from '../lib/paginate-all';
+import { paginateAll, allRows } from '../lib/paginate-all';
 import {
   scopeToCompany,
   scopeToCompanyId,
@@ -153,21 +153,21 @@ function toCardSpec(card: ReturnType<typeof cardOut>, rules: ReturnType<typeof r
 // ── GET /meta — carriers (lorries) + known zones for the editor selects. ─────
 deliveryRateCards.get('/meta', async (c) => {
   const sb = c.get('supabase');
-  const { data } = await paginateAll<Row>((lo, hi) =>
+  const { data } = allRows(await paginateAll<Row>((lo, hi) =>
     scopeToAllowedCompanies(sb.from('lorries').select('id, plate, type, is_internal').order('plate', { ascending: true }), c).range(lo, hi),
-  );
-  const carriers = (data ?? []).map((r) => ({
+  ));
+  const carriers = data.map((r) => ({
     id: String(r.id),
     plate: String(r.plate ?? ''),
     type: s(r.type),
     isInternal: r.is_internal !== false,
   }));
   // WS4b: 3PL companies — a card is now priced per company (its lorries inherit).
-  const { data: coData } = await paginateAll<Row>((lo, hi) =>
+  const { data: coData } = allRows(await paginateAll<Row>((lo, hi) =>
     scopeToCompany(sb.from('threepl_companies').select('id, name, is_active'), c)
       .eq('is_active', true).order('name', { ascending: true }).range(lo, hi),
-  );
-  const companies = (coData ?? []).map((r) => ({ id: String(r.id), name: String(r.name ?? '') }));
+  ));
+  const companies = coData.map((r) => ({ id: String(r.id), name: String(r.name ?? '') }));
   return c.json({ carriers, companies, ruleTypes: RULE_TYPES, zones: [...ZONE_SET] });
 });
 
@@ -184,10 +184,10 @@ deliveryRateCards.get('/', async (c) => {
   const ids = cards.map((x) => x.id);
   const countById = new Map<string, number>();
   if (ids.length > 0) {
-    const { data: ruleRows } = await paginateAll<Row>((lo, hi) =>
+    const { data: ruleRows } = allRows(await paginateAll<Row>((lo, hi) =>
       scopeToCompany(rc(sb).from('delivery_rate_rules').select('card_id'), c).in('card_id', ids).range(lo, hi),
-    );
-    for (const r of ruleRows ?? []) countById.set(String(r.card_id), (countById.get(String(r.card_id)) ?? 0) + 1);
+    ));
+    for (const r of ruleRows) countById.set(String(r.card_id), (countById.get(String(r.card_id)) ?? 0) + 1);
   }
   return c.json({ cards: cards.map((x) => ({ ...x, ruleCount: countById.get(x.id) ?? 0 })) });
 });
@@ -463,11 +463,11 @@ deliveryRateCards.post('/:id/compute', async (c) => {
   const { data: card, error } = await scopeToCompany(rc(sb).from('delivery_rate_cards').select(CARD_COLS), c).eq('id', id).maybeSingle();
   if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
   if (!card) return c.json(NOT_THIS_COMPANY, 404);
-  const { data: rules } = await paginateAll<Row>((lo, hi) =>
+  const { data: rules } = allRows(await paginateAll<Row>((lo, hi) =>
     scopeToCompany(rc(sb).from('delivery_rate_rules').select(RULE_COLS), c).eq('card_id', id).range(lo, hi),
-  );
+  ));
   const cardO = cardOut(card as Row);
-  const spec = toCardSpec(cardO, (rules ?? []).map(ruleOut));
+  const spec = toCardSpec(cardO, rules.map(ruleOut));
   /* perTrip: the calculator on the Rate Cards page could NEVER show an
      OUTSTATION_TRIP line — the rules editor let you create one and this
      endpoint never applied it, so the figure on screen silently disagreed
@@ -519,10 +519,10 @@ deliveryRateCards.get('/reconcile', async (c) => {
   if (trips.length === 0) return c.json({ rows: [] });
 
   // 2) Rate cards for carrier match (by carrier_lorry_id).
-  const { data: cardRows } = await paginateAll<Row>((lo, hi) =>
+  const { data: cardRows } = allRows(await paginateAll<Row>((lo, hi) =>
     scopeToCompany(rc(sb).from('delivery_rate_cards').select(CARD_COLS), c).eq('is_active', true).range(lo, hi),
-  );
-  const cards = (cardRows ?? []).map(cardOut);
+  ));
+  const cards = cardRows.map(cardOut);
   const cardByLorry = new Map<string, ReturnType<typeof cardOut>>();
   for (const cd of cards) if (cd.carrierLorryId) cardByLorry.set(cd.carrierLorryId, cd);
   // WS4b: a card priced per 3PL COMPANY applies to every lorry under it. Resolve
@@ -581,19 +581,19 @@ deliveryRateCards.get('/reconcile', async (c) => {
   const zoneBySo = new Map<string, string | null>();
   const customerKeyBySo = new Map<string, string>();
   if (allSoDocs.size > 0) {
-    const { data: lineRows } = await paginateAll<Row>((lo, hi) =>
+    const { data: lineRows } = allRows(await paginateAll<Row>((lo, hi) =>
       scopeToAllowedCompanies(sb.from('mfg_sales_order_items').select('doc_no, item_group, cancelled'), c).in('doc_no', [...allSoDocs]).range(lo, hi),
-    );
-    for (const l of lineRows ?? []) {
+    ));
+    for (const l of lineRows) {
       const doc = String(l.doc_no ?? '');
       const arr = linesBySo.get(doc) ?? [];
       arr.push({ category: SET_CATEGORIES(String(l.item_group ?? '')), qty: 1, cancelled: l.cancelled === true });
       linesBySo.set(doc, arr);
     }
-    const { data: soRows } = await paginateAll<Row>((lo, hi) =>
+    const { data: soRows } = allRows(await paginateAll<Row>((lo, hi) =>
       scopeToAllowedCompanies(sb.from('mfg_sales_orders').select('doc_no, postcode, address1, address2, debtor_code, debtor_name'), c).in('doc_no', [...allSoDocs]).range(lo, hi),
-    );
-    for (const so of soRows ?? []) {
+    ));
+    for (const so of soRows) {
       const doc = String(so.doc_no ?? '');
       const z = zoneForAddress({ postcode: s(so.postcode), address1: s(so.address1), address2: s(so.address2) }, zoneMapRules);
       zoneBySo.set(doc, z.zone);
@@ -682,9 +682,9 @@ deliveryRateCards.get('/:id', async (c) => {
   const { data: card, error } = await scopeToCompany(rc(sb).from('delivery_rate_cards').select(CARD_COLS), c).eq('id', id).maybeSingle();
   if (error) return c.json({ error: 'fetch_failed', reason: error.message }, 500);
   if (!card) return c.json(NOT_THIS_COMPANY, 404);
-  const { data: rules } = await paginateAll<Row>((lo, hi) =>
+  const { data: rules } = allRows(await paginateAll<Row>((lo, hi) =>
     scopeToCompany(rc(sb).from('delivery_rate_rules').select(RULE_COLS), c).eq('card_id', id)
       .order('rule_type', { ascending: true }).order('sort_order', { ascending: true }).range(lo, hi),
-  );
-  return c.json({ card: cardOut(card as Row), rules: (rules ?? []).map(ruleOut) });
+  ));
+  return c.json({ card: cardOut(card as Row), rules: rules.map(ruleOut) });
 });

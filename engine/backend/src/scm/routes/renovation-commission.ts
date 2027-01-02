@@ -87,7 +87,7 @@ renovationCommission.get('/', async (c) => {
         .eq('company_id', co.companyId).order('paid_on', { ascending: false }),
       sb.from('staff').select('id, name, user_id, active').order('name'),
       sb.from('reno_commission_locks').select('so_doc_no, portion_ref, salesperson_id, manager_staff_id, month_sales_sen, sales_bp, manager_bp, locked_at')
-        .eq('company_id', co.companyId).limit(100_000),
+        .eq('company_id', co.companyId),
     ]);
     for (const r of [schemesRes, payoutsRes, staffRes, locksRes]) if (r.error) throw new Error(r.error.message);
     const locksByDoc = new Map<string, Map<string, PortionLock>>();

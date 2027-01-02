@@ -16,7 +16,8 @@
 // ----------------------------------------------------------------------------
 
 import { Hono, type Context } from 'hono';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient } from '../../db/complete-client';
 import { supabaseAuth } from '../middleware/auth';
 import { escapeForOr } from '../lib/postgrest-search';
 import { chunkIn, PAGE, paginateAll, type PageResult } from '../lib/paginate-all';

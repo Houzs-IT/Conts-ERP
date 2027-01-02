@@ -37,7 +37,7 @@ import { mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
 import { warehouseLabel } from '../lib/warehouse-label';
 import { todayMyt } from '../lib/my-time';
 import { enrichLinesWithFabricSupplierCode } from '../lib/fabric-supplier-code';
-import { paginateAll, chunkIn } from '../lib/paginate-all';
+import { paginateAll, chunkIn, allRows } from '../lib/paginate-all';
 import { escapeForOr } from '../lib/postgrest-search';
 import { scopeToCompany, activeCompanyId, stampCompany, companyDocPrefix,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
@@ -580,11 +580,11 @@ consignmentReturns.get('/returnable-note-lines', async (c) => {
     .range(from, to));
   if (relErr) return c.json({ error: 'load_failed', reason: relErr.message }, 500);
   const liveReturnIds = new Set(((relRows ?? []) as Array<{ id: string }>).map((r) => r.id));
-  const { data: retItems } = await chunkIn<{ consignment_delivery_return_id: string; consignment_do_item_id: string | null; qty_returned: number }>(itemIds, (batch, from, to) => sb
+  const { data: retItems } = allRows(await chunkIn<{ consignment_delivery_return_id: string; consignment_do_item_id: string | null; qty_returned: number }>(itemIds, (batch, from, to) => sb
     .from('consignment_delivery_return_items')
     .select('consignment_delivery_return_id, consignment_do_item_id, qty_returned')
     .in('consignment_do_item_id', batch)
-    .range(from, to));
+    .range(from, to)));
   const returnedByItem = new Map<string, number>();
   for (const r of ((retItems ?? []) as Array<{ consignment_delivery_return_id: string; consignment_do_item_id: string | null; qty_returned: number }>)) {
     if (!r.consignment_do_item_id || !liveReturnIds.has(r.consignment_delivery_return_id)) continue;
@@ -875,11 +875,8 @@ consignmentReturns.post('/', async (c) => {
     if (over) return c.json(over, 409);
   }
 
-  const { data: header, error: hErr } = await insertHeader(sb, user.id, body, c);
-  if (hErr) return c.json({ error: 'insert_failed', reason: hErr.message }, 500);
-  const h = header as unknown as { id: string; return_number: string };
-
-  /* Re-derive every note-linked line's cost from the SOURCE note line,
+  /* Before anything is saved: a cost that cannot be read must not leave a document without lines.
+     Re-derive every note-linked line's cost from the SOURCE note line,
      server-side — the New-Return form seeds its drafts off
      /returnable-note-lines and posts the cost back, and trusting that echo is
      what a finance strip would have turned into "book at cost 0" (#632). */
@@ -887,6 +884,11 @@ consignmentReturns.post('/', async (c) => {
     sb, 'consignment_delivery_order_items',
     items.map((it: Record<string, unknown>) => (it.doItemId ?? it.consignmentDoItemId) as string | undefined),
     activeCompanyId(c) ?? null);
+
+  const { data: header, error: hErr } = await insertHeader(sb, user.id, body, c);
+  if (hErr) return c.json({ error: 'insert_failed', reason: hErr.message }, 500);
+  const h = header as unknown as { id: string; return_number: string };
+
   const rows = items.map((it) => buildItemRow(h.id, it, sourceCostByNoteItem));
   const { error: iErr } = await sb.from('consignment_delivery_return_items').insert(stampCompany(rows, c));
   if (iErr) { await sb.from('consignment_delivery_returns').delete().eq('id', h.id); return c.json({ error: 'items_insert_failed', reason: iErr.message }, 500); }

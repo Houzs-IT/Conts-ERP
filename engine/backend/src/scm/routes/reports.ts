@@ -40,7 +40,7 @@
 import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
-import { paginateAll, chunkIn } from '../lib/paginate-all';
+import { paginateAll, chunkIn, allRows } from '../lib/paginate-all';
 import { scopeToCompany, activeCompanyId } from '../lib/companyScope';
 import { readSoInvoiceReceipts } from '../lib/so-invoice-receipts';
 import { readSoPaidBeforeGoLive } from '../lib/so-paid-before-golive';
@@ -757,8 +757,8 @@ async function resolveStaffNames(c: any, ids: string[]): Promise<Map<string, str
   const out = new Map<string, string>();
   const uniq = Array.from(new Set(ids.filter(Boolean)));
   if (uniq.length === 0) return out;
-  const { data } = await chunkIn(uniq, (batch: string[], pFrom: number, pTo: number) =>
-    sb.from('staff').select('id, name').in('id', batch).range(pFrom, pTo));
+  const { data } = allRows(await chunkIn(uniq, (batch: string[], pFrom: number, pTo: number) =>
+    sb.from('staff').select('id, name').in('id', batch).range(pFrom, pTo)));
   for (const s of (data ?? []) as Array<{ id: string; name: string | null }>) {
     if (s.id && s.name) out.set(s.id, s.name);
   }
@@ -798,11 +798,11 @@ async function fetchPaymentsByDoc(c: any, docNos: string[]): Promise<Map<string,
   const byDoc = new Map<string, FairPaymentRow[]>();
   const uniq = Array.from(new Set(docNos.filter(Boolean)));
   if (uniq.length === 0) return byDoc;
-  const { data } = await chunkIn(uniq, (batch: string[], pFrom: number, pTo: number) => scopeToCompany(sb
+  const { data } = allRows(await chunkIn(uniq, (batch: string[], pFrom: number, pTo: number) => scopeToCompany(sb
     .from('mfg_sales_order_payments')
     .select('so_doc_no, method, amount_sen, merchant_provider, installment_months, is_deposit')
     .in('so_doc_no', batch), c)
-    .order('id').range(pFrom, pTo));
+    .order('id').range(pFrom, pTo)));
   for (const p of (data ?? []) as Array<{ so_doc_no: string; method: string | null; amount_sen: number | null; is_deposit: boolean | null }>) {
     const arr = byDoc.get(p.so_doc_no) ?? [];
     arr.push({ method: p.method, amount_sen: p.amount_sen, is_deposit: p.is_deposit ?? null });
@@ -1186,11 +1186,11 @@ export const fairReportHandler = async (c: FairCtx) => {
   const linkedDoIds = Array.from(new Set(sis.map((s) => s.delivery_order_id).filter((v): v is string => Boolean(v))));
   const doCostById = new Map<string, number>();
   if (linkedDoIds.length > 0) {
-    const { data: liData } = await chunkIn(linkedDoIds, (batch: string[], pFrom: number, pTo: number) => scopeToCompany(sb
+    const { data: liData } = allRows(await chunkIn(linkedDoIds, (batch: string[], pFrom: number, pTo: number) => scopeToCompany(sb
       .from('delivery_order_items')
       .select('delivery_order_id, qty, unit_cost_sen, ship_cost_sen')
       .in('delivery_order_id', batch), c)
-      .order('id').range(pFrom, pTo));
+      .order('id').range(pFrom, pTo)));
     const byDo = new Map<string, Array<{ qty: number | null; unit_cost_sen: number | null; ship_cost_sen: number | null }>>();
     for (const l of (liData ?? []) as Array<{ delivery_order_id: string; qty: number | null; unit_cost_sen: number | null; ship_cost_sen: number | null }>) {
       const arr = byDo.get(l.delivery_order_id) ?? [];

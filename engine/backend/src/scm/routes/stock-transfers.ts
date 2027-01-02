@@ -55,7 +55,7 @@ import { STOCK_TRANSFER_DOC, resolveDocId } from '../lib/doc-ref';
 import { scmDb, companyScope, companyIdScope, CENTRALISED,
   type ScmClient, type ScopedDb } from '../lib/scopedDb';
 import { mintMonthlyDocNo, insertWithDocNoRetry } from '../lib/doc-no';
-import { paginateAll, chunkIn } from '../lib/paginate-all';
+import { paginateAll, chunkIn, allRows } from '../lib/paginate-all';
 import { recordEntityAudit, compactChanges, fieldChange, statusChange, assertAuditWritable, auditUnavailableBody } from '../lib/entity-audit';
 
 export const stockTransfers = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -143,13 +143,13 @@ stockTransfers.get('/', async (c) => {
     // chunkIn — ids can exceed 1000 (un-truncated list) and lines across the
     // listed transfers can exceed the 1000-row cap; batch + page so line_count
     // is never understated.
-    const { data: lineRows } = await chunkIn<{ stock_transfer_id: string }>(ids, (batch, pFrom, pTo) => db
+    const { data: lineRows } = allRows(await chunkIn<{ stock_transfer_id: string }>(ids, (batch, pFrom, pTo) => db
       .from('stock_transfer_lines', CENTRALISED(
         'counted only for ids the company-scoped list read above already returned; a predicate here would ALSO drop pre-0061 lines whose company_id is null and understate line_count',
       ))
       .select('stock_transfer_id')
       .in('stock_transfer_id', batch)
-      .order('id').range(pFrom, pTo));
+      .order('id').range(pFrom, pTo)));
     const lineList = (lineRows as unknown as Array<{ stock_transfer_id: string }>) ?? [];
     for (const l of lineList) {
       countByXfer.set(l.stock_transfer_id, (countByXfer.get(l.stock_transfer_id) ?? 0) + 1);

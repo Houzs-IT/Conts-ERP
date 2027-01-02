@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Env } from "../types";
 import { requirePermission, requirePageAccess } from "../middleware/auth";
-import { isSupabaseConfigured, getSupabaseService } from "../db/supabase";
+import { getCappedSupabaseForMeasuring, getSupabaseService, isSupabaseConfigured } from "../db/supabase";
 import { restKeyClaims, restUrlRef } from "../db/rest-key-claims";
 import { reconcileLedger } from "../scm/lib/reconcile-ledger";
 import { PAGE as PAGINATE_ALL_PAGE } from "../scm/lib/paginate-all";
@@ -350,7 +350,7 @@ app.get("/rest-page-ceiling", requirePermission("*"), async (c) => {
     );
   }
 
-  const sb = getSupabaseService(c.env);
+  const sb = getCappedSupabaseForMeasuring(c.env);
   const probes: CeilingProbe[] = [];
 
   /* STEP 1 — size the candidates, head-only (`head: true` sends the count

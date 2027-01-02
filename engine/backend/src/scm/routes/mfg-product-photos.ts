@@ -16,7 +16,8 @@
 
    Photos are optional (owner, 20 Oct 2026; migration 0130): any photo can be
    removed, including the last one. */
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { createClient } from '../../db/complete-client';
 import type { Context } from 'hono';
 import { canEditSku } from '../lib/houzs-perms';
 import { NOT_THIS_COMPANY, requireActiveCompanyId, scopeToCompanyId } from '../lib/companyScope';
