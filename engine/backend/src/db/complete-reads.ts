@@ -31,10 +31,14 @@ function wholeOrder(order: string | null, key: string): string | null {
   return [...(order ? [order] : []), ...missing.map((c) => `${c}.asc`)].join(',');
 }
 
-/** "0-999/2500" -> 1000 rows of 2500; "*\/0" -> 0 rows. Null when the answer does not say. */
-function rowsIn(res: Response): { rows: number; total: string } | null {
+/** "0-999/2500" -> 1000 rows of 2500; "*\/0" -> 0 rows. Without the header (a browser only shows the headers the server
+ *  lets it) the rows are counted. Null when the answer is not a list. */
+async function rowsIn(res: Response): Promise<{ rows: number; total: string } | null> {
   const m = /^(?:(\d+)-(\d+)|\*)\/(\d+|\*)$/.exec(res.headers.get('content-range') ?? '');
-  if (!m) return null;
+  if (!m) {
+    const list: unknown = await res.clone().json().catch(() => null);
+    return Array.isArray(list) ? { rows: list.length, total: '*' } : null;
+  }
   const [, from, to, total] = Array.from<string | undefined>(m);
   return { rows: from === undefined ? 0 : Number(to) - Number(from) + 1, total: total ?? '*' };
 }
@@ -87,7 +91,7 @@ export function completeReads(send: Fetch, keys: Readonly<Record<string, string>
     } else {
       first = await send(input, init);
     }
-    const got = first.ok ? rowsIn(first) : null;
+    const got = first.ok ? await rowsIn(first) : null;
     if (!got || got.rows < REST_PAGE || got.rows >= wanted) return first;
 
     // A full page, and the caller asked for more: read on until a page comes back short or the caller has enough.
@@ -108,8 +112,8 @@ export function completeReads(send: Fetch, keys: Readonly<Record<string, string>
         // With a count asked for, a page that starts past the last row is refused as "range not satisfiable": the end.
         if (res.status === 416 && rows > 0) { drop(res); done = true; continue; }
         if (!res.ok) { for (const other of answers) if (other !== res) drop(other); return res; }
-        const n = rowsIn(res);
-        if (!n) return refused(`${table}: a page did not say how many rows it holds`);
+        const n = await rowsIn(res);
+        if (!n) return refused(`${table}: a page was not a list`);
         bodies.push(await res.text());
         rows += n.rows;
         done = n.rows < REST_PAGE || rows >= wanted;

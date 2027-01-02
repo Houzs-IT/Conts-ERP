@@ -35,6 +35,13 @@ describe('a read past 1,000 rows', () => {
     expect(new Set(ours.data!.map((r) => r.id)).size).toBe(2500);
   });
 
+  test('the same when the row count header is not shown to us', async () => {
+    const { send } = edge(LEDGER);
+    const bare = (async (i: RequestInfo | URL) => new Response(await (await send(i)).text())) as typeof fetch;
+    const { data } = await client(completeReads(bare, { 'public.ledger': 'id' }) as typeof fetch).from('ledger').select('*');
+    expect(data).toHaveLength(2500);
+  });
+
   test('a page that cannot be read is an error, never the rows read so far', async () => {
     const { data, error } = await client(completeReads(edge(LEDGER, 1000).send, { 'public.ledger': 'id' }) as typeof fetch).from('ledger').select('*');
     expect(data).toBeNull();
