@@ -6,7 +6,8 @@
 //   - a cleaning charge with no job, and another category on a charged job, are still allowed;
 //   - a connection dropped while the charge is being saved (before the database gets it, or after it saved it but before
 //     the answer) still ends in one charge with one history line, whether it drops once or twice;
-//   - one that keeps dropping, and a real refusal, still end as "the charge could not be saved", with nothing charged.
+//   - so does one whose first try is saved only after the second has looked, and one saved by the last try;
+//   - one that keeps dropping, and a real refusal, still end as not charged, with the failure on record.
 //
 // Run: node scripts/api-checks/clean-charge-once.mjs           (PORT defaults to 55484)
 import { spawn } from 'node:child_process';
@@ -75,15 +76,34 @@ check('another category on the job and cleaning charges with no job are still al
 /* A dropped connection, on real sockets: a relay in front of the database that cuts the line around the INSERT of the
    charge. 'before': the database never gets it. 'after': it is saved, and the answer never arrives. Each call runs as the
    API runs it: one connection per request, every write stamped with who made it (functions/_lib/db.ts). */
-let cuts = [], cutCount = 0;
+let cuts = [], cutCount = 0, beforeInsert = null;
 const relay = net.createServer(near => {
   const far = net.connect(PORT, '127.0.0.1');
   let inserting = false;
   let cutting = false;
+  // PGlite answers a refused statement with "ready" twice, where Postgres says it once. The second would be taken as the
+  // answer to the next question (an empty one), so it is left out.
+  let after = '';
+  const oneReady = d => {
+    const keep = [];
+    for (let i = 0; i + 5 <= d.length;) {
+      const end = i + 1 + d.readInt32BE(i + 1), type = String.fromCharCode(d[i]);
+      if (type === 'Z' && after === 'EZ') after = '';
+      else { keep.push(d.subarray(i, end)); after = type === 'E' ? 'E' : type === 'Z' && after === 'E' ? 'EZ' : ''; }
+      i = end;
+    }
+    return Buffer.concat(keep);
+  };
   // A moment later, as a real line goes: the request has finished sending and is waiting for its answer.
   const cut = how => { cutting = true; cutCount++; setTimeout(() => { how === 'before' ? near.resetAndDestroy() : near.destroy(); far.destroy(); }, 30); };
   near.on('data', d => {
     if (cutting) return;
+    if (beforeInsert && !cuts.length && /INSERT INTO expenses/.test(d.toString('latin1'))) {
+      const first = beforeInsert; beforeInsert = null;
+      near.pause();
+      first().then(() => { far.write(d); near.resume(); }, e => { console.error(e); process.exit(1); });
+      return;
+    }
     if (!inserting && /INSERT INTO expenses/.test(d.toString('latin1')) && cuts.length) {
       if (cuts[0] === 'before') return cut(cuts.shift());
       inserting = true;
@@ -93,7 +113,7 @@ const relay = net.createServer(near => {
   far.on('data', d => {
     if (cutting) return;
     if (inserting && d.toString('latin1').includes('COMMIT\0')) return cut(cuts.shift());
-    near.write(d);
+    near.write(oneReady(d));
   });
   near.on('error', () => {}); far.on('error', () => {});
   near.on('close', () => far.destroy()); far.on('close', () => near.destroy());
@@ -120,6 +140,7 @@ for (const [name, id, how] of [
   ['dropped before the charge was saved', 'cco-drop-before', ['before']],
   ['dropped after the charge was saved, before the answer', 'cco-drop-after', ['after']],
   ['dropped twice', 'cco-drop-twice', ['before', 'after']],
+  ['dropped on all three tries, the last one saved', 'cco-drop-last', ['before', 'before', 'after']],
 ]) {
   const got = await chargeOverShakyLine(id, how);
   check(`${name}: the line was really cut`, got.cutCount === how.length, got);
@@ -128,13 +149,32 @@ for (const [name, id, how] of [
 }
 const down = await chargeOverShakyLine('cco-drop-always', Array(9).fill('before'));
 check('a line that keeps dropping: three tries, nothing charged, and the failure is on record',
-  down.cutCount === 3 && down.rows.length === 0 && !down.result.created && down.result.reason === 'the charge could not be saved' && down.failed === 1, down);
+  down.cutCount === 3 && down.rows.length === 0 && !down.result.created && /Check the unit's costs before adding it by hand/.test(down.result.reason) && down.failed === 1, down);
 cuts = [];
 const later = await M.chargeClean(env, session, { ...task, id: 'cco-drop-always' }, day);
 const [{ n: afterwards }] = await sql`select count(*)::int as n from expenses where task_id = 'cco-drop-always'`;
 check('charging that clean again later ("Charge N cleaning jobs") makes its one charge', later.created && afterwards === 1, later);
+/* The slow one: the line drops, the next try looks and finds nothing, and only then does the database finish saving the
+   first. Its insert meets its own row. No actor here, so no transaction holds PGlite's one session meanwhile. */
+await sql`insert into tasks (id, unit_id, kind, state, title, scheduled_for, completed_at, requires_photo, created_at, updated_at, amount, cleaner_pay)
+  values ('cco-late', ${unit.id}, 'turnover', 'resolved', 'Check clean', ${`${day}T11:00:00+08:00`}, ${`${day}T15:00:00+08:00`}, 0, now(), now(), 11000, 8500)`;
+const newId = crypto.randomUUID;
+let chargeId = null, landed = 0;
+Object.defineProperty(crypto, 'randomUUID', { configurable: true, writable: true, value: () => { const x = newId.call(crypto); chargeId ??= x; return x; } });
+cuts = ['before'];
+beforeInsert = async () => {
+  await sql`insert into expenses (id, unit_id, task_id, category, description, amount, currency, incurred_on, charge_to, created_at)
+    values (${chargeId}, ${unit.id}, 'cco-late', 'cleaning', 'Basic clean', 11000, 'MYR', ${day}, 'owner', now()::text)`;
+  landed++;
+};
+const late = await M.withRequestDb(() => M.chargeClean(shakyEnv, session, { ...task, id: 'cco-late' }, day), () => {});
+Object.defineProperty(crypto, 'randomUUID', { configurable: true, writable: true, value: newId });
+const lateRows = await sql`select id from expenses where task_id = 'cco-late'`;
+check('a first try saved only after the second has looked: still one charge, reported as charged',
+  landed === 1 && lateRows.length === 1 && late.created && late.amount === 11000, { late, lateRows, landed, chargeId });
+beforeInsert = null;
 const refusedByRule = await chargeOverShakyLine('cco-refused', [], 'no-such-unit');
-check('a refusal that is not a dropped line is not tried again', refusedByRule.rows.length === 0 && refusedByRule.failed === 1, refusedByRule);
+check('a refusal that is not a dropped line is not tried again', refusedByRule.rows.length === 0 && refusedByRule.failed === 1 && refusedByRule.result.reason === 'the charge could not be saved', refusedByRule);
 relay.close();
 
 await sql.end({ timeout: 5 });

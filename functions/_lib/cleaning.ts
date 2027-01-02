@@ -109,8 +109,15 @@ export async function chargeClean(env: Env, session: Session, task: CleanToCharg
       await new Promise(done => setTimeout(done, 300 * tries));
     }
   }
+  const dropped = !env.TX && transientDb(error);
+  if (dropped) {
+    // The last try may have been saved too, with only its answer lost: told it failed, somebody would add the cost by hand.
+    const row = await one<SavedCharge>(env, `SELECT ${SAVED_COLS} FROM expenses WHERE id = ?`, once.id).catch(() => null);
+    if (row) return chargeSaved(env, session, task, day, once, row);
+  }
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.clean_charge_failed', entityTable: 'tasks', entityId: task.id, after: { error: error instanceof Error ? error.message : String(error) } }).catch(() => {});
-  return { amount: 0, created: false, reason: 'the charge could not be saved' };
+  return { amount: 0, created: false, reason: dropped
+    ? "the connection dropped while saving. Check the unit's costs before adding it by hand" : 'the charge could not be saved' };
 }
 
 interface CleanToCharge { id: string; unit_id: string; kind: string; title: string }
@@ -121,6 +128,13 @@ interface ChargeTry { id: string; source?: 'job' | 'unit' | 'table'; price?: { a
 
 interface SavedCharge { id: string; amount: number; deduct_month: string; charge_to: string }
 const SAVED_COLS = 'id, amount, deduct_month, charge_to';
+
+/** This charge's own row is saved: its history line, and the answer. */
+async function chargeSaved(env: Env, session: Session, task: CleanToCharge, day: string, once: ChargeTry, row: Omit<SavedCharge, 'id'>): Promise<CleanCharge> {
+  const amount = Number(row.amount);
+  await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.create', entityTable: 'expenses', entityId: once.id, after: { unitId: task.unit_id, taskId: task.id, category: 'cleaning', amount, source: once.price?.source, chargeTo: row.charge_to } });
+  return { amount, created: true, reason: null, rolledTo: row.deduct_month !== day.slice(0, 7) ? row.deduct_month : null };
+}
 
 async function chargeCleanOnce(env: Env, session: Session, task: CleanToCharge, day: string, once: ChargeTry): Promise<CleanCharge> {
   // The clean's own amount (typed on the job) or the price table's, kept on the job as charged; none set: the old pricing.
@@ -136,11 +150,7 @@ async function chargeCleanOnce(env: Env, session: Session, task: CleanToCharge, 
     else await run(env, 'UPDATE tasks SET amount = ?, cleaner_pay = ? WHERE id = ?', amount, pay, task.id);
     if (amount != null) set = { amount: Number(amount), source: once.source };
   }
-  const saved = async (row: { amount: number; deduct_month: string; charge_to: string }): Promise<CleanCharge> => {
-    const amount = Number(row.amount);
-    await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: 'expense.create', entityTable: 'expenses', entityId: once.id, after: { unitId: task.unit_id, taskId: task.id, category: 'cleaning', amount, source: once.price?.source, chargeTo: row.charge_to } });
-    return { amount, created: true, reason: null, rolledTo: row.deduct_month !== day.slice(0, 7) ? row.deduct_month : null };
-  };
+  const saved = (row: Omit<SavedCharge, 'id'>) => chargeSaved(env, session, task, day, once, row);
   const existing = await one<SavedCharge>(env, `SELECT ${SAVED_COLS} FROM expenses WHERE task_id = ? ORDER BY (id = ?) DESC LIMIT 1`, task.id, once.id);
   // An earlier try of this same charge was saved and only its answer was lost.
   if (existing?.id === once.id) return saved(existing);
