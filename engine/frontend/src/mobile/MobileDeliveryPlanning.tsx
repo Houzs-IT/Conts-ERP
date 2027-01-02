@@ -32,6 +32,7 @@ import { MobileTrackingBanner } from "./MobileTrackingBanner";
 import "./mobile.css";
 import { MobileJobStop, jobRefOf, jobKey, jobLabelOf, useJobProgressMap } from "./MobileJobStop";
 import { userErrorText } from "../lib/error-sentences";
+import { useToday } from "../lib/useToday";
 
 /* ------------------------------------------------------------------ *
  * Mobile Delivery Planning — driver run-sheet screen (v2 job card).
@@ -324,16 +325,16 @@ export function MobileDeliveryPlanning({
   }), [data, progressMap]);
 
   // today / tomorrow local day keys.
+  const today = useToday();
   const { todayKey, tomorrowKey } = useMemo(() => {
-    const now = new Date();
-    const t = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const t = new Date(`${today}T00:00:00`);
     const tm = new Date(t);
     tm.setDate(tm.getDate() + 1);
     return {
       todayKey: dayKey(t.toISOString()),
       tomorrowKey: dayKey(tm.toISOString()),
     };
-  }, []);
+  }, [today]);
 
   // Split into the three day-buckets, each ordered by effective date then doc.
   const buckets = useMemo(() => {

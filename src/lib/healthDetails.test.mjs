@@ -7,7 +7,7 @@ import { register } from 'node:module';
 register('data:text/javascript,' + encodeURIComponent(`export async function resolve(s, c, next) {
   try { return await next(s, c); } catch (e) { if (s.startsWith('.') && !/\\.[a-z]+$/.test(s)) return next(s + '.ts', c); throw e; }
 }`));
-const { buildHealthDetails, errorWords, plainReason, sendHealthDetails, shortAddress, signInsSection } = await import('../../functions/_lib/healthDetails.ts');
+const { backupsSection, buildHealthDetails, databaseSection, errorWords, plainReason, sendHealthDetails, shortAddress, signInsSection } = await import('../../functions/_lib/healthDetails.ts');
 const { onRequestPost } = await import('../../functions/api/system/health/hub-report.ts');
 const { PGlite } = await import('@electric-sql/pglite');
 
@@ -116,6 +116,32 @@ test('a supply chain server closed for maintenance is said, and is not a fault',
   const server = rowOf(sections.services, 'name', 'Supply chain server');
   assert.deepEqual([server.status, server.value], ['not_measured', 'Under maintenance']);
   assert.equal(rowOf(sections.transfers, 'key', 'stock_check').status, 'not_measured');
+});
+
+test("connections, long questions and Supabase's own copy are read; the nightly copy still says it is not read here", async () => {
+  answering(() => Response.json(engineSays));
+  const { database, backups } = (await buildHealthDetails(env, report(), now)).sections;
+  assert.match(rowOf(database, 'name', 'Connections in use').value, /^\d+ of \d+$/);
+  assert.equal(rowOf(database, 'name', 'Questions open over 30 seconds').status, 'ok');
+  assert.equal(rowOf(database, 'name', 'Memory').status, 'not_measured');
+  assert.equal(rowOf(backups, 'name', "Supabase's own running copy").status, 'not_measured', 'this test database keeps none');
+  const server = more => ({ used: 10, most: 60, long: 0, hidden: 0, kept_at: at(0.1), failed_at: at(5), ...more });
+  const copy = more => backupsSection(server(more), at(0));
+  assert.deepEqual([copy({}), copy({ failed_at: at(0) }), copy({ kept_at: at(2), failed_at: null })].map(s => [s.status, s.rows[1].status]), [['not_measured', 'ok'], ['warning', 'warning'], ['warning', 'warning']]);
+  const busy = databaseSection(report(), { state: 'off' }, server({ used: 48, long: 1 }), at(0));
+  assert.deepEqual(['Connections in use', 'Questions open over 30 seconds'].map(name => rowOf(busy, 'name', name).status), ['warning', 'warning']);
+  assert.equal(rowOf(databaseSection(report(), { state: 'off' }, null, at(0)), 'name', 'Connections and long questions').status, 'not_measured');
+});
+
+test('connections of other accounts are counted when Postgres hides what they are doing', async () => {
+  answering(() => Response.json(engineSays));
+  await db.exec('create role plain_reader; set role plain_reader');
+  try {
+    // Without the right to read other accounts, their kind and their state both come back empty.
+    const { database } = (await buildHealthDetails(env, report(), now)).sections;
+    assert.match(rowOf(database, 'name', 'Connections in use').value, /^1 of /);
+    assert.match(rowOf(database, 'name', 'Questions open over 30 seconds').note, /^1 connection could not be looked into/);
+  } finally { await db.exec('reset role'); }
 });
 
 test('sign-ins: many on one account is a warning, without the person', async () => {

@@ -18,6 +18,7 @@ import { statusOf, statusLabel } from '../lib/status';
 import { isCarryRef } from '../lib/carryOver';
 import { useUrlState, SearchBox, MonthStepper, shiftMonth } from './finance/listKit';
 import { DeductionPanel, type DeductionType } from './units/DeductionPanel';
+import { useAtOpening } from '../lib/useToday';
 
 /** Unit report > Deductions (PLAN-deduction-panel.md): the owner workbook's misc deductions sheet for one month. Additional
  *  deductions (owner-paid costs before the operator's share) and owner adjustments (O2, after it), as the statement
@@ -39,7 +40,8 @@ export default function DeductionsPage(): JSX.Element {
   const url = useUrlState();
   const navigate = useNavigate();
   const thisMonth = todayMyt().slice(0, 7);
-  const month = MONTH.test(url.get('month')) ? url.get('month') : thisMonth;
+  const openedOn = useAtOpening(thisMonth);
+  const month = MONTH.test(url.get('month')) ? url.get('month') : openedOn;
   const typeParam = url.get('type');
   const filter: Filter = isType(typeParam) ? typeParam : 'all';
   const q = url.get('q').trim().toLowerCase();

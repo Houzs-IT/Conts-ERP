@@ -10,6 +10,7 @@ import { dateTime, todayMyt } from '../lib/format';
 import { SIGN_IN_METHOD, SIGN_IN_RESULT, deviceOf } from '../lib/signIns';
 import { cx } from '../lib/design-tokens';
 import { DateField } from '../components/inputs';
+import { useFollowing } from '../lib/useToday';
 
 interface SignIn { id: string; userId: string | null; email: string; fullName: string | null; at: string; ip: string | null; userAgent: string | null; result: string; method: string }
 interface Page { data: SignIn[]; total: number; page: number; pageSize: number; notMigrated?: boolean }
@@ -21,8 +22,8 @@ const SIZES = [25, 50, 100];
 export default function UsersSignIns({ people }: { people: { id: string; fullName: string }[] }) {
   const [user, setUser] = useState('');
   const [result, setResult] = useState('');
-  const [from, setFrom] = useState(todayMyt(-29));
-  const [to, setTo] = useState(todayMyt());
+  const [from, setFrom] = useFollowing(todayMyt(-29));
+  const [to, setTo] = useFollowing(todayMyt());
   // The table keeps its page and size in the address under its own prefix (the page also has ?tab=).
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number(params.get('si.page')) || 1);

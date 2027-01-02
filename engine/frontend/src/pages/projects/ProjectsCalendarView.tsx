@@ -10,7 +10,7 @@ import { useStickyFilters } from "../../hooks/useStickyFilters";
 import { useRafCoalescedHover } from "../../hooks/useRafCoalescedHover";
 import { api } from "../../api/client";
 import { ResetFiltersButton } from "../../components/ResetFiltersButton";
-import { cn, todayInAppTz } from "../../lib/utils";
+import { cn } from "../../lib/utils";
 import { composeDefaultProjectName, upcaseLeadingState } from "./projectHelpers";
 import { STATUS_OPTIONS, statusBarStyle } from "./projectStatus";
 import {
@@ -27,6 +27,7 @@ import {
 import { CalendarTaskChip, DayCountBadge, CalendarBarPopover, CalendarTaskPopover, CalendarDayModal } from "./calendarParts";
 import { useProjectsMode } from "./renovation/RenovationRoutes";
 import { RenovationNotionCalendar } from "./renovation/renovationCalendarView";
+import { useToday } from "../../lib/useToday";
 
 const PROJECTS_CALENDAR_FILTER_KEYS = [
   "brand",
@@ -112,14 +113,15 @@ function ExhibitionCalendarView() {
   // monthly anchor; both URL params persist via stickyFilters.
   const mode: CalendarMode =
     params.get("mode") === "week" ? "week" : "month";
-  const monthStr = params.get("month") || "";
+  const today = useToday();
+  const monthStr = params.get("month") || today.slice(0, 7);
   const weekStartStr = params.get("week") || "";
 
   // Stable across hover/popover renders: new Date objects here used to
   // invalidate every downstream calendar projection on each mousemove.
   const calendarWindow = useMemo(
-    () => buildCalendarWindow(mode, monthStr, weekStartStr),
-    [mode, monthStr, weekStartStr],
+    () => buildCalendarWindow(mode, monthStr, weekStartStr || today),
+    [mode, monthStr, weekStartStr, today],
   );
   const { anchor, startDay, endDay, cells, weekCount, totalCells, fromStr, toStr } = calendarWindow;
 
@@ -248,22 +250,8 @@ function ExhibitionCalendarView() {
     return () => window.removeEventListener("resize", measure);
   }, [mode, anchor]);
 
-  const setMode = (next: "month" | "week") => {
-    // When flipping to week mode for the first time, snap the week
-    // anchor to the Monday of "today" so the user lands on the
-    // current week instead of an unrelated one.
-    if (next === "week" && !weekStartStr) {
-      const d = new Date();
-      d.setUTCHours(0, 0, 0, 0);
-      d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-      const yyyy = d.getUTCFullYear();
-      const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
-      const dd = String(d.getUTCDate()).padStart(2, "0");
-      patchParams({ mode: next, week: `${yyyy}-${mm}-${dd}` });
-    } else {
-      patchParams({ mode: next === "month" ? "" : next });
-    }
-  };
+  // No week in the address is this week, so week view opens on the week that holds today.
+  const setMode = (next: "month" | "week") => patchParams({ mode: next === "month" ? "" : next });
 
   // Window: month = 6 weeks (42 cells) from the first Monday on/before
   // the 1st; week = 1 week (7 cells) from the week anchor.
@@ -334,7 +322,6 @@ function ExhibitionCalendarView() {
           return `${fmt(start)} – ${fmt(end)} ${yearSuffix}`;
         })()
       : monthLabel;
-  const today = todayInAppTz();
 
   // Per-week lane-packing. Each project that overlaps a week becomes a
   // single segment for that week (clipped to the visible Sun..Sat range)
@@ -393,14 +380,9 @@ function ExhibitionCalendarView() {
         <button
           onClick={() => {
             if (mode === "week") {
-              const d = new Date();
-              d.setUTCHours(0, 0, 0, 0);
-              d.setUTCDate(d.getUTCDate() - d.getUTCDay());
-              setAnchor(d);
+              patchParams({ week: "" });
             } else {
-              const d = new Date();
-              d.setDate(1);
-              setAnchor(d);
+              patchParams({ month: "" });
             }
           }}
           className="rounded-md border border-border bg-surface px-3 py-1.5 text-[12px] text-ink-secondary transition-colors hover:border-primary/40 hover:text-primary"

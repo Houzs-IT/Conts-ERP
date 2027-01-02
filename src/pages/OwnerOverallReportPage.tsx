@@ -26,6 +26,7 @@ import { PickBox, useBulkPick } from './bulkPaymentPick';
 import { PaidCell, usePaidPick } from './ownerPaidPick';
 import { OwnersInBooksBar, useOwnersInBooks } from './OwnersInBooksBar';
 import { ColumnButtons, FinalCell, LockCell, LockIcon, STAGE_OF, cellTone, useReportLocks, type CellState, type LockMay, type OwnerFinal } from './ownerReportLocks';
+import { useAtOpening, useToday } from '../lib/useToday';
 
 /** /portfolio/owner-report — the overall owner report (the owner workbook's overall report sheet) for one month: every
  *  unit's revenue, deductions, owner payout and the company's gain or loss on it, from GET /api/portfolio/owner-report.
@@ -158,9 +159,11 @@ function Value({ c, v, locked }: { c: Col; v: number; locked?: boolean }) {
 }
 
 export default function OwnerOverallReportPage() {
-  const MONTHS = useMemo(monthOptions, []);
+  const today = useToday();
+  const MONTHS = useMemo(monthOptions, [today]);
+  const openedOn = useAtOpening(MONTHS[0].value);
   const [params, setParams] = useSearchParams();
-  const month = MONTHS.some(o => o.value === params.get('month')) ? params.get('month')! : MONTHS[0].value;
+  const month = MONTHS.some(o => o.value === params.get('month')) ? params.get('month')! : openedOn;
   const { data: answer, loading, error, reload } = useApi<Payload>(`/portfolio/owner-report?month=${month}`);
   /* Only the month asked for. While another month loads, useApi keeps the last answer on screen; finance exported
      December's rows as November that way (14 Dec 2026). The table, totals, locks and both exports wait instead. */
@@ -640,7 +643,7 @@ export default function OwnerOverallReportPage() {
         </>}
         chips={lo !== null || hi !== null ? [{ key: 'range', label: `${range.label}: ${lo ?? 'any'} to ${hi ?? 'any'}`, onRemove: () => { setLo(null); setHi(null); } }] : []}
         date={{ label: 'Month', value: month, presets: MONTHS,
-          onChange: v => setParams(p => { const n = new URLSearchParams(p); if (v === MONTHS[0].value) n.delete('month'); else n.set('month', v); return n; }, { replace: true }) }}
+          onChange: v => setParams(p => { const n = new URLSearchParams(p); if (v === openedOn) n.delete('month'); else n.set('month', v); return n; }, { replace: true }) }}
         onClearAll={() => setSort(null)}
         below={<>
           <Segmented label="Contract" value={contract} onChange={setContract}

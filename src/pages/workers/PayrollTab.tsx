@@ -25,6 +25,7 @@ import { DEPARTMENT_LABEL, departmentOf } from '../../../functions/_lib/hrFields
 import { PayRulesPanel } from './PayRules';
 import { pcbHasFigure } from '../../../functions/_lib/pcb';
 import type { PayslipDoc } from '../../lib/payslipPdf';
+import { useToday } from '../../lib/useToday';
 
 /* ------------------------------------------------------------------ *
  * HR > Employees > Payroll: Hookka's Payroll Processing. The month's pay
@@ -129,6 +130,7 @@ export default function PayrollTab() {
   const [open, setOpen] = useState<PayrollLine | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const today = useToday();
   const period = data?.period ?? todayMyt().slice(0, 7);
   const setMonth = (nextMonth: string) => setParams(current => { const next = new URLSearchParams(current); next.set('month', nextMonth); return next; });
   const lines = data?.lines ?? [];
@@ -231,7 +233,7 @@ export default function PayrollTab() {
                   {figures.length > 0 && <span className="text-meta text-muted-ink">{figures.length} active {figures.length === 1 ? 'worker' : 'workers'} · total salary {rm(sum(f => f.basicSalarySen))} · total pay {rm(sum(totalPay))}</span>}
                 </span>
                 <span className="flex items-center gap-2 flex-wrap">
-                  <MonthSelect value={period} latest={data?.today.slice(0, 7) ?? period} onChange={setMonth} />
+                  <MonthSelect value={period} latest={(data && data.today > today ? data.today : today).slice(0, 7)} onChange={setMonth} />
                   {full && data && canGenerate && (
                     <Button size="sm" variant={stored ? 'secondary' : 'primary'} icon={<Icon name="DollarSign" size="sm" />} disabled={busy} onClick={() => void run()}
                       title={stored ? 'Recompute this month\'s draft payslips from the current hours, salaries and rules. Approved and paid ones stay as they are.' : undefined}>

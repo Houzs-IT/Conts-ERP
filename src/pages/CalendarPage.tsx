@@ -33,6 +33,7 @@ import { movedLine, type CalendarBlock as Block, type CalendarUnit as Unit } fro
 import UnitMonthCalendar from '../components/calendar/UnitMonthCalendar';
 import { useFillHeight } from '../lib/useFillHeight';
 import { go } from '../lib/go';
+import { useToday } from '../lib/useToday';
 
 /** Width of one night column, px (narrower on phones, so a thumb's swipe covers a week). The unit column width is the
  *  CSS variable --unit-col. */
@@ -91,7 +92,6 @@ const SYNC_CHIP: Record<string, { label: string; tone: Tone }> = {
   failed: { label: 'Failed', tone: 'critical' },
 };
 
-const today = new Date(todayMyt());
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 864e5);
 /** Fri and Sat nights: the nights a unit's weekend rate applies to. */
@@ -171,7 +171,7 @@ function CalendarBoard() {
   const setParam = (key: string, value: string | null) => setParams(current => { const next = new URLSearchParams(current); if (value == null) next.delete(key); else next.set(key, value); return next; });
   const phone = usePhone();
   const COL = phone ? PHONE_COL : DESK_COL;
-  const todayIso = iso(today);
+  const todayIso = useToday();
   const legacyWeeks = Math.trunc(Number(params.get('w'))) || 0;
   const startParam = isDay(params.get('start')) ? params.get('start')! : legacyWeeks ? addDaysIso(todayIso, legacyWeeks * SPAN) : null;
   const defaultDays = phone ? 14 : SPAN;
@@ -288,7 +288,7 @@ function CalendarBoard() {
   const span = data ? daysBetween(data.from, data.to) + 1 : wantSpan;
   const dayIndex = (d: string) => Math.round((new Date(d).getTime() - gridStart.getTime()) / 864e5);
   const dayIso = (i: number) => iso(addDays(gridStart, i));
-  const todayIdx = dayIndex(iso(today));
+  const todayIdx = dayIndex(todayIso);
   const days = Array.from({ length: span }, (_, i) => addDays(gridStart, i));
   const months = days.reduce<{ label: string; short: string; count: number }[]>((acc, d) => {
     const label = monthLabel(iso(d), { long: true });

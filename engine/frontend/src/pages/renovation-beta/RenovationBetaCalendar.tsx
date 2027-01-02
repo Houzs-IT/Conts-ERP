@@ -23,6 +23,7 @@ import { BetaSkin, useBetaPreload } from "./BetaWsUi";
 import { motion } from "motion/react";
 import { BetaLoading } from "./BetaLoading";
 import { BetaMotion, SPRING } from "./betaMotion";
+import { useOnNewDay } from "../../lib/useToday";
 
 type CalTab = "design" | "prog" | "mine";
 const TABS: ReadonlyArray<readonly [CalTab, string]> = [["design", "Deadlines"], ["prog", "Progress"], ["mine", "Calendar"]];
@@ -51,6 +52,7 @@ function CalendarScreen(): ReactElement {
   // Each project's Step as the Projects list shows it (same query and key), so a project past Design leaves the deadlines.
   const steps = useQuery(["renovation-beta", "step-sla"], () => simpleApi.boardRows(), []);
   const { toast, show } = useToast();
+  useOnNewDay(() => q.reload());
   const [tab, setTab] = useState<CalTab>("design");
   const [pick, setPick] = useState<Viewing | null>(null);
   const [only, setOnly] = useState<KindFilter>(null);

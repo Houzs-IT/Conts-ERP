@@ -25,6 +25,7 @@ import { usePaymentCorrections, type PaymentCorrectionRow } from './accounting-p
 import { DataTable, type Column } from '../../components/DataTable';
 import { emptyText, ledgerText, monthText, whatChanged } from '../../vendor/scm/lib/payment-corrections-pdf';
 import { userErrorText } from '../../lib/error-sentences';
+import { useFollowing, useToday } from '../../lib/useToday';
 
 const cardStyle = {
   background: 'var(--c-paper, #fff)', border: '1px solid var(--c-line, rgba(34,31,32,0.18))',
@@ -48,8 +49,9 @@ const fmt = (sen: number | null | undefined) => fmtSen(sen);
 const signed = (sen: number) => (sen < 0 ? `−${fmt(-sen)}` : sen > 0 ? `+${fmt(sen)}` : fmt(0));
 
 export const PaymentCorrectionsTab = () => {
-  const months = useMemo(() => recentMonths(), []);
-  const [month, setMonth] = useState(months[0]);
+  const today = useToday();
+  const months = useMemo(() => recentMonths(new Date(`${today}T00:00:00`)), [today]);
+  const [month, setMonth] = useFollowing(months[0]!);
   const [who, setWho] = useState<string>('');
   const q = usePaymentCorrections(month);
 

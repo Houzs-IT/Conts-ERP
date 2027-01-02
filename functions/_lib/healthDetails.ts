@@ -229,7 +229,12 @@ export function errorsSection(check: Check | undefined, own: ScreenError[] | nul
   };
 }
 
-export function databaseSection(report: Report, engine: EngineAnswer, readAt: string): DetailSection {
+/** What Postgres says of itself. `hidden`: connections of another account, whose questions it does not show us. */
+export interface ServerNow { used: number; most: number; long: number; hidden: number; kept_at: string | null; failed_at: string | null }
+
+const CONNECTIONS_WARNING = 0.8;
+
+export function databaseSection(report: Report, engine: EngineAnswer, server: ServerNow | null, readAt: string): DetailSection {
   const size = report.checks.find(c => c.key === 'db_size');
   const e = engine.state === 'read' ? engine.health : null;
   const slow = (ms: number) => (ms >= SLOW_MS ? 'warning' : 'ok') as DetailStatus;
@@ -243,12 +248,16 @@ export function databaseSection(report: Report, engine: EngineAnswer, readAt: st
     ...(engine.state === 'off' ? [] : e
       ? [answered('Supply chain data', e.data.ok, e.data.ms), answered('Supply chain photos', e.files.ok, e.files.ms)]
       : [notRead('Supply chain data', 'The supply chain server did not answer')]),
-    notRead('Memory, connections and long questions', 'The Conts ERP does not read these. They are on the Supabase page of the database'),
+    ...(server ? [
+      { name: 'Connections in use', status: (server.used >= server.most * CONNECTIONS_WARNING ? 'warning' : 'ok') as DetailStatus, value: `${server.used} of ${server.most}`, note: 'A warning from 80%', read_at: readAt },
+      { name: 'Questions open over 30 seconds', status: (server.long ? 'warning' : 'ok') as DetailStatus, value: String(server.long), note: server.hidden ? `${plural(server.hidden, 'connection')} could not be looked into, so there may be more` : '', read_at: readAt },
+    ] : [notRead('Connections and long questions', 'Could not be read')]),
+    notRead('Memory', 'The Conts ERP does not read this. It is on the Supabase page of the database'),
   ]);
   const wrong = rows.find(r => RANKS[r.status] >= RANKS.warning);
   return {
     status: worst(rows.map(r => r.status)), read_at: readAt, total: rows.length, rows,
-    summary: wrong ? `${wrong.name}: ${wrong.value}` : `Answering in ${report.db.latency_ms} ms. Memory and connections are not read`,
+    summary: wrong ? `${wrong.name}: ${wrong.value}` : `Answering in ${report.db.latency_ms} ms. Memory is not read`,
   };
 }
 
@@ -295,10 +304,24 @@ export function signInsSection(found: SignInCount[] | null, readAt: string): Det
   };
 }
 
-export const backupsSection = (): DetailSection => ({
-  status: 'not_measured', summary: 'The nightly copy runs on GitHub and The Conts ERP does not read its result', read_at: null, total: 1,
-  rows: [{ name: 'Nightly copy of the database', status: 'not_measured', note: 'See it on GitHub: Actions, Nightly database backup', last_at: null }],
-});
+const COPY_LATE = 60 * 60_000;
+
+/** Supabase's own copy is real, and it is gone if the Supabase account is: it never stands in for the nightly one. */
+export function backupsSection(server: ServerNow | null, readAt: string): DetailSection {
+  const failing = !!server?.failed_at && (!server.kept_at || server.failed_at > server.kept_at);
+  const late = !!server?.kept_at && Date.parse(readAt) - Date.parse(server.kept_at) > COPY_LATE;
+  const status: DetailStatus = failing || late ? 'warning' : server?.kept_at ? 'ok' : 'not_measured';
+  const note = failing ? 'The last try to keep the changes failed' : late ? 'No change was kept for over an hour'
+    : server?.kept_at ? 'Changes are kept as they happen, inside Supabase. How many days it goes back is not measured here' : 'Could not be read';
+  return {
+    status: worst([status, 'not_measured']), read_at: readAt, total: 2,
+    summary: status === 'warning' ? `Supabase's own running copy: ${note}` : 'The nightly copy runs on GitHub. IT Support reads its result itself: see Backup: The Conts, under IT Support',
+    rows: [
+      { name: 'Nightly copy of the database', status: 'not_measured', note: 'Read by IT Support itself: see Backup: The Conts, under IT Support', last_at: null },
+      { name: "Supabase's own running copy", status, note, last_at: server?.kept_at ?? null },
+    ],
+  };
+}
 
 // --- the reads: short, limited in time, and none at all while the database is slow ---
 
@@ -313,6 +336,18 @@ async function limited<T>(env: Env, what: string, read: (tx: Env) => Promise<T>)
     return null;
   }
 }
+
+// Without the right to read other accounts, Postgres leaves the kind and the state of their connections empty: they still count.
+const readServer = async (env: Env): Promise<ServerNow | null> => {
+  const [row] = await all<Omit<ServerNow, 'kept_at' | 'failed_at'> & { kept_at: string | Date | null; failed_at: string | Date | null }>(env, `
+    SELECT count(*)::int AS used, current_setting('max_connections')::int AS most,
+           (count(*) FILTER (WHERE state <> 'idle' AND xact_start < now() - interval '30 seconds'))::int AS long,
+           (count(*) FILTER (WHERE state IS NULL))::int AS hidden,
+           (SELECT last_archived_time FROM pg_stat_archiver) AS kept_at, (SELECT last_failed_time FROM pg_stat_archiver) AS failed_at
+    FROM pg_stat_activity WHERE datid IS NOT NULL AND (backend_type = 'client backend' OR backend_type IS NULL)`);
+  const iso = (v: string | Date | null) => (v ? new Date(v).toISOString() : null);
+  return row ? { ...row, kept_at: iso(row.kept_at), failed_at: iso(row.failed_at) } : null;
+};
 
 const readJobFailures = (env: Env, now: number) => all<JobFailure>(env, `
   SELECT entity_id AS job, count(*)::int AS n, (count(*) FILTER (WHERE occurred_at >= ?))::int AS day, max(occurred_at) AS last_at,
@@ -382,6 +417,7 @@ export async function buildHealthDetails(env: Env, report: Report, now = Date.no
   const errors = await read('screen errors', tx => readErrors(tx, now));
   const work = await read('work that failed', tx => readWorkFailures(tx, now));
   const signIns = await read('sign-ins', tx => readSignIns(tx, now));
+  const server = await read('the database server', readServer);
   const engine = await asking;
   const check = (key: string) => report.checks.find(c => c.key === key);
   const transfers = transfersSection(report, messages?.counts ?? null, queue === 'off' ? 'off' : queue?.counts ?? null, engine, now);
@@ -392,8 +428,8 @@ export async function buildHealthDetails(env: Env, report: Report, now = Date.no
       transfers,
       transfer_items: itemsSection(messages && [...messages.items, ...(queue === 'off' ? [] : queue?.items ?? [])], engine, transfers, readAt),
       errors: errorsSection(check('screens'), errors, work, engine, readAt),
-      backups: backupsSection(),
-      database: databaseSection(report, engine, readAt),
+      backups: backupsSection(server, readAt),
+      database: databaseSection(report, engine, server, readAt),
       services: servicesSection(env, report, engine, readAt),
       sign_ins: signInsSection(signIns, readAt),
     },

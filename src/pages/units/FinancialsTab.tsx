@@ -5,6 +5,7 @@ import { Select } from '../../components/Select';
 import Icon from '../../components/Icon';
 import { useApi } from '../../lib/useApi';
 import { monthLabel, todayMyt } from '../../lib/format';
+import { useAtOpening } from '../../lib/useToday';
 import { PnlTable, type PnlRow } from './PnlTable';
 
 interface Payload { month: string; current: boolean; closed: boolean; pnl: PnlRow[] | null; companyPnl: PnlRow[] | null }
@@ -18,10 +19,10 @@ const shift = (ym: string, by: number) => {
 /** The month the Financials tab shows (?fmonth=, this month by default), with a stepper and a month picker. */
 export function useFinancialMonth(): [string, (m: string) => void] {
   const [params, setParams] = useStepParams();
-  const now = todayMyt().slice(0, 7);
+  const openedOn = useAtOpening(todayMyt().slice(0, 7));
   const raw = params.get('fmonth');
-  const month = raw && /^\d{4}-\d{2}$/.test(raw) ? raw : now;
-  const set = (month: string) => setParams(current => { const next = new URLSearchParams(current); if (month === now) next.delete('fmonth'); else next.set('fmonth', month); return next; });
+  const month = raw && /^\d{4}-\d{2}$/.test(raw) ? raw : openedOn;
+  const set = (month: string) => setParams(current => { const next = new URLSearchParams(current); if (month === openedOn) next.delete('fmonth'); else next.set('fmonth', month); return next; });
   return [month, set];
 }
 

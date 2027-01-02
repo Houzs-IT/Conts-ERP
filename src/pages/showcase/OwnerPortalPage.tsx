@@ -13,6 +13,7 @@ import { OwnerPhone } from './OwnerPhone';
 import { sampleOwner, monthShift, occupancy, STATUS_WORD, UNITS, OWNER, MANAGER, GUARANTEE, type SampleCase, type SampleStatement } from './sampleOwner';
 import './showcase.css';
 import './owner-portal.css';
+import { useFollowing } from '../../lib/useToday';
 
 const PAGES = [['listings', 'My listings'], ['calendar', 'Calendar'], ['reviews', 'Reviews'], ['perf', 'Performance'], ['service', 'Service cases'], ['payments', 'Payments'], ['support', 'Support']] as const;
 type Page = typeof PAGES[number][0];
@@ -43,7 +44,7 @@ export default function OwnerPortalPage() {
   const setParam = (k: string, v: string | null) => setParams(prev => { const n = new URLSearchParams(prev); if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true });
   const [unit, setUnit] = useState('all');
   const [calUnit, setCalUnit] = useState('u0');
-  const [month, setMonth] = useState(today.slice(0, 7));
+  const [month, setMonth] = useFollowing(today.slice(0, 7));
   const [sel, setSel] = useState<CalendarStay | null>(null);
   const [preview, setPreview] = useState<Listing | null>(null);
   const [caseId, setCaseId] = useState<string | null>(null);
