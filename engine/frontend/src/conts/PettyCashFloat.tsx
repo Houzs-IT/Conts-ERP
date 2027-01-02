@@ -16,7 +16,7 @@ import { useConfirm } from "../vendor/scm/components/ConfirmDialog";
 import { useAuth } from "../auth/AuthContext";
 import { fmtSenPlain, fmtDate } from "../vendor/shared/format";
 import { RECEIPT_STATUS, financeReceiptFileUrl, pettyPath, useFinanceAction, useFloatReceipts, type ClaimLine, type Receipt } from "./claimsQueries";
-import { FileButtons, Money, useChooseBank, usePettyOptions } from "./ClaimsParts";
+import { FileButtons, Money, thisMonth, useChooseBank, usePettyOptions } from "./ClaimsParts";
 import { useLineDepartmentLabel } from "./SubDepartmentSelect";
 import { exportPettyCash } from "./pettyCashExport";
 import { FormalInvoiceControl, formalInvoiceLine } from "./FormalInvoiceControl";
@@ -25,7 +25,6 @@ import { SplitClaimDialog } from "./SplitClaimDialog";
 import { useProjectOptions } from "./projectLimitQueries";
 import styles from "../pages/scm/SalesOrderDetail.module.css";
 import { userErrorText } from "../lib/error-sentences";
-import { useFollowing, useToday } from "../lib/useToday";
 
 const ringgitToSen = (v: string): number | null => {
   const n = Number(v.replace(/[,\s]/g, "").replace(/^RM/i, ""));
@@ -38,7 +37,7 @@ const eachOnce = (said: (string | null | undefined)[]): string => [...new Set(sa
 
 export function PettyCashFloat() {
   const { id = "" } = useParams();
-  const [month, setMonth] = useFollowing(useToday().slice(0, 7));
+  const [month, setMonth] = useState(thisMonth());
   const q = useFloatReceipts(id, month);
   const opts = usePettyOptions();
   const deptLabel = useLineDepartmentLabel();

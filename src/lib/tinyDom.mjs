@@ -33,6 +33,8 @@ export function installTinyDom() {
     removeEventListener() {}
   }
   class TinyElement extends TinyNode {
+    querySelector() { return null; }
+    querySelectorAll() { return []; }
     attributes = {};
     style = { setProperty: ignore };
     namespaceURI = "http://www.w3.org/1999/xhtml";

@@ -53,6 +53,10 @@ export function useFollowing<T extends string | number>(current: T): [T, (next: 
   })];
 }
 
+/** What was current when the page opened. For a page that locks, makes final, pays or bills the month on screen: that
+ *  month never changes by itself under somebody's work. */
+export const useAtOpening = <T>(current: T): T => useState(current)[0];
+
 /** Reads again when the day turns, for a page whose "today" comes from the server under a path that does not name it. */
 export function useOnNewDay(readAgain: () => void) {
   const today = useToday();
