@@ -1388,6 +1388,8 @@ trips.get('/:id/locations/latest', async (c) => {
   return c.json({ locations: latestPerDriver((data ?? []) as Array<Record<string, unknown>>) });
 });
 
+const ACTIVE_PING_WINDOW = 500;
+
 /* GET /trips/active/locations — board-level: the latest position per driver
    across every IN_PROGRESS trip, for the Delivery-Planning / Trips overview map.
    Read-only, scoped to the caller's allowed companies (cross-company like the
@@ -1409,13 +1411,22 @@ trips.get('/active/locations', async (c) => {
   const tripIds = visible.map((r) => dual<string>(r as Record<string, unknown>, 'id')).filter(Boolean);
   if (tripIds.length === 0) return c.json({ locations: [] });
 
-  // Newest-first window over just those trips; latestPerDriver collapses it to
-  // one row per (trip, driver).
-  const { data, error } = await sb.from('trip_locations')
-    .select(LOCATION_COLS).in('trip_id', tripIds)
-    .order('recorded_at', { ascending: false });
-  if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
-  return c.json({ locations: latestPerDriver((data ?? []) as Array<Record<string, unknown>>) });
+  // The newest pings of those trips, a bounded window at a time: a phone writes one every ~25s and the map asks every
+  // 15s, so the whole log is never read. A trip the full window did not reach (its phone has been quiet longer than the
+  // others') is asked for again without the trips already found, so every live trip is on the map.
+  const found: Array<Record<string, unknown>> = [];
+  for (let left = tripIds; left.length > 0;) {
+    const { data, error } = await sb.from('trip_locations')
+      .select(LOCATION_COLS).in('trip_id', left)
+      .order('recorded_at', { ascending: false }).limit(ACTIVE_PING_WINDOW);
+    if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
+    const rows = (data ?? []) as Array<Record<string, unknown>>;
+    found.push(...rows);
+    if (rows.length < ACTIVE_PING_WINDOW) break;
+    const reached = new Set(rows.map((r) => dual<string>(r, 'trip_id')));
+    left = left.filter((id) => !reached.has(id));
+  }
+  return c.json({ locations: latestPerDriver(found) });
 });
 
 export default trips;

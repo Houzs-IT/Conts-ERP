@@ -84,3 +84,47 @@ describe('GET /trips?mine=1', () => {
     expect(await listed(OFFICE_WHO_DRIVES, '&mine=1')).toEqual(['t-chong']);
   });
 });
+
+describe('GET /trips/active/locations', () => {
+  const pingsOf = (trip: string, driver: string, n: number, newest: string) => Array.from({ length: n }, (_, i) => ({
+    id: `${trip}-${i}`, trip_id: trip, driver_id: driver, lat: 3, lng: 101, accuracy_m: 5, company_id: 1,
+    recorded_at: new Date(Date.parse(newest) - i * 25_000).toISOString(),
+  }));
+
+  it('shows every live trip and never reads the whole ping log', async () => {
+    tables.trip_locations = [
+      ...pingsOf('t-ali', 'd-ali', 3000, '2026-12-30T08:00:00Z'),
+      ...pingsOf('t-bala', 'd-bala', 2, '2026-12-28T08:00:00Z'),
+    ];
+    const sb = fakeSb(tables) as unknown as { from: (t: string) => { select: (c: string) => unknown } };
+    let read = 0;
+    const counted = { from: (t: string) => {
+      const q = sb.from(t);
+      if (t !== 'trip_locations') return q;
+      const wrap = (b: object): object => new Proxy(b, { get(o, k) {
+        const v = Reflect.get(o, k) as unknown;
+        if (typeof v !== 'function') return v;
+        if (k === 'then') return (ok: (r: { data: unknown[] }) => unknown, no: unknown) =>
+          (v as (...a: unknown[]) => unknown).call(o, (r: { data: unknown[] }) => { read += r.data.length; return ok(r); }, no);
+        return (...a: unknown[]) => { const r = (v as (...x: unknown[]) => unknown).apply(o, a); return typeof r === 'object' && r ? wrap(r) : r; };
+      } });
+      return wrap(q);
+    } };
+    const a = new Hono<{ Bindings: Env; Variables: Variables }>();
+    a.use('*', async (c, next) => {
+      c.set('companyId', 1 as Variables['companyId']);
+      c.set('allowedCompanyIds', [1] as Variables['allowedCompanyIds']);
+      c.set('supabase', counted as unknown as SupabaseClient);
+      c.set('houzsUser', OWNER as unknown as Variables['houzsUser']);
+      await next();
+    });
+    a.route('/trips', trips);
+    const res = await a.request('/trips/active/locations');
+    const { locations } = (await res.json()) as { locations: Array<{ tripId: string; recordedAt: string }> };
+    expect(locations.map((l) => [l.tripId, l.recordedAt])).toEqual([
+      ['t-ali', '2026-12-30T08:00:00.000Z'], ['t-bala', '2026-12-28T08:00:00.000Z'],
+    ]);
+    expect(read).toBeGreaterThan(0);
+    expect(read).toBeLessThan(1000);
+  });
+});
