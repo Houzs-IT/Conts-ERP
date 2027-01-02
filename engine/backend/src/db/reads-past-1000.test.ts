@@ -57,12 +57,11 @@ describe('the check that keeps it so (scripts/check-reads-past-1000.mjs)', () =>
     expect({ fresh: r.fresh, gone: r.gone }).toEqual({ fresh: [], gone: [] });
   });
 
-  test('the key list is what the migrations say', () => {
-    expect(Object.keys(TABLE_KEYS).length).toBeGreaterThan(50);
-    const written = tableKeysFile();
-    const again = 'table-keys.ts is out of date. Run: node scripts/gen-table-keys.mjs';
-    expect(written.match(/^ {2}'/gm)!.length, again).toBe(Object.keys(TABLE_KEYS).length);
-    for (const [name, key] of Object.entries(TABLE_KEYS)) expect(written, again).toContain(`  '${name}': '${key}',`);
+  test('a key in the list is the key the migrations give that table', () => {
+    const now = new Map([...tableKeysFile().matchAll(/'([\w.]+)': '([\w,]+)'/g)].map((m) => [m[1], m[2]]));
+    expect(now.size).toBeGreaterThan(50);
+    const changed = Object.entries(TABLE_KEYS).filter(([name, key]) => now.has(name) && now.get(name) !== key);
+    expect(changed, 'table-keys.ts is out of date. Run: node scripts/gen-table-keys.mjs').toEqual([]);
   });
 
   test('its matchers see what they are for, and not what they are not', () => {

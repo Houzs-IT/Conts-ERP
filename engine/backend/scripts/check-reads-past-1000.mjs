@@ -9,12 +9,13 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { tableKeysFile } from './gen-table-keys.mjs';
 
-export { tableKeysFile };
+export { tableKeysFile } from './gen-table-keys.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TREES = ['src'];
+// Written by scripts/gen-table-keys.mjs: run it when a table is added.
+const KEYS = 'src/db/table-keys.ts';
 const CLIENTS = ['src/db/complete-client.ts'];
 export const BASELINE = [
   // A batch the next run carries on from.
@@ -55,7 +56,7 @@ export function compare(found, baseline) {
 }
 
 export function check() {
-  const tables = new Set([...tableKeysFile().matchAll(/'\w+\.(\w+)':/g)].map((m) => m[1]));
+  const tables = new Set([...readFileSync(path.join(ROOT, KEYS), 'utf8').matchAll(/'\w+\.(\w+)':/g)].map((m) => m[1]));
   const all = TREES.flatMap((t) => files(path.join(ROOT, t)));
   if (all.length < 50) throw new Error(`only ${all.length} files found: nothing was checked`);
   const found = all.flatMap((p) => {
