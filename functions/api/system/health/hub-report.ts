@@ -1,15 +1,16 @@
-import { type Env, json, fail } from '../../../_lib/db';
+import { type Env, afterResponse, json, fail } from '../../../_lib/db';
 import { timingSafeEqualStr } from '../../../_lib/auth';
 import { measureHealth } from '../../../_lib/systemHealth';
 import { alertOnChanges } from '../../../_lib/healthAlerts';
+import { sendHealthDetails } from '../../../_lib/healthDetails';
 
 /** POST /api/system/health/hub-report — measure the live health here, on the website, and send it to the Houzs
  *  IT Hub. Called every 5 minutes by the cron worker (hubHealthReport), never by a person: the caller proves
  *  itself with Conts's IT Hub key, which both hold. Measured here rather than in the worker because the
  *  website is the one holding the mail key and the Channex secret the checks look for, and the address the
  *  Channex callback is registered against. Answers what happened; never throws. */
-/** When the running version was published: the build time vite writes to /version.json (vite.config.ts), the same
- *  date the System health page shows as "this version published". Null when it cannot be read. */
+/** When the running version was published: the build time vite writes to /version.json (vite.config.ts), as
+ *  IT Support shows it. Null when it cannot be read. */
 async function publishedAt(env: Env, request: Request): Promise<string | null> {
   try {
     const res = await env.ASSETS?.fetch(new URL('/version.json', request.url));
@@ -20,7 +21,7 @@ async function publishedAt(env: Env, request: Request): Promise<string | null> {
   }
 }
 
-export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, waitUntil }) => {
   // The key is checked before anything about this site is said, so a caller without it learns nothing.
   const key = (env.IT_HUB_API_KEY ?? '').trim();
   const given = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
@@ -44,6 +45,8 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
       console.error('IT Hub refused the health report', res.status);
       return json({ sent: false, status: res.status, ok: report.ok }, 502);
     }
+    // The lists behind the report go after this answer, so nothing in them can hold up or fail the report.
+    void afterResponse(waitUntil, () => sendHealthDetails(env, { base, key }, report));
     return json({ sent: true, ok: report.ok, alerts, checks: report.checks.map(c => `${c.label} ${c.status}`) });
   } catch (e) {
     console.error('Health report not sent', e instanceof Error ? e.message : e);

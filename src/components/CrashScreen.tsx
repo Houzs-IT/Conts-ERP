@@ -1,10 +1,11 @@
 import { Component, type ReactNode } from 'react';
 import { Button } from './Button';
 
-/** A newer deploy removed the files this tab was built against (React.lazy then gets no module). */
+/** A newer deploy removed the files this tab was built against (React.lazy then gets no module, which Chrome words as
+ *  "reading 'default'" and Safari as "e._result.default"). */
 export function isStaleBuildError(error: unknown) {
   const msg = String((error as { message?: string })?.message ?? error ?? '');
-  return /dynamically imported module|Importing a module script failed|ChunkLoadError|error loading dynamically imported module|reading 'default'/i.test(msg);
+  return /dynamically imported module|Importing a module script failed|ChunkLoadError|error loading dynamically imported module|reading 'default'|_result\.default/i.test(msg);
 }
 
 interface Props { children: ReactNode; /** Shown inside the app shell: a page-sized message, the sidebar stays. */ inline?: boolean }

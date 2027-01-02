@@ -12,7 +12,7 @@ import { historyView } from '../../../_lib/auditView';
 export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
-  if (!session.manage) return fail('FORBIDDEN', 'System health is visible to management, finance and operations managers.', 403);
+  if (!session.manage) return fail('FORBIDDEN', 'History is visible to management, finance and operations managers.', 403);
 
   const url = new URL(request.url);
   const range = url.searchParams.get('range') ?? '7d';

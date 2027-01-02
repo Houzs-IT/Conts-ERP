@@ -24,6 +24,7 @@ export const STAFF_ROUTE_PATTERNS = [
   "/assistant",
   "/ai-actions",
   "/system-health",
+  "/audit-trail",
   "/autocount-sync",
   "/renovation/projects",
   "/renovation/calendar",

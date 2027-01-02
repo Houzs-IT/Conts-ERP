@@ -33,6 +33,7 @@
 import { Hono } from 'hono';
 import type { Env } from '../../types';
 import type { Variables } from '../env';
+import { recordAi, requestAiTag } from '../../services/aiUsage';
 import { supabaseAuth } from '../middleware/auth';
 
 export const scanLorryInvoice = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -301,7 +302,7 @@ scanLorryInvoice.post('/extract', async (c) => {
   let errorMsg: string | null = null;
 
   try {
-    const resp = await fetch(ANTHROPIC_URL, {
+    const resp = await recordAi(requestAiTag(c, 'lorry_invoice_read', CLAUDE_MODEL), fetch(ANTHROPIC_URL, {
       /* One document, one shot, an operator waiting. 110s matches scan-so's
          own ceiling and sits under the frontend's 120s scan allowance. */
       signal: AbortSignal.timeout(110_000),
@@ -324,7 +325,7 @@ scanLorryInvoice.post('/extract', async (c) => {
           ],
         }],
       }),
-    });
+    }));
 
     const bodyText = await resp.text();
     if (!resp.ok) {

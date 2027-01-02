@@ -13,15 +13,15 @@ const systemPaths = side => navFor('management', true)
   .flatMap(group => group.items.flatMap(item => [item.path, ...(item.children ?? []).map(child => child.path)]))
   .filter(Boolean);
 
-test('My account, Users and roles and System health keep whichever side the person is on', () => {
-  for (const path of ['/account', '/system/users', '/system/health']) {
+test('My account, Users and roles, History and Messages not sent keep whichever side the person is on', () => {
+  for (const path of ['/account', '/system/users', '/system/audit', '/system/messages-not-sent']) {
     assert.equal(workspaceOf(path), null, path);
   }
 });
 
-test('Dream Crafter System holds Users and roles, System health and a Settings with only My account', () => {
+test('Dream Crafter System holds Users and roles, History and a Settings with only My account', () => {
   const dreamCrafterSystem = systemPaths('supply');
-  for (const path of ['/system/users', '/system/health', '/account']) assert.ok(dreamCrafterSystem.includes(path), path);
+  for (const path of ['/system/users', '/system/audit', '/system/messages-not-sent', '/account']) assert.ok(dreamCrafterSystem.includes(path), path);
   for (const path of ['/system/integrations', '/system/ai-connector', '/notifications', '/system/settings/company']) {
     assert.ok(!dreamCrafterSystem.includes(path), path);
   }
@@ -29,6 +29,22 @@ test('Dream Crafter System holds Users and roles, System health and a Settings w
     ?.items.find(item => item.key === 'settings');
   assert.deepEqual(dreamCrafterSettings?.children?.map(tab => tab.key), ['myAccount']);
   assert.equal(dreamCrafterSettings?.label, 'My account');
+});
+
+test('System health is on no menu: it is in IT Support; its old address opens for everyone and says so', () => {
+  for (const side of ['rental', 'supply']) assert.ok(!systemPaths(side).includes('/system/health'), side);
+  assert.equal(closedTo('/system/health', { health: 'none', finance: 'none' }), false);
+});
+
+test('Messages not sent opens for Finance, whom the bell tells, and for whoever has History', () => {
+  const at = (finance, health) => {
+    const access = { finance, health };
+    const onMenu = navFor('operations_staff', true, access).some(group => group.items.some(item => item.key === 'messagesNotSent'));
+    return [onMenu, !closedTo('/system/messages-not-sent', access), !closedTo('/system/audit', access)];
+  };
+  assert.deepEqual(at('view', 'none'), [true, true, false]);
+  assert.deepEqual(at('none', 'view'), [true, true, true]);
+  assert.deepEqual(at('none', 'none'), [false, false, false]);
 });
 
 test('one-side screens still switch the sidebar to their side', () => {

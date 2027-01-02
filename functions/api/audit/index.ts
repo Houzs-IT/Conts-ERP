@@ -3,18 +3,7 @@ import { isOnTask } from '../../_lib/taskCleaners';
 import { requireSession, isFieldRole, hasColumn } from '../../_lib/auth';
 import { levelsFor } from '../../_lib/access';
 import { historyView } from '../../_lib/auditView';
-
-
-/** The area (functions/_lib/access.ts) whose records each history belongs to: a role that cannot open the
- *  area cannot read the history of its records either. Tables not listed are management and finance only. */
-const ENTITY_AREA: Record<string, string> = {
-  reservations: 'reservations', guests: 'guests',
-  units: 'properties', properties: 'properties', access_credentials: 'properties',
-  tasks: 'cleaning', maintenance_issues: 'maintenance', cleaners: 'cleaning', maintenance_task_types: 'maintenance',
-  owners: 'owners', owner_contracts: 'contracts', owner_adjustments: 'owners',
-  owner_statements: 'finance', payouts: 'finance', expenses: 'finance', issued_documents: 'finance',
-  users: 'users', role_access: 'users', access_rules: 'users', departments: 'users',
-};
+import { ENTITY_AREA } from '../../_lib/entityArea';
 
 const isDay = (d: string | null): d is string => !!d && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d));
 const parse = (s: string | null) => { if (!s) return null; try { return JSON.parse(s); } catch { return s; } };
@@ -81,7 +70,7 @@ export const onRequestGet: PagesFunction<Env> = async ({ request, env }) => {
     mayRead = (t, id) => fieldOwns(env, session.userId, t, id);
   } else {
     const levels = await levelsFor(env, session);
-    // The whole trail, and records that belong to no area, follow System health (management and the finance and operations manager rules).
+    // The whole trail, and records that belong to no area, follow History (area `health`: management and the finance and operations manager rules).
     mayRead = async t => { const area = ENTITY_AREA[t]; return levels[area ?? 'health'] !== 'none'; };
   }
   if (!main) {

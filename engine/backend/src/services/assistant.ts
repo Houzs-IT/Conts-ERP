@@ -25,7 +25,8 @@
 // ---------------------------------------------------------------------------
 
 import type { Env } from '../types';
-import { askAgentBrain, askAgentBrainWithTools, type AgentBrainUsageSink } from './agent-brain';
+import { AGENT_BRAIN_MODEL, askAgentBrain, askAgentBrainWithTools, type AgentBrainUsageSink } from './agent-brain';
+import { jobAiTag, type AiUsageTag } from './aiUsage';
 import {
   allowedCapabilityKeys,
   redactFacts,
@@ -214,6 +215,8 @@ export async function askAssistant(
      the briefs don't cover — scoped to exactly this caller's companies. Absent (a
      headless caller, or tests) → the proven single-shot path, unchanged. */
   companyCtx?: CompanyScopeCtx,
+  /* Who the calls are recorded for; the route passes its request's tag. */
+  usage: AiUsageTag = jobAiTag(env, 'assistant', AGENT_BRAIN_MODEL),
 ): Promise<AssistantAnswer> {
   const apiKey = env.ANTHROPIC_API_KEY;
   const text = (message ?? '').trim();
@@ -233,6 +236,7 @@ export async function askAssistant(
       payload: { question: text || 'Read the attached file and summarise what matters for our operations.' },
       maxTokens: 700,
       usageSink,
+      usage,
       contentBlocks: contentBlocks as Array<Record<string, unknown>>,
     });
     return { answer: worded?.trim() || 'I could not read that file just now. Please try again.', agents: [], degraded: !worded };
@@ -248,6 +252,7 @@ export async function askAssistant(
       payload: { question: text, agents: CAPABILITIES.map((c) => ({ key: c.key, answers: c.answers })) },
       maxTokens: 200,
       usageSink,
+      usage,
     });
     if (routed) {
       const decision = parseRouterDecision(routed, AGENT_FAMILIES, CAPABILITIES.map((c) => c.key));
@@ -313,6 +318,7 @@ ${ASSISTANT_TOOLS_GUIDANCE}`,
       maxTokens: 600,
       maxTurns: 5,
       usageSink,
+      usage,
     });
     if (worded) {
       const merged = [...agents];
@@ -330,6 +336,7 @@ ${ASSISTANT_TOOLS_GUIDANCE}`,
     payload,
     maxTokens: 500,
     usageSink,
+    usage,
   });
   if (!worded) {
     return { answer: 'I could not reach the AI service just now. The agent console still has the underlying findings.', agents, degraded: true };

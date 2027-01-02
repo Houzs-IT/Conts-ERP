@@ -14,6 +14,7 @@ const ClosedScreen = lazyPage(() => import('./components/ClosedScreen'));
 import { HOME, firstOpenPath, homeFor, screenClosed, switchedOff } from './lib/navigation';
 import { setNavigate } from './lib/go';
 import { BootScreen, PageShown, PageSkeleton } from './components/Loading';
+import { setUpgradeSeat } from '../engine/frontend/src/conts/system-upgrade/start';
 import { isQuoteAddress, rememberAiConnect } from './lib/aiConnectReturn';
 
 /** react-router (ERP convention) with route-level code splitting — every page is
@@ -87,7 +88,9 @@ const UsersPage = lazyPage(() => import('./pages/UsersPage'));
 const CategoryAccessPage = lazyPage(() => import('./pages/CategoryAccessPage'));
 const IntegrationsPage = lazyPage(() => import('./pages/IntegrationsPage'));
 const HostPlatformImportPage = lazyPage(() => import('./pages/HostPlatformImportPage'));
-const SystemHealthPage = lazyPage(() => import('./pages/SystemHealthPage'));
+const HistoryPage = lazyPage(() => import('./pages/HistoryPage'));
+const MessagesNotSentPage = lazyPage(() => import('./pages/MessagesNotSentPage'));
+const SystemHealthMovedPage = lazyPage(() => import('./pages/SystemHealthMovedPage'));
 const ItSupportPage = lazyPage(() => import('./pages/ItSupportPage'));
 const MeetingsPage = lazyPage(() => import('./pages/MeetingsPage'));
 const MeetingBookPage = lazyPage(() => import('./pages/MeetingBookPage'));
@@ -252,9 +255,13 @@ function OwnerProfileRoute() {
   return <OwnerProfilePage ownerId={decodeURIComponent(id)} />;
 }
 
+const FIELD_ROLES: ReadonlySet<string> = new Set(['housekeeper', 'technician', 'renovator']);
+
 function Routed() {
   const { user, loading } = useSession();
   const location = useLocation();
+  const role = user?.role;
+  useEffect(() => setUpgradeSeat(!role ? null : role === 'owner' ? 'owner' : FIELD_ROLES.has(role) ? 'field' : 'staff'), [role]);
 
   if (loading) return <BootScreen />;
 
@@ -427,8 +434,9 @@ function Routed() {
         <Route path="/system/integrations/hostplatform" element={<HostPlatformImportPage />} />
         <Route path="/settings" element={<SettingsHome />} />
         <Route path="/system/settings/:section?" element={<SettingsPage />} />
-        <Route path="/system/audit" element={<Navigate to="/system/health" replace />} />
-        <Route path="/system/health" element={<SystemHealthPage />} />
+        <Route path="/system/audit" element={<HistoryPage />} />
+        <Route path="/system/messages-not-sent" element={<MessagesNotSentPage />} />
+        <Route path="/system/health" element={<SystemHealthMovedPage />} />
         <Route path="/system/ai-connector" element={<AiConnectorPage />} />
         <Route path="/system/it-support" element={<ItSupportPage />} />
         <Route path="/supply/it-support" element={<ItSupportPage />} />

@@ -11,6 +11,7 @@ import { initTheme } from './lib/theme';
 import { hasUnsavedWork, NEW_VERSION_EVENT } from './lib/unsavedWork';
 import { savingNow } from './lib/onTheWay';
 import { fetchingQuietly } from './lib/quietImport';
+import { reloadStarted } from './lib/lazyPage';
 import { installNumberWheelGuard } from './lib/numberWheel';
 import { indexedDbBackend, setSnapshotBackend } from './lib/snapshots';
 import { installActionGuard } from './lib/snapshotView';
@@ -18,6 +19,12 @@ import { columnWidths } from './lib/columnWidths';
 import { installColumnResize } from '../engine/frontend/src/lib/columnResize';
 import { signInToEngineAtLoad } from './lib/engineSignIn';
 import { isMeterFailure, loadPageSpeed } from './lib/pageSpeedStart';
+import { startSystemUpgrade, throughMaintenance } from '../engine/frontend/src/conts/system-upgrade/start';
+
+// Before any request of the app: docs/MAINTENANCE-SWITCH.md.
+const ownFetch = window.fetch.bind(window);
+window.fetch = (input, init) => throughMaintenance(ownFetch, input, init);
+startSystemUpgrade({ send: ownFetch, bars: true, apart: () => window.location.pathname.startsWith('/book/'), onChange: () => window.dispatchEvent(new Event('conts:maintenance')) });
 
 // Faults on this screen reach IT (lib/errorReporter.ts), loaded beside the app to keep the first download small.
 import('./lib/errorReporter').then(m => m.installErrorReporting()).catch(() => {});
@@ -53,12 +60,13 @@ function healChunkError(reason: unknown): boolean {
     const last = Number(sessionStorage.getItem('chunk-reload-at') ?? 0);
     if (Date.now() - last < 10000) return false;
     sessionStorage.setItem('chunk-reload-at', String(Date.now()));
+    reloadStarted();
     window.location.reload();
     return true;
   } catch { return false; /* storage blocked: skip the reload rather than risk a loop */ }
 }
-// Swallow the error only when a reload is on its way. Swallowed without one, the lazy import resolves to nothing
-// and the page crashed blank; left alone it reaches CrashScreen, which offers Reload.
+// Swallow the error only when a reload is on its way: the screen then stays loading until it happens (lib/lazyPage.ts).
+// Left alone it reaches CrashScreen, which offers Reload.
 window.addEventListener('vite:preloadError', e => { if (healChunkError((e as unknown as { payload?: unknown }).payload)) e.preventDefault(); });
 window.addEventListener('unhandledrejection', e => healChunkError(e.reason));
 

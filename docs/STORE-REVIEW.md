@@ -183,7 +183,7 @@ Worker, Hyperdrive, KV, bucket and screens site, the installed apps and real pho
 
 ## What the reviewer does not have
 
-The AI Connector (not shown to the review account), import, Demo mode. Integrations and system health open to look at
+The AI Connector (not shown to the review account), import, Demo mode. Integrations and history open to look at
 only. Password, PIN and two-step changes are not made: the screen says the demo sign-in is kept as it is. Without the
 copy of the engine (above), also Supply chain, Service cases, Projects, the ledger and Mail Center. No email, WhatsApp,
 push, booking channel, calendar import, IT Hub, video call, HR or AI call is made: none of those keys are given to a

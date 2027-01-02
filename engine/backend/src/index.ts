@@ -27,6 +27,7 @@ import systemHealthRoutes from "./routes/systemHealth";
 import clientErrors from "./routes/clientErrors";
 import udf from "./routes/udf";
 import authRoutes from "./routes/auth";
+import { engineDoor } from "./conts/system-upgrade/engine-door";
 import contsSso from "./conts/sso";
 import contsMcp, { mcpWellKnown as contsMcpWellKnown, setMcpApp as setContsMcpApp } from "./conts/mcp/routes"; // Conts
 import contsRecordSearch from "./conts/mcp/search-route"; // Conts
@@ -37,6 +38,7 @@ import { mcpPathFence } from "./conts/mcp/fence"; // Conts
 import renovationGlobalSearch from "./routes/renovationGlobalSearch";
 import contsMailWaiting from "./conts/mail-waiting-route";
 import contsMailCron from "./conts/mail-cron";
+import contsHealth from "./conts/health-route";
 import { irCrmKeyRoutes } from "./conts/ir-crm/routes"; // Conts
 import { myClaimsRouter } from "./conts/my-claims-routes";
 import { claimsClient, staffFromAssertion, staffFromSession } from "./conts/staff-identity";
@@ -168,7 +170,7 @@ import { runProjectDueReminders } from "./services/projectReminders";
 // Weekly OCR rule-distill (scan-so self-evolution). Run via the daily 02:00
 // slot gated to Sundays — no new cron trigger. getSupabaseService is the same
 // service client scan-so.ts uses internally (serviceClient(env)).
-import { distillAllSalespersonRules, warmCatalogCacheForCron, processScanQueueMessage } from "./scm/routes/scan-so";
+import { distillAllSalespersonRules, processScanQueueMessage } from "./scm/routes/scan-so";
 import { runAgentHeartbeat } from "./services/agent-scheduler";
 import { getSupabaseService } from "./db/supabase";
 import { sweepStockClose } from "./acc/stock-close";
@@ -431,6 +433,8 @@ app.route("/api/conts-search", renovationGlobalSearch);
 // Conts only: Mail Center's waiting count for Property OS's AI Connector daily brief. Read-only: never makes an
 // engine account, session or mailbox (conts/mail-waiting-route.ts).
 app.route("/api/conts-mail-waiting", contsMailWaiting);
+// Conts: the engine's part of the health details Property OS sends to IT Support (conts/health-route.ts). Read-only.
+app.route("/api/conts-health", contsHealth);
 // Conts: the IR CRM reads the SKU master and sends quotations over, server to server with its own key (conts/ir-crm).
 app.route("/api/conts-ir-crm", irCrmKeyRoutes);
 // Conts: the Dream Crafter AI Connector (src/conts/mcp/routes.ts). Above the staff sign-in gate: it checks its own
@@ -684,7 +688,8 @@ export { app };
 setContsMcpApp(app);
 
 export default {
-  fetch: app.fetch,
+  fetch: (request: Request, env: Env, ctx: ExecutionContext) =>
+    engineDoor(request, env, ctx, (r) => app.fetch(r, env, ctx), corsOriginAllowed),
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     // Cutover: cron services write via env.DB too — point it at Postgres.
     env = withPgDb(env);
@@ -943,22 +948,6 @@ export default {
           })
           .catch((e) => console.error("[cron agent-heartbeat]", e))
       );
-      // Keep-warm the scan-SO catalog prompt-cache during Malaysia business
-      // hours (UTC+8 ~08:00–22:00 → UTC hour 0–13) so the shared Anthropic
-      // cache rarely goes cold between showroom scans. Fires the SAME minimal
-      // warm call /scan-so/warm uses (byte-identical cachedPrefix). Skips
-      // gracefully when ANTHROPIC_API_KEY is unset; try/catch so a warm failure
-      // can never break the scheduled handler.
-      {
-        const h = new Date(event.scheduledTime).getUTCHours();
-        if (h >= 0 && h < 14 && env.ANTHROPIC_API_KEY) {
-          ctx.waitUntil(
-            warmCatalogCacheForCron(env)
-              .then((r) => console.log(`[cron scan-so warm] ${JSON.stringify(r)}`))
-              .catch((e) => console.error("[cron scan-so warm]", e)),
-          );
-        }
-      }
       // iOS fleet-reminder push (docs/ios-app-store.md, phase 3). Gated to the
       // 08:00 MYT hour (UTC 0); the slot fires twice in it and the per-device
       // date stamp makes the second pass a no-op. Ships dark until the APNS_*
@@ -1142,6 +1131,7 @@ export default {
                 getSupabaseService(env),
                 env.ANTHROPIC_API_KEY,
                 branding.companyName,
+                env,
               );
               console.log("[scan-so weekly distill]", JSON.stringify(summary));
             } catch (e) {

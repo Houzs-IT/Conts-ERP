@@ -9,7 +9,7 @@ import { scaleText } from '../../../../src/lib/reviewRules';
 /** POST /api/reviews/:id/draft — an AI draft of the reply to this review, for the reply box. Never posted: the person
  *  reads it, changes it and presses Post. 501 NOT_CONFIGURED without the ANTHROPIC_API_KEY secret, 409 AI_OFF when
  *  Settings has AI draft replies off. */
-export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }) => {
+export const onRequestPost: PagesFunction<Env> = async ({ request, env, params, waitUntil }) => {
   const { session, response } = await requireSession(request, env);
   if (!session) return response!;
   if (!mayWork(session, ['management'])) return fail('FORBIDDEN', 'Only operations and management can reply to reviews.', 403);
@@ -22,7 +22,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env, params }
   const out = await draftReviewReply(env, {
     channel: r.channel, guestName: r.guestName, unit: [r.propertyName, r.unitNumber].filter(Boolean).join(' ') || null, score: scaleText(r.native),
     comment: r.comment, categories: r.categories.map(c => ({ label: c.label, score: scaleText(c.native) })), tags: r.tags.map(x => x.label),
-  });
+  }, waitUntil);
   await audit(env, { actorId: session.userId, actorLabel: session.fullName, action: out.ok ? 'review.ai_draft' : 'review.ai_draft_failed', entityTable: 'reviews', entityId: r.id, after: out.ok ? { length: out.text.length } : { reason: out.reason } });
   if (!out.ok) return fail('AI_FAILED', out.reason, 502);
   return json({ ok: true, draft: out.text });

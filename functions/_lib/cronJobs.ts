@@ -76,8 +76,8 @@ export async function engineMailOutbox(env: Env, o: RunOptions = {}): Promise<Jo
   }
 }
 
-/** Every 5 minutes (from the every-minute trigger): ask the website to send the Houzs IT Hub the same health
- *  report its System health page shows (POST /api/system/health/hub-report). The website measures it, since
+/** Every 5 minutes (from the every-minute trigger): ask the website to send the Houzs IT Hub its health
+ *  report (POST /api/system/health/hub-report). The website measures it, since
  *  it holds the mail key and Channex secret the checks look for; this worker only knocks, with Conts's IT Hub
  *  key. A failure is only logged: it must never fail the Channex job beside it, and the hub already shows a
  *  report that stops arriving. */

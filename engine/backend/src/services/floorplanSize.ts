@@ -1,5 +1,8 @@
 import type { Env } from "../types";
 import { logProjectActivity } from "./projects";
+import { recordAi, type AiUsageTag } from "./aiUsage";
+
+export const FLOORPLAN_MODEL = "claude-sonnet-5-5";
 
 /**
  * Read the total booth area (m²) off an uploaded Display Floor Plan.
@@ -99,7 +102,7 @@ async function mayWrite(
 export async function detectFloorplanSize(
   env: Env,
   id: number,
-  opts: { overwrite: boolean | "auto"; userId: number | null },
+  opts: { overwrite: boolean | "auto"; userId: number | null; usage: AiUsageTag | null },
 ): Promise<FloorplanSizeResult> {
   const apiKey = env.ANTHROPIC_API_KEY;
   if (!apiKey) {
@@ -181,7 +184,7 @@ export async function detectFloorplanSize(
     confidence?: string;
   } | null = null;
   try {
-    const resp = await fetch("https://api.anthropic.com/v1/messages", {
+    const resp = await recordAi(opts.usage, fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -189,14 +192,14 @@ export async function detectFloorplanSize(
         "anthropic-version": "2023-06-01",
       },
       body: JSON.stringify({
-        model: "claude-sonnet-5-5",
+        model: FLOORPLAN_MODEL,
         max_tokens: 400,
         messages: [
           { role: "user", content: [fileBlock, { type: "text", text: FLOORPLAN_SIZE_PROMPT + hint }] },
         ],
       }),
       signal: AbortSignal.timeout(45_000),
-    });
+    }));
     if (!resp.ok) {
       const detail = await resp.text().catch(() => "");
       console.error("[floorplan-size] anthropic", resp.status, detail.slice(0, 300));

@@ -94,3 +94,6 @@ jobs:
         if: steps.part.outputs.part == 'both' || steps.part.outputs.part == 'screens'
         run: npx wrangler pages deploy --branch=main --commit-dirty=true
         working-directory: engine/frontend
+      - name: Make the maintenance key if there is none
+        if: steps.part.outputs.part == 'both' || steps.part.outputs.part == 'server'
+        run: node scripts/maintenance-key.mjs wrangler.toml

@@ -951,7 +951,7 @@ function CalendarBoard() {
             tone: res.syncFailed ? 'warning' : 'success', title: 'Saved.',
             body: [`${plural(v.unitIds.length, 'unit')} · ${ranges}.`,
               skipped.length ? `Not connected, left alone: ${skipped.join(', ')}.` : '',
-              res.syncFailed ? `${plural(res.syncFailed, 'unit')} were not sent to the channels; see System health.` : ''].filter(Boolean).join(' '),
+              res.syncFailed ? `${plural(res.syncFailed, 'unit')} were not sent to the channels; see Integrations.` : ''].filter(Boolean).join(' '),
           });
           setSelected(new Set());
           setRateEdits({});

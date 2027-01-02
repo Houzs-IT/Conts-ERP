@@ -595,13 +595,15 @@ export const PAGES: PageDef[] = [
     backfill: (p) => (isOwner(p) ? "full" : "none"),
   },
 
-  // ── System Health (infra health + org-wide audit trail) ─────
+  // ── Who changed what (org-wide audit trail; was System Health) ─────
+  // The key is older than the name: the health half moved to IT Support on
+  // 1 Jan 2027, and stored positions carry the key.
   // High-privilege admin page (was Owner-only). Now configurable per position
   // so an IT/ops position can be granted it; default stays Owner-only via the
   // backfill (no role row → only `*` resolves to full).
   {
     key: "system_health",
-    label: "System Health",
+    label: "Who changed what",
     partialMeaning: "(not used; full or none)",
     supportsPartial: false,
     backfill: (p) => (isOwner(p) ? "full" : "none"),

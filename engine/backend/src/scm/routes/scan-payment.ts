@@ -58,6 +58,7 @@ import { supabaseAuth } from '../middleware/auth';
 import { activeCompanyId } from '../lib/companyScope';
 import type { Env, Variables } from '../env';
 import { paginateAll } from '../lib/paginate-all';
+import { recordAi, requestAiTag } from '../../services/aiUsage';
 import { getBranding } from '../../services/branding';
 import { slipBindings, expiresInOneHour } from '../lib/slip';
 import { buildSlipKey, type SlipMime } from '../lib/r2';
@@ -496,7 +497,7 @@ scanPayment.post('/extract', async (c) => {
   let claudeText = '';
 
   try {
-    const resp = await fetch(ANTHROPIC_URL, {
+    const resp = await recordAi(requestAiTag(c, 'payment_slip_read', CLAUDE_MODEL), fetch(ANTHROPIC_URL, {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -524,7 +525,7 @@ scanPayment.post('/extract', async (c) => {
           },
         ],
       }),
-    });
+    }));
 
     const bodyText = await resp.text();
     if (!resp.ok) {

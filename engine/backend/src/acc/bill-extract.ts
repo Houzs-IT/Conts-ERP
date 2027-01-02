@@ -24,7 +24,7 @@
 /* The image allowlist lives in vision-blocks.ts — ONE home for "what images
    can Claude read here", shared with the assistant and the scan routes. */
 import { ASSISTANT_IMAGE_MIMES as BILL_IMAGE_MIMES } from '../services/vision-blocks';
-import { recordAiError, recordAiResponse, type AiUsageTag } from '../services/aiUsage';
+import { recordAi, type AiUsageTag } from '../services/aiUsage';
 
 export { BILL_IMAGE_MIMES };
 
@@ -236,7 +236,7 @@ export async function readPaperJson(
   ));
   let res: Response;
   try {
-    res = await fetchImpl('https://api.anthropic.com/v1/messages', {
+    res = await recordAi(usage, fetchImpl('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -251,12 +251,10 @@ export async function readPaperJson(
         max_tokens: 8000,
         messages: [{ role: 'user', content: [...blocks, { type: 'text', text: prompt }] }],
       }),
-    });
+    }));
   } catch (e) {
-    await recordAiError(usage, e);
     return { ok: false, reason: `The reader could not be reached: ${e instanceof Error ? e.message : String(e)}` };
   }
-  await recordAiResponse(usage, res);
   if (!res.ok) {
     const body = await res.text().catch(() => '');
     return { ok: false, reason: `The reader refused (${res.status}): ${body.slice(0, 200)}` };
