@@ -2,7 +2,7 @@ import type { Hono } from 'hono';
 import type { Env, Variables } from '../../env';
 import { scopeToCompany } from '../../lib/companyScope';
 import { canViewAllSales } from '../../lib/houzs-perms';
-import { chunkIn } from '../../lib/paginate-all';
+import { chunkIn, allRows } from '../../lib/paginate-all';
 import { monthBoundsMy, rangeBoundsMy, todayMyt } from '../../lib/my-time';
 import { escapeForOr } from '../../lib/postgrest-search';
 import { resolveCallerStaffId } from '../../lib/salesScope';
@@ -41,7 +41,7 @@ mfgSalesOrders.get('/my-mtd', async (c) => {
       .gte('created_at', startUtc)
       .lt('created_at', endUtc),
     c,
-  ).limit(1000);
+  );
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const rows = (data ?? []) as Array<{ local_total_sen: number | null; total_revenue_sen: number | null }>;
   const mtd_sales_sen = rows.reduce(
@@ -167,12 +167,12 @@ mfgSalesOrders.get('/mine', async (c) => {
   const itemsByDoc = new Map<string, Array<{ id: string; item_code: string; item_group: string | null; description: string | null; qty: number; unit_price_sen: number; discount_sen: number; total_sen: number; variants: unknown; remark: string | null }>>();
   if (docNos.length > 0) {
     /* chunkIn — `docNos` is this board's whole page (LIMIT 300) and the read had neither batching nor paging, so past the 1000-row cap a later order's drawer rendered empty. */
-    const { data: itemRows } = await chunkIn<{ id: string; doc_no: string; item_code: string; item_group: string | null; description: string | null; qty: number; unit_price_sen: number; discount_sen: number; total_sen: number; variants: unknown; remark: string | null }>(docNos, (batch, from, to) => sb
+    const { data: itemRows } = allRows(await chunkIn<{ id: string; doc_no: string; item_code: string; item_group: string | null; description: string | null; qty: number; unit_price_sen: number; discount_sen: number; total_sen: number; variants: unknown; remark: string | null }>(docNos, (batch, from, to) => sb
       .from('mfg_sales_order_items')
       .select('id, doc_no, item_code, item_group, description, qty, unit_price_sen, discount_sen, total_sen, variants, remark')
       .in('doc_no', batch).eq('cancelled', false)
       .order('doc_no').order('line_no', { ascending: true, nullsFirst: false })
-      .order('created_at', { ascending: true }).range(from, to));
+      .order('created_at', { ascending: true }).range(from, to)));
     for (const it of itemRows) {
       const arr = itemsByDoc.get(it.doc_no) ?? [];
       arr.push({ id: it.id, item_code: it.item_code, item_group: it.item_group ?? null, description: it.description, qty: it.qty, unit_price_sen: it.unit_price_sen, discount_sen: it.discount_sen, total_sen: it.total_sen, variants: it.variants, remark: it.remark ?? null });
@@ -189,10 +189,10 @@ mfgSalesOrders.get('/mine', async (c) => {
   const paidLedgerByDoc = new Map<string, number>();
   const depositInLedger = new Set<string>();
   if (docNos.length > 0) {
-    const { data: payRows } = await chunkIn<{ so_doc_no: string; amount_sen: number; is_deposit?: boolean | null }>(docNos, (batch, from, to) => sb
+    const { data: payRows } = allRows(await chunkIn<{ so_doc_no: string; amount_sen: number; is_deposit?: boolean | null }>(docNos, (batch, from, to) => sb
       .from('mfg_sales_order_payments')
       .select('so_doc_no, amount_sen, is_deposit')
-      .in('so_doc_no', batch).order('so_doc_no').range(from, to));
+      .in('so_doc_no', batch).order('so_doc_no').range(from, to)));
     for (const p of payRows) {
       paidLedgerByDoc.set(p.so_doc_no, (paidLedgerByDoc.get(p.so_doc_no) ?? 0) + (p.amount_sen ?? 0));
       if (p.is_deposit) depositInLedger.add(p.so_doc_no);

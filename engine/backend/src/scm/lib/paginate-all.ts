@@ -280,3 +280,10 @@ export async function chunkIn<T = Record<string, unknown>, V extends InValue = s
   }
   return { data: merged, error: null };
 }
+
+/** The rows of a paged read, or an error thrown: for a place that only takes `data`, where a failed page would read as
+ *  "there are none" (or, from chunkIn, as the rows read so far). */
+export function allRows<T>(read: { data: T[] | null; error: { message: string } | null }): { data: T[] } {
+  if (read.error) throw new Error(`Not every row could be read: ${read.error.message}`);
+  return { data: read.data ?? [] };
+}

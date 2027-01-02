@@ -4,7 +4,9 @@
 import { Hono } from 'hono';
 import { describe, expect, test } from 'vitest';
 import { fakeSb } from './fake-postgrest';
+import { deliveredUninvoiced } from './auto-final-invoice';
 import { loadSupplierBindings } from './grn-scan-load';
+import { sourceUnitCostByItemId } from './source-cost';
 import { readFabricTrackings } from '../routes/fabric-tracking';
 import { journalEntriesList } from '../routes/accounting';
 import { ledgerReport } from '../routes/accounting-ledger';
@@ -96,4 +98,19 @@ describe('General ledger, one account picked', () => {
     expect(bank.lines).toHaveLength(150);
     expect(bank.lines.every((l) => l.counter?.code === '600-0000')).toBe(true);
   });
+});
+
+/* These had a limit of their own that meant "all of them" (2,000 here): the rows past it were dropped with no word. The
+   1,000 of the REST edge is read past by the client itself (db/reads-past-1000.test.ts), so no cap is set on the fake. */
+describe('limits that meant "all of them"', () => {
+  test('final invoices: every delivered order with no invoice is found, past 2,000', async () => {
+    const orders = Array.from({ length: 2300 }, (_, i) => ({ doc_no: `SO-${pad(i)}`, company_id: CO, status: 'DELIVERED' }));
+    const r = await deliveredUninvoiced(fakeSb({ mfg_sales_orders: orders, sales_invoices: [], delivery_orders: [] }), CO);
+    expect(r.ok && r.orders.length).toBe(2300);
+  });
+});
+
+test('a cost that could not be read stops the document: it is never written as the cost the screen sent', async () => {
+  const broken = { from: () => { const q: Record<string, unknown> = { select: () => q, in: () => q, eq: () => q, range: async () => ({ data: null, error: { message: 'statement timeout' } }) }; return q; } };
+  await expect(sourceUnitCostByItemId(broken, 'delivery_order_items', ['a'], CO)).rejects.toThrow('statement timeout');
 });

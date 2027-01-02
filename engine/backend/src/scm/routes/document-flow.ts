@@ -51,7 +51,7 @@ import { supabaseAuth } from '../middleware/auth';
 import { activeCompanyId, scopeToCompany } from '../lib/companyScope';
 import { readFailureError } from '../lib/read-failure';
 import { parseProvenanceNote } from '../shared/transfer-vocabulary';
-import { chunkIn } from '../lib/paginate-all';
+import { chunkIn, allRows } from '../lib/paginate-all';
 import type { Env, Variables } from '../env';
 import { pgrestIn } from '../lib/pgrest-in-list';
 import { fmtSen } from '../shared/format';
@@ -540,13 +540,13 @@ documentFlow.get('/candidate-pos/:soDocNo', async (c) => {
      is a total order over the merged rows, so batching cannot reshuffle the
      candidate list. */
   type CandidatePoRow = { id: string; po_number: string; status: string | null; po_date: string | null };
-  const { data: pos } = await chunkIn<CandidatePoRow>(poIds, (batch, from, to) => scopeToCompany(
+  const { data: pos } = allRows(await chunkIn<CandidatePoRow>(poIds, (batch, from, to) => scopeToCompany(
     sb.from('purchase_orders')
       .select('id, po_number, status, po_date')
       .in('id', batch)
       .neq('status', 'CANCELLED'),
     c,
-  ).order('id').range(from, to));
+  ).order('id').range(from, to)));
   const candidates = pos
     .map((p) => ({ id: p.id, poNumber: p.po_number, status: p.status, poDate: p.po_date }))
     .sort((a, b) =>

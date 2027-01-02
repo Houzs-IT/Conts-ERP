@@ -27,7 +27,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
-import { paginateAll } from '../lib/paginate-all';
+import { paginateAll, allRows } from '../lib/paginate-all';
 import {
   scopeToCompany,
   scopeToCompanyId,
@@ -294,10 +294,10 @@ async function loadAndPack(
   const { soDocNos, depotWarehouseId, startDate, defaultMaxSets, defaultMaxRevenueSen } = params;
 
   // 1. Company zone map (falls back to the in-code default when unset).
-  const { data: mapRows } = await paginateAll<MapRow>((from, to) =>
+  const { data: mapRows } = allRows(await paginateAll<MapRow>((from, to) =>
     scopeToCompany(sb.from('delivery_zone_postcodes').select(MAP_COLS), c).range(from, to),
-  );
-  const { map: zoneMap, usingDefault } = toPrefixMap(mapRows ?? []);
+  ));
+  const { map: zoneMap, usingDefault } = toPrefixMap(mapRows);
 
   // 2. Load the selected SOs (address + revenue + geocode/window inputs).
   const { data: soRows, error: soErr } = await scopeToAllowedCompanies(
@@ -311,7 +311,7 @@ async function loadAndPack(
   }
 
   // 3. Line items for those SOs (set count + which warehouse holds the stock).
-  const { data: itemRows } = await paginateAll<{
+  const { data: itemRows } = allRows(await paginateAll<{
     doc_no: string; item_group: string | null; item_code: string | null;
     qty: number | null; cancelled: boolean | null; warehouse_id: string | null;
   }>((from, to) =>
@@ -321,9 +321,9 @@ async function loadAndPack(
         .in('doc_no', soDocNos),
       c,
     ).range(from, to),
-  );
+  ));
   const codes = new Set<string>();
-  for (const it of (itemRows ?? [])) if (it.item_code) codes.add(it.item_code);
+  for (const it of itemRows) if (it.item_code) codes.add(it.item_code);
   const productCategory = new Map<string, SetLineCategory>();
   {
     const codeList = [...codes];
@@ -342,7 +342,7 @@ async function loadAndPack(
   }
   type Line = { category: SetLineCategory; qty: number | null; cancelled: boolean | null };
   const linesByDoc = new Map<string, Line[]>();
-  for (const it of (itemRows ?? [])) {
+  for (const it of itemRows) {
     const dn = String(it.doc_no);
     const cat = (it.item_code ? productCategory.get(it.item_code) : undefined) ?? normCategory(it.item_group ?? '');
     const arr = linesByDoc.get(dn) ?? [];

@@ -126,8 +126,7 @@ export async function deliveredUninvoiced(
     .select('doc_no, status')
     .eq('company_id', companyId)
     .in('status', [...SO_DELIVERED_OR_BEYOND])
-    .order('doc_no')
-    .limit(2000);
+    .order('doc_no');
   if (soErr) return { ok: false, reason: `orders: ${soErr.message}` };
   const docNos = ((sos ?? []) as Array<{ doc_no: string }>).map((r) => String(r.doc_no));
   if (docNos.length === 0) return { ok: true, orders: [] };

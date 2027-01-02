@@ -27,7 +27,7 @@
 // ----------------------------------------------------------------------------
 
 import { Hono } from 'hono';
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../../db/complete-client';
 import { supabaseAuth } from '../middleware/auth';
 import type { Env, Variables } from '../env';
 import { todayMyt } from '../lib/my-time';

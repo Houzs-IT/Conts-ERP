@@ -1253,8 +1253,7 @@ export const deliveryPlanningBoardHandler = async (c: Context<{ Bindings: Env; V
     let dpQuery = sb.from('dp_orders')
       .select('id, dp_no, job_type, party_name, contact_phone, address1, address2, address3, address4, city, postcode, state, requested_date, status, trip_id')
       .is('so_doc_no', null).is('assr_case_id', null).is('do_id', null)
-      .not('status', 'in', '("DELIVERED","CANCELLED")')
-      .limit(1000);
+      .not('status', 'in', '("DELIVERED","CANCELLED")');
     dpQuery = scopeToAllowedCompanies(dpQuery, c);
     const dpRes = await dpQuery;
     for (const d of (dpRes.data ?? []) as Array<Record<string, unknown>>) {

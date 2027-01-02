@@ -17,7 +17,7 @@ type Ctx = any;
 
 /** Every contract of the units that have one of these kinds. Unread, a form only says less: the server still decides. */
 async function contractsByUnit(sb: any): Promise<Map<string, UnitContract[]>> {
-  const { data, error } = await sb.schema('public').from('conts_unit_contracts').select('unit_id, kind, starts_on, ends_on, is_current').limit(5000);
+  const { data, error } = await sb.schema('public').from('conts_unit_contracts').select('unit_id, kind, starts_on, ends_on, is_current');
   const of = new Map<string, UnitContract[]>();
   // eslint-disable-next-line no-console
   if (error) console.error("[units] contracts not read:", error.message);
@@ -27,7 +27,7 @@ async function contractsByUnit(sb: any): Promise<Map<string, UnitContract[]>> {
 
 export const listUnitsHandler = async (c: Ctx): Promise<Response> => {
   const sb = c.get('supabase');
-  const [{ data, error }, contracts] = await Promise.all([sb.schema('public').from('conts_units').select('id, building, unit_number, unit_code').limit(5000), contractsByUnit(sb)]);
+  const [{ data, error }, contracts] = await Promise.all([sb.schema('public').from('conts_units').select('id, building, unit_number, unit_code'), contractsByUnit(sb)]);
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
   const { teamOf } = await ownUseOf(sb, activeCompanyId(c) ?? null, (data ?? []).map((u: { id: string }) => u.id)).catch((e: Error): OwnUse => {
     // eslint-disable-next-line no-console

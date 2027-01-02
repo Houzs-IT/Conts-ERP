@@ -35,7 +35,7 @@
 // isolate is short-lived, so this is a per-isolate memo, not a durable store.
 // ----------------------------------------------------------------------------
 
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../../db/complete-client';
 import type { Env } from '../env';
 import type { AmendAction } from '../shared';
 

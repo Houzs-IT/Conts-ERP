@@ -32,7 +32,7 @@ import {
   type SpecialAddonDef,
 } from '../shared/mfg-pricing';
 import { compareSpecialLabels } from '../shared/variant-summary';
-import { chunkIn } from './paginate-all';
+import { chunkIn, allRows } from './paginate-all';
 import { pgrestInList } from './pgrest-in-list';
 import { autoDeriveEnabled } from './auto-derive-cost';
 import { resolveMfgProductCostAsOf } from './supplier-price-history';
@@ -1052,7 +1052,7 @@ export async function loadFabricSellingTiersByIds(
      in its window (uuids), while its two sibling reads there were already
      chunked and this one was not. Keyed by id, so merging batches is a no-op on
      the result. */
-  const { data } = await chunkIn<{ id: string; sofa_tier?: string | null; bedframe_tier?: string | null }>(
+  const { data } = allRows(await chunkIn<{ id: string; sofa_tier?: string | null; bedframe_tier?: string | null }>(
     uniq,
     (batch, from, to) => sb
       .from('fabric_library')
@@ -1060,7 +1060,7 @@ export async function loadFabricSellingTiersByIds(
       .in('id', batch)
       .order('id')
       .range(from, to),
-  );
+  ));
   return new Map(data.map((r) => [
     r.id,
     {

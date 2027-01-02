@@ -23,7 +23,7 @@
 
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../../db/complete-client';
 import { supabaseAuth } from '../middleware/auth';
 import { findModelUsage, usageCheckFailedBody } from '../lib/sku-usage';
 import { skusAreNeverDeleted } from '../lib/sku-never-deleted';

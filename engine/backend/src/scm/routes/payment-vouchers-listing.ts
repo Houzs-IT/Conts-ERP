@@ -301,9 +301,9 @@ export async function pvIdsMatching(sb: any, c: CompanyScopeCtx, rawTerm: string
     const tokens = once(term.split(' ')).map((t) => t.replace(/[,(){}%_*]/g, '')).filter(Boolean);
     const [unitsRes, projectsRes] = tokens.length === 0 ? [{ data: [] }, { data: [] }] : await Promise.all([
       sb.schema('public').from('conts_units').select('id, building, unit_number, unit_code')
-        .or(tokens.flatMap((t) => [`building.ilike.%${t}%`, `unit_code.ilike.%${t}%`, `unit_number.ilike.%${t}%`]).join(',')).limit(2000),
+        .or(tokens.flatMap((t) => [`building.ilike.%${t}%`, `unit_code.ilike.%${t}%`, `unit_number.ilike.%${t}%`]).join(',')),
       sb.schema('public').from('projects').select('id, code, name').eq('company_id', companyId)
-        .or(tokens.flatMap((t) => [`code.ilike.%${t}%`, `name.ilike.%${t}%`]).join(',')).limit(2000),
+        .or(tokens.flatMap((t) => [`code.ilike.%${t}%`, `name.ilike.%${t}%`]).join(',')),
     ]);
     const unitIds = ((unitsRes.data ?? []) as Rows)
       .filter((u) => `${u.building ?? ''} ${u.unit_code || u.unit_number || ''}`.toLowerCase().includes(lower)
@@ -315,14 +315,14 @@ export async function pvIdsMatching(sb: any, c: CompanyScopeCtx, rawTerm: string
     const none = Promise.resolve({ data: [] as Rows });
     const [reqByNo, reqByWho, claimsByNo, claimsByWho, floatsByWho, linesByUnit, linesByProject, apByUnit, apByProject] = await Promise.all([
       scoped('payment_requests', 'id, ap_invoice_id').ilike('request_no', like).limit(500),
-      userIds.length ? scoped('payment_requests', 'id, ap_invoice_id').in('requester_user_id', userIds.slice(0, 200)).limit(1000) : none,
+      userIds.length ? scoped('payment_requests', 'id, ap_invoice_id').in('requester_user_id', userIds.slice(0, 200)) : none,
       scoped('staff_receipts', 'id, payback_pv_id').ilike('receipt_no', like).limit(500),
-      userIds.length ? scoped('staff_receipts', 'id, payback_pv_id').in('submitter_user_id', userIds.slice(0, 200)).is('float_id', null).limit(1000) : none,
+      userIds.length ? scoped('staff_receipts', 'id, payback_pv_id').in('submitter_user_id', userIds.slice(0, 200)).is('float_id', null) : none,
       userIds.length ? scoped('petty_cash_floats', 'id').in('keeper_user_id', userIds.slice(0, 200)).limit(200) : none,
-      unitIds.length ? scoped('payment_voucher_lines', 'pv_id').in('unit_id', unitIds.slice(0, 200)).limit(2000) : none,
-      projectIds.length ? scoped('payment_voucher_lines', 'pv_id').in('project_id', projectIds.slice(0, 200)).limit(2000) : none,
-      unitIds.length ? scoped('ap_invoice_lines', 'invoice_id').in('unit_id', unitIds.slice(0, 200)).limit(2000) : none,
-      projectIds.length ? scoped('ap_invoice_lines', 'invoice_id').in('project_id', projectIds.slice(0, 200)).limit(2000) : none,
+      unitIds.length ? scoped('payment_voucher_lines', 'pv_id').in('unit_id', unitIds.slice(0, 200)) : none,
+      projectIds.length ? scoped('payment_voucher_lines', 'pv_id').in('project_id', projectIds.slice(0, 200)) : none,
+      unitIds.length ? scoped('ap_invoice_lines', 'invoice_id').in('unit_id', unitIds.slice(0, 200)) : none,
+      projectIds.length ? scoped('ap_invoice_lines', 'invoice_id').in('project_id', projectIds.slice(0, 200)) : none,
     ]);
     const requests = [...(reqByNo.data ?? []), ...(reqByWho.data ?? [])] as Rows;
     const claims = [...(claimsByNo.data ?? []), ...(claimsByWho.data ?? [])] as Rows;
@@ -332,12 +332,12 @@ export async function pvIdsMatching(sb: any, c: CompanyScopeCtx, rawTerm: string
     const splitIds = [...(await splitBillsOf(sb, requestIds)).values()].flat().map((b) => b.id);
     const apIds = once([...ids(requests, 'ap_invoice_id'), ...splitIds, ...ids(apByUnit.data, 'invoice_id'), ...ids(apByProject.data, 'invoice_id')]).slice(0, 300);
     const [pvByRequest, lineByRequest, pvByClaim, lineByClaim, pvByFloat, allocByAp] = await Promise.all([
-      requestIds.length ? scoped('payment_vouchers', 'id').in('payment_request_id', requestIds).limit(1000) : none,
-      requestIds.length ? scoped('payment_voucher_lines', 'pv_id').in('payment_request_id', requestIds).limit(2000) : none,
-      claimIds.length ? scoped('payment_vouchers', 'id').in('staff_receipt_id', claimIds).limit(1000) : none,
-      claimIds.length ? scoped('payment_voucher_lines', 'pv_id').in('staff_receipt_id', claimIds).limit(2000) : none,
-      floatIds.length ? scoped('payment_vouchers', 'id').in('petty_cash_float_id', floatIds).limit(1000) : none,
-      apIds.length ? scoped('pv_allocations', 'pv_id').in('ap_invoice_id', apIds).limit(2000) : none,
+      requestIds.length ? scoped('payment_vouchers', 'id').in('payment_request_id', requestIds) : none,
+      requestIds.length ? scoped('payment_voucher_lines', 'pv_id').in('payment_request_id', requestIds) : none,
+      claimIds.length ? scoped('payment_vouchers', 'id').in('staff_receipt_id', claimIds) : none,
+      claimIds.length ? scoped('payment_voucher_lines', 'pv_id').in('staff_receipt_id', claimIds) : none,
+      floatIds.length ? scoped('payment_vouchers', 'id').in('petty_cash_float_id', floatIds) : none,
+      apIds.length ? scoped('pv_allocations', 'pv_id').in('ap_invoice_id', apIds) : none,
     ]);
     const found = once([
       ...ids(claims, 'payback_pv_id'),

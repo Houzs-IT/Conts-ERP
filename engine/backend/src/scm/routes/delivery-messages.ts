@@ -167,8 +167,7 @@ deliveryMessages.post('/statuses', async (c) => {
     .select('doc_no, success, http_code, created_at')
     .eq('source', 'delivery-planning')
     .in('doc_no', docNos)
-    .order('created_at', { ascending: false })
-    .limit(2000);
+    .order('created_at', { ascending: false });
   if (error) return c.json({ error: 'load_failed', reason: error.message }, 500);
 
   // First hit per doc = the latest (ordered DESC above).

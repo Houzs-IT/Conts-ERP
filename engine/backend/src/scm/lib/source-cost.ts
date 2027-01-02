@@ -23,7 +23,7 @@
 // lines (no link id) have no source to read and keep their existing behaviour.
 // ----------------------------------------------------------------------------
 
-import { chunkIn } from './paginate-all';
+import { chunkIn, allRows } from './paginate-all';
 
 /**
  * Map every given source line id -> its stored `unit_cost_sen`.
@@ -53,14 +53,14 @@ export async function sourceUnitCostByItemId(
   if (wanted.length === 0) return out;
   // chunkIn batches the IN-list and pages each batch, so a >1000-line convert
   // can't truncate and leave later lines falling back to the client's echo.
-  const { data } = await chunkIn<{ id: string; unit_cost_sen: number | null }>(
+  const { data } = allRows(await chunkIn<{ id: string; unit_cost_sen: number | null }>(
     wanted,
     (batch, from, to) => {
       let q = sb.from(table).select('id, unit_cost_sen').in('id', batch);
       if (companyId != null) q = q.eq('company_id', companyId);
       return q.range(from, to);
     },
-  );
+  ));
   for (const r of (data ?? []) as Array<{ id: string; unit_cost_sen: number | null }>) {
     out.set(r.id, Number(r.unit_cost_sen ?? 0));
   }

@@ -1,4 +1,4 @@
-import { createClient } from "@supabase/supabase-js";
+import { createClient, createCappedClient } from "./complete-client";
 import type { Env } from "../types";
 import { readScope } from "../lib/readMeter";
 
@@ -84,6 +84,17 @@ export function getSupabaseService(env: Env) {
     // AutoCount-named tables — warehouses / purchase_orders / etc.). Pointing
     // the default schema here means the ported route code's `sb.from('x')`
     // calls resolve to `scm.x` unchanged.
+    db: { schema: "scm" },
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+/** Only for the check that measures how many rows the REST edge gives in one answer (routes/systemHealth.ts): every other
+ *  client reads on past that, which is exactly what the check must not do. */
+export function getCappedSupabaseForMeasuring(env: Env) {
+  const { url, serviceKey } = requireConfig(env);
+  return createCappedClient(url, serviceKey, {
+    global: { fetch: retryingFetch },
     db: { schema: "scm" },
     auth: { persistSession: false, autoRefreshToken: false },
   });

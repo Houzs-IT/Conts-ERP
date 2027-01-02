@@ -45,7 +45,7 @@ import { createDoFromSoLinesHandler, deductInventoryForDo, patchDeliveryOrderSta
 import { createDraftGrnsFromPoItemsCore, type GrnFromPoItemsContext } from '../lib/grn-from-po-core';
 import { isBuiltInCategory } from '../lib/unit-bound-sku';
 import { loadLeadBuffers } from '../../services/agents/procurement-learning';
-import { paginateAll, chunkIn } from '../lib/paginate-all';
+import { paginateAll, chunkIn, allRows } from '../lib/paginate-all';
 import { pgrestInList } from '../lib/pgrest-in-list';
 import { escapeForOr } from '../lib/postgrest-search';
 import { klToday, materialDates } from '../lib/production-material-dates';
@@ -693,15 +693,15 @@ productionOrders.get('/materials-to-order', async (c) => {
   const projectIds = [...new Set([...orders.values()].map((o) => o.project_id).filter((p): p is number => p != null))];
   const projectOf = new Map<number, { code: string | null; name: string | null }>();
   if (projectIds.length > 0) {
-    const { data: projects } = await chunkIn<{ id: number; code: string | null; name: string | null }, number>(projectIds, (batch, from, to) =>
-      sb.schema('public').from('projects').select('id, code, name').in('id', batch).order('id').range(from, to));
+    const { data: projects } = allRows(await chunkIn<{ id: number; code: string | null; name: string | null }, number>(projectIds, (batch, from, to) =>
+      sb.schema('public').from('projects').select('id, code, name').in('id', batch).order('id').range(from, to)));
     for (const p of projects) projectOf.set(Number(p.id), { code: p.code, name: p.name });
   }
-  const { data: items } = await chunkIn<{ production_order_id: string; so_item_id: string | null }>(orderIds, (batch, from, to) =>
-    sb.from('production_order_items').select('production_order_id, so_item_id').in('production_order_id', batch).not('so_item_id', 'is', null).order('id').range(from, to));
+  const { data: items } = allRows(await chunkIn<{ production_order_id: string; so_item_id: string | null }>(orderIds, (batch, from, to) =>
+    sb.from('production_order_items').select('production_order_id, so_item_id').in('production_order_id', batch).not('so_item_id', 'is', null).order('id').range(from, to)));
   const soItemIds = [...new Set(items.map((i) => i.so_item_id).filter((x): x is string => Boolean(x)))];
-  const { data: soLines } = await chunkIn<{ id: string; doc_no: string }>(soItemIds, (batch, from, to) =>
-    scopeToCompanyId(sb.from('mfg_sales_order_items').select('id, doc_no').in('id', batch), co.companyId).order('id').range(from, to));
+  const { data: soLines } = allRows(await chunkIn<{ id: string; doc_no: string }>(soItemIds, (batch, from, to) =>
+    scopeToCompanyId(sb.from('mfg_sales_order_items').select('id, doc_no').in('id', batch), co.companyId).order('id').range(from, to)));
   const docOfItem = new Map(soLines.map((l) => [l.id, l.doc_no]));
   const soDocsOf = new Map<string, string[]>();
   for (const i of items) {
@@ -757,8 +757,8 @@ productionOrders.post('/material-pos', async (c) => {
   const { data: inhouse } = await scopeToCompanyId(sb.from('suppliers').select('id').eq('code', 'INHOUSE'), co.companyId).maybeSingle();
   const { data: wh } = await scopeToCompanyId(sb.from('warehouses').select('id, code, is_default').eq('is_active', true), co.companyId).order('code');
   const warehouses = (wh ?? []) as unknown as Array<{ id: string; code: string; is_default: boolean | null }>;
-  const { data: prods } = await chunkIn<{ code: string; name: string | null; cost_price_sen: number | null }>(codes, (batch, from, to) =>
-    scopeToCompanyId(sb.from('mfg_products').select('code, name, cost_price_sen').filter('code', 'in', pgrestInList(batch)), co.companyId).order('id').range(from, to) as never);
+  const { data: prods } = allRows(await chunkIn<{ code: string; name: string | null; cost_price_sen: number | null }>(codes, (batch, from, to) =>
+    scopeToCompanyId(sb.from('mfg_products').select('code, name, cost_price_sen').filter('code', 'in', pgrestInList(batch)), co.companyId).order('id').range(from, to) as never));
   const prodOf = new Map(prods.map((p) => [p.code, p]));
 
   const resolved: Array<MaterialPick & { itemCode: string; name: string; unitPriceSen: number; deliveryDate: string | null }> = [];

@@ -8,7 +8,7 @@ import { activeSoEditLease, soCallerUserId, soHeaderLeaseIntent, soLineWriteLeas
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { z } from 'zod';
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from '../../db/complete-client';
 import { normalizePhone } from '../shared/phone';
 import { checkPaymentSlipDate } from '../shared/payment-slip-date';
 import {
@@ -3293,7 +3293,8 @@ async function createSalesOrderCore(c: SoCreateContext): Promise<SoCreateOutcome
   const fabricRowByCode = await loadFabricsByCodes(
     sb, items.map((it) => (it.variants as { fabricCode?: string } | null)?.fabricCode ?? null));
   const sellingTiersByFabricId = await loadFabricSellingTiersByIds(
-    sb, items.map((it) => (it.variants as { fabricId?: string } | null)?.fabricId ?? null));
+    sb, items.map((it) => (it.variants as { fabricId?: string } | null)?.fabricId ?? null))
+    .catch(async (e: unknown) => { await rollbackPwpClaims(); throw e; });
   const sofaModulePricesMemo = new Map<string, Promise<Record<string, number> | null>>();
   // Audit 2026-06-11 C2 — module COST rows, memoized per base_model (the
   // per-line seat size + fabric tier resolution happens inside the recompute).

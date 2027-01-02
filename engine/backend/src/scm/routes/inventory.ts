@@ -32,7 +32,7 @@ import { Hono, type Context } from 'hono';
 import { supabaseAuth } from '../middleware/auth';
 import { escapeForOr } from '../lib/postgrest-search';
 import { eager } from '../lib/concurrency';
-import { paginateAhead, paginateAll, chunkIn } from '../lib/paginate-all';
+import { paginateAhead, paginateAll, chunkIn, allRows } from '../lib/paginate-all';
 import { mytDayWindow } from '../lib/my-time';
 import { readFailure, readFailureError } from '../lib/read-failure';
 import { createStepTimer, serverTimingHeader } from '../lib/step-timer';
@@ -1579,12 +1579,12 @@ inventory.get('/reservations', async (c) => {
   )];
   const grnToPoNo = new Map<string, string>(); // grn_number -> po_number
   if (grnNos.length > 0) {
-    const { data: grnRows } = await chunkIn<{ grn_number: string; purchase_order_id: string | null }>(
+    const { data: grnRows } = allRows(await chunkIn<{ grn_number: string; purchase_order_id: string | null }>(
       grnNos,
       (batch, from, to) => scopeToCompany(sb
         .from('grns').select('grn_number, purchase_order_id'), c)
         .in('grn_number', batch).order('grn_number').range(from, to),
-    );
+    ));
     const poIds = [...new Set(
       (grnRows ?? [])
         .map((g) => g.purchase_order_id)
@@ -1592,12 +1592,12 @@ inventory.get('/reservations', async (c) => {
     )];
     const poNoById = new Map<string, string>(); // purchase_order id -> po_number
     if (poIds.length > 0) {
-      const { data: poRows } = await chunkIn<{ id: string; po_number: string | null }>(
+      const { data: poRows } = allRows(await chunkIn<{ id: string; po_number: string | null }>(
         poIds,
         (batch, from, to) => scopeToCompany(sb
           .from('purchase_orders').select('id, po_number'), c)
           .in('id', batch).order('id').range(from, to),
-      );
+      ));
       for (const p of poRows ?? []) {
         if (p.po_number) poNoById.set(p.id, p.po_number);
       }

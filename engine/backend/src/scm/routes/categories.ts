@@ -4,6 +4,7 @@ import { canWriteScmConfig } from '../lib/houzs-perms';
 import { scopeToCompany, activeCompanyId,
   requireActiveCompanyId, scopeToCompanyId, NOT_THIS_COMPANY } from '../lib/companyScope';
 import type { Env, Variables } from '../env';
+import { createClient } from '../../db/complete-client';
 
 // TODO(Task 18): add categories.test.ts when R2 mocking is set up.
 
@@ -141,7 +142,6 @@ export const categoryHeroBlobHandler = async (c: Context<{ Bindings: Env; Variab
   }
   const id = c.req.param('id');
   // Use a service-role client since no JWT is on the request.
-  const { createClient } = await import('@supabase/supabase-js');
   const sb = createClient(c.env.SUPABASE_URL, c.env.SUPABASE_SERVICE_ROLE_KEY, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
